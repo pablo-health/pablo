@@ -74,6 +74,7 @@ from .routes import (
     client_ai_consent,
     compliance,
     coverage,
+    coverage_import,
     covering,
     credentialing,
     dashboard,
@@ -366,6 +367,8 @@ app.include_router(practice_agreement.router)
 app.include_router(people_term.router)
 app.include_router(practice_ai_notes_consent.router)
 app.include_router(practice_client_video_link.router)
+# Before the patients router, whose /{patient_id} paths would otherwise match it.
+app.include_router(coverage_import.router)
 app.include_router(patients.router)
 app.include_router(patient_activity.router)
 app.include_router(patient_allergies.router)

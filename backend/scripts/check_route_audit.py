@@ -137,10 +137,10 @@ AUDIT_EXEMPT_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # not on the route signature; both handlers delegate to it.
         ("post", "/api/internal/transcription-complete"),  # audited in helper
         ("post", "/api/internal/transcription-poll"),  # delegates to the audited helper
-        # users.py — practice-level retention *policy* (a day count), not
-        # audio content; matches the "/audio" marker on path text alone.
+        # users.py — retention *policy* (a day count), not audio; matches "/audio" on text alone.
         ("get", "/api/users/me/practice/audio-retention"),
         ("put", "/api/users/me/practice/audio-retention"),
+        ("get", "/api/patients/coverage/import/template"),  # a blank CSV, made-up values
         # patient_messages.py — the patient reading their OWN secure
         # messages. Not an omission: the audit log records disclosures, and
         # a person reading their own record is not one. Writes on the same

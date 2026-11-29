@@ -9,16 +9,20 @@ moves onto these keeps its status code and its words.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, status
 
-from ..api_errors import ConflictError, NotFoundError
+from ..api_errors import BadRequestError, ConflictError, NotFoundError
 from ..auth.service import _resolve_practice
+from ..settings import get_settings
 from .users import _resolve_practice_id_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from fastapi import UploadFile
 
     from ..models import User
     from ..models.patient import Patient
@@ -69,3 +73,28 @@ def visible_patient(
     if patient is None:
         raise not_found(patient_id)
     return patient
+
+
+async def read_capped_upload(file: UploadFile, allowed_suffixes: frozenset[str]) -> bytes:
+    """The uploaded file's bytes: 400 for a missing file or a wrong type, 413 past the cap.
+
+    Read in chunks so an oversized upload is refused before it is all in memory.
+    """
+    if not file.filename:
+        raise BadRequestError("No file provided")
+    if Path(file.filename).suffix.lower() not in allowed_suffixes:
+        raise BadRequestError(
+            f"Unsupported file type. Allowed: {', '.join(sorted(allowed_suffixes))}"
+        )
+    max_mb = get_settings().max_upload_mb
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(64 * 1024):
+        total += len(chunk)
+        if total > max_mb * 1024 * 1024:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"File exceeds {max_mb} MB limit",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
