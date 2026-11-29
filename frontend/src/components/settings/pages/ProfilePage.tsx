@@ -3,6 +3,7 @@
 "use client"
 
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { ClinicianCard } from "../ClinicianCard"
 import { PeopleTermSettings } from "../PeopleTermSettings"
 import { PracticeAdminsCard } from "../PracticeAdminsCard"
 import { PracticeNameSettings } from "../PracticeNameSettings"
@@ -16,8 +17,8 @@ import { useSettingsPreferences, useSettingsUserStatus } from "../useSettingsPre
  *
  * Edits a display name, the clinician type, whether the app says clients or
  * patients, and — for the practice owner or a practice admin — the practice
- * name. The owner also sets the practice's default word and chooses the
- * practice admins. The rest of the profile (licence, NPI, address, phone,
+ * name and invites clinicians. The owner also sets the practice's default
+ * word and chooses the practice admins. The rest of the profile (licence, NPI, address, phone,
  * timezone) lives on the billing pages or arrives with the fields behind it.
  */
 export function ProfilePage() {
@@ -58,6 +59,10 @@ export function ProfilePage() {
             canEdit={userStatus.is_practice_admin === true}
           />
         </SettingsCard>
+      )}
+
+      {userStatus?.is_practice_admin === true && (
+        <ClinicianCard isOwner={userStatus.is_practice_owner === true} />
       )}
 
       {userStatus?.is_practice_owner === true && <PracticeAdminsCard />}
