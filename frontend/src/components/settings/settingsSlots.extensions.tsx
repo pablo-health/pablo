@@ -92,6 +92,14 @@ export function PacketsBuildOptions(): ReactNode {
   return null
 }
 
+/**
+ * A line a deployment may show above the invite form on the Clinicians card,
+ * e.g. what adding a clinician means for that deployment.
+ */
+export function ClinicianCardExtras(): ReactNode {
+  return null
+}
+
 /** Extra rows on You > Sign-in & security, below the second-factor rows. */
 export function SecurityLegalRows(): ReactNode {
   return null
