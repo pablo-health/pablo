@@ -26,6 +26,7 @@ def enqueue(
     payload: dict,
     *,
     dedup_key: str | None = None,
+    delay_seconds: int = 0,
 ) -> None:
     """Enqueue a Cloud Tasks HTTP job.
 
@@ -34,6 +35,8 @@ def enqueue(
     — hash or slugify raw keys (UUIDs with hyphens are fine; colons, slashes,
     and dots are not). Cloud Tasks raises 409 AlreadyExists on a duplicate;
     this function does NOT swallow it (let the caller decide).
+
+    delay_seconds: deliver the task this many seconds from now.
 
     Retries, backoff, maxAttempts, and dead-letter routing live in queue
     config (gcloud tasks queues update), never in app code.
@@ -48,4 +51,10 @@ def enqueue(
     # that __init__, which re-enters this module before ``enqueue`` exists.
     from ..services.cloud_tasks_service import enqueue_cloud_task
 
-    enqueue_cloud_task(queue_name, handler_path, payload, task_name=dedup_key)
+    enqueue_cloud_task(
+        queue_name,
+        handler_path,
+        payload,
+        task_name=dedup_key,
+        schedule_delay_seconds=delay_seconds,
+    )

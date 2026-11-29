@@ -5370,4 +5370,4 @@ class ImportRecordRow(Base):
 
 
 # Tables kept in their own module, imported here so they are on ``Base``.
-from .eligibility_refresh_models import EligibilityRefreshRunRow  # noqa: E402, F401
+from . import eligibility_refresh_models  # noqa: E402, F401

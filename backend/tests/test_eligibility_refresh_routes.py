@@ -1,7 +1,8 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""Who may start a refresh, and what a second start gets. The run itself is
-proven on a real schema in ``tests_integration/api/test_eligibility_refresh.py``."""
+"""Who may start a refresh, what a second start gets, and how the worker keeps a run
+moving or closes it. The run itself is proven on a real schema in
+``tests_integration/api/test_eligibility_refresh.py``."""
 
 from __future__ import annotations
 
@@ -18,7 +19,9 @@ from app.auth.service import (
     get_tenant_context,
     require_active_subscription,
     require_baa_acceptance,
+    require_cloud_tasks_invoker,
 )
+from app.claims.eligibility import EligibilityNotPossibleError
 from app.claims.eligibility_refresh import RefreshRunOpenError
 from app.db import get_db_session
 from app.models import User
@@ -26,6 +29,7 @@ from app.repositories import (
     get_patient_coverage_repository,
     get_patient_repository,
     get_payer_repository,
+    get_user_repository,
 )
 from app.repositories.audit import InMemoryAuditRepository
 from app.routes import coverage as coverage_routes
@@ -95,3 +99,63 @@ def test_a_second_start_while_a_run_is_open_is_409(harness: dict[str, Any]) -> N
     resp = harness["client"].post("/api/eligibility/refresh-runs")
     assert resp.status_code == 409
     assert harness["started"] == ["start"]
+
+
+@pytest.fixture
+def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The collect job, with the engine and the queue replaced by recorders."""
+    app = FastAPI()
+    app.include_router(routes.jobs_router)
+    app.dependency_overrides[require_cloud_tasks_invoker] = lambda: None
+    stub = MagicMock()
+    for dep in (get_payer_repository, get_patient_coverage_repository, get_patient_repository):
+        app.dependency_overrides[dep] = lambda: stub
+    users = MagicMock()
+    users.get.return_value = _OWNER
+    app.dependency_overrides[get_user_repository] = lambda: users
+    app.dependency_overrides[get_audit_service] = lambda: AuditService(InMemoryAuditRepository())
+    monkeypatch.setattr(routes, "resolve_tenant_for_user", lambda _u: ("practice-1", "practice_x"))
+    monkeypatch.setattr(routes, "get_db_session", MagicMock)
+    for name in ("set_tenant_schema", "arm_current_user_id", "clearinghouse_client_for_practice"):
+        monkeypatch.setattr(routes, name, MagicMock())
+    monkeypatch.setattr(routes, "load_billing_identity", MagicMock())
+    monkeypatch.setattr(routes, "collect_delay_seconds", lambda *_a: 240)
+    queued: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "app.jobs.task_queue.enqueue",
+        lambda _q, _p, payload, **kw: queued.append(payload | kw),
+    )
+    failed: list[str] = []
+    monkeypatch.setattr(routes, "fail_run", lambda _s, run_id, _now, _why: failed.append(run_id))
+    return {"client": TestClient(app), "users": users, "queued": queued, "failed": failed}
+
+
+_JOB = {"run_id": "run-1", "user_id": "user-1"}
+
+
+def test_a_pass_still_running_queues_the_next_poll_and_answers_200(
+    worker: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes, "collect", lambda *_a: ("waiting", []))
+    resp = worker["client"].post("/api/internal/jobs/collect-eligibility-refresh", json=_JOB)
+    assert (resp.status_code, resp.json()) == (200, {"status": "waiting"})
+    assert worker["queued"] == [_JOB | {"delay_seconds": 240}]
+
+
+def test_a_run_whose_admin_left_is_failed_not_left_open(worker: dict[str, Any]) -> None:
+    worker["users"].get.return_value = None
+    resp = worker["client"].post("/api/internal/jobs/collect-eligibility-refresh", json=_JOB)
+    assert resp.json() == {"status": "unknown_user"}
+    assert (worker["failed"], worker["queued"]) == (["run-1"], [])
+
+
+def test_a_practice_that_can_no_longer_ask_has_its_run_failed(
+    worker: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cannot_ask(*_a: Any) -> Any:
+        raise EligibilityNotPossibleError("no clearinghouse account")
+
+    monkeypatch.setattr(routes, "collect", cannot_ask)
+    resp = worker["client"].post("/api/internal/jobs/collect-eligibility-refresh", json=_JOB)
+    assert resp.json() == {"status": "skipped"}
+    assert (worker["failed"], worker["queued"]) == (["run-1"], [])

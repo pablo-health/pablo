@@ -52,20 +52,25 @@ from .eligibility import (
     reject_disposition,
     summarize_271,
 )
+from .eligibility_refresh_plan import (
+    PRIMARY_SERVICE_TYPE,
+    ItemState,
+    PassPlan,
+    PassState,
+    answers_better,
+    batch_problem,
+    for_batch,
+    plan_next_pass,
+    poll_delay_seconds,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
     from datetime import datetime
 
     from sqlalchemy.orm import Session
 
     from ..models import User
-    from ..models.claims_transport import (
-        EligibilityDependent,
-        EligibilityRequest,
-        EligibilityResponse,
-        EligibilitySubscriber,
-    )
+    from ..models.claims_transport import EligibilityRequest, EligibilityResponse
     from ..models.coverage import PatientCoverage, Payer
     from .eligibility import EligibilityDeps
 
@@ -74,19 +79,12 @@ logger = logging.getLogger(__name__)
 COLLECT_JOB_PATH = "/api/internal/jobs/collect-eligibility-refresh"
 STALL_AFTER = timedelta(hours=24)
 INVALID_REQUEST = "invalid_request"
+_STALLED = "No answer within 24 hours."
 NO_ANSWER = "no_answer"
 _PRIMARY: PassKind = "primary"
-_PRIMARY_SERVICE_TYPE = "MH"
-#: The passes after the primary one, in order; each runs only if an item qualifies.
-_FOLLOW_UPS: tuple[tuple[PassKind, str], ...] = (
-    ("carveout", "MH"),
-    ("service_type", "CF"),
-    ("service_type", "A6"),
-)
-_POLL_FIRST_SECONDS = 120.0
-_POLL_MAX_SECONDS = 3600.0
+#: Passes whose answer is the client's answer, whatever it says.
+_ANSWERING = ("primary", "recheck")
 _PAYER_ID_QUALIFIER = "PI"
-_YYYYMMDD = 8
 
 
 class RefreshRunOpenError(Exception):
@@ -102,6 +100,16 @@ class NothingToRecheckError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class Disclosure:
+    """One check sent: the coverage it is about and the payer it went to."""
+
+    coverage: PatientCoverage
+    payer_id: str
+    pass_kind: str
+    service_type: str
+
+
+@dataclass(frozen=True, slots=True)
 class _Ctx:
     """What every step of a run needs: the tenant session, the check's deps, who, when."""
 
@@ -112,144 +120,63 @@ class _Ctx:
 
 
 # ---------------------------------------------------------------------------
-# Before a check is sent
-# ---------------------------------------------------------------------------
-
-
-def batch_problem(req: EligibilityRequest) -> str | None:
-    """Why the vendor would refuse this check, or ``None``.
-
-    One refused check refuses its whole batch, so a check with a problem is
-    recorded failed and never sent.
-    """
-    people: list[EligibilitySubscriber | EligibilityDependent] = [
-        req.subscriber,
-        *(req.dependents or []),
-    ]
-    if not req.tradingPartnerServiceId:
-        return "The payer has no electronic payer id."
-    if not req.subscriber.memberId.strip():
-        return "The member id is missing."
-    for person in people:
-        if not (person.firstName or "").strip() or not (person.lastName or "").strip():
-            return "A first and last name are needed."
-        dob = person.dateOfBirth or ""
-        if len(dob) != _YYYYMMDD or not dob.isdigit():
-            return "A date of birth is needed."
-        if person.gender not in (None, "M", "F"):
-            return "Sex can only be sent as M or F."
-    return None
-
-
-def _for_batch(req: EligibilityRequest, service_type: str) -> EligibilityRequest:
-    """The single check's inquiry, asked about ``service_type``, with no ``U`` sex.
-
-    Sex is optional on the wire and the batch accepts only M or F, so an
-    unspecified sex is left off rather than failing the check.
-    """
-    subscriber = req.subscriber.model_copy(
-        update={"gender": req.subscriber.gender if req.subscriber.gender != "U" else None}
-    )
-    dependents = [
-        d.model_copy(update={"gender": d.gender if d.gender != "U" else None})
-        for d in req.dependents or []
-    ]
-    encounter = {"serviceTypeCodes": [service_type]}
-    return req.model_copy(
-        update={
-            "subscriber": subscriber,
-            "dependents": dependents or None,
-            "encounter": req.encounter.model_copy(update=encounter) if req.encounter else None,
-        }
-    )
-
-
-# ---------------------------------------------------------------------------
-# Which pass comes next
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class ItemState:
-    id: str
-    status: str
-    summary: EligibilitySummary | None
-    carveout_payer_id: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class PassState:
-    kind: PassKind
-    service_type: str
-    item_ids: frozenset[str]
-
-
-@dataclass(frozen=True, slots=True)
-class PassPlan:
-    kind: PassKind
-    service_type: str
-    item_ids: tuple[str, ...]
-
-
-def is_thin(summary: EligibilitySummary) -> bool:
-    """Active, but with no copay, coinsurance or deductible to show."""
-    return summary.status == "active" and (
-        summary.copay_cents is None
-        and summary.coinsurance_pct is None
-        and summary.deductible_remaining_cents is None
-    )
-
-
-def _qualifies(item: ItemState, kind: PassKind, previous: PassState | None) -> bool:
-    if item.status != "done" or item.summary is None:
-        return False
-    if kind == "carveout":
-        return item.carveout_payer_id is not None
-    unreachable_carveout = (
-        item.summary.carveout_administrator is not None and item.carveout_payer_id is None
-    )
-    if unreachable_carveout or not is_thin(item.summary):
-        return False
-    return previous is None or previous.kind != "service_type" or item.id in previous.item_ids
-
-
-def plan_next_pass(items: Sequence[ItemState], passes: Sequence[PassState]) -> PassPlan | None:
-    """The next pass for a run, or ``None`` when the run is done.
-
-    The one place a pass is chosen, so a per-payer profile can change the
-    choice without reshaping the run. A recheck is the last pass of a run.
-    """
-    if not passes:
-        return PassPlan("primary", _PRIMARY_SERVICE_TYPE, tuple(i.id for i in items))
-    last = passes[-1]
-    if last.kind == "recheck":
-        return None
-    done = {(p.kind, p.service_type) for p in passes}
-    start = max((n + 1 for n, stage in enumerate(_FOLLOW_UPS) if stage in done), default=0)
-    previous_service_type = last if last.kind == "service_type" else None
-    for kind, service_type in _FOLLOW_UPS[start:]:
-        ids = tuple(i.id for i in items if _qualifies(i, kind, previous_service_type))
-        if ids:
-            return PassPlan(kind, service_type, ids)
-    return None
-
-
-def poll_delay_seconds(attempt: int) -> float:
-    """Wait before poll ``attempt`` (0-based): two minutes, doubling, capped at an hour."""
-    return min(_POLL_FIRST_SECONDS * float(2**attempt), _POLL_MAX_SECONDS)
-
-
-# ---------------------------------------------------------------------------
 # Running it
 # ---------------------------------------------------------------------------
 
 
-def _open_run(session: Session) -> EligibilityRefreshRunRow | None:
-    return session.scalars(
+def _open_run(session: Session, now: datetime) -> EligibilityRefreshRunRow | None:
+    """The practice's open run; one whose pass has outlived :data:`STALL_AFTER` is failed first.
+
+    The collect chain can stop (the queue gives up, the starting admin leaves),
+    and nothing else would ever close the run.
+    """
+    run = session.scalars(
         select(EligibilityRefreshRunRow).where(
             EligibilityRefreshRunRow.status.in_(OPEN_RUN_STATUSES)
         )
     ).first()
+    if run is None:
+        return None
+    passes = _passes(session, run.id)
+    if passes and now - passes[-1].started_at < STALL_AFTER:
+        return run
+    _fail_open_pass(session, run, passes[-1] if passes else None, now, _STALLED)
+    logger.warning("eligibility_refresh_stalled run_id=%s", run.id)
+    session.flush()
+    return None
+
+
+def _fail_open_pass(
+    session: Session,
+    run: EligibilityRefreshRunRow,
+    pass_row: EligibilityRefreshPassRow | None,
+    now: datetime,
+    reason: str,
+) -> None:
+    """Fail every check the pass is still waiting on, then the pass and the run."""
+    if pass_row is not None:
+        items = _items(session, run.id)
+        for check in _checks(session, pass_row.id):
+            if check.status == "pending":
+                _fail_check(check, items[check.item_id], pass_row, NO_ANSWER, reason)
+    _finish(run, pass_row, "failed", now)
+
+
+def fail_run(session: Session, run_id: str, now: datetime, reason: str) -> None:
+    """Close an open run the collect worker can no longer move on."""
+    run = session.get(EligibilityRefreshRunRow, run_id)
+    if run is None or run.status not in OPEN_RUN_STATUSES:
+        return
+    passes = _passes(session, run_id)
+    _fail_open_pass(session, run, passes[-1] if passes else None, now, reason)
+    logger.warning("eligibility_refresh_abandoned run_id=%s", run_id)
+
+
+def collect_delay_seconds(session: Session, run_id: str, now: datetime) -> int:
+    """Seconds until the run's open pass is due a poll; 0 when it is due now."""
+    passes = _passes(session, run_id)
+    due = passes[-1].next_poll_at if passes else None
+    return max(0, int((due - now).total_seconds())) if due is not None else 0
 
 
 def _require_can_ask(deps: EligibilityDeps) -> None:
@@ -299,7 +226,7 @@ def _request(
     if coverage is None or patient is None or payer is None or deps.identity is None:
         msg = "The client or their coverage is no longer on file."
         raise EligibilityNotPossibleError(msg)
-    req = _for_batch(build_270(coverage, payer, patient, deps.identity), service_type)
+    req = for_batch(build_270(coverage, payer, patient, deps.identity), service_type)
     if item.carveout_payer_id is not None:
         subscriber = req.subscriber
         if item.carveout_member_id:
@@ -319,19 +246,19 @@ def _fail_check(
 ) -> None:
     check.status = "failed"
     pass_row.failed_count += 1
-    if pass_row.pass_kind in ("primary", "recheck"):
+    if pass_row.pass_kind in _ANSWERING:
         item.status, item.error_code, item.error_text = "failed", code, text
 
 
 def _submit(
     ctx: _Ctx, run: EligibilityRefreshRunRow, pass_row: EligibilityRefreshPassRow
-) -> list[PatientCoverage]:
+) -> list[Disclosure]:
     """Send every check of the pass not sent yet; returns the coverages disclosed."""
     session, deps, user, now = ctx.session, ctx.deps, ctx.user, ctx.now
     assert deps.client is not None  # noqa: S101 — _require_can_ask ran first
     items = _items(session, run.id)
     payers = {p.id: p for p in deps.payers.list()}
-    ready: list[tuple[EligibilityRefreshCheckRow, BatchCheck, PatientCoverage]] = []
+    ready: list[tuple[EligibilityRefreshCheckRow, BatchCheck, Disclosure]] = []
     for check in _checks(session, pass_row.id):
         if check.status != "pending" or check.batch_id is not None:
             continue
@@ -345,9 +272,12 @@ def _submit(
         if problem is not None:
             _fail_check(check, item, pass_row, INVALID_REQUEST, problem)
             continue
-        ready.append((check, BatchCheck(check_id=item.id, request=req), coverage))
+        sent = Disclosure(
+            coverage, req.tradingPartnerServiceId, pass_row.pass_kind, pass_row.service_type
+        )
+        ready.append((check, BatchCheck(check_id=item.id, request=req), sent))
 
-    disclosed: list[PatientCoverage] = []
+    disclosed: list[Disclosure] = []
     pass_row.status = "submitted"
     for start in range(0, len(ready), BATCH_LIMIT):
         chunk = ready[start : start + BATCH_LIMIT]
@@ -363,9 +293,9 @@ def _submit(
             )
             _finish(run, pass_row, "failed", now)
             return disclosed
-        for check, _, coverage in chunk:
+        for check, _, sent in chunk:
             check.batch_id = batch_id
-            disclosed.append(coverage)
+            disclosed.append(sent)
         pass_row.vendor_batch_ids = [*pass_row.vendor_batch_ids, batch_id]
         pass_row.submitted += len(chunk)
         run.check_count += len(chunk)
@@ -392,12 +322,10 @@ def _finish(
     run.status, run.finished_at = status, now
 
 
-def _run_plans(
-    ctx: _Ctx, run: EligibilityRefreshRunRow, plan: PassPlan | None
-) -> list[PatientCoverage]:
+def _run_plans(ctx: _Ctx, run: EligibilityRefreshRunRow, plan: PassPlan | None) -> list[Disclosure]:
     """Open and send passes until one has checks out, or the run is done."""
     session, now = ctx.session, ctx.now
-    disclosed: list[PatientCoverage] = []
+    disclosed: list[Disclosure] = []
     while plan is not None:
         pass_row = EligibilityRefreshPassRow(
             id=str(uuid.uuid4()),
@@ -465,14 +393,14 @@ def _select_coverages(deps: EligibilityDeps, session: Session) -> list[PatientCo
 
 def start_run(
     session: Session, deps: EligibilityDeps, user: User, now: datetime
-) -> tuple[EligibilityRefreshRunRow, list[PatientCoverage]]:
+) -> tuple[EligibilityRefreshRunRow, list[Disclosure]]:
     """Create a run over every active client with active coverage and send pass 1.
 
     Raises :class:`RefreshRunOpenError` when a run is already open and
     :class:`EligibilityNotPossibleError` when the practice cannot ask yet.
     """
     _require_can_ask(deps)
-    if _open_run(session) is not None:
+    if _open_run(session, now) is not None:
         raise RefreshRunOpenError
     coverages = _select_coverages(deps, session)
     run = EligibilityRefreshRunRow(
@@ -505,13 +433,13 @@ def start_run(
 
 def recheck(
     session: Session, deps: EligibilityDeps, user: User, run_id: str, now: datetime
-) -> tuple[EligibilityRefreshRunRow, list[PatientCoverage]]:
+) -> tuple[EligibilityRefreshRunRow, list[Disclosure]]:
     """Re-run the items that failed for a reason the practice can fix, as a new pass."""
     _require_can_ask(deps)
     run = session.get(EligibilityRefreshRunRow, run_id)
     if run is None:
         raise RefreshRunNotFoundError(run_id)
-    if _open_run(session) is not None:
+    if _open_run(session, now) is not None:
         raise RefreshRunOpenError
     fixable = [
         item
@@ -531,7 +459,7 @@ def recheck(
             item.coverage_id = active.id
     run.status, run.finished_at = "running", None
     session.flush()
-    plan = PassPlan("recheck", _PRIMARY_SERVICE_TYPE, tuple(i.id for i in fixable))
+    plan = PassPlan("recheck", PRIMARY_SERVICE_TYPE, tuple(i.id for i in fixable))
     return run, _run_plans(_Ctx(session, deps, user, now), run, plan)
 
 
@@ -573,8 +501,8 @@ def _record(
     else:
         check.status = "done"
         pass_row.completed += 1
-    answers_client = pass_row.pass_kind in ("primary", "recheck") or (
-        not response.errors and not is_thin(summary)
+    answers_client = pass_row.pass_kind in _ANSWERING or (
+        not response.errors and answers_better(summary)
     )
     if not answers_client:
         return
@@ -586,7 +514,7 @@ def _record(
     else:
         item.status, item.error_code, item.error_text = "done", None, None
     administrator = summary.carveout_administrator
-    if pass_row.pass_kind == _PRIMARY and administrator is not None:
+    if pass_row.pass_kind in _ANSWERING and administrator is not None:
         item.carveout_name = administrator.name
         item.carveout_payer_id = administrator.payer_id
         item.carveout_member_id = _administrator_member_id(response, administrator.name)
@@ -627,7 +555,7 @@ def _resolve_carveout_payers(
 
 def collect(
     session: Session, deps: EligibilityDeps, user: User, run_id: str, now: datetime
-) -> tuple[str, list[PatientCoverage]]:
+) -> tuple[str, list[Disclosure]]:
     """Poll the open pass, record what finished, and move the run on.
 
     Returns the run's state (``waiting`` while its pass is still running)
@@ -663,11 +591,8 @@ def collect(
         pass_row.poll_attempts += 1
         pass_row.next_poll_at = now + timedelta(seconds=poll_delay_seconds(pass_row.poll_attempts))
         return "waiting", []
-    reason = "No answer within 24 hours." if not finished else "No answer from the payer."
-    for check in pending.values():
-        _fail_check(check, items[check.item_id], pass_row, NO_ANSWER, reason)
     if not finished:
-        _finish(run, pass_row, "failed", now)
+        _fail_open_pass(session, run, pass_row, now, _STALLED)
         logger.warning(
             "eligibility_refresh_stalled run_id=%s pass=%s pending=%d",
             run_id,
@@ -675,6 +600,8 @@ def collect(
             len(pending),
         )
         return "failed", []
+    for check in pending.values():
+        _fail_check(check, items[check.item_id], pass_row, NO_ANSWER, "No answer from the payer.")
     pass_row.status, pass_row.finished_at = "complete", now
     logger.info(
         "eligibility_refresh_pass_complete run_id=%s pass=%s completed=%d failed=%d",

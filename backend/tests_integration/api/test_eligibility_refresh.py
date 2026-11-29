@@ -19,13 +19,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from alembic import command
-from alembic.config import Config
 from app.claims.eligibility import BillingIdentity, EligibilityDeps
 from app.claims.eligibility_refresh import (
+    Disclosure,
     NothingToRecheckError,
     RefreshRunOpenError,
     collect,
+    fail_run,
     recheck,
     run_view,
     start_run,
@@ -36,7 +36,6 @@ from app.db.eligibility_refresh_models import (
     EligibilityRefreshPassRow,
 )
 from app.db.models import PatientClinicianRow, PatientCoverageRow, PatientRow, PayerRow
-from app.db.provisioning import create_practice_schema
 from app.models import User
 from app.models.claims_transport import EligibilityResponse, Payer
 from app.models.eligibility_refresh import BatchCheck, BatchCheckResult, BatchPoll
@@ -45,8 +44,13 @@ from app.repositories.postgres.coverage import (
     PostgresPayerRepository,
 )
 from app.repositories.postgres.patient import PostgresPatientRepository
-from sqlalchemy import Engine, create_engine, select, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
+
+from tests_integration.api.test_enrollment_task_routes import (  # noqa: F401 — a fixture, used by name
+    _SCHEMA,
+    engine,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -58,7 +62,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 _FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "clearinghouse"
-_SCHEMA = f"practice_test_eligrefresh_{uuid.uuid4().hex[:8]}"
 _USER_ID = str(uuid.uuid4())
 _PAYER_ROW_ID = str(uuid.uuid4())
 _START = datetime(2027, 1, 4, 14, 0, tzinfo=UTC)
@@ -75,6 +78,12 @@ def _thin() -> dict[str, Any]:
     body["benefitsInformation"] = [
         b for b in body["benefitsInformation"] if b["code"] not in ("A", "B", "C")
     ]
+    return body
+
+
+def _no_benefits() -> dict[str, Any]:
+    body = _fixture("eligibility_271_active.json")
+    body["benefitsInformation"] = []
     return body
 
 
@@ -101,6 +110,9 @@ _ANSWERS: dict[tuple[str, str], dict[str, Any] | None] = {
     ("THIN", "MH"): _thin(),
     ("THIN", "CF"): _thin(),
     ("THIN", "A6"): _fixture("eligibility_271_active.json"),
+    ("THINX", "MH"): _thin(),
+    ("THINX", "CF"): _fixture("eligibility_271_inactive.json"),
+    ("THINX", "A6"): _no_benefits(),
     ("SILENT", "MH"): None,
 }
 
@@ -161,23 +173,8 @@ class _Batches:
         ]
 
 
-@pytest.fixture(scope="module")
-def engine() -> Iterator[Engine]:
-    backend_dir = Path(__file__).resolve().parents[2]
-    cfg = Config(str(backend_dir / "alembic.ini"))
-    cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    command.upgrade(cfg, "head")
-    eng = create_engine(_DB_URL, pool_pre_ping=True)
-    create_practice_schema(eng, _SCHEMA)
-    yield eng
-    with eng.connect() as conn:
-        conn.execute(text(f'DROP SCHEMA IF EXISTS "{_SCHEMA}" CASCADE'))
-        conn.commit()
-    eng.dispose()
-
-
 @pytest.fixture
-def session(engine: Engine) -> Iterator[Session]:
+def session(engine: Engine) -> Iterator[Session]:  # noqa: F811 — the imported fixture
     with Session(engine) as session:
         set_tenant_schema(session, _SCHEMA)
         arm_current_user_id(session, _USER_ID)
@@ -263,13 +260,19 @@ def _deps(session: Session, client: _Batches) -> EligibilityDeps:
 
 
 def _collect_until_settled(
-    session: Session, deps: EligibilityDeps, run_id: str, start: datetime
+    session: Session,
+    deps: EligibilityDeps,
+    run_id: str,
+    start: datetime,
+    sent: list[Disclosure] | None = None,
 ) -> str:
     """Call the collect job as the queue would, an hour apart, until the run settles."""
     state, now = "waiting", start
     for _ in range(20):
         now += timedelta(hours=1)
-        state, _ = collect(session, deps, _USER, run_id, now)
+        state, disclosed = collect(session, deps, _USER, run_id, now)
+        if sent is not None:
+            sent += disclosed
         if state in ("complete", "failed"):
             return state
     return state
@@ -301,7 +304,14 @@ def test_a_run_moves_through_its_passes_to_complete(session: Session) -> None:
     assert view is not None
     assert view.passes[0].pending == 3
 
-    assert _collect_until_settled(session, deps, run.id, _START) == "complete"
+    later: list[Disclosure] = []
+    assert _collect_until_settled(session, deps, run.id, _START, later) == "complete"
+    # Each disclosure names the payer the check went to, for the audit row.
+    assert [(d.pass_kind, d.service_type, d.payer_id) for d in later] == [
+        ("carveout", "MH", "BHADM"),
+        ("service_type", "CF", "87726"),
+        ("service_type", "A6", "87726"),
+    ]
     view = run_view(session, run.id)
     assert view is not None
     assert [(p.pass_kind, p.service_type, p.check_count) for p in view.passes] == [
@@ -391,7 +401,7 @@ def test_recheck_runs_only_the_fixable_failures(session: Session) -> None:
     session.flush()
     later = _START + timedelta(days=1)
     run, disclosed = recheck(session, deps, _USER, run.id, later)
-    assert [c.id for c in disclosed] == [cov["BADID"]]
+    assert [d.coverage.id for d in disclosed] == [cov["BADID"]]
     assert client.sent()[-1] == ("FIXED", "MH", "87726")
     assert _collect_until_settled(session, deps, run.id, later) == "complete"
 
@@ -425,6 +435,51 @@ def test_a_pass_stuck_past_a_day_fails_the_run(session: Session) -> None:
     assert collect(session, deps, _USER, run.id, _START + timedelta(hours=25))[0] == "failed"
     item = _items(session, run.id)[cov["ACTIVE"]]
     assert (item.status, item.error_text) == ("failed", "No answer within 24 hours.")
+
+
+def test_a_follow_up_answer_without_numbers_leaves_the_primary_answer(session: Session) -> None:
+    client = _Batches()
+    deps = _deps(session, client)
+    cov = _seed(session, "THINX")
+    run, _ = start_run(session, deps, _USER, _START)
+    assert _collect_until_settled(session, deps, run.id, _START) == "complete"
+    # CF came back inactive and A6 with no benefit lines; neither replaces MH's answer.
+    assert [s for m, s, _ in client.sent() if m == "THINX"] == ["MH", "CF", "A6"]
+    item = _items(session, run.id)[cov["THINX"]]
+    primary = session.scalars(
+        select(EligibilityRefreshPassRow.id).where(
+            EligibilityRefreshPassRow.run_id == run.id,
+            EligibilityRefreshPassRow.pass_kind == "primary",
+        )
+    ).one()
+    assert (item.status, item.answered_by_pass_id) == ("done", primary)
+    assert item.summary["status"] == "active"  # type: ignore[index]
+    row = session.get(PatientCoverageRow, cov["THINX"])
+    assert row is not None
+    assert row.last_271 is not None
+    primary_271 = EligibilityResponse.model_validate(_thin())
+    assert row.last_271 == primary_271.model_dump(mode="json", exclude_none=True)
+
+
+def test_a_run_nothing_collects_is_closed_by_the_next_start(session: Session) -> None:
+    deps = _deps(session, _Batches())
+    cov = _seed(session, "ACTIVE")
+    stuck, _ = start_run(session, deps, _USER, _START)
+    with pytest.raises(RefreshRunOpenError):
+        start_run(session, deps, _USER, _START + timedelta(hours=23))
+    fresh, _ = start_run(session, deps, _USER, _START + timedelta(hours=25))
+    assert (stuck.status, fresh.status) == ("failed", "running")
+    item = _items(session, stuck.id)[cov["ACTIVE"]]
+    assert (item.status, item.error_code) == ("failed", "no_answer")
+
+
+def test_a_run_the_worker_gives_up_on_is_failed(session: Session) -> None:
+    deps = _deps(session, _Batches())
+    _seed(session, "ACTIVE")
+    run, _ = start_run(session, deps, _USER, _START)
+    fail_run(session, run.id, _START, "The admin who started this refresh left.")
+    assert run.status == "failed"
+    assert start_run(session, deps, _USER, _START)[0].status == "running"
 
 
 def test_logs_carry_no_member_id_or_name(

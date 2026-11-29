@@ -7,12 +7,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-from app.claims.eligibility_refresh import (
+from app.claims.eligibility_refresh_plan import (
     ItemState,
     PassPlan,
     PassState,
-    _for_batch,
     batch_problem,
+    for_batch,
     plan_next_pass,
     poll_delay_seconds,
 )
@@ -73,10 +73,10 @@ class TestBatchProblem:
 
 class TestForBatch:
     def test_asks_one_service_type(self) -> None:
-        assert _for_batch(_request(), "CF").encounter.serviceTypeCodes == ["CF"]  # type: ignore[union-attr]
+        assert for_batch(_request(), "CF").encounter.serviceTypeCodes == ["CF"]  # type: ignore[union-attr]
 
     def test_an_unspecified_sex_is_left_off_not_refused(self) -> None:
-        req = _for_batch(_request(gender="U"), "MH")
+        req = for_batch(_request(gender="U"), "MH")
         assert req.subscriber.gender is None
         assert batch_problem(req) is None
 

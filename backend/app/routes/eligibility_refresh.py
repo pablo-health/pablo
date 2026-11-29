@@ -41,10 +41,13 @@ from ..claims.eligibility import (
 )
 from ..claims.eligibility_refresh import (
     COLLECT_JOB_PATH,
+    Disclosure,
     NothingToRecheckError,
     RefreshRunNotFoundError,
     RefreshRunOpenError,
     collect,
+    collect_delay_seconds,
+    fail_run,
     recheck,
     run_view,
     start_run,
@@ -70,7 +73,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from ..models import User
-    from ..models.coverage import PatientCoverage
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.user import UserRepository
@@ -102,19 +104,33 @@ _RUN_OPEN = "An eligibility refresh is already running. Wait for it to finish."
 _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix could change."
 
 
-def _schedule_collect(run_id: str, user_id: str) -> None:
+def _schedule_collect(session: Session, run_id: str, user_id: str) -> None:
+    """Queue the worker for when the open pass is due a poll.
+
+    The checks are already sent, so a queue failure must not roll their record
+    back; the run then stalls, and the next start or recheck closes it.
+    """
     from ..jobs.task_queue import enqueue
     from ..settings import get_settings
 
-    enqueue(
-        get_settings().eligibility_check_task_queue,
-        COLLECT_JOB_PATH,
-        {"run_id": run_id, "user_id": user_id},
-    )
+    try:
+        enqueue(
+            get_settings().eligibility_check_task_queue,
+            COLLECT_JOB_PATH,
+            {"run_id": run_id, "user_id": user_id},
+            delay_seconds=collect_delay_seconds(session, run_id, utc_now()),
+        )
+    except Exception:
+        logger.warning("eligibility_refresh_schedule_failed run_id=%s", run_id, exc_info=True)
 
 
-def _audit_changes(run_id: str, coverage: PatientCoverage) -> dict[str, object]:
-    return eligibility_audit_changes(coverage, "refresh") | {"run_id": run_id}
+def _audit_changes(run_id: str, sent: Disclosure) -> dict[str, object]:
+    return eligibility_audit_changes(sent.coverage, "refresh") | {
+        "run_id": run_id,
+        "sent_to_payer_id": sent.payer_id,
+        "pass_kind": sent.pass_kind,
+        "service_type": sent.service_type,
+    }
 
 
 @router.post("", response_model=RefreshRunResponse, status_code=status.HTTP_201_CREATED)
@@ -139,18 +155,18 @@ def start_refresh_run(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_RUN_OPEN) from exc
     except EligibilityNotPossibleError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    for disclosed_coverage in disclosed:
+    for sent in disclosed:
         audit.log(
             AuditAction.PATIENT_COVERAGE_VERIFIED,
             user,
             request,
             resource_type=ResourceType.PATIENT,
-            resource_id=disclosed_coverage.patient_id,
-            changes=_audit_changes(run.id, disclosed_coverage),
+            resource_id=sent.coverage.patient_id,
+            changes=_audit_changes(run.id, sent),
             actor_type=ACTOR_TYPE_CLINICIAN,
         )
     if run.status == "running":
-        _schedule_collect(run.id, user.id)
+        _schedule_collect(session, run.id, user.id)
     view = run_view(session, run.id)
     assert view is not None  # noqa: S101 — created above
     return view
@@ -191,18 +207,18 @@ def recheck_refresh_run(
     except (NothingToRecheckError, EligibilityNotPossibleError) as exc:
         detail = _NOTHING_TO_RECHECK if isinstance(exc, NothingToRecheckError) else str(exc)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
-    for disclosed_coverage in disclosed:
+    for sent in disclosed:
         audit.log(
             AuditAction.PATIENT_COVERAGE_VERIFIED,
             user,
             request,
             resource_type=ResourceType.PATIENT,
-            resource_id=disclosed_coverage.patient_id,
-            changes=_audit_changes(run.id, disclosed_coverage),
+            resource_id=sent.coverage.patient_id,
+            changes=_audit_changes(run.id, sent),
             actor_type=ACTOR_TYPE_CLINICIAN,
         )
     if run.status == "running":
-        _schedule_collect(run.id, user.id)
+        _schedule_collect(session, run.id, user.id)
     view = run_view(session, run.id)
     assert view is not None  # noqa: S101 — found above
     return view
@@ -227,9 +243,9 @@ def collect_refresh_job(
 ) -> dict[str, str]:
     """Worker: poll the run's open pass, record answers, send the next pass.
 
-    Answers ``503`` while the pass is still running (or the vendor is
-    unreachable) so the queue calls again with backoff; ``200`` once the run
-    is complete or failed, or a new pass was sent and queued.
+    While the run is open it queues itself again for the next poll and answers
+    ``200``; ``503`` only when the vendor is unreachable, so the queue retries.
+    A run this worker cannot move on is failed, never left open.
     """
     tenant = resolve_tenant_for_user(payload.user_id)
     if tenant is None:
@@ -241,6 +257,7 @@ def collect_refresh_job(
     arm_current_user_id(session, payload.user_id)
     user = user_repo.get(payload.user_id)
     if user is None:
+        fail_run(session, payload.run_id, utc_now(), "The admin who started this refresh left.")
         return {"status": "unknown_user"}
 
     deps = EligibilityDeps(
@@ -254,25 +271,23 @@ def collect_refresh_job(
         state, disclosed = collect(session, deps, user, payload.run_id, utc_now())
     except RefreshRunNotFoundError:
         return {"status": "not_found"}
-    except EligibilityNotPossibleError:
+    except EligibilityNotPossibleError as exc:
+        fail_run(session, payload.run_id, utc_now(), str(exc))
         return {"status": "skipped"}
     except (ClearinghouseUnavailableError, ClearinghouseRateLimitedError) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="clearinghouse unavailable"
         ) from exc
-    for disclosed_coverage in disclosed:
+    for sent in disclosed:
         audit.log(
             AuditAction.PATIENT_COVERAGE_VERIFIED,
             user,
             http_request,
             resource_type=ResourceType.PATIENT,
-            resource_id=disclosed_coverage.patient_id,
-            changes=_audit_changes(payload.run_id, disclosed_coverage),
+            resource_id=sent.coverage.patient_id,
+            changes=_audit_changes(payload.run_id, sent),
             actor_type=ACTOR_TYPE_SYSTEM,
         )
-    if state == "waiting":
-        session.commit()
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="waiting")
-    if disclosed:
-        _schedule_collect(payload.run_id, payload.user_id)
+    if state in ("waiting", "running"):
+        _schedule_collect(session, payload.run_id, payload.user_id)
     return {"status": state}
