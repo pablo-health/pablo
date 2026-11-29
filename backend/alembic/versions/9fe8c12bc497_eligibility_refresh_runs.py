@@ -2,8 +2,9 @@
 
 """eligibility refresh: runs, passes, items and the checks each pass sends
 
-Additive only. Row-level security comes from the template pass after the
-chain: items carry ``patient_id``; runs and passes are practice-level.
+Additive only, and a no-op over a schema built from the template. Row-level
+security comes from the template pass after the chain: items carry
+``patient_id``; runs and passes are practice-level.
 
 Revision ID: 9fe8c12bc497
 Revises: 935993fc0ba8
@@ -44,6 +45,7 @@ def upgrade() -> None:
             "status IN ('queued', 'running', 'complete', 'failed')",
             name="ck_eligibility_refresh_runs_status",
         ),
+        if_not_exists=True,
     )
     op.create_index(
         "ux_eligibility_refresh_runs_one_open",
@@ -51,6 +53,7 @@ def upgrade() -> None:
         [sa.text("(true)")],
         unique=True,
         postgresql_where=sa.text("status IN ('queued', 'running')"),
+        if_not_exists=True,
     )
     op.create_table(
         "eligibility_refresh_passes",
@@ -82,6 +85,7 @@ def upgrade() -> None:
             name="ck_eligibility_refresh_passes_status",
         ),
         sa.UniqueConstraint("run_id", "ordinal", name="uq_eligibility_refresh_passes_ordinal"),
+        if_not_exists=True,
     )
     op.create_table(
         "eligibility_refresh_items",
@@ -118,6 +122,7 @@ def upgrade() -> None:
             "status IN ('pending', 'done', 'failed')", name="ck_eligibility_refresh_items_status"
         ),
         sa.UniqueConstraint("run_id", "coverage_id", name="uq_eligibility_refresh_items_coverage"),
+        if_not_exists=True,
     )
     op.create_table(
         "eligibility_refresh_checks",
@@ -138,6 +143,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "status IN ('pending', 'done', 'failed')", name="ck_eligibility_refresh_checks_status"
         ),
+        if_not_exists=True,
     )
 
 
