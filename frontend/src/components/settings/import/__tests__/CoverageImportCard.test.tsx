@@ -50,7 +50,7 @@ describe("CoverageImportCard", () => {
     const result = await screen.findByTestId("coverage-import-result")
     expect(importCoverageCsv).toHaveBeenCalledWith(file)
     expect(result).toHaveTextContent("Insurance added or updated for 3 clients.")
-    expect(result).toHaveTextContent("4 already matched what's on file.")
+    expect(result).toHaveTextContent("4 had nothing new to add.")
     expect(result).toHaveTextContent("2 rows weren't imported.")
     const rows = within(screen.getByTestId("coverage-import-rejected")).getAllByRole("row")
     expect(rows.slice(1).map((row) => row.textContent)).toEqual([

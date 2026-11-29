@@ -30,7 +30,7 @@ function Result({ result }: { result: CoverageImportResponse }) {
     <div role="status" data-testid="coverage-import-result" className="mt-4 space-y-3 text-sm">
       <p className="text-foreground">
         Insurance added or updated for {plural(changed, people.one, people.many)}.
-        {result.unchanged > 0 && ` ${result.unchanged} already matched what's on file.`}
+        {result.unchanged > 0 && ` ${result.unchanged} had nothing new to add.`}
       </p>
       {result.rows.length > 0 && (
         <div className="space-y-2">
@@ -94,7 +94,7 @@ export function CoverageImportCard() {
   return (
     <SettingsCard
       title="Insurance on file"
-      description={`Fill in the template with each ${people.one}'s insurance and upload it. Each row is matched to a ${people.one} already in Pablo by name and date of birth.`}
+      description={`Fill in the template with each ${people.one}'s insurance and upload it. Each row is matched by name and date of birth to one of your ${people.many} already in Pablo.`}
     >
       {note && (
         <div className="mb-3">

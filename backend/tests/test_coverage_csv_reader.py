@@ -142,6 +142,27 @@ def test_an_unreadable_file_is_refused_whole(content: bytes, message: str) -> No
         read_coverage_csv(content)
 
 
+@pytest.mark.parametrize("column", ["Member ID", "Payer ID"])
+@pytest.mark.parametrize("value", ["1.23457E+11", "123457e+11"])
+def test_an_id_a_spreadsheet_put_in_scientific_notation_is_refused(column: str, value: str) -> None:
+    (problem,) = read_coverage_csv(_csv(_row(**{column: value}))).problems
+
+    assert problem.problem.startswith(f"{column} was turned into a number")
+    assert value not in problem.problem
+
+
+def test_carriage_return_line_endings_are_read() -> None:
+    parsed = read_coverage_csv("\r".join([_HEADER, _row(), ""]).encode())
+
+    assert parsed.problems == []
+    assert [row.member_id for row in parsed.rows] == [_MEMBER_ID]
+
+
+def test_a_field_too_large_for_csv_refuses_the_file_whole() -> None:
+    with pytest.raises(CoverageCsvError, match="could not be read as CSV"):
+        read_coverage_csv(_csv(_row(**{"Plan Name": '"' + "x" * 200_000 + '"'})))
+
+
 def test_the_template_reads_back_as_one_good_row() -> None:
     parsed = read_coverage_csv(template_csv().encode())
 

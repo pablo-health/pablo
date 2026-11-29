@@ -19,6 +19,7 @@ from ..models.audit import AuditAction
 from ..models.coverage import PatientCoverage
 from ..patients.matching import Candidate, MatchContext, same_name_charts
 from ..utcnow import utc_now
+from .coverage_intake import UNKNOWN_PAYER_ID as NO_ELECTRONIC_ID
 from .coverage_intake import find_or_create_typed_payer
 
 if TYPE_CHECKING:
@@ -32,6 +33,14 @@ NO_CLIENT = "No client with this name and date of birth."
 TWO_CLIENTS = "More than one client has this name and date of birth. Add this plan on the chart."
 UNKNOWN_PAYER_ID = (
     "Payer Name is blank and no payer on your list has this Payer ID. Fill in Payer Name."
+)
+OTHER_PAYER = (
+    "Payer Name doesn't match the plan on file for this Member ID. "
+    "Change the plan on the chart, or give the Payer ID."
+)
+LOST_ZEROS = (
+    "Member ID may have lost its leading zeros in the spreadsheet. "
+    "Format the column as Text and type it again."
 )
 _PAGE_SIZE = 500
 
@@ -57,6 +66,10 @@ class CoverageImportResult:
     writes: list[CoverageWrite] = field(default_factory=list)
 
 
+class _RowRejectedError(Exception):
+    """A row writes nothing; the message is what to fix."""
+
+
 def import_coverage(
     parsed: CoverageCsv,
     user_id: str,
@@ -73,13 +86,13 @@ def import_coverage(
     ctx = MatchContext.over(Candidate.from_patient(p) for p in _visible_clients(patients, user_id))
     first_row_for: dict[str, int] = {}
     for row in parsed.rows:
-        target = _target(row, ctx, payers, first_row_for)
-        if isinstance(target, str):
-            result.rejected.append(RowProblem(row.row_number, target))
+        try:
+            patient_id = _client(row, ctx, first_row_for)
+            outcome = _apply(row, patient_id, payers, coverage, result.writes)
+        except _RowRejectedError as rejected:
+            result.rejected.append(RowProblem(row.row_number, str(rejected)))
             continue
-        patient_id, payer = target
         first_row_for[patient_id] = row.row_number
-        outcome = _apply(row, patient_id, payer, coverage, result.writes)
         if outcome == "created":
             result.created += 1
         elif outcome == "updated":
@@ -101,82 +114,95 @@ def _visible_clients(patients: PatientRepository, user_id: str) -> list[Patient]
         page += 1
 
 
-def _target(
-    row: CoverageCsvRow,
-    ctx: MatchContext,
-    payers: PayerRepository,
-    first_row_for: dict[str, int],
-) -> tuple[str, Payer] | str:
-    """The client and payer a row is for, or what is wrong with it."""
+def _client(row: CoverageCsvRow, ctx: MatchContext, first_row_for: dict[str, int]) -> str:
     named = same_name_charts(f"{row.first_name} {row.last_name}", ctx)
     found = [c for c in named if c.date_of_birth == row.date_of_birth]
     if not found:
-        return NO_CLIENT
+        raise _RowRejectedError(NO_CLIENT)
     if len(found) > 1:
-        return TWO_CLIENTS
+        raise _RowRejectedError(TWO_CLIENTS)
     patient_id = found[0].id
     if patient_id in first_row_for:
-        return f"Row {first_row_for[patient_id]} already has this client's insurance."
-    payer = _payer(row, payers)
-    if payer is None:
-        return UNKNOWN_PAYER_ID
-    return patient_id, payer
-
-
-def _payer(row: CoverageCsvRow, payers: PayerRepository) -> Payer | None:
-    if row.payer_name is not None:
-        return find_or_create_typed_payer(payers, name=row.payer_name, payer_id=row.payer_id)
-    wanted = (row.payer_id or "").upper()
-    return next((p for p in payers.list() if p.payer_id.strip().upper() == wanted), None)
+        msg = f"Row {first_row_for[patient_id]} already has this client's insurance."
+        raise _RowRejectedError(msg)
+    return patient_id
 
 
 def _apply(
     row: CoverageCsvRow,
     patient_id: str,
-    payer: Payer,
+    payers: PayerRepository,
     coverage: PatientCoverageRepository,
     writes: list[CoverageWrite],
 ) -> Outcome:
+    """Fill in, keep or replace the client's plan; replace only on a clear sign."""
+    if row.payer_name is None and _listed_by_payer_id(payers, row.payer_id) is None:
+        raise _RowRejectedError(UNKNOWN_PAYER_ID)
     active = coverage.get_active(patient_id)
-    if active is not None and _same_plan(active, payer, row):
-        blanks = _blanks_to_fill(active, row)
-        if not blanks:
-            return "unchanged"
-        # A changed plan is a different question to the payer, as in the PATCH route.
-        updated = coverage.update(
-            active.model_copy(update=blanks | {"last_271": None, "verified_at": None})
-        )
-        writes.append(_write(AuditAction.PATIENT_COVERAGE_UPDATED, updated))
+    if active is None:
+        _create(row, patient_id, _payer(row, payers), coverage, writes)
+        return "created"
+
+    member_on_file = _id(active.member_id)
+    if member_on_file != _id(row.member_id):
+        if member_on_file.lstrip("0") == _id(row.member_id).lstrip("0"):
+            raise _RowRejectedError(LOST_ZEROS)
+        _replace(row, active, _payer(row, payers), coverage, writes)
         return "updated"
 
-    if active is not None:
-        coverage.update(active.model_copy(update={"active": False}))
-        writes.append(_write(AuditAction.PATIENT_COVERAGE_DEACTIVATED, active))
-    now = utc_now()
-    created = coverage.create(
-        PatientCoverage(
-            id=str(uuid.uuid4()),
-            patient_id=patient_id,
-            payer_id=payer.id,
-            member_id=row.member_id,
-            group_number=row.group_number,
-            plan_name=row.plan_name,
-            subscriber_relationship=row.relationship,
-            subscriber_first_name=row.subscriber_first_name,
-            subscriber_last_name=row.subscriber_last_name,
-            subscriber_date_of_birth=row.subscriber_date_of_birth,
-            created_at=now,
-            updated_at=now,
-        )
-    )
-    writes.append(_write(AuditAction.PATIENT_COVERAGE_CREATED, created))
-    return "created" if active is None else "updated"
+    # Same member id: a loosely typed payer name is not a new plan, a payer id is.
+    on_file = payers.get(active.payer_id)
+    if on_file is not None and _same_payer(on_file, row):
+        return _fill_blanks(active, row, coverage, writes)
+    other = _listed_by_payer_id(payers, row.payer_id)
+    if other is None or other.id == active.payer_id:
+        raise _RowRejectedError(OTHER_PAYER)
+    _replace(row, active, other, coverage, writes)
+    return "updated"
 
 
-def _same_plan(active: PatientCoverage, payer: Payer, row: CoverageCsvRow) -> bool:
-    return active.payer_id == payer.id and (
-        active.member_id.strip().upper() == row.member_id.upper()
+def _id(value: str) -> str:
+    return value.strip().upper()
+
+
+def _same_payer(on_file: Payer, row: CoverageCsvRow) -> bool:
+    if row.payer_id is not None and _id(row.payer_id) == _id(on_file.payer_id):
+        return True
+    named = row.payer_name
+    same_name = named is not None and named.lower() == on_file.name.strip().lower()
+    return same_name and (row.payer_id is None or _id(on_file.payer_id) == NO_ELECTRONIC_ID)
+
+
+def _listed_by_payer_id(payers: PayerRepository, payer_id: str | None) -> Payer | None:
+    if payer_id is None or _id(payer_id) == NO_ELECTRONIC_ID:
+        return None
+    return next((p for p in payers.list() if _id(p.payer_id) == _id(payer_id)), None)
+
+
+def _payer(row: CoverageCsvRow, payers: PayerRepository) -> Payer:
+    if row.payer_name is not None:
+        return find_or_create_typed_payer(payers, name=row.payer_name, payer_id=row.payer_id)
+    listed = _listed_by_payer_id(payers, row.payer_id)
+    if listed is None:
+        raise _RowRejectedError(UNKNOWN_PAYER_ID)
+    return listed
+
+
+def _fill_blanks(
+    active: PatientCoverage,
+    row: CoverageCsvRow,
+    coverage: PatientCoverageRepository,
+    writes: list[CoverageWrite],
+) -> Outcome:
+    blanks = _blanks_to_fill(active, row)
+    if not blanks:
+        return "unchanged"
+    # A changed plan is a different question to the payer, as in the PATCH route.
+    updated = coverage.update(
+        active.model_copy(update=blanks | {"last_271": None, "verified_at": None})
     )
+    writes.append(_write(AuditAction.PATIENT_COVERAGE_UPDATED, updated))
+    return "updated"
 
 
 def _blanks_to_fill(active: PatientCoverage, row: CoverageCsvRow) -> dict[str, object]:
@@ -197,6 +223,45 @@ def _blanks_to_fill(active: PatientCoverage, row: CoverageCsvRow) -> dict[str, o
         for name, value in offered.items()
         if value is not None and getattr(active, name) is None
     }
+
+
+def _replace(
+    row: CoverageCsvRow,
+    active: PatientCoverage,
+    payer: Payer,
+    coverage: PatientCoverageRepository,
+    writes: list[CoverageWrite],
+) -> None:
+    coverage.update(active.model_copy(update={"active": False}))
+    writes.append(_write(AuditAction.PATIENT_COVERAGE_DEACTIVATED, active))
+    _create(row, active.patient_id, payer, coverage, writes)
+
+
+def _create(
+    row: CoverageCsvRow,
+    patient_id: str,
+    payer: Payer,
+    coverage: PatientCoverageRepository,
+    writes: list[CoverageWrite],
+) -> None:
+    now = utc_now()
+    created = coverage.create(
+        PatientCoverage(
+            id=str(uuid.uuid4()),
+            patient_id=patient_id,
+            payer_id=payer.id,
+            member_id=row.member_id,
+            group_number=row.group_number,
+            plan_name=row.plan_name,
+            subscriber_relationship=row.relationship,
+            subscriber_first_name=row.subscriber_first_name,
+            subscriber_last_name=row.subscriber_last_name,
+            subscriber_date_of_birth=row.subscriber_date_of_birth,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    writes.append(_write(AuditAction.PATIENT_COVERAGE_CREATED, created))
 
 
 def _write(action: AuditAction, row: PatientCoverage) -> CoverageWrite:

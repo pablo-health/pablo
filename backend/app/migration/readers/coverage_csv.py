@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import TYPE_CHECKING, cast, get_args
@@ -62,6 +63,9 @@ _MAX_LENGTH = {
 }
 _RELATIONSHIPS: tuple[str, ...] = get_args(SubscriberRelationship)
 _DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y")
+# A spreadsheet shows a long all-digit id this way, and the digits are gone.
+_SCIENTIFIC = re.compile(r"\d+(\.\d+)?E\+\d+", re.IGNORECASE)
+_ID_COLUMNS = (PAYER_ID, MEMBER_ID)
 
 
 class CoverageCsvError(ValueError):
@@ -129,15 +133,18 @@ def read_coverage_csv(content: bytes) -> CoverageCsv:
         msg = "The file is not UTF-8 text. Save it from your spreadsheet as CSV UTF-8."
         raise CoverageCsvError(msg) from exc
 
-    reader = csv.reader(io.StringIO(text))
-    header = next(reader, None)
-    if header is None:
+    try:
+        lines = list(csv.reader(io.StringIO(text, newline="")))
+    except csv.Error as exc:
+        msg = "The file could not be read as CSV. Save it from your spreadsheet as CSV UTF-8."
+        raise CoverageCsvError(msg) from exc
+    if not lines:
         msg = "The file is empty."
         raise CoverageCsvError(msg)
-    index = _column_index(header)
+    index = _column_index(lines[0])
 
     result = CoverageCsv()
-    for row_number, cells in enumerate(reader, start=2):
+    for row_number, cells in enumerate(lines[1:], start=2):
         if not any(cell.strip() for cell in cells):
             continue
 
@@ -180,6 +187,12 @@ def _read_row(
         if len(cell(column) or "") > limit
     ]
     problems += [f"{column} is blank." for column in _REQUIRED_COLUMNS if cell(column) is None]
+    problems += [
+        f"{column} was turned into a number by the spreadsheet. "
+        "Format the column as Text and type it again."
+        for column in _ID_COLUMNS
+        if _SCIENTIFIC.fullmatch(cell(column) or "")
+    ]
     if cell(PAYER_NAME) is None and cell(PAYER_ID) is None:
         problems.append(f"{PAYER_NAME} and {PAYER_ID} are both blank.")
 
