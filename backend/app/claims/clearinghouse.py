@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         TransactionDocument,
         TransactionPage,
     )
+    from ..models.eligibility_refresh import BatchCheck, BatchPoll
 
 
 class ClearinghouseError(Exception):
@@ -198,6 +199,18 @@ class ClearinghouseClient(Protocol):
 
     def check_eligibility(self, req: EligibilityRequest) -> EligibilityResponse:
         """Run a real-time eligibility check (270/271)."""
+        ...
+
+    def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        """Queue up to ``BATCH_LIMIT`` checks; returns the vendor's batch id.
+
+        Never retried: a replay is a second batch, and a second charge. One
+        malformed check refuses the whole batch (:class:`ClearinghouseValidationError`).
+        """
+        ...
+
+    def poll_eligibility_batch(self, batch_id: str) -> BatchPoll:
+        """Every check of the batch finished so far, and whether any is still running."""
         ...
 
     def submit_claim(

@@ -79,6 +79,7 @@ from .routes import (
     dashboard,
     domain_connect,
     ehr_routes,
+    eligibility_refresh,
     homework,
     ical_sync,
     inbox,
@@ -386,6 +387,8 @@ app.include_router(domain_connect.router)
 app.include_router(coverage.payers_router)
 app.include_router(coverage.router)
 app.include_router(coverage.jobs_router)
+app.include_router(eligibility_refresh.router)
+app.include_router(eligibility_refresh.jobs_router)
 # The export router mounts ``/api/claims/export.csv`` and must come before
 # the claims router, whose ``/api/claims/{claim_id}`` would otherwise match it.
 app.include_router(claims_export.router)

@@ -490,9 +490,9 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/practice/website/preview/{token}/{path:path}"),  # draft website file
         ("get", "/api/sites/hosts/{host}"),  # host to host, no PHI
         ("get", "/api/sites/hosts/{host}/file"),  # a published website file
-        # coverage.py — the practice's payer list (names, electronic payer
-        # ids, filing deadlines); no client attached. The per-client coverage
-        # routes in the same file live under /api/patients and are audited.
+        ("get", "/api/eligibility/refresh-runs/{run_id}"),  # run and pass counts; no client
+        # coverage.py — the practice's payer list; no client attached. Its
+        # per-client routes live under /api/patients and are audited.
         ("get", "/api/payers"),  # practice payer list; no patient data
         ("post", "/api/payers"),  # adds a payer; no patient data
         ("patch", "/api/payers/{payer_row_id}"),  # edits a payer; no patient data

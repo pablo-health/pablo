@@ -1584,6 +1584,12 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         # no patient; the schema is the boundary, and the routes let only the
         # clinician it belongs to change it.
         "clinician_away_periods",
+        # The eligibility refresh's run and pass rows: counts and vendor batch
+        # ids, no client. Starting and reading a run is a practice admin's act
+        # (``app.routes.eligibility_refresh``); the per-client items carry
+        # ``patient_id`` and are row-scoped.
+        "eligibility_refresh_runs",
+        "eligibility_refresh_passes",
     }
 )
 
@@ -1606,21 +1612,11 @@ def not_row_scoped_tenant_tables() -> set[str]:
 
 
 def register_overlay_not_row_scoped(*table_names: str) -> None:
-    """Register additional tenant tables as not-row-scoped.
+    """Register a deployment's own tenant tables as not-row-scoped.
 
-    ``infer_rls_on_schema`` force-enables row-level security on every
-    tenant table carrying a ``user_id`` / ``patient_id`` / ``id`` column
-    and refuses (raises) to leave such a table with no policy, since that
-    would be a silent deny-all. A deployment that introduces its own
-    tenant table whose isolation boundary is the tenant schema rather
-    than a per-row predicate (e.g. tenant-level config with only an
-    ``id``) registers the table name here. Registered tables then take
-    the same code path as core's own entries
-    (``_CORE_NOT_ROW_SCOPED``): RLS is left disabled rather than the
-    guard raising.
-
-    Core itself registers none — the default registry is empty. This is
-    purely a hook for deployment-specific tenant tables.
+    For a table whose isolation boundary is the tenant schema, not a row
+    predicate: it then takes the same path as ``_CORE_NOT_ROW_SCOPED`` (RLS
+    left off) instead of ``infer_rls_on_schema`` refusing it. Core registers none.
     """
     _OVERLAY_NOT_ROW_SCOPED.update(table_names)
 

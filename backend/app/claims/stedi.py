@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
+    from ..models.eligibility_refresh import BatchCheck, BatchPoll
     from .credentials import ClearinghouseCredentials
 
 from ..models.claims_transport import (
@@ -171,6 +172,8 @@ _HTTP_UNPROCESSABLE = 422
 
 #: The feed's page size; the vendor allows up to 500.
 _TRANSACTION_PAGE_SIZE = 100
+#: The engine drives batch eligibility; this adapter does not speak it yet.
+_BATCH_NOT_WIRED = "Batch eligibility is not available through this clearinghouse yet."
 
 #: Error codes the vendor's JSON error envelope (``{"code": ..., "message": ...}``)
 #: uses for the failure modes this adapter has typed exceptions for.
@@ -354,6 +357,20 @@ class StediClearinghouseClient:
             req.tradingPartnerServiceId,
         )
         return EligibilityResponse.model_validate(response.json())
+
+    def submit_eligibility_batch(
+        self,
+        checks: list[BatchCheck],  # noqa: ARG002 — argument documents the protocol's shape
+        *,
+        name: str,  # noqa: ARG002
+    ) -> str:
+        raise ClearinghouseError(_BATCH_NOT_WIRED)
+
+    def poll_eligibility_batch(
+        self,
+        batch_id: str,  # noqa: ARG002 — argument documents the protocol's shape
+    ) -> BatchPoll:
+        raise ClearinghouseError(_BATCH_NOT_WIRED)
 
     def submit_claim(
         self, req: ClaimSubmissionRequest, *, idempotency_key: str
