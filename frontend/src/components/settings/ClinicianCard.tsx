@@ -57,13 +57,14 @@ export function ClinicianCard({ isOwner }: { isOwner: boolean }) {
         setNotice(
           invite.email_sent
             ? `Invitation sent to ${invite.email}.`
-            : `The invitation to ${invite.email} is saved, but the email didn't send. Revoke it and invite again.`,
+            : `The invitation to ${invite.email} is saved, but the email didn't send.`,
         )
       },
     })
   }
 
   const error = create.error ?? revoke.error
+  const explainedElsewhere = error instanceof ApiError && error.handledExternally === true
 
   return (
     <SettingsCard
@@ -144,7 +145,7 @@ export function ClinicianCard({ isOwner }: { isOwner: boolean }) {
             {notice}
           </p>
         )}
-        {error && (
+        {error && !explainedElsewhere && (
           <p className="text-sm text-destructive" role="alert">
             {inviteErrorMessage(error)}
           </p>

@@ -107,8 +107,10 @@ describe("ClinicianCard", () => {
     await userEvent.type(form(), "sam@example.com")
     await userEvent.click(screen.getByRole("button", { name: "Invite" }))
 
-    expect(await screen.findByRole("status")).toHaveTextContent("the email didn't send")
-    expect(screen.getByRole("status")).not.toHaveTextContent("Invitation sent")
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "The invitation to sam@example.com is saved, but the email didn't send.",
+    )
+    expect(screen.getByRole("status")).not.toHaveTextContent(/Invitation sent|Revoke/)
   })
 
   it("revokes an invitation and removes it", async () => {
@@ -147,6 +149,20 @@ describe("ClinicianCard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "That invitation has already been accepted.",
     )
+  })
+
+  it("adds nothing when an interceptor has already explained the failure", async () => {
+    const refused = new ApiError("SUBSCRIPTION_REQUIRED", "inactive", undefined, 402)
+    refused.handledExternally = true
+    api.post.mockRejectedValueOnce(refused)
+    renderCard()
+
+    await userEvent.type(form(), "sam@example.com")
+    await userEvent.click(screen.getByRole("button", { name: "Invite" }))
+
+    await waitFor(() => expect(api.post).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByRole("button", { name: "Invite" })).toBeEnabled())
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("shows an admin the invitations but not the owner-only clinicians list", async () => {
