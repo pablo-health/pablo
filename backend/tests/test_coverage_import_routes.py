@@ -18,7 +18,11 @@ from unittest.mock import MagicMock
 
 import pytest
 from app.api_errors import register_exception_handlers
-from app.auth.service import get_current_user, require_baa_acceptance
+from app.auth.service import (
+    get_current_user,
+    require_active_subscription,
+    require_baa_acceptance,
+)
 from app.migration.readers.coverage_csv import COLUMNS
 from app.models.patient import Patient
 from app.repositories import (
@@ -71,6 +75,7 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     app.include_router(coverage_import.router)
     app.dependency_overrides[require_baa_acceptance] = lambda: acting["user"]
     app.dependency_overrides[get_current_user] = lambda: acting["user"]
+    app.dependency_overrides[require_active_subscription] = lambda: acting["user"]
     practice_session = MagicMock()
     practice_session.get.return_value = SimpleNamespace(
         id="practice-1", owner_email="owner@example.com", schema_name="practice_x"

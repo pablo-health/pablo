@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import APIRouter, Depends, Request, Response, UploadFile
 
 from ..api_errors import BadRequestError
-from ..auth.service import require_baa_acceptance
+from ..auth.service import require_active_subscription, require_baa_acceptance
 from ..migration.readers.coverage_csv import CoverageCsvError, read_coverage_csv, template_csv
 from ..models.audit import AuditAction, ResourceType
 from ..models.coverage import CoverageImportProblem, CoverageImportResponse
@@ -39,7 +39,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/patients/coverage/import", tags=["patient-coverage"])
+router = APIRouter(
+    prefix="/api/patients/coverage/import",
+    tags=["patient-coverage"],
+    dependencies=[Depends(require_active_subscription)],
+)
 
 # Module-level aliases so the signatures resolve at runtime (see routes/coverage.py).
 PayersRepo = Annotated["PayerRepository", Depends(get_payer_repository)]
