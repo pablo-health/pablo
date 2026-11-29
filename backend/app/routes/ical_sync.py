@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
 
@@ -47,7 +46,7 @@ from ..repositories import (
 )
 from ..services import AuditService, get_audit_service
 from ..services.ical_sync_service import ICalSyncService
-from ..settings import get_settings
+from ._deps import read_capped_upload
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +210,7 @@ def resolve_client(
     return {"message": "Client mapped successfully"}
 
 
-_ALLOWED_EXTENSIONS = {".csv", ".zip"}
+_ALLOWED_EXTENSIONS = frozenset({".csv", ".zip"})
 
 
 @router.post("/import-clients", response_model=ImportClientsResponse)
@@ -225,31 +224,9 @@ async def import_clients(
     audit: AuditService = Depends(get_audit_service),
 ) -> ImportClientsResponse:
     """Import clients from a CSV file or zipped export folder."""
-    if not file.filename:
-        raise BadRequestError("No file provided")
+    content = await read_capped_upload(file, _ALLOWED_EXTENSIONS)
 
-    # Validate file extension
-    suffix = Path(file.filename).suffix.lower()
-    if suffix not in _ALLOWED_EXTENSIONS:
-        raise BadRequestError(
-            f"Unsupported file type. Allowed: {', '.join(sorted(_ALLOWED_EXTENSIONS))}"
-        )
-
-    # Enforce size limit (read in chunks to avoid OOM on huge uploads)
-    max_bytes = get_settings().max_upload_mb * 1024 * 1024
-    chunks: list[bytes] = []
-    total = 0
-    while chunk := await file.read(64 * 1024):
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"File exceeds {get_settings().max_upload_mb} MB limit",
-            )
-        chunks.append(chunk)
-    content = b"".join(chunks)
-
-    result = service.import_clients(ctx.user_id, ehr_system, content, file.filename)
+    result = service.import_clients(ctx.user_id, ehr_system, content, file.filename or "")
     audit.log(
         action=AuditAction.CLIENTS_IMPORTED,
         user=user,

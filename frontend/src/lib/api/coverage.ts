@@ -8,6 +8,7 @@
  */
 
 import type {
+  CoverageImportResponse,
   CoverageResponse,
   CreateCoverageRequest,
   CreatePayerRequest,
@@ -21,7 +22,7 @@ import type {
   UpdatePayerRequest,
   PayerDirectoryResult,
 } from "@/types/coverage"
-import { ApiError, del, get, patch, post, postForm } from "./client"
+import { ApiError, del, get, getBlob, patch, post, postForm } from "./client"
 
 const PAYERS = "/api/payers"
 
@@ -209,4 +210,21 @@ export async function searchPayerDirectory(
     `/api/payers/directory?q=${encodeURIComponent(query)}`,
     token,
   )
+}
+
+const COVERAGE_IMPORT = "/api/patients/coverage/import"
+
+/** The insurance CSV template: a header row and one made-up example. */
+export async function downloadCoverageImportTemplate(token?: string): Promise<Blob> {
+  return getBlob(`${COVERAGE_IMPORT}/template`, token)
+}
+
+/** Put the insurance from a filled-in template on existing clients' charts. */
+export async function importCoverageCsv(
+  file: File,
+  token?: string,
+): Promise<CoverageImportResponse> {
+  const form = new FormData()
+  form.append("file", file)
+  return postForm<CoverageImportResponse>(COVERAGE_IMPORT, form, token)
 }

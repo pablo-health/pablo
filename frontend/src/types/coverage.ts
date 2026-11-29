@@ -301,3 +301,18 @@ export interface PayerDirectoryResult {
   /** The clearinghouse could not be asked — not the same as "no such payer". */
   unavailable: boolean
 }
+
+/** A row of the insurance CSV that was not imported, and what to fix. */
+export interface CoverageImportProblem {
+  row_number: number
+  problem: string
+}
+
+/** What applying an insurance CSV did. A replaced plan counts as updated. */
+export interface CoverageImportResponse {
+  created: number
+  updated: number
+  unchanged: number
+  rejected: number
+  rows: CoverageImportProblem[]
+}
