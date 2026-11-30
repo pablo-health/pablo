@@ -73,6 +73,11 @@ describe("ClientRateSection", () => {
 
   it("saves a rate and a sliding-scale note", async () => {
     setup()
+    // As the real mutation does, the chart reads the saved values back at once.
+    mockUpdatePatient.mockImplementation(async ({ data }) => {
+      mockPatient.mockReturnValue({ data: { id: "patient-1", ...data } })
+      return {}
+    })
 
     await userEvent.type(amount(), "90")
     await userEvent.type(screen.getByLabelText("Sliding-scale note"), " Reduced while studying ")
