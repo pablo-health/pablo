@@ -379,12 +379,43 @@ def test_the_next_collect_task_is_named_for_the_poll_it_is_for(session: Session)
     run, _ = start_run(session, deps, _USER, _START)
     first, delay = next_collect(session, run.id, _START + timedelta(seconds=0.5))
     assert (first, delay) == (f"eligibility-refresh-{run.id}-1-submitted-0", 120)
-    # A second delivery arriving early changes nothing, so it queues the same name.
-    assert collect(session, deps, _USER, run.id, _START + timedelta(seconds=60))[0] == "waiting"
-    assert next_collect(session, run.id, _START + timedelta(seconds=60))[0] == first
-    # A poll a moment before its time is still the poll.
-    collect(session, deps, _USER, run.id, _START + timedelta(seconds=118))
+    # An early delivery of an older task changes nothing, so it queues the same name.
+    stale = f"eligibility-refresh-{run.id}-1-planned-0"
+    early = _START + timedelta(seconds=60)
+    assert collect(session, deps, _USER, run.id, early, delivered_as=stale)[0] == "waiting"
+    assert next_collect(session, run.id, early)[0] == first
+    # The task named for this state is the poll, whatever the clock says.
+    collect(session, deps, _USER, run.id, _START + timedelta(seconds=118), delivered_as=first)
     assert next_collect(session, run.id, _START)[0] == f"eligibility-refresh-{run.id}-1-submitted-1"
+
+
+class _NeverFinished(_Batches):
+    def poll_eligibility_batch(self, batch_id: str) -> BatchPoll:
+        return BatchPoll(results=[], finished=False)
+
+
+def test_a_poll_whose_commit_rolled_back_does_not_end_the_chain(session: Session) -> None:
+    deps = _deps(session, _NeverFinished())
+    _seed(session, "ACTIVE")
+    run, _ = start_run(session, deps, _USER, _START)
+    task_a, _ = next_collect(session, run.id, _START)
+    due = _START + timedelta(seconds=120)
+
+    # A polls and queues its successor S, then its commit fails.
+    rolled_back = session.begin_nested()
+    collect(session, deps, _USER, run.id, due, delivered_as=task_a)
+    task_s, s_delay = next_collect(session, run.id, due)
+    rolled_back.rollback()
+
+    # The queue retries A later; its successor has S's name, so the queue refuses it.
+    retry = due + timedelta(seconds=10)
+    collect(session, deps, _USER, run.id, retry, delivered_as=task_a)
+    assert next_collect(session, run.id, retry)[0] == task_s
+
+    # S arrives before the retry's poll is due, polls anyway, and queues a new name.
+    arrives = due + timedelta(seconds=s_delay)
+    assert collect(session, deps, _USER, run.id, arrives, delivered_as=task_s)[0] == "waiting"
+    assert next_collect(session, run.id, arrives)[0] not in (task_a, task_s)
 
 
 def test_an_item_the_batch_would_refuse_is_recorded_and_the_rest_go(session: Session) -> None:

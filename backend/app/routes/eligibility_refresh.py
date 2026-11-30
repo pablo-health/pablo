@@ -274,7 +274,14 @@ def collect_refresh_job(
         patients=patients,
     )
     try:
-        state, disclosed = collect(session, deps, user, payload.run_id, utc_now())
+        state, disclosed = collect(
+            session,
+            deps,
+            user,
+            payload.run_id,
+            utc_now(),
+            delivered_as=http_request.headers.get("X-CloudTasks-TaskName"),
+        )
     except RefreshRunNotFoundError:
         return {"status": "not_found"}
     except EligibilityNotPossibleError as exc:

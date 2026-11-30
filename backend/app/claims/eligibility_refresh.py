@@ -79,9 +79,6 @@ logger = logging.getLogger(__name__)
 
 COLLECT_JOB_PATH = "/api/internal/jobs/collect-eligibility-refresh"
 STALL_AFTER = timedelta(hours=24)
-# A task the queue delivers a little before its time is the poll it was queued
-# for; waiting again would re-queue under its own name, which the queue refuses.
-_EARLY_ARRIVAL = timedelta(seconds=5)
 INVALID_REQUEST = "invalid_request"
 _STALLED = "No answer within 24 hours."
 NO_ANSWER = "no_answer"
@@ -176,6 +173,13 @@ def fail_run(session: Session, run_id: str, now: datetime, reason: str) -> None:
     logger.warning("eligibility_refresh_abandoned run_id=%s", run_id)
 
 
+def _collect_task_name(run_id: str, open_pass: EligibilityRefreshPassRow) -> str:
+    return (
+        f"eligibility-refresh-{run_id}-{open_pass.ordinal}"
+        f"-{open_pass.status}-{open_pass.poll_attempts}"
+    )
+
+
 def next_collect(session: Session, run_id: str, now: datetime) -> tuple[str, int]:
     """The worker's next task for an open run: a name and the seconds until it is due.
 
@@ -183,13 +187,9 @@ def next_collect(session: Session, run_id: str, now: datetime) -> tuple[str, int
     duplicate delivery's successor is refused by the queue and the chain stays single.
     """
     open_pass = _passes(session, run_id)[-1]
-    name = (
-        f"eligibility-refresh-{run_id}-{open_pass.ordinal}"
-        f"-{open_pass.status}-{open_pass.poll_attempts}"
-    )
     due = open_pass.next_poll_at
     delay = math.ceil((due - now).total_seconds()) if due is not None else 0
-    return name, max(0, delay)
+    return _collect_task_name(run_id, open_pass), max(0, delay)
 
 
 def _require_can_ask(deps: EligibilityDeps) -> None:
@@ -566,11 +566,20 @@ def _resolve_carveout_payers(
         item.carveout_payer_id = found[name]
 
 
-def collect(
-    session: Session, deps: EligibilityDeps, user: User, run_id: str, now: datetime
+def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this is
+    session: Session,
+    deps: EligibilityDeps,
+    user: User,
+    run_id: str,
+    now: datetime,
+    *,
+    delivered_as: str | None = None,
 ) -> tuple[str, list[Disclosure]]:
     """Poll the open pass, record what finished, and move the run on.
 
+    ``delivered_as`` is the queue task's name. The task named for the pass's
+    current state polls whatever the clock says: waiting would re-queue it
+    under its own name, which the queue refuses, and the chain would end.
     Returns the run's state (``waiting`` while its pass is still running)
     and the coverages any newly sent pass disclosed.
     """
@@ -586,7 +595,8 @@ def collect(
     if pass_row.status == "planned":
         disclosed = _submit(ctx, run, pass_row)
         return ("failed" if run.status == "failed" else "waiting"), disclosed
-    if pass_row.next_poll_at is not None and now < pass_row.next_poll_at - _EARLY_ARRIVAL:
+    current_task = delivered_as == _collect_task_name(run_id, pass_row)
+    if not current_task and pass_row.next_poll_at is not None and now < pass_row.next_poll_at:
         return "waiting", []
 
     items = _items(session, run_id)
