@@ -12,7 +12,8 @@
  * Nothing here needs a provider fake: a superbill contacts no clearinghouse
  * and no card processor. The PDF is written uncompressed, so its text can be
  * read straight off the bytes; the figures themselves stay pinned by the unit
- * tests.
+ * tests. The rate a clinician sets on the Billing tab is checked here too,
+ * because the superbill is where that rate first shows up on paper.
  */
 
 import { readFile } from "node:fs/promises"
@@ -104,6 +105,41 @@ test("a self-pay visit with no claim prints, and the diagnosis only once it is t
 
   const forTheInsurer = await downloadPdf(page, second)
   expect(forTheInsurer).toContain("F41.1")
+})
+
+test("a rate set on the Billing tab is what the superbill prints, until it is cleared", async ({
+  signedInPage: page,
+  api,
+}) => {
+  await givePracticeReadyToBill(api)
+  const patient = await givePatient(api, { date_of_birth: "1990-04-12" })
+  const visit = hoursAgo(24)
+  await giveSessionWithCodes(api, patient.id, { service_code: "90837", diagnosis_codes: [] }, visit)
+
+  await page.goto(`/dashboard/patients/${patient.id}`)
+  await page.getByRole("tab", { name: /Billing/ }).click()
+  const rate = page.getByRole("region", { name: "Rate" })
+  await rate.getByLabel(/pays$/).fill("95")
+  await rate.getByLabel("Sliding-scale note").fill("Reduced for now")
+  await rate.getByRole("button", { name: "Save rate" }).click()
+  await expect(rate.getByRole("status")).toHaveText("Saved")
+  await expect(rate.getByText(/own rate applies: \$95\.00 per session/)).toBeVisible()
+
+  const receipt = await downloadPdf(page, await openSuperbill(page, patient.id, visit))
+  expect(receipt).toContain("$95.00")
+
+  await page.goto(`/dashboard/patients/${patient.id}?tab=rate`)
+  const cleared = page.getByRole("region", { name: "Rate" })
+  await expect(cleared.getByLabel(/pays$/)).toHaveValue("95.00")
+  await cleared.getByLabel(/pays$/).clear()
+  await cleared.getByRole("button", { name: "Save rate" }).click()
+  await expect(cleared.getByRole("status")).toHaveText("Saved")
+  await expect
+    .poll(async () => {
+      const chart = await api.get<{ rate_cents: number | null }>(`/api/patients/${patient.id}`)
+      return chart.rate_cents
+    })
+    .toBeNull()
 })
 
 test("a visit with no service code is named rather than downloaded blank", async ({

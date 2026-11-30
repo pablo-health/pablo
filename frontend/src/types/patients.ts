@@ -54,6 +54,10 @@ export interface PatientResponse {
   needs_name?: boolean
   /** Whether this person's superbills print their diagnosis. Off unless turned on. */
   superbill_includes_diagnosis?: boolean
+  /** This person's own fee per session, in cents; `null` uses the appointment type's. */
+  rate_cents?: number | null
+  /** The sliding-scale arrangement, in the clinician's words. */
+  sliding_scale_note?: string | null
 }
 
 /**
@@ -125,6 +129,10 @@ export interface UpdatePatientRequest {
   postal_code?: string
   sex?: string
   superbill_includes_diagnosis?: boolean
+  /** `null` clears it, returning the person to the appointment type's fee. */
+  rate_cents?: number | null
+  /** `null` clears it. */
+  sliding_scale_note?: string | null
 }
 
 /**

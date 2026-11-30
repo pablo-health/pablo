@@ -9,7 +9,7 @@ What these pin down:
   printed, and the appointment, claim, line and charge ids — nothing off the
   chart;
 * a client who pays out of pocket, with no claim at all, gets a PDF priced
-  from the session charge;
+  from the session charge, or before the charge from the rate on the chart;
 * the diagnosis is on the page only when the client's setting says so;
 * a refusal is 422 carrying every finding, no PDF, and an audit row naming
   the finding codes and field paths;
@@ -50,6 +50,7 @@ from app.repositories.clinician_profile import (
 from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.user import InMemoryUserRepository
 from app.routes import claims as claim_routes
+from app.routes import patients as patient_routes
 from app.routes import superbills as superbill_routes
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
@@ -146,6 +147,8 @@ def harness() -> dict[str, Any]:
 
     app = FastAPI()
     app.include_router(superbill_routes.router)
+    app.include_router(patient_routes.router)
+    app.dependency_overrides[patient_routes.get_patient_repository] = lambda: patients
     app.dependency_overrides[require_baa_acceptance] = _user
     app.dependency_overrides[get_patient_repository] = lambda: patients
     app.dependency_overrides[get_claim_repository] = lambda: claims
@@ -281,6 +284,20 @@ def test_a_client_who_pays_out_of_pocket_gets_a_pdf(harness: dict[str, Any]) -> 
     row = _audit_rows(harness)[0]
     assert row.changes["appointment_ids"] == [_VISIT_ID]
     assert row.changes["claim_ids"] == []
+
+
+def test_a_visit_not_yet_charged_prints_the_rate_saved_on_the_chart(
+    harness: dict[str, Any],
+) -> None:
+    _self_pay(harness)
+    harness["ledger"].charges = []
+    saved = harness["client"].patch(f"/api/patients/{PATIENT_ID}", json={"rate_cents": 9000})
+    assert saved.status_code == 200, saved.text
+
+    resp = harness["client"].get(_URL)
+
+    assert resp.status_code == 200, resp.text
+    assert b"$90.00" in resp.content
 
 
 def test_the_diagnosis_is_left_off_unless_the_client_wants_it(harness: dict[str, Any]) -> None:

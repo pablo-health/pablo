@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
@@ -52,8 +52,10 @@ from app.repositories import (
     get_payer_repository,
 )
 from app.repositories.audit import InMemoryAuditRepository
+from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.patient_payment import PaymentAlreadyInFlightError
 from app.routes import patient_payments
+from app.routes import patients as patient_routes
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.services import AuditService, get_audit_service
@@ -358,7 +360,7 @@ def _default_provider() -> Any:
 
 def _client(
     payments: _FakePayments,
-    patients: _FakePatients,
+    patients: _FakePatients | InMemoryPatientRepository,
     *,
     appointments: _FakeAppointments | None = None,
     appointment_types: _FakeAppointmentTypes | None = None,
@@ -1398,6 +1400,44 @@ class TestChargeAmountPreview:
     def test_foreign_client_is_404(self) -> None:
         client = _client(_FakePayments(_stored_card()), _FakePatients(visible=False))
         assert client.get(f"/api/patients/{_PATIENT_ID}/charge-amount").status_code == 404
+
+
+class TestTheRateSavedOnTheChart:
+    """The rate set on the chart's Billing tab, saved through the patient update."""
+
+    def test_a_saved_rate_is_charged_and_clearing_it_returns_to_the_default(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        patients = InMemoryPatientRepository()
+        now = datetime.now(UTC)
+        patients.create(
+            Patient(id=_PATIENT_ID, first_name="A", last_name="B", created_at=now, updated_at=now),
+            _USER_ID,
+        )
+        client = _client(
+            _FakePayments(_stored_card()),
+            patients,
+            appointments=_FakeAppointments(_appointment()),
+            appointment_types=_FakeAppointmentTypes(
+                AppointmentType(
+                    id=_TYPE_ID, user_id=_USER_ID, name="Standard", default_fee_cents=12000
+                )
+            ),
+        )
+        app = cast("FastAPI", client.app)
+        app.include_router(patient_routes.router)
+        app.dependency_overrides[patient_routes.get_patient_repository] = lambda: patients
+        chart = f"/api/patients/{_PATIENT_ID}"
+        visit = {"appointment_id": _APPOINTMENT_ID}
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        saved = client.patch(chart, json={"rate_cents": 9000, "sliding_scale_note": "Reduced"})
+        assert saved.status_code == 200, saved.text
+        assert client.get(f"{chart}/charge-amount", params=visit).json()["amount_cents"] == 9000
+        assert client.post(f"{chart}/charges", json=visit).json()["amount_cents"] == 9000
+
+        assert client.patch(chart, json={"rate_cents": None}).status_code == 200
+        assert client.get(f"{chart}/charge-amount", params=visit).json()["amount_cents"] == 12000
 
     def test_unconfigured_deployment_is_503(self) -> None:
         client = _client(_FakePayments(_stored_card()), _FakePatients(), credentials=None)
