@@ -58,31 +58,14 @@ def batch_problem(req: EligibilityRequest) -> str | None:
         dob = person.dateOfBirth or ""
         if len(dob) != _YYYYMMDD or not dob.isdigit():
             return "A date of birth is needed."
-        if person.gender not in (None, "M", "F"):
-            return "Sex can only be sent as M or F."
     return None
 
 
 def for_batch(req: EligibilityRequest, service_type: str) -> EligibilityRequest:
-    """The single check's inquiry, asked about ``service_type``, with no ``U`` sex.
-
-    Sex is optional on the wire and the batch accepts only M or F, so an
-    unspecified sex is left off rather than failing the check.
-    """
-    subscriber = req.subscriber.model_copy(
-        update={"gender": req.subscriber.gender if req.subscriber.gender != "U" else None}
-    )
-    dependents = [
-        d.model_copy(update={"gender": d.gender if d.gender != "U" else None})
-        for d in req.dependents or []
-    ]
+    """The single check's inquiry, asked about ``service_type``."""
     encounter = {"serviceTypeCodes": [service_type]}
     return req.model_copy(
-        update={
-            "subscriber": subscriber,
-            "dependents": dependents or None,
-            "encounter": req.encounter.model_copy(update=encounter) if req.encounter else None,
-        }
+        update={"encounter": req.encounter.model_copy(update=encounter) if req.encounter else None}
     )
 
 
