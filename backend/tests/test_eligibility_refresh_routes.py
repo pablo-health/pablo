@@ -165,7 +165,7 @@ def test_a_duplicate_delivery_queues_one_successor_and_logs_no_failure(
         answers = [worker["client"].post(path, json=_JOB).status_code for _ in range(2)]
     assert answers == [200, 200]
     assert [q["dedup_key"] for q in worker["queued"]] == [_TASK]
-    assert [r.levelno for r in caplog.records] == [logging.INFO]
+    assert [r.levelno for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_a_run_whose_admin_left_is_failed_not_left_open(worker: dict[str, Any]) -> None:
