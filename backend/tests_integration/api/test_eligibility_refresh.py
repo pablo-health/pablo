@@ -26,6 +26,7 @@ from app.claims.eligibility_refresh import (
     RefreshRunOpenError,
     collect,
     fail_run,
+    next_collect,
     recheck,
     run_view,
     start_run,
@@ -370,6 +371,20 @@ def test_resuming_sends_nothing_twice(session: Session) -> None:
     view = run_view(session, run.id)
     assert view is not None
     assert view.check_count == 2
+
+
+def test_the_next_collect_task_is_named_for_the_poll_it_is_for(session: Session) -> None:
+    deps = _deps(session, _Batches())
+    _seed(session, "ACTIVE")
+    run, _ = start_run(session, deps, _USER, _START)
+    first, delay = next_collect(session, run.id, _START + timedelta(seconds=0.5))
+    assert (first, delay) == (f"eligibility-refresh-{run.id}-1-submitted-0", 120)
+    # A second delivery arriving early changes nothing, so it queues the same name.
+    assert collect(session, deps, _USER, run.id, _START + timedelta(seconds=60))[0] == "waiting"
+    assert next_collect(session, run.id, _START + timedelta(seconds=60))[0] == first
+    # A poll a moment before its time is still the poll.
+    collect(session, deps, _USER, run.id, _START + timedelta(seconds=118))
+    assert next_collect(session, run.id, _START)[0] == f"eligibility-refresh-{run.id}-1-submitted-1"
 
 
 def test_an_item_the_batch_would_refuse_is_recorded_and_the_rest_go(session: Session) -> None:
