@@ -20,6 +20,7 @@ a date of birth or a 271.
 from __future__ import annotations
 
 import logging
+import math
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -78,6 +79,9 @@ logger = logging.getLogger(__name__)
 
 COLLECT_JOB_PATH = "/api/internal/jobs/collect-eligibility-refresh"
 STALL_AFTER = timedelta(hours=24)
+# A task the queue delivers a little before its time is the poll it was queued
+# for; waiting again would re-queue under its own name, which the queue refuses.
+_EARLY_ARRIVAL = timedelta(seconds=5)
 INVALID_REQUEST = "invalid_request"
 _STALLED = "No answer within 24 hours."
 NO_ANSWER = "no_answer"
@@ -172,11 +176,20 @@ def fail_run(session: Session, run_id: str, now: datetime, reason: str) -> None:
     logger.warning("eligibility_refresh_abandoned run_id=%s", run_id)
 
 
-def collect_delay_seconds(session: Session, run_id: str, now: datetime) -> int:
-    """Seconds until the run's open pass is due a poll; 0 when it is due now."""
-    passes = _passes(session, run_id)
-    due = passes[-1].next_poll_at if passes else None
-    return max(0, int((due - now).total_seconds())) if due is not None else 0
+def next_collect(session: Session, run_id: str, now: datetime) -> tuple[str, int]:
+    """The worker's next task for an open run: a name and the seconds until it is due.
+
+    The name is the same for every caller at one state of the open pass, so a
+    duplicate delivery's successor is refused by the queue and the chain stays single.
+    """
+    open_pass = _passes(session, run_id)[-1]
+    name = (
+        f"eligibility-refresh-{run_id}-{open_pass.ordinal}"
+        f"-{open_pass.status}-{open_pass.poll_attempts}"
+    )
+    due = open_pass.next_poll_at
+    delay = math.ceil((due - now).total_seconds()) if due is not None else 0
+    return name, max(0, delay)
 
 
 def _require_can_ask(deps: EligibilityDeps) -> None:
@@ -573,7 +586,7 @@ def collect(
     if pass_row.status == "planned":
         disclosed = _submit(ctx, run, pass_row)
         return ("failed" if run.status == "failed" else "waiting"), disclosed
-    if pass_row.next_poll_at is not None and now < pass_row.next_poll_at:
+    if pass_row.next_poll_at is not None and now < pass_row.next_poll_at - _EARLY_ARRIVAL:
         return "waiting", []
 
     items = _items(session, run_id)

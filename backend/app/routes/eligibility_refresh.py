@@ -20,6 +20,7 @@ import logging
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from google.api_core.exceptions import AlreadyExists
 from pydantic import BaseModel
 
 from ..auth.service import (
@@ -46,8 +47,8 @@ from ..claims.eligibility_refresh import (
     RefreshRunNotFoundError,
     RefreshRunOpenError,
     collect,
-    collect_delay_seconds,
     fail_run,
+    next_collect,
     recheck,
     run_view,
     start_run,
@@ -107,19 +108,24 @@ _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix cou
 def _schedule_collect(session: Session, run_id: str, user_id: str) -> None:
     """Queue the worker for when the open pass is due a poll.
 
-    The checks are already sent, so a queue failure must not roll their record
-    back; the run then stalls, and the next start or recheck closes it.
+    AlreadyExists means another delivery queued this same poll. The checks are
+    already sent, so a queue failure must not roll their record back; the run
+    then stalls, and the next start or recheck closes it.
     """
     from ..jobs.task_queue import enqueue
     from ..settings import get_settings
 
     try:
+        name, delay = next_collect(session, run_id, utc_now())
         enqueue(
             get_settings().eligibility_check_task_queue,
             COLLECT_JOB_PATH,
             {"run_id": run_id, "user_id": user_id},
-            delay_seconds=collect_delay_seconds(session, run_id, utc_now()),
+            dedup_key=name,
+            delay_seconds=delay,
         )
+    except AlreadyExists:
+        logger.info("eligibility_refresh_collect_already_queued run_id=%s", run_id)
     except Exception:
         logger.warning("eligibility_refresh_schedule_failed run_id=%s", run_id, exc_info=True)
 
