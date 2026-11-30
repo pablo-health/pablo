@@ -30,11 +30,15 @@ function setup(fields: Partial<PatientResponse> = {}) {
   mockPatient.mockReturnValue({
     data: { id: "patient-1", rate_cents: null, sliding_scale_note: null, ...fields },
   })
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient()
+  const tree = () => (
+    <QueryClientProvider client={client}>
       <ClientRateSection patientId="patient-1" />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+  const { rerender } = render(tree())
+  // What a cache update does for the real usePatient.
+  return { refetch: () => rerender(tree()) }
 }
 
 const amount = () => screen.getByLabelText(/pays$/)
@@ -72,8 +76,7 @@ describe("ClientRateSection", () => {
   })
 
   it("saves a rate and a sliding-scale note", async () => {
-    setup()
-    // As the real mutation does, the chart reads the saved values back at once.
+    const { refetch } = setup()
     mockUpdatePatient.mockImplementation(async ({ data }) => {
       mockPatient.mockReturnValue({ data: { id: "patient-1", ...data } })
       return {}
@@ -87,7 +90,10 @@ describe("ClientRateSection", () => {
       patientId: "patient-1",
       data: { rate_cents: 9000, sliding_scale_note: "Reduced while studying" },
     })
+    await waitFor(() => expect(mockUpdatePatient).toHaveBeenCalled())
+    refetch()
     expect(await screen.findByRole("status")).toHaveTextContent("Saved")
+    expect(screen.getByText(/own rate applies: \$90\.00 per session/)).toBeInTheDocument()
   })
 
   it("clearing the amount and the note sends null, returning the client to the default", async () => {
