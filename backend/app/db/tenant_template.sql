@@ -592,6 +592,68 @@ CREATE TABLE __TENANT_SCHEMA__.ehr_routes (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.eligibility_refresh_checks (
+    pass_id uuid NOT NULL,
+    item_id uuid NOT NULL,
+    status character varying(20) NOT NULL,
+    batch_id character varying(80),
+    CONSTRAINT ck_eligibility_refresh_checks_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'done'::character varying, 'failed'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.eligibility_refresh_items (
+    id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    coverage_id uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    status character varying(20) NOT NULL,
+    answered_by_pass_id uuid,
+    error_code character varying(40),
+    error_text text,
+    summary jsonb,
+    carveout_name character varying(255),
+    carveout_payer_id character varying(80),
+    carveout_member_id character varying(80),
+    CONSTRAINT ck_eligibility_refresh_items_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'done'::character varying, 'failed'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.eligibility_refresh_passes (
+    id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    pass_kind character varying(20) NOT NULL,
+    service_type character varying(4) NOT NULL,
+    ordinal integer NOT NULL,
+    status character varying(20) NOT NULL,
+    vendor_batch_ids jsonb NOT NULL,
+    submitted integer NOT NULL,
+    completed integer NOT NULL,
+    failed_count integer NOT NULL,
+    poll_attempts integer NOT NULL,
+    next_poll_at timestamp with time zone,
+    started_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT ck_eligibility_refresh_passes_kind CHECK (((pass_kind)::text = ANY ((ARRAY['primary'::character varying, 'carveout'::character varying, 'service_type'::character varying, 'recheck'::character varying])::text[]))),
+    CONSTRAINT ck_eligibility_refresh_passes_status CHECK (((status)::text = ANY ((ARRAY['planned'::character varying, 'submitted'::character varying, 'complete'::character varying, 'failed'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.eligibility_refresh_runs (
+    id uuid NOT NULL,
+    started_by_user_id uuid NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    status character varying(20) NOT NULL,
+    total integer NOT NULL,
+    check_count integer NOT NULL,
+    CONSTRAINT ck_eligibility_refresh_runs_status CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'complete'::character varying, 'failed'::character varying])::text[])))
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.external_calendar_events (
     id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -1910,6 +1972,26 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.ehr_routes
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_checks
+    ADD CONSTRAINT eligibility_refresh_checks_pkey PRIMARY KEY (pass_id, item_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_passes
+    ADD CONSTRAINT eligibility_refresh_passes_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_runs
+    ADD CONSTRAINT eligibility_refresh_runs_pkey PRIMARY KEY (id);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.appointments
     ADD CONSTRAINT ex_appointments_user_time_active EXCLUDE USING gist (user_id WITH =, tstzrange(start_at, end_at) WITH &&) WHERE (((status)::text <> 'cancelled'::text));
 
@@ -2232,6 +2314,16 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.therapy_sessions
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.appointment_types
     ADD CONSTRAINT uq_appointment_types_user_name UNIQUE (user_id, name);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT uq_eligibility_refresh_items_coverage UNIQUE (run_id, coverage_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_passes
+    ADD CONSTRAINT uq_eligibility_refresh_passes_ordinal UNIQUE (run_id, ordinal);
 
 
 
@@ -2957,6 +3049,10 @@ CREATE UNIQUE INDEX ux_chat_messages_conversation_sequence ON __TENANT_SCHEMA__.
 
 
 
+CREATE UNIQUE INDEX ux_eligibility_refresh_runs_one_open ON __TENANT_SCHEMA__.eligibility_refresh_runs USING btree ((true)) WHERE ((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying])::text[]));
+
+
+
 CREATE UNIQUE INDEX ux_inbox_item_states_live ON __TENANT_SCHEMA__.inbox_item_states USING btree (user_id, source_kind, source_id) WHERE (superseded_by IS NULL);
 
 
@@ -3070,6 +3166,41 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.diagnostic_assessments
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.diagnostic_assessments
     ADD CONSTRAINT diagnostic_assessments_session_id_fkey FOREIGN KEY (session_id) REFERENCES __TENANT_SCHEMA__.therapy_sessions(id) ON DELETE SET NULL;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_checks
+    ADD CONSTRAINT eligibility_refresh_checks_item_id_fkey FOREIGN KEY (item_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_items(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_checks
+    ADD CONSTRAINT eligibility_refresh_checks_pass_id_fkey FOREIGN KEY (pass_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_passes(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_answered_by_pass_id_fkey FOREIGN KEY (answered_by_pass_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_passes(id) ON DELETE SET NULL;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_coverage_id_fkey FOREIGN KEY (coverage_id) REFERENCES __TENANT_SCHEMA__.patient_coverage(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_run_id_fkey FOREIGN KEY (run_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_runs(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_passes
+    ADD CONSTRAINT eligibility_refresh_passes_run_id_fkey FOREIGN KEY (run_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_runs(id) ON DELETE CASCADE;
 
 
 
@@ -3581,6 +3712,8 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.compliance_documents FORCE ROW LEVEL SECURITY
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.diagnostic_assessments FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items FORCE ROW LEVEL SECURITY;
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.external_calendar_events FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.google_calendar_settings FORCE ROW LEVEL SECURITY;
@@ -3704,6 +3837,8 @@ ALTER TABLE __TENANT_SCHEMA__.clinician_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE __TENANT_SCHEMA__.compliance_documents ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.diagnostic_assessments ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE __TENANT_SCHEMA__.eligibility_refresh_items ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.external_calendar_events ENABLE ROW LEVEL SECURITY;
 
@@ -3876,6 +4011,10 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.client_ai_consent_even
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.diagnostic_assessments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
 COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.diagnostic_assessments IS 'rls-fingerprint-v1-b164c2d3a2b313b8425c80dddbe502541137a85bb885602d3347e20b8a913d3a';
+
+CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.eligibility_refresh_items USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
+
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.eligibility_refresh_items IS 'rls-fingerprint-v1-0473ad29d51df76c4f150125c81279729d7db49dacb54521e38512c5980c00a3';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.homework_assignments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 

@@ -5369,24 +5369,5 @@ class ImportRecordRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-# ---------------------------------------------------------------------------
-# The clinician's credential record — the structured facts behind the
-# compliance clocks. ``tasks`` already tracks WHEN a licence
-# expires; nothing recorded what the licence was, nor any of the
-# biographical sections a payer application asks for.
-#
-# Three decisions hold across every table below:
-#
-#   * ``clinician_profiles`` keeps the PRIMARY identity (licence number and
-#     state, DEA, NPI, taxonomy). These extend it, never fork it — there is
-#     one DEA column in this schema and it lives there.
-#   * Documents stay in ``compliance_documents``. Every table here points at
-#     one by id; none stores bytes.
-#   * Every table carries ``user_id``, so ``infer_rls_on_schema`` gives it
-#     the direct-ownership policy — which is why none needs registering as
-#     not-row-scoped. They are row-scoped, on the clinician who owns them.
-#
-# This is provider PII (SSN, date of birth, bank account), not patient PHI,
-# and still the most sensitive class in the schema. The encrypted columns are
-# read through one audited path (``app.credentialing.government_ids``).
-# ---------------------------------------------------------------------------
+# Tables kept in their own module, imported here so they are on ``Base``.
+from . import eligibility_refresh_models  # noqa: E402, F401

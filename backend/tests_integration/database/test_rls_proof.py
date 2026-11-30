@@ -108,6 +108,10 @@ PRACTICE_NO_RLS: dict[str, str] = {
     "alembic_version": "the tenant chain's revision marker; no practice data",
     "allowed_emails": "vestigial per-practice sign-up allow list; no patient or clinician key",
     "ehr_prompts": "practice-level EHR prompt text keyed by ehr_system; no owner",
+    "eligibility_refresh_checks": (
+        "which item each refresh pass sent, keyed (pass_id, item_id): a status and a "
+        "vendor batch id, no client column (its items are row-scoped by patient_id)"
+    ),
     "import_records": (
         "import ledger keyed by the source system's record id; names no patient or "
         "clinician (its run, import_runs, is registered not-row-scoped)"
