@@ -586,10 +586,6 @@ def _wire_date(value: date | str | None) -> str | None:
     return value.replace("-", "")[:8] or None
 
 
-def _wire_sex(value: str | None) -> Any:
-    return value if value in ("M", "F", "U") else None
-
-
 def build_270(
     coverage: PatientCoverage, payer: Payer, patient: Patient, identity: BillingIdentity
 ) -> EligibilityRequest:
@@ -598,7 +594,8 @@ def build_270(
     When the subscriber is the client, the client is the subscriber loop.
     Otherwise the subscriber's own details (from the coverage) go in the
     subscriber loop and the client is sent as the dependent the payer is
-    asked about.
+    asked about. Sex is never sent: the vendor's guidance is to omit it, and a
+    value it rejects would refuse a whole batch.
     """
     payer_id = payer.clearinghouse_payer_id or payer.payer_id
     if not payer_id or payer_id == UNKNOWN_PAYER_ID:
@@ -611,7 +608,6 @@ def build_270(
             firstName=patient.first_name,
             lastName=patient.last_name,
             dateOfBirth=_wire_date(patient.date_of_birth),
-            gender=_wire_sex(patient.sex),
             groupNumber=coverage.group_number,
         )
         dependents: list[EligibilityDependent] | None = None
@@ -621,7 +617,6 @@ def build_270(
             firstName=coverage.subscriber_first_name,
             lastName=coverage.subscriber_last_name,
             dateOfBirth=_wire_date(coverage.subscriber_date_of_birth),
-            gender=_wire_sex(coverage.subscriber_sex),
             groupNumber=coverage.group_number,
         )
         dependents = [
@@ -629,7 +624,6 @@ def build_270(
                 firstName=patient.first_name,
                 lastName=patient.last_name,
                 dateOfBirth=_wire_date(patient.date_of_birth),
-                gender=_wire_sex(patient.sex),
             )
         ]
 

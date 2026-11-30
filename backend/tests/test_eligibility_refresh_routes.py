@@ -95,6 +95,35 @@ def test_a_clinician_who_is_not_an_admin_gets_403_and_nothing_starts(
     assert harness["started"] == []
 
 
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("post", "/api/eligibility/refresh-runs"),
+        ("get", "/api/eligibility/refresh-runs/run-1"),
+        ("post", "/api/eligibility/refresh-runs/run-1/recheck"),
+    ],
+)
+def test_a_plain_clinician_can_neither_start_nor_read_nor_recheck(
+    harness: dict[str, Any], method: str, path: str
+) -> None:
+    harness["acting"]["user"] = _COLLEAGUE
+    resp = getattr(harness["client"], method)(path)
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "NOT_PRACTICE_ADMIN"
+
+
+def test_a_practice_admin_who_is_not_the_owner_may_start(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admins = MagicMock()
+    admins.is_admin.side_effect = lambda user_id: user_id == _COLLEAGUE.id
+    monkeypatch.setattr("app.repositories.get_practice_admin_repository", lambda: admins)
+    harness["acting"]["user"] = _COLLEAGUE
+    resp = harness["client"].post("/api/eligibility/refresh-runs")
+    assert resp.status_code == 409  # reached the engine, which the harness stubs to "open"
+    assert harness["started"] == ["start"]
+
+
 def test_a_second_start_while_a_run_is_open_is_409(harness: dict[str, Any]) -> None:
     resp = harness["client"].post("/api/eligibility/refresh-runs")
     assert resp.status_code == 409

@@ -29,6 +29,7 @@ from app.claims.eligibility import (
     summarize_271,
     summary_for_coverage,
 )
+from app.claims.eligibility_refresh_plan import for_batch
 from app.claims.events import (
     ClaimEvent,
     clear_claim_event_listeners,
@@ -319,7 +320,6 @@ class TestBuild270:
         assert inquiry.subscriber.memberId == "UHC123456"
         assert inquiry.subscriber.firstName == "Jane"
         assert inquiry.subscriber.dateOfBirth == "19710101"
-        assert inquiry.subscriber.gender == "F"
         assert inquiry.subscriber.groupNumber == "111222"
         # Not an empty list: the vendor refuses ``dependents: []``.
         assert inquiry.dependents is None
@@ -338,10 +338,24 @@ class TestBuild270:
 
         assert inquiry.subscriber.firstName == "Parent"
         assert inquiry.subscriber.dateOfBirth == "19450505"
-        assert inquiry.subscriber.gender == "M"
         assert inquiry.dependents is not None
         assert [d.firstName for d in inquiry.dependents] == ["Jane"]
         assert inquiry.dependents[0].dateOfBirth == "19710101"
+
+    @pytest.mark.parametrize("relationship", ["self", "child"])
+    def test_never_sends_sex(self, relationship: str) -> None:
+        coverage = _coverage(
+            subscriber_relationship=relationship,
+            subscriber_first_name="Parent",
+            subscriber_last_name="Doe",
+            subscriber_date_of_birth=date(1945, 5, 5),
+            subscriber_sex="M",
+        )
+        inquiry = build_270(coverage, _payer(), _patient(), _IDENTITY)
+
+        for service_type in ("MH", "CF"):
+            sent = for_batch(inquiry, service_type).model_dump_json(exclude_none=True)
+            assert "gender" not in sent
 
     def test_prefers_the_clearinghouse_payer_id_when_known(self) -> None:
         inquiry = build_270(
