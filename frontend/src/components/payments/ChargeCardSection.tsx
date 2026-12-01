@@ -26,7 +26,7 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { dollarsToCents, feeCents, formatCents } from "@/lib/money"
-import { declineReason, formatCard } from "@/lib/paymentDisplay"
+import { declineReason, formatCard, platformFeeLine } from "@/lib/paymentDisplay"
 import {
   useCardPaymentsConfigured,
   useChargeAmount,
@@ -158,10 +158,9 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
         </div>
       )}
 
-      {feeBps > 0 && chargeFeeCents !== null && (
+      {chargeFeeCents !== null && feeBps > 0 && (
         <p className="text-xs text-neutral-500">
-          A {feeBps / 100}% platform fee ({formatCents(chargeFeeCents, currency)}) comes out
-          of this payment.
+          {platformFeeLine(feeBps, chargeFeeCents, currency)}
         </p>
       )}
 
