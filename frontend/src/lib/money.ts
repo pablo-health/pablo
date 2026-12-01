@@ -75,3 +75,8 @@ export function dollarsToCents(input: string): number | null {
   const cents = Number(whole || "0") * MINOR_UNITS + Number(fraction.padEnd(2, "0"))
   return cents > 0 ? cents : null
 }
+
+/** A fee of `bps` basis points on `cents`, rounded half up as the backend does. */
+export function feeCents(cents: number, bps: number): number {
+  return Math.round((cents * bps) / 10_000)
+}

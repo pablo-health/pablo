@@ -1350,7 +1350,12 @@ class TestChargeAmountPreview:
         response = client.get(f"/api/patients/{_PATIENT_ID}/charge-amount")
 
         assert response.status_code == 200
-        assert response.json() == {"amount_cents": 17500, "currency": DEFAULT_CHARGE_CURRENCY}
+        assert response.json() == {
+            "amount_cents": 17500,
+            "currency": DEFAULT_CHARGE_CURRENCY,
+            "application_fee_bps": 0,
+            "application_fee_cents": 0,
+        }
 
     def test_previews_the_appointment_types_default_fee(self) -> None:
         client = _client(
@@ -1402,6 +1407,68 @@ class TestChargeAmountPreview:
     def test_unconfigured_deployment_is_503(self) -> None:
         client = _client(_FakePayments(_stored_card()), _FakePatients(), credentials=None)
         assert client.get(f"/api/patients/{_PATIENT_ID}/charge-amount").status_code == 503
+
+
+_FEE_CREDENTIALS = PaymentCredentials(
+    secret_key=_SECRET_KEY,
+    publishable_key=_PUBLISHABLE_KEY,
+    account_id="acct_x",
+    application_fee_bps=20,
+)
+
+
+class TestApplicationFee:
+    """A provider that sets a fee has it taken from each charge, and shown first."""
+
+    def test_the_fee_is_sent_on_the_create_not_the_confirm(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = _client(
+            _FakePayments(_stored_card()), _FakePatients(), credentials=_FEE_CREDENTIALS
+        )
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        client.post(f"/api/patients/{_PATIENT_ID}/charges", json={"amount_cents": 15000})
+
+        assert _create_call(seen)["data"]["application_fee_amount"] == 30
+        assert "application_fee_amount" not in _confirm_call(seen)["data"]
+
+    def test_no_fee_is_sent_when_none_is_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        client = _client(_FakePayments(_stored_card()), _FakePatients())
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        client.post(f"/api/patients/{_PATIENT_ID}/charges", json={"amount_cents": 15000})
+
+        assert "application_fee_amount" not in _create_call(seen)["data"]
+
+    def test_the_preview_shows_the_fee_that_is_then_charged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = _client(
+            _FakePayments(_stored_card()),
+            _FakePatients(rate_cents=12345),
+            credentials=_FEE_CREDENTIALS,
+        )
+        preview = client.get(f"/api/patients/{_PATIENT_ID}/charge-amount").json()
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        client.post(f"/api/patients/{_PATIENT_ID}/charges", json={})
+
+        assert preview["application_fee_bps"] == 20
+        assert preview["application_fee_cents"] == 25
+        assert _create_call(seen)["data"]["application_fee_amount"] == 25
+
+    def test_no_rate_previews_the_rate_but_no_fee_figure(self) -> None:
+        client = _client(
+            _FakePayments(_stored_card()),
+            _FakePatients(rate_cents=None),
+            credentials=_FEE_CREDENTIALS,
+        )
+
+        preview = client.get(f"/api/patients/{_PATIENT_ID}/charge-amount").json()
+
+        assert preview["application_fee_bps"] == 20
+        assert preview["application_fee_cents"] is None
 
 
 class TestPatientBalance:
@@ -1618,6 +1685,15 @@ class TestChargeBalance:
         assert response.status_code == 200
         assert response.json()["amount_cents"] == 6_200
         assert _create_call(seen)["data"]["amount"] == 6_200
+
+    def test_it_carries_the_application_fee(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        payments = self._ledger(self._row(amount_cents=9_999))
+        client = _client(payments, _FakePatients(), credentials=_FEE_CREDENTIALS)
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        self._post(client)
+
+        assert _create_call(seen)["data"]["application_fee_amount"] == 20
 
     def test_the_row_is_a_payment_not_a_session_charge(
         self, monkeypatch: pytest.MonkeyPatch

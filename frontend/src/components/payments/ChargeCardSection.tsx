@@ -25,7 +25,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
-import { dollarsToCents, formatCents } from "@/lib/money"
+import { dollarsToCents, feeCents, formatCents } from "@/lib/money"
 import { declineReason, formatCard } from "@/lib/paymentDisplay"
 import {
   useCardPaymentsConfigured,
@@ -67,6 +67,13 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
   const currency = amount.data?.currency ?? "usd"
   const typedCents = dollarsToCents(typedAmount)
   const chargeCents = resolvedCents ?? typedCents
+  const feeBps = amount.data?.application_fee_bps ?? 0
+  const chargeFeeCents =
+    resolvedCents !== null
+      ? (amount.data?.application_fee_cents ?? 0)
+      : typedCents !== null
+        ? feeCents(typedCents, feeBps)
+        : null
 
   async function handleCharge() {
     if (chargeCents === null) return
@@ -149,6 +156,13 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
             default.
           </p>
         </div>
+      )}
+
+      {feeBps > 0 && chargeFeeCents !== null && (
+        <p className="text-xs text-neutral-500">
+          A {feeBps / 100}% platform fee ({formatCents(chargeFeeCents, currency)}) comes out
+          of this payment.
+        </p>
       )}
 
       {declined && result && (

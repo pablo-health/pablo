@@ -70,7 +70,12 @@ describe("ChargeCardSection", () => {
     mockUseCardPaymentsConfigured.mockReturnValue(true)
     mockUsePatientCard.mockReturnValue({ data: CARD, isLoading: false, error: null })
     mockUseChargeAmount.mockReturnValue({
-      data: { amount_cents: 15000, currency: "usd" },
+      data: {
+        amount_cents: 15000,
+        currency: "usd",
+        application_fee_bps: 0,
+        application_fee_cents: 0,
+      },
       isLoading: false,
       error: null,
     })
@@ -145,7 +150,12 @@ describe("ChargeCardSection", () => {
   it("asks for an amount when no rate is set, and sends what was typed", async () => {
     const user = userEvent.setup()
     mockUseChargeAmount.mockReturnValue({
-      data: { amount_cents: null, currency: "usd" },
+      data: {
+        amount_cents: null,
+        currency: "usd",
+        application_fee_bps: 0,
+        application_fee_cents: null,
+      },
       isLoading: false,
       error: null,
     })
@@ -161,6 +171,52 @@ describe("ChargeCardSection", () => {
       patientId: "patient-1",
       data: { amount_cents: 16010 },
     })
+  })
+
+  it("says nothing about a fee when there is none", () => {
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(screen.queryByText(/platform fee/)).not.toBeInTheDocument()
+  })
+
+  it("shows the fee on the resolved amount before charging", () => {
+    mockUseChargeAmount.mockReturnValue({
+      data: {
+        amount_cents: 15000,
+        currency: "usd",
+        application_fee_bps: 20,
+        application_fee_cents: 30,
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(
+      screen.getByText("A 0.2% platform fee ($0.30) comes out of this payment."),
+    ).toBeInTheDocument()
+  })
+
+  it("works the fee out for an amount the clinician types", async () => {
+    const user = userEvent.setup()
+    mockUseChargeAmount.mockReturnValue({
+      data: {
+        amount_cents: null,
+        currency: "usd",
+        application_fee_bps: 20,
+        application_fee_cents: null,
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(screen.queryByText(/platform fee/)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText("Amount"), "123.45")
+
+    expect(
+      screen.getByText("A 0.2% platform fee ($0.25) comes out of this payment."),
+    ).toBeInTheDocument()
   })
 
   it("renders nothing when the practice takes no cards", () => {
