@@ -16,7 +16,7 @@ import { UnbilledQueue } from "@/components/billing/UnbilledQueue"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 export default function BillingPage() {
-  const filesClaims = useFilesClaims()
+  const filesClaims = useFilesClaims() === true
   return (
     <div className="space-y-6">
       <div>

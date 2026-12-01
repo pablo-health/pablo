@@ -21,7 +21,7 @@ import { UnbilledQueue } from "../UnbilledQueue"
 import type { UnbilledSessionItem } from "@/types/billing"
 
 const useUnbilledQueue = vi.hoisted(() => vi.fn())
-const filesClaims = vi.hoisted(() => ({ value: true }))
+const filesClaims = vi.hoisted(() => ({ value: true as boolean | undefined }))
 
 vi.mock("../billingSlots.extensions", () => ({
   useFilesClaims: () => filesClaims.value,
@@ -278,6 +278,30 @@ describe("UnbilledQueue for a practice that files no claims", () => {
       expect(screen.queryByTestId("queue-claim-link")).not.toBeInTheDocument()
       expect(screen.queryByText(/copay/i)).not.toBeInTheDocument()
       expect(screen.getAllByRole("link", { name: "Charge card" })).toHaveLength(2)
+    } finally {
+      filesClaims.value = true
+    }
+  })
+})
+
+describe("UnbilledQueue before the practice's claims answer is known", () => {
+  it("offers no charge on any row, so a copay row cannot be billed the full rate", () => {
+    filesClaims.value = undefined
+    try {
+      useUnbilledQueue.mockReturnValue({
+        data: {
+          items: [
+            item({ has_coverage: true, copay_cents: 2500 }),
+            item({ session_id: "sess-2", has_coverage: false }),
+          ],
+        },
+        isLoading: false,
+      })
+      render(<UnbilledQueue />)
+      expect(screen.getAllByTestId("unbilled-row")).toHaveLength(2)
+      expect(screen.queryByRole("link", { name: "Charge card" })).not.toBeInTheDocument()
+      expect(screen.queryByText(/copay/i)).not.toBeInTheDocument()
+      expect(screen.queryByTestId("file-claim")).not.toBeInTheDocument()
     } finally {
       filesClaims.value = true
     }

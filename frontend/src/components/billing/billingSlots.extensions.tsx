@@ -5,11 +5,12 @@
 /**
  * Render slots for content that differs *inside* a shared Billing page.
  *
- * Same idiom as `settingsSlots.extensions.tsx`: the base build renders nothing
- * from every slot, and a downstream build replaces THIS FILE ONLY. Each slot is
- * a real component rendered as `<Slot />`, not a function the page calls, so an
- * implementation may use hooks and fetch its own data without inheriting the
- * calling component's hook order.
+ * Same idiom as `settingsSlots.extensions.tsx`: a downstream build replaces
+ * THIS FILE ONLY. A slot that adds content is a component rendered as
+ * `<Slot />`, so it may use hooks and fetch its own data without inheriting the
+ * caller's hook order; the base build renders nothing from it. A slot whose
+ * answer several places must agree on (a tab inside `TabsList`, each queue
+ * row) is a hook the callers read, and its base answer keeps this build as is.
  *
  * This is not `BillingSetupGate`. The gate answers "is the queue usable yet"
  * for a hard prerequisite; these slots add content beside work that is already
@@ -36,9 +37,11 @@ export function ClaimsSetupSteps(): ReactNode {
  *
  * A deployment may answer per practice. `false` leaves Billing to card
  * payments, balances and reports: no Claims or Remittances tab, no claim
- * prompts above the tabs, and no claim actions in the unbilled queue. While
- * the answer is still loading, answer `false`, so claims work never flashes in.
+ * prompts above the tabs, no claim sections in Reports, and no claim actions
+ * in the unbilled queue. Answer `undefined` while the answer is loading or
+ * failed to load: the page hides claims work, and a queue row offers no charge
+ * at all, since "Charge card" alone would bill a covered client the full rate.
  */
-export function useFilesClaims(): boolean {
+export function useFilesClaims(): boolean | undefined {
   return true
 }

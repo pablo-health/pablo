@@ -13,7 +13,7 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import BillingPage from "../page"
 
-const filesClaims = vi.hoisted(() => ({ value: true }))
+const filesClaims = vi.hoisted(() => ({ value: true as boolean | undefined }))
 vi.mock("@/components/billing/billingSlots.extensions", () => ({
   ClaimsSetupSteps: () => null,
   useFilesClaims: () => filesClaims.value,
@@ -87,8 +87,8 @@ describe("a client whose bill is held", () => {
 
 
 describe("a practice that files no claims", () => {
-  it("sees card payments, balances and reports, and nothing about claims", () => {
-    filesClaims.value = false
+  it.each([false, undefined])("sees card payments, balances and reports, and nothing about claims, when the slot answers %s", (answer) => {
+    filesClaims.value = answer
     try {
       render(<BillingPage />)
 

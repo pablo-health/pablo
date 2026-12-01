@@ -88,7 +88,10 @@ function QueueRow({ item, timeZone }: { item: UnbilledSessionItem; timeZone: str
   const [reviewing, setReviewing] = useState(false)
   const [fullRate, setFullRate] = useState(false)
   // Without claims, a covered client pays the full rate: no copay, no claim.
-  const filesClaims = useFilesClaims()
+  // Until that is known, offer no charge, or a copay row would bill full rate.
+  const answer = useFilesClaims()
+  const known = answer !== undefined
+  const filesClaims = answer === true
   const claim = filesClaims ? item.claim : null
   const draft = claim !== null && claim.state === "draft"
   const filed = claim !== null && claim.frequency_code !== "8" && !draft
@@ -125,7 +128,7 @@ function QueueRow({ item, timeZone }: { item: UnbilledSessionItem; timeZone: str
             Charge a different amount
           </Button>
         )}
-        {(!copay || fullRate) && (
+        {known && (!copay || fullRate) && (
           <Button asChild variant="outline" size="sm">
             <Link href={`/dashboard/sessions/${item.session_id}`}>Charge card</Link>
           </Button>
