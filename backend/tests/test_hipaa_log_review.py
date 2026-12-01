@@ -557,3 +557,87 @@ class TestRunRecord:
             uri = hipaa_log_review._write_run_record({"mode": "daily"}, gcs_bucket=None)
         assert uri is None
         client_cls.assert_not_called()
+
+
+class TestSingleClinicianInformational:
+    """A single-clinician day whose only flags are the relationship rules is
+    LOW, says why, never reaches the model and never pages."""
+
+    def _payload(self, *, needs_model: bool) -> dict:  # type: ignore[type-arg]
+        return {
+            "entries": [{"id": "x", "is_same_last_name": True}],
+            "user_aggregates": [],
+            "summary": {
+                "total_entries": 9,
+                "entries_sent": 9,
+                "distinct_users": 1,
+                "distinct_patients": 4,
+                "needs_model_review": needs_model,
+                "single_clinician_practice": True,
+                "informational_flags": {
+                    "is_same_last_name": 2,
+                    "is_no_treatment_relationship": 1,
+                },
+            },
+        }
+
+    def _review(self, payload: dict, report: str = "") -> tuple:  # type: ignore[type-arg]
+        with (
+            patch.object(hipaa_log_review, "_load_review_payload", return_value=payload),
+            patch.object(hipaa_log_review, "_ask_model", return_value=report) as mock_ask,
+            patch.object(hipaa_log_review, "_write_report", return_value="stdout://r") as w,
+            patch.object(hipaa_log_review, "_notify_high_finding") as mock_notify,
+        ):
+            hipaa_log_review._review_tenant(
+                practice_schema="practice_solo",
+                window_hours=24,
+                review_mode="daily",
+                gcs_bucket=None,
+            )
+        return w.call_args.args[0], mock_ask, mock_notify
+
+    def test_relationship_only_day_is_low_without_model(self) -> None:
+        written, mock_ask, mock_notify = self._review(self._payload(needs_model=False))
+        mock_ask.assert_not_called()
+        mock_notify.assert_not_called()
+        assert hipaa_log_review._parse_severity(written) == "LOW"
+        assert hipaa_log_review.SINGLE_CLINICIAN_NOTE in written
+        assert "is_same_last_name on 2 access(es)" in written
+
+    def test_model_report_carries_the_note(self) -> None:
+        report = "## Anomalies\n1. Severity: LOW — export\n\nOverall severity: LOW\n"
+        written, mock_ask, _ = self._review(self._payload(needs_model=True), report)
+        mock_ask.assert_called_once()
+        assert hipaa_log_review.SINGLE_CLINICIAN_NOTE in written
+        assert hipaa_log_review._parse_severity(written) == "LOW"
+
+    def test_clean_day_stays_none(self) -> None:
+        payload = self._payload(needs_model=False)
+        payload["summary"]["informational_flags"] = {}
+        written, _, _ = self._review(payload)
+        assert hipaa_log_review._parse_severity(written) == "NONE"
+        assert hipaa_log_review.SINGLE_CLINICIAN_NOTE not in written
+
+    def test_prompt_states_the_rule(self) -> None:
+        assert "single_clinician_practice" in hipaa_log_review.SYSTEM_PROMPT
+        assert "never rate an anomaly above LOW" in hipaa_log_review.SYSTEM_PROMPT
+
+
+class TestPracticeRoster:
+    def _session(self, tenant_id: str | None) -> MagicMock:
+        session = MagicMock()
+        tenant = MagicMock()
+        tenant.scalar.return_value = tenant_id
+        members = MagicMock()
+        members.fetchall.return_value = [("clin",)]
+        admins = MagicMock()
+        admins.fetchall.return_value = [("admin",)]
+        session.execute.side_effect = [tenant, members, admins]
+        return session
+
+    def test_members_and_admins_are_kept_apart(self) -> None:
+        roster = hipaa_log_review._practice_roster(self._session("t1"), "practice_x")
+        assert roster == hipaa_log_review.Roster(members={"clin"}, admins={"admin"})
+
+    def test_no_tenant_means_no_roster(self) -> None:
+        assert hipaa_log_review._practice_roster(self._session(None), "practice_x") is None
