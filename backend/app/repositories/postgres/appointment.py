@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -22,6 +21,7 @@ from ...scheduling_engine.models.appointment import Appointment, AppointmentStat
 from ...scheduling_engine.repositories.appointment import AppointmentRepository
 from ...utcnow import utc_now
 from ._grants import live_grant
+from .patient import _is_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -52,15 +52,6 @@ _NO_OVERLAP_CONSTRAINTS = frozenset(
         "uq_appointments_user_start_active",
     }
 )
-
-
-def _is_uuid(value: str) -> bool:
-    """True iff ``value`` is a syntactically valid UUID string."""
-    try:
-        uuid.UUID(value)
-    except ValueError:
-        return False
-    return True
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
