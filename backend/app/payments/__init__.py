@@ -2,10 +2,12 @@
 
 """Self-pay card payments: a practice charging its own clients' cards.
 
-Three pieces:
+Four pieces:
 
 * :mod:`app.payments.provider` — the per-deployment configuration point that
-  answers "which Stripe credentials does this practice charge with".
+  answers "which Stripe credentials does this practice charge with, and what
+  application fee, if any, is taken from each charge".
+* :mod:`app.payments.charge` — creating and confirming the PaymentIntent.
 * :mod:`app.payments.stripe_api` — the thin Stripe REST client the routes use.
 * ``app.routes.patient_payments`` / ``app.routes.payment_webhooks`` — the API
   and the outcome receiver.

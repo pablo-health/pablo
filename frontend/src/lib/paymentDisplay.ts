@@ -174,3 +174,9 @@ export function formatBalanceLine(
   if (balanceCents === 0) return null
   return `Owes ${formatCents(balanceCents, currency)}`
 }
+
+/** The fee line shown before a card charge; `null` when there is no fee. */
+export function platformFeeLine(bps: number, cents: number, currency = "usd"): string | null {
+  if (bps <= 0) return null
+  return `A ${bps / 100}% platform fee (${formatCents(cents, currency)}) comes out of this payment.`
+}

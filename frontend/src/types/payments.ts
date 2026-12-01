@@ -39,6 +39,10 @@ export interface ChargeAmountResponse {
   /** `null` when no rate is set — unknown, not free. */
   amount_cents: number | null
   currency: string
+  /** The deployment's fee, in basis points, taken from each card payment. */
+  application_fee_bps: number
+  /** That fee on `amount_cents`; `null` when the amount is. */
+  application_fee_cents: number | null
 }
 
 export interface CreateChargeRequest {

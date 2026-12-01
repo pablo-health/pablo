@@ -12,7 +12,8 @@ that response cannot cover:
 * ``charge.refunded`` — a refund the practice issued in its own dashboard.
   This app never initiates refunds, so this event is the only way the ledger
   learns of one. Partial or full both flip the row to ``refunded``; exact
-  amounts live at the processor.
+  amounts live at the processor. A charge that carried an application fee
+  gets the matching share of the fee back (``app.payments.fee_refund``).
 * ``charge.dispute.created`` / ``charge.dispute.closed`` — a chargeback. Not
   a refund: nothing has moved, so the row goes ``disputed``, and closing
   resolves to ``succeeded`` (won) or ``dispute_lost``. Evidence and
@@ -73,6 +74,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 
 from ..auth.route_security import truly_public
+from ..payments.fee_refund import refund_application_fee
 from ..payments.reconcile import (
     METADATA_CHARGE_ID,
     METADATA_PRACTICE_ID,
@@ -238,6 +240,10 @@ async def payment_webhook(
             payment_intent_id=payment_intent_id,
             reason="event user id does not match the ledger row's creator",
         )
+
+    # Before recording: a fee that could not be returned raises 503, and the
+    # redelivery retries it.
+    refund_application_fee(event_type, obj, settings)
 
     # APPLIED or STALE — both handled. A stale delivery is a late duplicate of
     # something already applied, so a retry could only reach the same answer;
