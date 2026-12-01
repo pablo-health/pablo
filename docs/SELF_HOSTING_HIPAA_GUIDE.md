@@ -65,6 +65,7 @@ practice. "Google" means what the Google Cloud BAA covers once you accept it.
 | Safeguard | Pablo | You | Google |
 |---|---|---|---|
 | BAA with Google Cloud | Asks whether it is accepted before building anything | Accept it in the console, for the account that owns the project | — |
+| BAA with Google Workspace (Calendar, Meet) | — | Accept it before connecting a calendar or using Meet. Accepted separately from the Google Cloud one, in the Workspace Admin console; a personal Google account cannot accept it | — |
 | BAA with AssemblyAI (transcription) | Asks; stores the key only if you say yes | Sign it before turning transcription on | — |
 | Vertex AI terms | Sends notes through Vertex in your project | Confirm coverage with Google (see below) | Covered under the BAA per Google's list |
 | Encryption in transit | Caddy TLS; the backend refuses plain HTTP outside development | Keep your own domain's DNS pointed at the VM | — |
@@ -112,9 +113,10 @@ Do these once the installer prints "Pablo is running".
 4. **Write your recovery steps down** where someone other than you can
    find them. [Operations](self-hosting/operations.md#restoring) has the
    outline.
-5. **Record your BAAs**: Google Cloud (date accepted), AssemblyAI if used,
-   your email provider if used. `docs/compliance/baa-manifest.yaml` is a
-   starting list; fill in the dates for your copy.
+5. **Record your BAAs**: Google Cloud (date accepted), Google Workspace if
+   you connect a calendar or use Meet, AssemblyAI if used, your email
+   provider if used. `docs/compliance/baa-manifest.yaml` is a starting
+   list; fill in the dates for your copy.
 6. **Confirm Vertex AI coverage with Google** for the global endpoint and
    the preview model (see below).
 7. **Register the deployment** at [pablo.health/register](https://pablo.health/register)
@@ -254,9 +256,26 @@ default). Format and contents: [docs/reference/export-format.md](reference/expor
 |---|---|---|---|
 | Google Cloud | Always: the VM, disks, buckets, Secret Manager, Identity Platform, Cloud Logging, Cloud Tasks | Google Cloud BAA, accepted once in the console | The installer refuses to proceed until you say it is accepted |
 | Google Vertex AI (Gemini) | Every note draft | Under the Google Cloud BAA, per Google's covered-services list | `GOOGLE_GENAI_USE_VERTEXAI=true` keeps calls inside your project; the public Gemini API is not used |
+| Google Workspace (Calendar, Meet) | If you connect a Google calendar or hold sessions on Meet: each appointment's time, title and appointment type are written to the calendar, and the session itself runs on Meet | Google's BAA accepted for Workspace, by a Workspace administrator in the Admin console. Accepting it for your Cloud project does not do this | Off until you set up the OAuth client and connect a calendar. Titles say "Therapy Session" unless you choose initials or names |
 | AssemblyAI | Session audio, if transcription is on | Direct BAA with AssemblyAI | The installer asks; saying yes is your statement that it is signed |
 | Your email provider | Portal invitations, booking confirmations, if you configure SMTP | Your BAA with that provider | Off until you set `SMTP_*`; an invitation names the client and the practice, which is PHI |
 | Pablo Health | Never | None needed | — |
+
+**Google's BAA is accepted in two places, and you may need both.** The one
+you accept in the Cloud console covers the server and everything in your
+project. Calendar and Meet belong to Google Workspace, where an
+administrator accepts the BAA separately, in the Admin console under
+Account settings, Legal and compliance. Accepting one does nothing for the
+other.
+
+- Connect only a Google Workspace account whose administrator has accepted
+  the BAA there
+  ([Google's instructions](https://support.google.com/a/answer/3407054)).
+- **A personal Google account (`@gmail.com`) cannot be used** for Calendar
+  or Meet with client appointments. Google offers the BAA to Workspace
+  customers, not to personal accounts.
+- If you never connect a calendar and hold sessions somewhere else, you do
+  not need the Workspace BAA.
 
 **Two things to confirm with Google before real sessions go through
 Vertex.** The installer sets `VERTEX_REGION=global`, the global endpoint,

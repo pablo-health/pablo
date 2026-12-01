@@ -111,10 +111,11 @@ docker compose up
 
 Self-hosting Pablo means **you** are the covered entity. The [Self-Hosting HIPAA Guide](docs/SELF_HOSTING_HIPAA_GUIDE.md) says what `install.sh` builds, what it does not (no alerting, no scheduled purge, audit retention set but not locked), and a shared-responsibility matrix for the rest.
 
-Two things worth flagging up front for self-hosters:
+Three things worth flagging up front for self-hosters:
 
 1. **Sign the Google Cloud BAA** before you deploy. It's free, takes a few minutes, and covers Compute Engine / Cloud Storage / Secret Manager / Identity Platform / Vertex AI. Console → Settings → Compliance → Business Associate Agreement.
 2. **Pick your transcription provider and its BAA.** `assemblyai` is the only transcription backend wired for deployment today — it's lower ops, but requires a direct BAA with AssemblyAI before any PHI is sent. A self-hosted `whisper` path (Cloud Batch + spot GPUs, covered by the Google Cloud BAA and needing no third-party BAA) is planned but not yet operational. `install.sh` asks whether to turn on transcription; saying yes is your statement that the AssemblyAI BAA is signed. Otherwise transcription stays off. Details in the [Self-Hosting HIPAA Guide](docs/SELF_HOSTING_HIPAA_GUIDE.md#business-associate-agreements).
+3. **Google Calendar and Meet need the BAA accepted a second time, for Google Workspace.** Accepting it for your Cloud project does not cover them; a Workspace administrator accepts it separately in the Admin console. Connect only a Workspace account. A personal Google account (`@gmail.com`) cannot be used, because Google offers the BAA to Workspace customers only.
 
 ## Want Managed Hosting?
 
