@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import statistics
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
     import re
@@ -146,12 +147,18 @@ class ReviewPayload:
     entries: list[dict]
     user_aggregates: list[dict]
     summary: dict[str, Any]
+    actors: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Names and emails by user_id, for the report only: kept out of
+    # ``to_dict`` because a same-surname row plus the user's name is the
+    # client's surname.
+    people: dict[str, dict[str, str | None]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "entries": self.entries,
             "user_aggregates": self.user_aggregates,
             "summary": self.summary,
+            "actors": self.actors,
         }
 
 
@@ -181,6 +188,8 @@ class AuditReviewService:
         review_mode: str = "daily",
         internal_actor_email_pattern: re.Pattern[str] | None = None,
         practice_member_ids: set[str] | None = None,
+        practice_owner_email: str | None = None,
+        display_timezone: str = "UTC",
     ) -> ReviewPayload:
         """Build the full review payload.
 
@@ -216,6 +225,10 @@ class AuditReviewService:
         admins. When exactly one of them is not an internal actor, the
         practice is single-clinician and ``RELATIONSHIP_FLAGS`` are
         informational. ``None`` (no roster) keeps them alarming.
+
+        ``actors`` says who each user in the window is (role, owner, when
+        they acted); ``people`` holds their names for the report. Times are
+        shown in UTC and in ``display_timezone``.
         """
         internal_actors = internal_actor_user_ids or set()
         entries = self._audit.metadata_for_review(
@@ -286,8 +299,73 @@ class AuditReviewService:
         curated = self._curate_entries(entries, aggregates)
         summary["entries_sent"] = len(curated)
         summary["entries_omitted"] = len(entries) - len(curated)
+        zone = ZoneInfo(display_timezone)
+        now = datetime.now(UTC)
+        summary["review_window"] = {
+            "hours": window_hours,
+            "span": _span(now - timedelta(hours=window_hours), now, zone),
+        }
+        actors, people = self._actors(
+            entries,
+            aggregates,
+            internal_actors=internal_actors,
+            member_ids=practice_member_ids,
+            owner_email=practice_owner_email,
+            zone=zone,
+        )
 
-        return ReviewPayload(entries=curated, user_aggregates=aggregates, summary=summary)
+        return ReviewPayload(
+            entries=curated,
+            user_aggregates=aggregates,
+            summary=summary,
+            actors=actors,
+            people=people,
+        )
+
+    def _actors(
+        self,
+        entries: list[dict],
+        aggregates: list[dict],
+        *,
+        internal_actors: set[str],
+        member_ids: set[str] | None,
+        owner_email: str | None,
+        zone: ZoneInfo,
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, str | None]]]:
+        """Who each user in the window is, when they acted and were flagged,
+        and (apart, for the report only) their name and email."""
+        alerted = {a["user_id"] for a in aggregates}
+        times: dict[str, list[datetime]] = defaultdict(list)
+        flagged: dict[str, list[datetime]] = defaultdict(list)
+        for e in entries:
+            ts = _parse_iso(e["timestamp"])
+            times[e["user_id"]].append(ts)
+            if self._is_interesting(e) or e["user_id"] in alerted:
+                flagged[e["user_id"]].append(ts)
+        out: dict[str, dict[str, Any]] = {}
+        people: dict[str, dict[str, str | None]] = {}
+        for uid in sorted(set(times) | alerted):
+            user = self._users.get(uid)
+            email = getattr(user, "email", None)
+            people[uid] = {"name": getattr(user, "name", None), "email": email}
+            out[uid] = {
+                "role": _role(
+                    uid,
+                    user=user,
+                    internal_actors=internal_actors,
+                    member_ids=member_ids,
+                ),
+                "is_practice_owner": bool(
+                    email and owner_email and email.casefold() == owner_email.casefold()
+                ),
+                "activity_span": _span(min(times[uid]), max(times[uid]), zone)
+                if times[uid]
+                else None,
+                "flagged_span": _span(min(flagged[uid]), max(flagged[uid]), zone)
+                if flagged[uid]
+                else None,
+            }
+        return out, people
 
     # ---------- per-row enrichment ----------
 
@@ -660,6 +738,33 @@ class AuditReviewService:
 
 def _parse_iso(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def _span(start: datetime, end: datetime, zone: ZoneInfo) -> str:
+    """``start → end`` in UTC, then in ``zone``, minutes resolution."""
+    fmt = "%Y-%m-%d %H:%M"
+    utc = f"{start.astimezone(UTC):{fmt}} → {end.astimezone(UTC):{fmt}} UTC"
+    if zone.key == "UTC":
+        return utc
+    return f"{utc} ({start.astimezone(zone):{fmt}} → {end.astimezone(zone):{fmt}} {zone.key})"
+
+
+def _role(
+    user_id: str,
+    *,
+    user: Any,
+    internal_actors: set[str],
+    member_ids: set[str] | None,
+) -> str:
+    if user is None:
+        return "deleted or unknown account"
+    if user_id in internal_actors:
+        return "internal actor"
+    if member_ids is not None and user_id in member_ids:
+        return "practice member"
+    if getattr(user, "is_platform_admin", False):
+        return "platform admin"
+    return "roster unavailable" if member_ids is None else "not on this practice's roster"
 
 
 def _extract_surname(full_name: str | None) -> str | None:

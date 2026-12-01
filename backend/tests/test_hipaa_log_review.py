@@ -641,3 +641,157 @@ class TestPracticeRoster:
 
     def test_no_tenant_means_no_roster(self) -> None:
         assert hipaa_log_review._practice_roster(self._session(None), "practice_x") is None
+
+
+class TestPracticeRecord:
+    def _session(self, row: object) -> MagicMock:
+        session = MagicMock()
+        session.execute.return_value.first.return_value = row
+        return session
+
+    def _row(self, *, deleted: bool = False, pentest: bool = False) -> MagicMock:
+        row = MagicMock()
+        row.id, row.name, row.owner_email = "pr1", "Quiet Pines Counseling", "owner@x.test"
+        row.is_pentest, row.deleted_at = pentest, ("2026-11-30" if deleted else None)
+        return row
+
+    def test_names_the_practice_with_deployment_labels(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        monkeypatch.setattr(hipaa_log_review, "_practice_label_providers", [])
+        hipaa_log_review.register_practice_labels(lambda pid: {"plan": f"plan-of-{pid}"})
+        record = hipaa_log_review._practice_record(self._session(self._row()), "practice_x")
+        assert record == {
+            "name": "Quiet Pines Counseling",
+            "owner_email": "owner@x.test",
+            "is_test": False,
+            "deleted": False,
+            "labels": {"plan": "plan-of-pr1"},
+        }
+
+    def test_deleted_and_test_practices_say_so(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        monkeypatch.setattr(hipaa_log_review, "_practice_label_providers", [])
+        row = self._row(deleted=True, pentest=True)
+        record = hipaa_log_review._practice_record(self._session(row), "practice_x")
+        assert record["deleted"] is True
+        assert record["is_test"] is True
+
+    def test_no_registry_row(self) -> None:
+        record = hipaa_log_review._practice_record(self._session(None), "practice")
+        assert record["name"] is None
+        assert record["owner_email"] is None
+
+    def test_a_failing_label_provider_does_not_fail_the_review(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        def boom(_pid: str) -> dict[str, str]:
+            raise RuntimeError
+
+        monkeypatch.setattr(hipaa_log_review, "_practice_label_providers", [boom])
+        record = hipaa_log_review._practice_record(self._session(self._row()), "practice_x")
+        assert record["labels"] == {}
+
+
+class TestReportHeader:
+    def _payload(self) -> dict:  # type: ignore[type-arg]
+        return {
+            "entries": [],
+            "user_aggregates": [],
+            "summary": {
+                "total_entries": 3,
+                "entries_sent": 3,
+                "distinct_users": 2,
+                "distinct_patients": 1,
+                "needs_model_review": True,
+                "review_window": {
+                    "hours": 720,
+                    "span": "2026-11-01 07:00 → 2026-12-01 07:00 UTC",
+                },
+            },
+            "actors": {
+                "u1": {
+                    "role": "practice member",
+                    "is_practice_owner": True,
+                    "activity_span": "2026-11-02 14:00 → 2026-11-02 16:00 UTC",
+                    "flagged_span": "2026-11-02 14:00 → 2026-11-02 15:00 UTC",
+                },
+                "u2": {
+                    "role": "practice member",
+                    "is_practice_owner": False,
+                    "activity_span": "2026-11-03 14:00 → 2026-11-03 14:00 UTC",
+                    "flagged_span": None,
+                },
+            },
+            "people": {
+                "u1": {"name": "Jane Smith", "email": "jane@x.test"},
+                "u2": {"name": "Quiet Colleague", "email": "q@x.test"},
+            },
+            "practice": {
+                "name": "Quiet Pines Counseling",
+                "is_test": True,
+                "deleted": False,
+                "labels": {"plan": "Solo"},
+            },
+        }
+
+    def test_monthly_report_names_practice_window_and_people(self) -> None:
+        report = "## Anomalies\n1. Severity: MEDIUM — x\n\nOverall severity: MEDIUM\n"
+        with (
+            patch.object(hipaa_log_review, "_load_review_payload", return_value=self._payload()),
+            patch.object(hipaa_log_review, "_ask_model", return_value=report),
+            patch.object(hipaa_log_review, "_write_report", return_value="stdout://r") as w,
+            patch.object(hipaa_log_review, "_notify_high_finding"),
+        ):
+            hipaa_log_review._review_tenant(
+                practice_schema="practice_x",
+                window_hours=720,
+                review_mode="monthly",
+                gcs_bucket=None,
+            )
+        written = w.call_args.args[0]
+        assert written.startswith(
+            "# HIPAA Log Review — Quiet Pines Counseling (plan: Solo, test practice)\n"
+            "Window: 720 hours, 2026-11-01 07:00 → 2026-12-01 07:00 UTC\n"
+        )
+        assert (
+            "- Jane Smith <jane@x.test>, practice member, practice owner (user u1): "
+            "flagged 2026-11-02 14:00 → 2026-11-02 15:00 UTC; "
+            "all activity 2026-11-02 14:00 → 2026-11-02 16:00 UTC"
+        ) in written
+        # Only people tied to a flag are listed.
+        assert "Quiet Colleague" not in written
+        assert "24-hour" not in written
+        assert written.endswith(report)
+
+    def test_deleted_practice_and_no_flags(self) -> None:
+        payload = self._payload()
+        payload["practice"] = {"name": None, "is_test": False, "deleted": True}
+        payload["actors"]["u1"]["flagged_span"] = None
+        header = hipaa_log_review._report_header(payload)
+        assert header.startswith(
+            "# HIPAA Log Review — practice with no registry record (deleted)\n"
+        )
+        assert "No flagged activity." in header
+
+    def test_names_never_reach_the_model(self) -> None:
+        with patch(
+            "app.services.text_llm_gateway.generate_text", return_value="Overall severity: NONE"
+        ) as gen:
+            hipaa_log_review._ask_model(self._payload(), review_mode="monthly")
+        sent = gen.call_args.kwargs["user_content"]
+        assert "Jane Smith" not in sent
+        assert "jane@x.test" not in sent
+        assert '"u1"' in sent
+        assert "state its start and end dates" in gen.call_args.kwargs["system_prompt"]
+
+    def test_prompts_state_the_window_dates(self) -> None:
+        assert "reviewing 24 hours" not in hipaa_log_review.SYSTEM_PROMPT
+        assert "summary.review_window" in hipaa_log_review.SYSTEM_PROMPT
+        assert "never write or guess one" in hipaa_log_review.SYSTEM_PROMPT
+
+
+class TestOwnerTimezone:
+    def test_owner_preference_else_utc(self) -> None:
+        repo = MagicMock()
+        repo.get_by_email.return_value.id = "owner"
+        repo.get_preferences.return_value.timezone = "America/Chicago"
+        assert hipaa_log_review._owner_timezone(repo, "o@x.test") == "America/Chicago"
+        repo.get_by_email.return_value = None
+        assert hipaa_log_review._owner_timezone(repo, "o@x.test") == "UTC"
+        assert hipaa_log_review._owner_timezone(repo, None) == "UTC"
