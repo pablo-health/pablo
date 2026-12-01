@@ -73,7 +73,7 @@ Four that are easy to get wrong:
 
 1. **Audit every PHI route.** A route in `backend/app/routes/` that touches patients, sessions, soap_notes or appointments takes `audit: AuditService = Depends(get_audit_service)` and calls the matching `audit.log_*` before returning — full rule in [`backend/app/routes/CLAUDE.md`](backend/app/routes/CLAUDE.md).
 2. **No underscore-prefixed `_audit` / `_http_request` parameters.** The `_` marks the value unused and silently bypasses #1 — full rule in [`backend/app/routes/CLAUDE.md`](backend/app/routes/CLAUDE.md).
-3. **No raw SQL in route handlers.** No `session.execute(select(...))` in a route; go through `backend/app/repositories/` — full rule in [`backend/app/routes/CLAUDE.md`](backend/app/routes/CLAUDE.md).
+3. (retired 2026-12-01)
 4. **Models and migrations ship together.** A model change carries a same-commit migration in its own chain (`models.py` → `backend/alembic/`, `platform_models.py` → `backend/alembic_platform/`; platform DDL never goes in the tenant chain), the regenerated template for whichever chain you touched (`backend/scripts/regen_tenant_template.py` / `regen_platform_schema.py`), and an RLS classification for any new tenant table — full rule, migration order and RLS layers in [`backend/app/db/CLAUDE.md`](backend/app/db/CLAUDE.md).
 5. **PHI never enters stdout.** No `logger.info("... {patient_name}
    ...")` or `print(patient.*)` in `backend/app/`. Use `AuditService`
@@ -99,28 +99,19 @@ Four that are easy to get wrong:
    `make check` (= `make lint` + `make test`). Reporting "pytest
    passed, ruff passed" is not a substitute.
 
-9. **Diagnostic compares against another ref use `git show`, not
-   `git checkout <ref> -- <path>`.** The checkout form rewrites your
-   working tree with the other ref's content and is easy to clobber
-   uncommitted work with. Use `git show <ref>:path/to/file` for a
-   single file, or `git worktree add /tmp/refname <ref>` for a whole
-   tree you can `cd` into. Never use `git checkout main -- backend/`
-   to "quickly see what main looks like" — that's a foot-gun, not a
-   diff.
-
-10. **Don't let beads state ride into code commits.** `core.hooksPath`
-    is set to `.beads/hooks/`, so a `pre-commit` hook runs on every
-    commit and a fresh worktree's `post-checkout` dirties the beads
-    DB. `export.git-add` is set to `false` (`bd config get
-    export.git-add`), so the auto-exported `.beads/issues.jsonl` is no
-    longer auto-staged. The published board export lives on the
-    `beads-metadata` branch, not main (`git fetch origin beads-metadata
-    && git show FETCH_HEAD:.beads/issues.jsonl`); on main the file is
-    untracked and ignored, and must not be committed back. When
-    committing code, `git add` explicit paths (never `git add -A` /
-    `git add .`) so that churn stays out of your commit.
-    If beads files ever sneak into the index, `git restore --staged`
-    them.
+9. **Don't let beads state ride into code commits.** `core.hooksPath`
+   is set to `.beads/hooks/`, so a `pre-commit` hook runs on every
+   commit and a fresh worktree's `post-checkout` dirties the beads
+   DB. `export.git-add` is set to `false` (`bd config get
+   export.git-add`), so the auto-exported `.beads/issues.jsonl` is no
+   longer auto-staged. The published board export lives on the
+   `beads-metadata` branch, not main (`git fetch origin beads-metadata
+   && git show FETCH_HEAD:.beads/issues.jsonl`); on main the file is
+   untracked and ignored, and must not be committed back. When
+   committing code, `git add` explicit paths (never `git add -A` /
+   `git add .`) so that churn stays out of your commit.
+   If beads files ever sneak into the index, `git restore --staged`
+   them.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:ca08a54f -->
 ## How `main` is governed
