@@ -30,3 +30,15 @@ import type { ReactNode } from "react"
 export function ClaimsSetupSteps(): ReactNode {
   return null
 }
+
+/**
+ * Whether this practice files insurance claims here. The base build says yes.
+ *
+ * A deployment may answer per practice. `false` leaves Billing to card
+ * payments, balances and reports: no Claims or Remittances tab, no claim
+ * prompts above the tabs, and no claim actions in the unbilled queue. While
+ * the answer is still loading, answer `false`, so claims work never flashes in.
+ */
+export function useFilesClaims(): boolean {
+  return true
+}

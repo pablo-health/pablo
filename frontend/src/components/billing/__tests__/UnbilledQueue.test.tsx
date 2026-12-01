@@ -21,6 +21,11 @@ import { UnbilledQueue } from "../UnbilledQueue"
 import type { UnbilledSessionItem } from "@/types/billing"
 
 const useUnbilledQueue = vi.hoisted(() => vi.fn())
+const filesClaims = vi.hoisted(() => ({ value: true }))
+
+vi.mock("../billingSlots.extensions", () => ({
+  useFilesClaims: () => filesClaims.value,
+}))
 
 vi.mock("@/hooks/useBilling", () => ({
   useUnbilledQueue: (...args: unknown[]) => useUnbilledQueue(...args),
@@ -248,5 +253,33 @@ describe("UnbilledQueue copay", () => {
       "href",
       "/dashboard/sessions/sess-1",
     )
+  })
+})
+
+describe("UnbilledQueue for a practice that files no claims", () => {
+  it("charges a covered client the full rate, with no copay and no claim", () => {
+    filesClaims.value = false
+    try {
+      useUnbilledQueue.mockReturnValue({
+        data: {
+          items: [
+            item({ has_coverage: true, copay_cents: 2500 }),
+            item({
+              session_id: "sess-2",
+              has_coverage: true,
+              claim: { id: "c1", control_number: "88659891", state: "validated", frequency_code: "1" },
+            }),
+          ],
+        },
+        isLoading: false,
+      })
+      render(<UnbilledQueue />)
+      expect(screen.queryByTestId("file-claim")).not.toBeInTheDocument()
+      expect(screen.queryByTestId("queue-claim-link")).not.toBeInTheDocument()
+      expect(screen.queryByText(/copay/i)).not.toBeInTheDocument()
+      expect(screen.getAllByRole("link", { name: "Charge card" })).toHaveLength(2)
+    } finally {
+      filesClaims.value = true
+    }
   })
 })
