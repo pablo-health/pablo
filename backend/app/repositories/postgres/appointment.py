@@ -21,6 +21,7 @@ from ...scheduling_engine.models.appointment import Appointment, AppointmentStat
 from ...scheduling_engine.repositories.appointment import AppointmentRepository
 from ...utcnow import utc_now
 from ._grants import live_grant
+from .patient import _is_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -301,7 +302,12 @@ class PostgresAppointmentRepository(AppointmentRepository):
 
     def count_by_range(self, user_id: str, start: str | datetime, end: str | datetime) -> int:
         """Aggregate variant of :meth:`list_by_range` — one COUNT, no rows
-        materialised, valid under column-scoped grants."""
+        materialised, valid under column-scoped grants.
+
+        ``user_id`` may be an audit actor id as recorded, which need not be
+        a uuid; such an actor owns no appointments, so the count is 0."""
+        if not _is_uuid(user_id):
+            return 0
         return (
             self._session.scalar(
                 select(func.count())
