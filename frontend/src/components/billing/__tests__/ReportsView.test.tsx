@@ -16,6 +16,11 @@ import { ReportsView } from "../ReportsView"
 import type { BillingReportResponse } from "@/types/billingReport"
 
 const mockUseBillingReport = vi.fn()
+const filesClaims = vi.hoisted(() => ({ value: true as boolean | undefined }))
+
+vi.mock("../billingSlots.extensions", () => ({
+  useFilesClaims: () => filesClaims.value,
+}))
 
 vi.mock("@/hooks/useBilling", () => ({
   useBillingReport: () => mockUseBillingReport(),
@@ -118,5 +123,22 @@ describe("ReportsView", () => {
     render(<ReportsView />)
 
     expect(screen.getByText("boom")).toBeInTheDocument()
+  })
+})
+
+describe("ReportsView for a practice that files no claims", () => {
+  it.each([false, undefined])("leaves out payer mix and claim lag when the slot answers %s", (answer) => {
+    filesClaims.value = answer
+    try {
+      setup(emptyReport())
+
+      expect(screen.getByText(/Nothing is currently owed/)).toBeInTheDocument()
+      expect(screen.getByText(/Nothing was billed in this window/)).toBeInTheDocument()
+      expect(screen.queryByText("Payer mix")).not.toBeInTheDocument()
+      expect(screen.queryByText("Claim-to-payment lag")).not.toBeInTheDocument()
+      expect(screen.queryByText(/claims/i)).not.toBeInTheDocument()
+    } finally {
+      filesClaims.value = true
+    }
   })
 })
