@@ -132,6 +132,8 @@ export interface CredentialBlockProps {
    * false). The app's own gate still asks for the passkey afterwards.
    */
   skipPasskeyStepUp?: boolean
+  /** Where the sign-up verification email leads back to (default "/login"). */
+  verifyEmailContinuePath?: string
   /** Host-supplied message surfaced in the block's error slot. */
   notice?: string
   /**
@@ -157,6 +159,7 @@ export function CredentialBlock({
   showLastUsed = false,
   showAuthReset = false,
   skipPasskeyStepUp = false,
+  verifyEmailContinuePath = "/login",
   notice,
   signUp,
   onSignUpChange,
@@ -334,7 +337,7 @@ export function CredentialBlock({
         password
       )
       await sendEmailVerification(credential.user, {
-        url: `${window.location.origin}/login`,
+        url: `${window.location.origin}${verifyEmailContinuePath}`,
       })
       setStep("verify-email")
     } catch (err) {
@@ -483,7 +486,7 @@ export function CredentialBlock({
       }
       try {
         await sendEmailVerification(auth.currentUser, {
-          url: `${window.location.origin}/login`,
+          url: `${window.location.origin}${verifyEmailContinuePath}`,
         })
         setResendSent(true)
       } catch (err) {

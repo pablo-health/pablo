@@ -12,7 +12,7 @@
  * redeemed before anything resolved the account.
  */
 
-import { ApiClient, ensureEmulatorUser } from "../fixtures/api"
+import { ApiClient, ensureEmulatorUser, verifyEmailActionPath } from "../fixtures/api"
 import { expect, test } from "../fixtures/auth"
 import { freshPracticeApi } from "../fixtures/freshPractice"
 import { firstLink, mail } from "../fixtures/mail"
@@ -81,6 +81,50 @@ test.describe("@practice-invite an invitation joins whichever account accepts it
       await expect(
         page.getByRole("heading", { name: "This invitation can’t be used" }),
       ).toBeVisible()
+    } finally {
+      await context.close()
+    }
+  })
+
+  // The verification link opens in a tab of its own. Were it to land on the
+  // dashboard, that tab would place the account before the first tab's Join.
+  test("an account created by email from the invitation verifies, then joins", async ({
+    browser,
+  }, testInfo) => {
+    const invited = `e2e-invite-signs-up-${Date.now()}-${testInfo.retry}@example.com`
+    const owner = await freshPracticeApi("invites")
+    await owner.post("/api/practice/invites", { email: invited })
+    const link = new URL(firstLink(await mail.waitFor(invited)))
+
+    const context = await browser.newContext({
+      baseURL: BASE_URL,
+      storageState: { cookies: [], origins: [] },
+    })
+    try {
+      const page = await context.newPage()
+      await page.goto(`/invite${link.hash}`)
+      await page.getByRole("link", { name: "Sign in to accept" }).click()
+      await page.waitForURL(/\/login\?returnTo=%2Finvite/)
+      await page.getByRole("button", { name: "Create account" }).click()
+      await page.getByLabel("Email").fill(invited)
+      await page.getByLabel("Create Password").fill(PASSWORD)
+      await page.getByLabel("Confirm Password").fill(PASSWORD)
+      await page.getByRole("button", { name: "Create Account", exact: true }).click()
+      await expect(page.getByRole("heading", { name: "Check Your Email" })).toBeVisible()
+
+      const verifyTab = await context.newPage()
+      await verifyTab.goto(await verifyEmailActionPath(invited))
+      await verifyTab.waitForURL(/\/invite$/)
+      await expect(verifyTab.getByRole("heading", { name: "Open your invitation" })).toBeVisible()
+
+      await page.getByRole("button", { name: "Back to Sign In" }).click()
+      await page.waitForURL(/\/invite$/)
+      await page.getByRole("button", { name: `Join ${PRACTICE_NAME}` }).click()
+      await page.waitForURL(/\/dashboard/)
+
+      const joined = await ApiClient.forUser(invited, PASSWORD)
+      const status = await joined.get<{ practice_id?: string }>("/api/users/me/status")
+      expect(status.practice_id).toBe(PRACTICE_ID)
     } finally {
       await context.close()
     }

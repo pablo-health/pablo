@@ -197,6 +197,9 @@ export function FirebaseLoginScreen() {
       // The probe's status read would place a new account in a practice
       // before the invitation it came to accept can.
       skipPasskeyStepUp={destination === INVITE_PATH}
+      // Verifying in a new tab must land on the invitation, not the dashboard,
+      // whose first request would place the account first.
+      verifyEmailContinuePath={destination === INVITE_PATH ? INVITE_PATH : undefined}
       email={email}
       onEmailChange={setEmail}
       showLastUsed

@@ -132,4 +132,15 @@ describe("FirebaseLoginScreen destination", () => {
     render(<FirebaseLoginScreen />)
     expect(blockProps.skipPasskeyStepUp).toBe(false)
   })
+
+  it("sends a sign-up's verification email to the invitation only on the way to one", () => {
+    window.history.replaceState({}, "", "/login?returnTo=%2Finvite")
+    const { unmount } = render(<FirebaseLoginScreen />)
+    expect(blockProps.verifyEmailContinuePath).toBe("/invite")
+    unmount()
+
+    window.history.replaceState({}, "", "/login?returnTo=%2Fclients")
+    render(<FirebaseLoginScreen />)
+    expect(blockProps.verifyEmailContinuePath).toBeUndefined()
+  })
 })

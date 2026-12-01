@@ -134,13 +134,22 @@ describe("InviteAcceptance", () => {
     expect(screen.queryByText(/ALREADY_IN_PRACTICE/)).toBeNull()
   })
 
-  it("says the link doesn't work when there is no token", async () => {
+  it("asks for the invitation link in a tab that has no token", async () => {
     arriveWith("")
+    render(<InviteAcceptance />)
+
+    expect(await screen.findByRole("heading", { name: "Open your invitation" })).toBeVisible()
+    expect(previewInvite).not.toHaveBeenCalled()
+  })
+
+  it("says the link doesn't work when the server doesn't know the token", async () => {
+    arriveWith(`#${TOKEN}`)
+    previewInvite.mockRejectedValue(new ApiError("NOT_FOUND", "no", undefined, 404))
     render(<InviteAcceptance />)
 
     expect(
       await screen.findByRole("heading", { name: "This invitation link doesn’t work" }),
     ).toBeVisible()
-    expect(previewInvite).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(INVITE_TOKEN_KEY)).toBeNull()
   })
 })

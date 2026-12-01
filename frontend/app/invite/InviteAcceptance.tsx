@@ -38,6 +38,7 @@ function takeToken(): string | null {
 type View =
   | { kind: "loading" }
   | { kind: "failed" }
+  | { kind: "missing" }
   | { kind: "broken" }
   | { kind: "gone" }
   | { kind: "open"; practiceName: string; invitedEmail: string }
@@ -61,7 +62,7 @@ export function InviteAcceptance() {
     const found = takeToken()
     void (async () => {
       if (!found) {
-        setView({ kind: "broken" })
+        setView({ kind: "missing" })
         return
       }
       setToken(found)
@@ -170,6 +171,14 @@ function Body({
       return <Text>Opening your invitation…</Text>
     case "failed":
       return <Text>We couldn&rsquo;t open your invitation. Reload the page to try again.</Text>
+    // A tab of its own, such as the one a verification email opens, has no token.
+    case "missing":
+      return (
+        <>
+          <Heading>Open your invitation</Heading>
+          <Text>To join the practice, open the link in your invitation email.</Text>
+        </>
+      )
     case "broken":
       return (
         <>

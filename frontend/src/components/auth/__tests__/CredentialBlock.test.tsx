@@ -23,6 +23,8 @@ const {
   reportFrontendError,
   clearFirebaseAuthStorage,
   useOptionalConfig,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
 } = vi.hoisted(() => ({
   signInWithEmailAndPassword: vi.fn(),
   signInWithCustomToken: vi.fn(),
@@ -36,6 +38,8 @@ const {
   reportFrontendError: vi.fn(),
   clearFirebaseAuthStorage: vi.fn(),
   useOptionalConfig: vi.fn(),
+  createUserWithEmailAndPassword: vi.fn(),
+  sendEmailVerification: vi.fn(),
 }))
 
 vi.mock("firebase/auth", () => ({
@@ -44,8 +48,8 @@ vi.mock("firebase/auth", () => ({
   signInWithEmailAndPassword,
   signInWithCustomToken,
   sendPasswordResetEmail: vi.fn(),
-  createUserWithEmailAndPassword: vi.fn(),
-  sendEmailVerification: vi.fn(),
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
   GoogleAuthProvider: vi.fn(),
   getMultiFactorResolver: vi.fn(),
 }))
@@ -185,6 +189,31 @@ describe("CredentialBlock passkey step-up", () => {
 
     await waitFor(() => expect(onCredential).toHaveBeenCalledWith(credential, "email"))
     expect(getUserStatus).not.toHaveBeenCalled()
+  })
+})
+
+describe("CredentialBlock sign-up", () => {
+  it("sends the verification email back to the path the host names", async () => {
+    const user = { uid: "new" }
+    createUserWithEmailAndPassword.mockResolvedValue({ user })
+    sendEmailVerification.mockResolvedValue(undefined)
+
+    const { container } = renderBlock({ signUp: true, verifyEmailContinuePath: "/invite" })
+    fireEvent.change(container.querySelector("#email")!, {
+      target: { value: "invitee@example.com" },
+    })
+    for (const id of ["#password", "#confirmPassword"]) {
+      fireEvent.change(container.querySelector(id)!, {
+        target: { value: "correct horse battery" },
+      })
+    }
+    fireEvent.submit(container.querySelector("form")!)
+
+    await waitFor(() =>
+      expect(sendEmailVerification).toHaveBeenCalledWith(user, {
+        url: `${window.location.origin}/invite`,
+      })
+    )
   })
 })
 
