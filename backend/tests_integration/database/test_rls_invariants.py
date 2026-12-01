@@ -29,7 +29,7 @@ What this asserts:
 3. **Fail-closed contract.** As the ``pablo`` role, without setting
    ``app.current_user_id``, every patient-scoped table must return zero
    rows. This locks in the "no GUC = no rows" invariant that the
-   codebase advertises (e.g. ``enable_rls_on_schema`` docstring). If a
+   codebase advertises (e.g. ``infer_rls_on_schema`` docstring). If a
    future policy edit accidentally allows rows when the GUC is unset,
    this test catches it.
 
@@ -102,7 +102,7 @@ _EFFECTIVE_TABLES: frozenset[str] = frozenset(TENANT_SCOPED_TABLES) | rls_forced
 
 @pytest.fixture(scope="module")
 def tenant_schema(engine: Engine) -> Iterator[str]:
-    from app.db.provisioning import create_practice_schema  # noqa: PLC0415
+    from app.db.provisioning import create_practice_schema
 
     # Warm the pool so the policy CREATEs that reference
     # ``has_patient_access`` (which lives in ``practice``) resolve.
@@ -153,7 +153,7 @@ class TestPabloRoleAttributes:
 class TestTenantRlsEnabled:
     """Every patient-scoped table in a fresh tenant has RLS forced on.
 
-    ``enable_rls_on_schema`` is the function that should put each table
+    ``infer_rls_on_schema`` is the function that should put each table
     in the right state. This test pins its post-condition — if a future
     contributor adds a new patient-scoped table and forgets to teach
     that function about it, the table here will fail the
@@ -425,7 +425,7 @@ class TestRlsGucRearmedAcrossCommit:
     """
 
     def test_guc_survives_mid_session_commit(self, engine: Engine, tenant_schema: str) -> None:
-        from app.db import _current_tenant_schema, _current_user_id  # noqa: PLC0415
+        from app.db import _current_tenant_schema, _current_user_id
 
         seed_user = "a2bb584b-9a12-5fa0-ab07-6b8edf1aef38"
         patient_id = str(uuid.uuid4())
@@ -537,7 +537,7 @@ class TestRlsGucRearmedAcrossCommitOnSyncRoute:
     def test_guc_survives_mid_session_commit_without_contextvar(
         self, engine: Engine, tenant_schema: str
     ) -> None:
-        from app.db import (  # noqa: PLC0415
+        from app.db import (
             _RLS_USER_ID_KEY,
             _current_tenant_schema,
             _current_user_id,
@@ -658,7 +658,7 @@ class TestArmCurrentUserIdEnablesProfileWrite:
                 .one_or_none()
             )
         assert row is not None, "clinician_profiles missing from the provisioned tenant schema"
-        # user_id-scoped, not skipped (the enable_rls_on_schema docstring
+        # user_id-scoped, not skipped (the infer_rls_on_schema docstring
         # once wrongly claimed otherwise).
         assert row["relrowsecurity"], f"clinician_profiles must have RLS enabled. Got {dict(row)}."
         assert row["relforcerowsecurity"], (
@@ -666,7 +666,7 @@ class TestArmCurrentUserIdEnablesProfileWrite:
         )
 
     def test_unarmed_profile_insert_is_rejected(self, engine: Engine, tenant_schema: str) -> None:
-        from sqlalchemy.exc import ProgrammingError  # noqa: PLC0415
+        from sqlalchemy.exc import ProgrammingError
 
         with engine.connect() as conn:
             conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
@@ -689,7 +689,7 @@ class TestArmCurrentUserIdEnablesProfileWrite:
     def test_arm_current_user_id_allows_profile_insert(
         self, engine: Engine, tenant_schema: str
     ) -> None:
-        from app.db import (  # noqa: PLC0415
+        from app.db import (
             _current_tenant_schema,
             _current_user_id,
             arm_current_user_id,
@@ -730,7 +730,7 @@ class TestArmCurrentUserIdEnablesProfileWrite:
 class TestOverlayNotRowScopedRegistry:
     """A deployment can register extra non-row-scoped tenant tables.
 
-    ``enable_rls_on_schema`` refuses to leave a force-RLS'd tenant table
+    ``infer_rls_on_schema`` refuses to leave a force-RLS'd tenant table
     with no policy (a silent deny-all). A deployment-specific tenant
     table that carries only an ``id`` column — its isolation boundary is
     the tenant schema, not a per-row predicate — would trip that guard.
@@ -781,10 +781,10 @@ class TestOverlayNotRowScopedRegistry:
         return row["relrowsecurity"], row["relforcerowsecurity"]
 
     def test_unregistered_id_only_table_raises(self, engine: Engine, bare_schema: str) -> None:
-        from app.db import enable_rls_on_schema  # noqa: PLC0415
+        from app.db import infer_rls_on_schema
 
         with OrmSession(bind=engine) as session, pytest.raises(RuntimeError) as exc:
-            enable_rls_on_schema(session, bare_schema)
+            infer_rls_on_schema(session, bare_schema)
         assert "no RLS policy defined" in str(exc.value), (
             "An id-only tenant table with no policy branch and no "
             "registration must raise the deny-all guard."
@@ -793,9 +793,9 @@ class TestOverlayNotRowScopedRegistry:
     def test_registered_table_is_treated_as_not_row_scoped(
         self, engine: Engine, bare_schema: str
     ) -> None:
-        from app.db import (  # noqa: PLC0415
+        from app.db import (
             _OVERLAY_NOT_ROW_SCOPED,
-            enable_rls_on_schema,
+            infer_rls_on_schema,
             register_overlay_not_row_scoped,
         )
 
@@ -803,10 +803,10 @@ class TestOverlayNotRowScopedRegistry:
         try:
             # (a) No RuntimeError — the guard now treats it as not-row-scoped.
             with OrmSession(bind=engine) as session:
-                enable_rls_on_schema(session, bare_schema)
+                infer_rls_on_schema(session, bare_schema)
 
             # (b) Same RLS state as a built-in not_row_scoped table:
-            # ``enable_rls_on_schema`` leaves RLS disabled on those.
+            # ``infer_rls_on_schema`` leaves RLS disabled on those.
             rowsec, forcesec = self._rls_state(engine, bare_schema, "overlay_only_table")
             assert rowsec is False, (
                 "A registered not-row-scoped table must have RLS left "

@@ -137,10 +137,10 @@ AUDIT_EXEMPT_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # not on the route signature; both handlers delegate to it.
         ("post", "/api/internal/transcription-complete"),  # audited in helper
         ("post", "/api/internal/transcription-poll"),  # delegates to the audited helper
-        # users.py — practice-level retention *policy* (a day count), not
-        # audio content; matches the "/audio" marker on path text alone.
+        # users.py — retention *policy* (a day count), not audio; matches "/audio" on text alone.
         ("get", "/api/users/me/practice/audio-retention"),
         ("put", "/api/users/me/practice/audio-retention"),
+        ("get", "/api/patients/coverage/import/template"),  # a blank CSV, made-up values
         # patient_messages.py — the patient reading their OWN secure
         # messages. Not an omission: the audit log records disclosures, and
         # a person reading their own record is not one. Writes on the same
@@ -490,9 +490,9 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/practice/website/preview/{token}/{path:path}"),  # draft website file
         ("get", "/api/sites/hosts/{host}"),  # host to host, no PHI
         ("get", "/api/sites/hosts/{host}/file"),  # a published website file
-        # coverage.py — the practice's payer list (names, electronic payer
-        # ids, filing deadlines); no client attached. The per-client coverage
-        # routes in the same file live under /api/patients and are audited.
+        ("get", "/api/eligibility/refresh-runs/{run_id}"),  # run and pass counts; no client
+        # coverage.py — the practice's payer list; no client attached. Its
+        # per-client routes live under /api/patients and are audited.
         ("get", "/api/payers"),  # practice payer list; no patient data
         ("post", "/api/payers"),  # adds a payer; no patient data
         ("patch", "/api/payers/{payer_row_id}"),  # edits a payer; no patient data
@@ -561,6 +561,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("patch", "/api/users/me/professional-info"),  # updates caller's own license info
         ("post", "/api/users/me/accept-baa"),  # records caller's own BAA acceptance
         ("post", "/api/users/me/acknowledge-security-guide"),  # records caller's own ack
+        ("post", "/api/users/me/practice-agreement-notice"),  # caller saw the notice
         ("post", "/api/users/me/mfa-enrolled"),  # records caller's own MFA enrollment
         ("put", "/api/users/me/preferences"),  # saves caller's own preferences
         ("patch", "/api/users/me/preferences"),  # changes some of caller's own preferences

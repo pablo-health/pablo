@@ -236,7 +236,7 @@ class TherapySessionRow(Base):
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     video_link: Mapped[str | None] = mapped_column(Text)
     video_platform: Mapped[str | None] = mapped_column(String(30))
-    session_type: Mapped[str | None] = mapped_column(String(30))
+    session_type: Mapped[str | None] = mapped_column(String(100))
     duration_minutes: Mapped[int | None] = mapped_column(Integer)
     source: Mapped[str | None] = mapped_column(String(30))
     notes: Mapped[str | None] = mapped_column(Text)
@@ -361,7 +361,7 @@ class NoteSignatureRow(Base):
     ``app.services.note_signing``), so an after-the-fact change to a signed
     version is detectable.
 
-    Readable exactly when its note is: ``enable_rls_on_schema`` gives it the
+    Readable exactly when its note is: ``infer_rls_on_schema`` gives it the
     note-child policy, so a restricted note's versions stay its author's.
     """
 
@@ -1503,12 +1503,10 @@ class PatientMessageThreadRow(Base):
     it. A reader looking for the access rule should look at
     ``has_patient_access`` and stop.
 
-    ``clinician_last_read_at`` is one timestamp for the practice side, not
-    one per clinician: what a thread list needs is "has anything arrived
-    since somebody here looked", and per-clinician state would be a second
-    table to answer a question nobody asked. The patient side keeps its own
-    per-message ``read_at`` on :class:`PatientMessageRow`, which is a
-    different fact and stays separate.
+    ``clinician_last_read_at`` is no longer read. What a clinician has read
+    is per clinician, in :class:`PatientMessageThreadReadRow`, so a colleague
+    opening a thread leaves it unread for the client's own clinician. The
+    column stays until a later revision drops it.
 
     ``last_message_at`` is denormalized from the newest message so a patient's
     thread list sorts without touching the message table.
@@ -1551,11 +1549,31 @@ class PatientMessageThreadRow(Base):
     )
 
 
+class PatientMessageThreadReadRow(Base):
+    """When one clinician last read one thread.
+
+    A clinician's unread count for a thread is the client's messages newer
+    than their own row; no row means all of them. ``user_id`` gives the table
+    the direct-ownership row policy, so each clinician reads and writes only
+    their own marker.
+    """
+
+    __tablename__ = "patient_message_thread_reads"
+
+    thread_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("patient_message_threads.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    last_read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class PatientMessageRow(Base):
     """One message in a :class:`PatientMessageThreadRow`.
 
     ``patient_id`` is denormalized from the thread on purpose. Every
-    per-patient policy in :func:`app.db.enable_rls_on_schema` — the clinician
+    per-patient policy in :func:`app.db.infer_rls_on_schema` — the clinician
     ``has_patient_access`` arm and the patient-principal arm alike — keys on a
     ``patient_id`` column, so carrying it means this table needs no bespoke
     policy branch at all. ``chat_messages`` is the counter-example: it has no
@@ -1639,7 +1657,7 @@ class PatientMessageAttachmentRow(Base):
 
     ``patient_id`` is denormalized from the message for the reason
     :class:`PatientMessageRow` gives: every per-patient policy in
-    :func:`app.db.enable_rls_on_schema` keys on a ``patient_id`` column, so
+    :func:`app.db.infer_rls_on_schema` keys on a ``patient_id`` column, so
     carrying it means this table needs no bespoke policy branch. Two
     composite foreign keys keep the copy honest, and they are the two ways it
     could drift — the link cannot name a message belonging to another
@@ -1782,7 +1800,7 @@ class ClientAiConsentEventRow(Base):
     it at all.
 
     Patient-scoped through ``has_patient_access`` like ``notes``: the row
-    carries ``patient_id`` and no ``user_id``, so ``enable_rls_on_schema``
+    carries ``patient_id`` and no ``user_id``, so ``infer_rls_on_schema``
     gives it the patient-access policy with no bespoke branch.
     """
 
@@ -2357,7 +2375,7 @@ class InboxItemStateRow(Base):
     an item was handled survives an undo. The partial unique index keeps one
     live row per clinician per item.
 
-    **Per clinician.** ``user_id`` carries the row, so ``enable_rls_on_schema``
+    **Per clinician.** ``user_id`` carries the row, so ``infer_rls_on_schema``
     gives it the direct-ownership policy: a clinician reads and writes only
     their own. Dismissing something clears it from one person's Inbox, not a
     colleague's.
@@ -2615,7 +2633,7 @@ class AppointmentRow(Base):
     #: clinician can rename a type, and a past appointment should still read
     #: as what it was called at the time — the id says which type it is now,
     #: this says what it was called then.
-    session_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    session_type: Mapped[str] = mapped_column(String(100), nullable=False)
     video_link: Mapped[str | None] = mapped_column(Text)
     video_platform: Mapped[str | None] = mapped_column(String(30))
     # --- Telehealth ------------------------------------------------------
@@ -2743,7 +2761,7 @@ class WaitlistEntryRow(Base):
     being offered anything; ``no_auto_offer`` means a person decides each
     offer. ``filled_at`` marks an entry whose wait is over.
 
-    It carries ``patient_id``, so ``enable_rls_on_schema`` gives it the
+    It carries ``patient_id``, so ``infer_rls_on_schema`` gives it the
     ``has_patient_access`` policy.
     """
 
@@ -2761,7 +2779,7 @@ class WaitlistEntryRow(Base):
     days: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     times: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     modality: Mapped[str] = mapped_column(String(16), nullable=False)
-    session_type: Mapped[str | None] = mapped_column(String(30))
+    session_type: Mapped[str | None] = mapped_column(String(100))
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     paused: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false"), default=False
@@ -3713,7 +3731,7 @@ class PatientDocumentRow(Base):
     a patient reaching their own chart through the portal gets the documents
     that surface belongs to, not the clinical record behind it.
 
-    See :func:`app.db.enable_rls_on_schema` for the policy body.
+    See :func:`app.db.infer_rls_on_schema` for the policy body.
 
     Lifecycle: ``finalized_at`` is NULL between init (signed URL minted,
     placeholder row inserted) and finalize (GCS object verified, PyMuPDF
@@ -4325,7 +4343,7 @@ class PatientPaymentMethodRow(Base):
     card_exp_year: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
     # Which clinician put the card on file. Deliberately NOT named ``user_id``:
-    # ``enable_rls_on_schema`` checks for ``user_id`` BEFORE ``patient_id``, so
+    # ``infer_rls_on_schema`` checks for ``user_id`` BEFORE ``patient_id``, so
     # that name would silently swap the patient-access policy for direct
     # ownership — the clinician who took the payment would be the only one who
     # could ever see the row, and a covering clinician would not. This column
@@ -4742,7 +4760,7 @@ class PayerEnrollmentRow(Base):
     request per payer per transaction, and ``vendor_request_id`` is the
     clearinghouse's own id for it. Practice-level like ``payers`` — the practice
     is enrolled, not a clinician — so no ``user_id`` / ``patient_id`` and no
-    ``id`` either, which keeps the table out of ``enable_rls_on_schema``
+    ``id`` either, which keeps the table out of ``infer_rls_on_schema``
     entirely; its isolation boundary is the tenant schema.
 
     ``requested_by_user_id`` is who asked, and therefore who the reminder is
@@ -5351,24 +5369,5 @@ class ImportRecordRow(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-# ---------------------------------------------------------------------------
-# The clinician's credential record — the structured facts behind the
-# compliance clocks. ``tasks`` already tracks WHEN a licence
-# expires; nothing recorded what the licence was, nor any of the
-# biographical sections a payer application asks for.
-#
-# Three decisions hold across every table below:
-#
-#   * ``clinician_profiles`` keeps the PRIMARY identity (licence number and
-#     state, DEA, NPI, taxonomy). These extend it, never fork it — there is
-#     one DEA column in this schema and it lives there.
-#   * Documents stay in ``compliance_documents``. Every table here points at
-#     one by id; none stores bytes.
-#   * Every table carries ``user_id``, so ``enable_rls_on_schema`` gives it
-#     the direct-ownership policy — which is why none needs registering as
-#     not-row-scoped. They are row-scoped, on the clinician who owns them.
-#
-# This is provider PII (SSN, date of birth, bank account), not patient PHI,
-# and still the most sensitive class in the schema. The encrypted columns are
-# read through one audited path (``app.credentialing.government_ids``).
-# ---------------------------------------------------------------------------
+# Tables kept in their own module, imported here so they are on ``Base``.
+from . import eligibility_refresh_models  # noqa: E402, F401

@@ -74,11 +74,13 @@ from .routes import (
     client_ai_consent,
     compliance,
     coverage,
+    coverage_import,
     covering,
     credentialing,
     dashboard,
     domain_connect,
     ehr_routes,
+    eligibility_refresh,
     homework,
     ical_sync,
     inbox,
@@ -121,6 +123,7 @@ from .routes import (
     payment_webhooks,
     people_term,
     practice_admins,
+    practice_agreement,
     practice_ai_notes_consent,
     practice_balances,
     practice_billing,
@@ -361,9 +364,12 @@ app.include_router(passkey.router)
 app.include_router(admin.router)
 app.include_router(admin_pentest.router)
 app.include_router(users.router)
+app.include_router(practice_agreement.router)
 app.include_router(people_term.router)
 app.include_router(practice_ai_notes_consent.router)
 app.include_router(practice_client_video_link.router)
+# Before the patients router, whose /{patient_id} paths would otherwise match it.
+app.include_router(coverage_import.router)
 app.include_router(patients.router)
 app.include_router(patient_activity.router)
 app.include_router(patient_allergies.router)
@@ -384,6 +390,8 @@ app.include_router(domain_connect.router)
 app.include_router(coverage.payers_router)
 app.include_router(coverage.router)
 app.include_router(coverage.jobs_router)
+app.include_router(eligibility_refresh.router)
+app.include_router(eligibility_refresh.jobs_router)
 # The export router mounts ``/api/claims/export.csv`` and must come before
 # the claims router, whose ``/api/claims/{claim_id}`` would otherwise match it.
 app.include_router(claims_export.router)

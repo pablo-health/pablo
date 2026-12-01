@@ -7,7 +7,7 @@ One practice, two clinicians. Avery (the practice owner) holds the
 Rowan. Pat owns every object below. Each other client is tried against them:
 
 * **Quinn, the same clinician's client.** The worst case: anything a check
-  inherits from the clinician side (a grant, a caseload, the owner-armed
+  inherits from the clinician side (a grant, a caseload, the clinician-armed
   session the booking routes run on) is satisfied for Quinn exactly as it is
   for Pat, so only the patient-principal scoping can tell them apart.
 * **Rowan, another clinician's client.** The ordinary case.
@@ -41,7 +41,6 @@ Run: ``make test-integration``.
 
 from __future__ import annotations
 
-import contextvars
 import logging
 import os
 import uuid
@@ -52,6 +51,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
+
+from tests_integration.api._patient_client import fresh_context_client
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -81,6 +82,7 @@ _PRACTICE_ID = f"practice-xpp-{_SUFFIX}"
 _AVERY = str(uuid.uuid4())  # the practice owner; Pat's and Quinn's clinician
 _BLAKE = str(uuid.uuid4())  # Rowan's clinician
 _OWNER_EMAIL = f"{_PRACTICE_ID}@example.test"
+_BLAKE_EMAIL = f"blake-{_SUFFIX}@example.test"
 
 _SIGNING_KEY = "cross-patient-portal-signing-key-not-a-real-secret"
 _PORTAL_ORIGIN = "https://portal.example.test"
@@ -124,7 +126,7 @@ def _intruder(portal: _Portal, arrangement: str) -> str:
 @pytest.fixture(scope="module", autouse=True)
 def _arming_here_stays_here() -> Iterator[None]:
     """Hand back the request ContextVars as this module found them."""
-    from app.db import (  # noqa: PLC0415
+    from app.db import (
         _current_patient_id,
         _current_tenant_schema,
         _current_user_id,
@@ -146,9 +148,9 @@ def _portal_settings() -> Iterator[None]:
     Module-scoped, not per test: the session tokens minted at sign-in are
     verified against the signing key on every later request.
     """
-    from app.portal import factory  # noqa: PLC0415
-    from app.rate_limit import reset_portal_limiters  # noqa: PLC0415
-    from app.settings import get_settings  # noqa: PLC0415
+    from app.portal import factory
+    from app.rate_limit import reset_portal_limiters
+    from app.settings import get_settings
 
     with pytest.MonkeyPatch.context() as mp:
         factory.reset_delivery_registrations()
@@ -175,13 +177,14 @@ def _at(hour: int) -> datetime:
 
 def _seed_practice(engine: Engine) -> tuple[str, str, str]:
     """The practice, both clinicians, three clients and Avery's diary."""
-    from app.db.platform_models import (  # noqa: PLC0415
+    from app.db.platform_models import (
+        EmailTenantMappingRow,
         PlatformUserRow,
         PracticePortalSettingsRow,
         PracticeRow,
     )
-    from app.db.provisioning import create_practice_schema  # noqa: PLC0415
-    from sqlalchemy.orm import Session as OrmSession  # noqa: PLC0415
+    from app.db.provisioning import create_practice_schema
+    from sqlalchemy.orm import Session as OrmSession
 
     # The row policies call ``has_patient_access`` unqualified; see
     # ``test_patients_api_e2e.tenant_schema`` for why the pool is warmed.
@@ -193,11 +196,7 @@ def _seed_practice(engine: Engine) -> tuple[str, str, str]:
     now = datetime.now(UTC)
     with OrmSession(bind=engine) as s:
         s.add(PlatformUserRow(id=_AVERY, email=_OWNER_EMAIL, name="Avery", created_at=now))
-        s.add(
-            PlatformUserRow(
-                id=_BLAKE, email=f"blake-{_SUFFIX}@example.test", name="Blake", created_at=now
-            )
-        )
+        s.add(PlatformUserRow(id=_BLAKE, email=_BLAKE_EMAIL, name="Blake", created_at=now))
         s.add(
             PracticeRow(
                 id=_PRACTICE_ID,
@@ -211,6 +210,13 @@ def _seed_practice(engine: Engine) -> tuple[str, str, str]:
         s.add(
             PracticePortalSettingsRow(
                 practice_id=_PRACTICE_ID, enabled=True, decided_at=now, updated_at=now
+            )
+        )
+        # Blake is a member, as an invited clinician is: the booking routes
+        # find a client's clinician among the practice's members.
+        s.add(
+            EmailTenantMappingRow(
+                email=_BLAKE_EMAIL, tenant_id=_PRACTICE_ID, practice_id=_PRACTICE_ID, created_at=now
             )
         )
         s.commit()
@@ -251,24 +257,24 @@ def _seed_practice(engine: Engine) -> tuple[str, str, str]:
 def _seed_diary(engine: Engine) -> None:
     """Avery's zone, a weekday 09:00-17:00 on the hour, and a bookable type.
 
-    The booking routes run on a session armed as the practice owner, so the
-    reschedule control needs an hour the engine will actually offer.
+    The booking routes run on a session armed as the client's own clinician,
+    Avery for Pat, so the reschedule control needs an hour Avery offers.
     """
-    from app.db import arm_current_user_id, set_tenant_schema  # noqa: PLC0415
-    from app.models.user import UserPreferences  # noqa: PLC0415
-    from app.repositories.postgres.availability_rule import (  # noqa: PLC0415
+    from app.db import arm_current_user_id, set_tenant_schema
+    from app.models.user import UserPreferences
+    from app.repositories.postgres.availability_rule import (
         PostgresAvailabilityRuleRepository,
     )
-    from app.repositories.postgres.user import PostgresUserRepository  # noqa: PLC0415
-    from app.scheduling_engine.models.availability import (  # noqa: PLC0415
+    from app.repositories.postgres.user import PostgresUserRepository
+    from app.scheduling_engine.models.availability import (
         AvailabilityRule,
         EnforcementLevel,
         RuleType,
     )
-    from app.scheduling_engine.services.scheduling_policy import (  # noqa: PLC0415
+    from app.scheduling_engine.services.scheduling_policy import (
         update_policy,
     )
-    from sqlalchemy.orm import Session as OrmSession  # noqa: PLC0415
+    from sqlalchemy.orm import Session as OrmSession
 
     with OrmSession(bind=engine) as s:
         PostgresUserRepository(s).save_preferences(_AVERY, UserPreferences(timezone=_TZ_NAME))
@@ -338,14 +344,14 @@ def _sign_in(client: TestClient, patient_id: str) -> str:
     code comes back through the shipped console gateway and the redemption
     goes over HTTP, so the session is a real, stepped-up one.
     """
-    from app.db import create_standalone_session  # noqa: PLC0415
-    from app.portal.db_store import DbPortalAuthStore, DbPortalSessionStore  # noqa: PLC0415
-    from app.portal.factory import (  # noqa: PLC0415
+    from app.db import create_standalone_session
+    from app.portal.db_store import DbPortalAuthStore, DbPortalSessionStore
+    from app.portal.factory import (
         build_portal_auth_service,
         sms_gateway_from_settings,
     )
-    from app.portal.practice_routes import ensure_practice_slug  # noqa: PLC0415
-    from app.rate_limit import reset_portal_limiters  # noqa: PLC0415
+    from app.portal.practice_routes import ensure_practice_slug
+    from app.rate_limit import reset_portal_limiters
 
     reset_portal_limiters()
     ensure_practice_slug(_PRACTICE_ID)
@@ -379,24 +385,6 @@ def _sign_in(client: TestClient, patient_id: str) -> str:
     return str(redeemed.json()["session_token"])
 
 
-def _client_for(app: FastAPI) -> TestClient:
-    """A test client whose every request starts from an empty context.
-
-    The diary seeding arms Avery in the pytest thread, which sets the request
-    ContextVars there, and TestClient hands the calling thread's context to
-    the app. A patient request would then carry a clinician id no production
-    request can.
-    """
-    from fastapi.testclient import TestClient  # noqa: PLC0415
-
-    class _Fresh(TestClient):
-        def request(self, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
-            return contextvars.Context().run(super().request, *args, **kwargs)
-
-    # https: SecurityHeadersMiddleware refuses plain HTTP on PHI routes.
-    return _Fresh(app, base_url="https://testserver", raise_server_exceptions=False)
-
-
 @pytest.fixture(scope="module")
 def _portal_chat_mounted(fastapi_app: FastAPI) -> Iterator[None]:
     """The client-facing chat routes, as a deployment with them switched on serves them.
@@ -407,7 +395,7 @@ def _portal_chat_mounted(fastapi_app: FastAPI) -> Iterator[None]:
     app came up without them, and taken off again afterwards so no later
     module sees a route its deployment would not have.
     """
-    from app.routes import patient_chat  # noqa: PLC0415
+    from app.routes import patient_chat
 
     routes = fastapi_app.router.routes
     if any(getattr(r, "path", "").startswith(patient_chat.router.prefix) for r in routes):
@@ -426,7 +414,7 @@ def portal(
     engine: Engine, fastapi_app: FastAPI, _portal_settings: None, _portal_chat_mounted: None
 ) -> Iterator[_Portal]:
     pat, quinn, rowan = _seed_practice(engine)
-    client = _client_for(fastapi_app)
+    client = fresh_context_client(fastapi_app)
     tokens = {pid: _sign_in(client, pid) for pid in (pat, quinn, rowan)}
 
     yield _Portal(pat=pat, quinn=quinn, rowan=rowan, tokens=tokens)
@@ -441,6 +429,10 @@ def portal(
                 text(f"DELETE FROM platform.{table} WHERE practice_id = :i"),  # noqa: S608
                 {"i": _PRACTICE_ID},
             )
+        conn.execute(
+            text("DELETE FROM platform.email_tenant_mappings WHERE practice_id = :i"),
+            {"i": _PRACTICE_ID},
+        )
         conn.execute(text("DELETE FROM platform.practices WHERE id = :i"), {"i": _PRACTICE_ID})
         conn.execute(
             text("DELETE FROM platform.users WHERE id IN (CAST(:a AS uuid), CAST(:b AS uuid))"),
@@ -460,7 +452,7 @@ def _memory_storage() -> Any:
     storage is asked anything. It exists so a control can mint a download URL
     and finish an upload.
     """
-    from app.services.file_storage import FileStorageProvider, UploadTarget  # noqa: PLC0415
+    from app.services.file_storage import FileStorageProvider, UploadTarget
 
     class _MemoryStorage(FileStorageProvider):
         def make_upload_target(self, **_kw: Any) -> UploadTarget:
@@ -492,7 +484,7 @@ def _memory_storage() -> Any:
 
 @pytest.fixture
 def fake_gateway() -> FakeChatLLMGateway:
-    from app.services.chat_llm_gateway import (  # noqa: PLC0415
+    from app.services.chat_llm_gateway import (
         FakeChatLLMGateway,
         StreamEvent,
     )
@@ -509,22 +501,22 @@ def fake_gateway() -> FakeChatLLMGateway:
 def client(
     fastapi_app: FastAPI, portal: _Portal, fake_gateway: FakeChatLLMGateway
 ) -> Iterator[TestClient]:
-    from app.auth.patient_context import get_patient_context  # noqa: PLC0415
-    from app.rate_limit import (  # noqa: PLC0415
+    from app.auth.patient_context import get_patient_context
+    from app.rate_limit import (
         get_chat_send_limiter,
         get_patient_document_init_limiter,
         get_patient_message_send_limiter,
     )
-    from app.repositories import get_patient_document_repository  # noqa: PLC0415
-    from app.routes.chat import get_chat_llm_gateway  # noqa: PLC0415
-    from app.routes.patient_documents import (  # noqa: PLC0415
+    from app.repositories import get_patient_document_repository
+    from app.routes.chat import get_chat_llm_gateway
+    from app.routes.patient_documents import (
         get_patient_documents_service_for_patient,
     )
-    from app.services.patient_documents_service import (  # noqa: PLC0415
+    from app.services.patient_documents_service import (
         PatientDocumentsService,
     )
-    from app.settings import get_settings  # noqa: PLC0415
-    from fastapi import Depends  # noqa: PLC0415
+    from app.settings import get_settings
+    from fastapi import Depends
 
     storage = _memory_storage()
     settings = get_settings().model_copy(update={"patient_documents_gcs_bucket": _BUCKET})
@@ -550,7 +542,7 @@ def client(
     fastapi_app.dependency_overrides[get_patient_documents_service_for_patient] = _documents_service
     fastapi_app.dependency_overrides[get_chat_llm_gateway] = lambda: fake_gateway
     try:
-        yield _client_for(fastapi_app)
+        yield fresh_context_client(fastapi_app)
     finally:
         fastapi_app.dependency_overrides.clear()
 
@@ -664,12 +656,12 @@ def _clear_appointments(engine: Engine) -> None:
 def _seed_appointment(engine: Engine, patient_id: str, start: datetime) -> str:
     """An appointment booked clinician-side on Avery's diary, as the booking
     suite seeds them: through the real ``SchedulingService``."""
-    from app.db import arm_current_user_id, set_tenant_schema  # noqa: PLC0415
-    from app.repositories.postgres.appointment import (  # noqa: PLC0415
+    from app.db import arm_current_user_id, set_tenant_schema
+    from app.repositories.postgres.appointment import (
         PostgresAppointmentRepository,
     )
-    from app.scheduling_engine.services.scheduling import SchedulingService  # noqa: PLC0415
-    from sqlalchemy.orm import Session as OrmSession  # noqa: PLC0415
+    from app.scheduling_engine.services.scheduling import SchedulingService
+    from sqlalchemy.orm import Session as OrmSession
 
     with OrmSession(bind=engine) as s:
         set_tenant_schema(s, _SCHEMA)
@@ -901,7 +893,7 @@ def _call(
 
 @pytest.mark.parametrize("arrangement", _INTRUDERS)
 @pytest.mark.parametrize("route", _OBJECT_ROUTES, ids=lambda r: r.name)
-def test_another_client_cannot_reach_pats_object(  # noqa: PLR0913 — fixtures
+def test_another_client_cannot_reach_pats_object(
     route: _ObjectRoute,
     arrangement: str,
     client: TestClient,
@@ -1015,7 +1007,7 @@ _ATTACH_ROUTES = ("send_message", "start_thread")
 @pytest.mark.parametrize("arrangement", _INTRUDERS)
 @pytest.mark.parametrize("via", _ATTACH_ROUTES)
 @pytest.mark.parametrize("sent", [False, True], ids=["unsent", "already_sent"])
-def test_another_client_cannot_attach_pats_document(  # noqa: PLR0913 — fixtures
+def test_another_client_cannot_attach_pats_document(
     via: str,
     sent: bool,
     arrangement: str,

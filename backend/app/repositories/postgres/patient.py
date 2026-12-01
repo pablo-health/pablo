@@ -206,7 +206,12 @@ class PostgresPatientRepository(PatientRepository):
 
     def get_last_name(self, patient_id: str, user_id: str) -> str | None:
         """Single-column variant of :meth:`get` — never selects the rest
-        of the chart row, so it stays valid under column-scoped grants."""
+        of the chart row, so it stays valid under column-scoped grants.
+
+        ``user_id`` may be an audit actor id as recorded, which need not be
+        a uuid; such an actor holds no grant, so it resolves to a miss."""
+        if not (_is_uuid(patient_id) and _is_uuid(user_id)):
+            return None
         last_name: str | None = self._session.scalar(
             select(PatientRow.last_name)
             .join(PatientClinicianRow, PatientClinicianRow.patient_id == PatientRow.id)
@@ -237,6 +242,10 @@ class PostgresPatientRepository(PatientRepository):
         )
 
     def live_grant_pairs(self, pairs: set[tuple[str, str]]) -> set[tuple[str, str]]:
+        # The audit review passes actor ids as recorded, which need not be
+        # uuids. A pair with a non-uuid id cannot match a grant, and binding
+        # it to the uuid columns would raise, so it is dropped here.
+        pairs = {(uid, pid) for (uid, pid) in pairs if _is_uuid(uid) and _is_uuid(pid)}
         if not pairs:
             return set()
         # One query for all (user_id, patient_id) pairs. live_grant pins a

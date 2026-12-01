@@ -79,7 +79,7 @@ def _drop_schema(engine: Engine, schema: str) -> None:
 
 
 def _provision(engine: Engine, label: str) -> str:
-    from app.db.provisioning import create_practice_schema  # noqa: PLC0415
+    from app.db.provisioning import create_practice_schema
 
     schema = _new_schema(label)
     create_practice_schema(engine, schema)
@@ -87,14 +87,15 @@ def _provision(engine: Engine, label: str) -> str:
 
 
 def _reconcile(engine: Engine, schema: str) -> Any:
-    from app.db.provisioning import reconcile_practice_rls  # noqa: PLC0415
+    """The run-time pass over a live practice: make it match the templates."""
+    from app.db.provisioning import reconcile_practice_rls
 
     return reconcile_practice_rls(engine, schema)
 
 
 def _state(engine: Engine, schema: str) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
     """Every table's RLS flags and every policy, with the schema name taken out."""
-    from app.db.rls_state import schema_neutral  # noqa: PLC0415
+    from app.db.rls_state import schema_neutral
 
     def neutral(value: Any) -> Any:
         return schema_neutral(value, schema) if isinstance(value, str) else value
@@ -121,16 +122,25 @@ def provisioned(engine: Engine) -> Iterator[str]:
 
 @pytest.fixture(scope="module")
 def rebuilt(engine: Engine) -> Iterator[tuple[str, Any]]:
-    """A practice built from the schema part alone and given RLS by a full rebuild."""
-    from app.db.provisioning import (  # noqa: PLC0415
+    """A practice built from the schema part alone and given RLS by a full rebuild.
+
+    The rebuild is the two things the template's capture runs: the reconcile,
+    then the practice directory's access, which the reconcile does not manage.
+    """
+    from app.db.practice_directory import apply_practice_directory_access
+    from app.db.provisioning import (
         _apply_tenant_template,
         _stamp_alembic_at_head,
     )
 
+    from tests_integration.database.planner_practice import run_planner
+
     schema = _new_schema("rls_rebuilt")
     _apply_tenant_template(engine, schema)
     _stamp_alembic_at_head(engine, schema)
-    counts = _reconcile(engine, schema)
+    counts = run_planner(engine, schema)
+    with engine.begin() as conn:
+        apply_practice_directory_access(conn, schema)
     yield schema, counts
     _drop_schema(engine, schema)
 
@@ -149,19 +159,34 @@ def test_the_verify_alters_nothing_on_a_template_built_schema(
     counts = _reconcile(engine, provisioned)
     assert counts.applied > 0
     assert counts.altered == 0, (
-        "the template and enable_rls_on_schema disagree on "
-        f"{counts.altered} table(s); regenerate tenant_template.sql"
+        "a practice provisioned from the template had "
+        f"{counts.altered} table(s) changed on its next pass"
     )
 
 
 def test_the_template_carries_what_a_full_rebuild_produces(
     engine: Engine, provisioned: str, rebuilt: tuple[str, Any]
 ) -> None:
+    """A practice built from the template and one the planner built match, as the pass sees them.
+
+    Same flags and the same policies on every table, and the run-time pass
+    finds nothing to change on either. Policy text is not compared as stored:
+    for a few statements Postgres stores what the template's text creates in a
+    different, equivalent form than what the planner's text creates, and the
+    pass recognises both (see ``rls_apply``, "How a difference is found").
+    """
+    from app.db.rls_apply import tenant_rls_differences
+    from app.db.rls_runtime import desired_rls
+    from sqlalchemy.orm import Session as OrmSession
+
     rebuilt_schema, counts = rebuilt
     template_flags, template_policies = _state(engine, provisioned)
     rebuilt_flags, rebuilt_policies = _state(engine, rebuilt_schema)
     assert template_flags == rebuilt_flags
-    assert template_policies == rebuilt_policies
+    assert {p[:2] for p in template_policies} == {p[:2] for p in rebuilt_policies}
+    with OrmSession(engine) as session:
+        for schema in (provisioned, rebuilt_schema):
+            assert tenant_rls_differences(session, schema, desired_rls()) == {}, schema
 
     # Built without the template's row-level security, so the pass had to
     # set every row-scoped table; the not-row-scoped ones already had RLS
@@ -243,6 +268,27 @@ def test_the_verify_runs_a_handful_of_statements(engine: Engine, provisioned: st
 
     ddl = [s for s in executed if s.lstrip().upper().startswith(("ALTER TABLE", "DROP", "CREATE"))]
     assert counts.altered == 0
-    # The practice directory's pass re-asserts its own three policies.
-    assert len([s for s in ddl if "rls_practice_directory_read" not in s]) == 0, ddl
+    # Not one statement of DDL: the template carried the practice directory's
+    # access too, so provisioning's verify has nothing left to re-assert.
+    assert ddl == []
     assert len(executed) < 40, len(executed)
+
+
+def test_a_practice_provisioned_before_the_switch_is_left_exactly_as_it_was(
+    engine: Engine, rebuilt: tuple[str, Any]
+) -> None:
+    """The first pass after deploying the run-time switch changes no existing practice.
+
+    Before it, a practice got its row-level security from the planner, which is
+    what the ``rebuilt`` practice holds. The pass the migrate now ends with must
+    find it already matching the template, and change nothing at all.
+    """
+    from app.db.migrate_tenants import reconcile_tenant_rls
+
+    schema, _ = rebuilt
+    before = _state(engine, schema)
+    counts = reconcile_tenant_rls(engine, schema)
+
+    assert counts.altered == 0
+    assert counts.skipped == 0
+    assert _state(engine, schema) == before

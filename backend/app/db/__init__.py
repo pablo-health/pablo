@@ -39,6 +39,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ..settings import Settings, get_settings
 from .pool_stats import timed_queue_pool
+from .rls_inference.owner import OWNER_POLICY_NAME, OwnerScope, _refuse_owner_and_not_row_scoped
+from .rls_inference.patient import PATIENT_DELETABLE_TABLES, PATIENT_WRITE_NARROWING
+from .rls_inference.patient import (
+    _patient_principal_policy_statements as _patient_statements_with_registries,
+)
+from .rls_inference.purge import PATIENT_PURGE_TABLES
+from .rls_inference.registries import Registries
+from .rls_inference.table import GRANT_READABLE_TABLES, NOTE_CHILD_TABLES
+from .rls_inference.table import _plan_row_scoped_table as _plan_with_registries
 from .rls_state import (
     TablePlan,
     read_live_rls,
@@ -133,7 +142,7 @@ _PRINCIPAL_SETTINGS = ("app.current_user_id", "app.current_patient_id")
 _JOB_ONLY_SETTINGS = ("app.allow_audit_purge", "app.allow_patient_purge")
 
 # The provisioning TEMPLATE schema. Every practice schema is built from
-# this one; no practice's data ever lives in it. ``enable_rls_on_schema``
+# this one; no practice's data ever lives in it. ``infer_rls_on_schema``
 # skips it deliberately, which is only safe because it holds no rows —
 # see ``DEFAULT_PRACTICE_ID`` below.
 DEFAULT_PRACTICE_SCHEMA = "practice"
@@ -1346,7 +1355,7 @@ _nested_pool_sessions: ContextVar[tuple[Session, ...]] = ContextVar(
 # nested-pool session in their context still holds a connection, each with the
 # reason it is safe. Keep this short: the usual fix is to close the nested
 # session first, or to ``release_db_connection()`` before opening it so it
-# comes from the main pool (as ``app.db.practice_owner.owner_session`` does).
+# comes from the main pool (as ``app.routes.patient_booking.clinician_session`` does).
 NESTED_OPEN_ALLOWED: dict[str, str] = {}
 
 # Tests raise on a guard hit (``raise_on_nested_open``); a server logs each call
@@ -1469,7 +1478,7 @@ def create_standalone_session(practice_schema: str | None = None) -> Session:
 # Tenant tables that a deployment knows are NOT row-scoped — their
 # isolation boundary is the tenant schema (search_path), not a per-row
 # predicate — but that carry an ``id`` column and so would otherwise be
-# rejected by ``enable_rls_on_schema``'s deny-all guard. Core ships none;
+# rejected by ``infer_rls_on_schema``'s deny-all guard. Core ships none;
 # a deployment that adds its own non-row-scoped tenant tables registers
 # them here (see ``register_overlay_not_row_scoped``) so the guard treats
 # them exactly like core's own entries (``_CORE_NOT_ROW_SCOPED``).
@@ -1552,15 +1561,15 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         "intake_blank_forms",
         "companion_auth_challenges",
         "companion_sessions",
-        # ``import_runs`` — one row per archive import a practice ran: source
-        # system, scope, state, counts and a handle-only report. Practice
-        # data, not patient data: it names no patient and carries no content,
-        # so its isolation boundary is the tenant schema. Its ``id`` column
-        # would otherwise trip the force-RLS pre-flight with no policy shape
-        # that fits (no ``user_id`` — several clinicians may read a practice's
-        # history — and no ``patient_id``). ``import_records``, the per-row
-        # ledger beside it, needs no entry: its key is the source system's
-        # record id, so it has none of the columns the pre-flight looks for.
+        # ``import_runs`` — one row per archive import a practice ran. Its preview
+        # names every client in the archive (name, birthday, contact details), so
+        # it is not content-free; but importing is the practice owner's and
+        # admins' act, and that separation between clinicians is enforced in
+        # ``app.routes.migration``, not by a row policy. Its ``id`` would
+        # otherwise trip the force-RLS pre-flight with no policy shape that fits
+        # (no ``user_id`` and no ``patient_id``). ``import_records``, the per-row
+        # ledger beside it, needs no entry: its key is the source system's record
+        # id, so it has none of the columns the pre-flight looks for.
         "import_runs",
         # ``practice_admins`` — who the owner has made a practice admin. Its
         # ``user_id`` would earn it the generic "your own rows" policy, but
@@ -1575,15 +1584,13 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         # no patient; the schema is the boundary, and the routes let only the
         # clinician it belongs to change it.
         "clinician_away_periods",
+        # The eligibility refresh's run and pass rows: counts and vendor batch
+        # ids, no client. Starting and reading a run is a practice admin's act
+        # (``app.routes.eligibility_refresh``); the per-client items carry
+        # ``patient_id`` and are row-scoped.
+        "eligibility_refresh_runs",
+        "eligibility_refresh_passes",
     }
-)
-
-#: Tables whose rows belong to one note and are readable exactly when that
-#: note is — its signed versions, its addenda and what was dictated for it.
-#: ``enable_rls_on_schema`` gives them the ``rls_note_child_access`` policy,
-#: keyed on ``note_id``.
-NOTE_CHILD_TABLES: frozenset[str] = frozenset(
-    {"note_signatures", "note_addenda", "session_dictations"}
 )
 
 
@@ -1596,7 +1603,7 @@ def not_row_scoped_tenant_tables() -> set[str]:
     them would leave a table with no policy — a silent deny-all under a
     NOBYPASSRLS role.
 
-    Exposed as an accessor so that ``enable_rls_on_schema`` (which acts on
+    Exposed as an accessor so that ``infer_rls_on_schema`` (which acts on
     the set) and ``rls_forced_tenant_tables`` (which reports the complement)
     read the same answer, and so anything checking the invariant from
     outside can ask rather than re-derive.
@@ -1605,52 +1612,24 @@ def not_row_scoped_tenant_tables() -> set[str]:
 
 
 def register_overlay_not_row_scoped(*table_names: str) -> None:
-    """Register additional tenant tables as not-row-scoped.
+    """Register a deployment's own tenant tables as not-row-scoped.
 
-    ``enable_rls_on_schema`` force-enables row-level security on every
-    tenant table carrying a ``user_id`` / ``patient_id`` / ``id`` column
-    and refuses (raises) to leave such a table with no policy, since that
-    would be a silent deny-all. A deployment that introduces its own
-    tenant table whose isolation boundary is the tenant schema rather
-    than a per-row predicate (e.g. tenant-level config with only an
-    ``id``) registers the table name here. Registered tables then take
-    the same code path as core's own entries
-    (``_CORE_NOT_ROW_SCOPED``): RLS is left disabled rather than the
-    guard raising.
-
-    Core itself registers none — the default registry is empty. This is
-    purely a hook for deployment-specific tenant tables.
+    For a table whose isolation boundary is the tenant schema, not a row
+    predicate: it then takes the same path as ``_CORE_NOT_ROW_SCOPED`` (RLS
+    left off) instead of ``infer_rls_on_schema`` refusing it. Core registers none.
     """
     _OVERLAY_NOT_ROW_SCOPED.update(table_names)
 
 
-class OwnerScope(NamedTuple):
-    """How one owner-scoped tenant table names the user a row belongs to."""
-
-    #: The column holding the owning user's id, compared as text.
-    owner_column: str
-    #: Rows whose owner column is NULL are shared by every armed user.
-    shared_when_null: bool
-
-
 # Tenant tables a deployment added whose rows each belong to one user, named
 # by a column other than ``user_id`` (``owner_user_id``, ``clinician_id``,
-# ...). The column query in ``enable_rls_on_schema`` keys on ``id`` /
+# ...). The column query in ``infer_rls_on_schema`` keys on ``id`` /
 # ``user_id`` / ``patient_id``, and the direct-ownership shape keys on
 # ``user_id`` alone, so without this registry such a table could only be
 # registered not-row-scoped: users of one practice would then be kept apart
 # by each query's own filter and nothing else. Core registers none; see
 # ``register_overlay_owner_scoped``.
 _OVERLAY_OWNER_SCOPED: dict[str, OwnerScope] = {}
-
-#: The policy every owner-scoped table gets. A name of its own, so the drop
-#: list in ``_plan_row_scoped_table`` can shed it from a table that is no
-#: longer registered without touching anything else's policy.
-OWNER_POLICY_NAME = "rls_owner_isolation"
-
-#: A user principal is armed. Same idiom as ``practice_answers``: a session
-#: that never set the setting reads NULL, which ``coalesce`` turns into ``''``.
-_USER_ARMED = "coalesce(current_setting('app.current_user_id', true), '') <> ''"
 
 
 def owner_scoped_tenant_tables() -> dict[str, OwnerScope]:
@@ -1663,7 +1642,7 @@ def register_overlay_owner_scoped(
 ) -> None:
     """Register a tenant table whose rows each belong to the user in ``owner_column``.
 
-    ``enable_rls_on_schema`` then enables and forces row-level security on the
+    ``infer_rls_on_schema`` then enables and forces row-level security on the
     table and gives it one policy, ``rls_owner_isolation``, for every command:
     a row is visible and writable when ``owner_column`` (cast to text) equals
     the armed ``app.current_user_id``. The cast is on the column, never the
@@ -1684,52 +1663,13 @@ def register_overlay_owner_scoped(
     registered table is planned whatever its columns. Registration happens at
     bootstrap, like the other two seams. A registered table that lacks
     ``owner_column``, or that is also registered not-row-scoped, makes
-    ``enable_rls_on_schema`` raise rather than ship a policy that matches
+    ``infer_rls_on_schema`` raise rather than ship a policy that matches
     nothing or a registration that cannot take effect. The policy is
     fingerprinted like every other, so one dropped or altered by hand is
     rebuilt on the next reconcile, and one left on a table that is no longer
     registered is dropped.
     """
     _OVERLAY_OWNER_SCOPED[table_name] = OwnerScope(owner_column, shared_when_null)
-
-
-def _refuse_owner_and_not_row_scoped(owner_scoped: set[str], not_row_scoped: set[str]) -> None:
-    """Raise for a table registered both owner-scoped and not-row-scoped.
-
-    The not-row-scoped branch wins in ``enable_rls_on_schema``'s loop, so the
-    owner policy the deployment asked for would never be created. A table is
-    one or the other, and which registration is wrong is not ours to guess.
-    """
-    both = owner_scoped & not_row_scoped
-    if both:
-        raise RuntimeError(
-            f"enable_rls_on_schema: {sorted(both)} registered both owner-scoped and "
-            f"not-row-scoped. A table is one or the other — refusing to guess which "
-            f"registration is wrong."
-        )
-
-
-def _owner_policy_statement(qualified: str, scope: OwnerScope) -> str:
-    """The ``rls_owner_isolation`` policy for one owner-scoped table.
-
-    ``owner_column`` reaches the string only after the caller checked it is a
-    column of the live table, so it is an existing identifier, never input.
-    It is quoted all the same, so a mixed-case or reserved-word column name
-    still makes valid SQL.
-
-    Both arms require an armed principal. A pooled connection that once ran
-    ``set_config(..., true)`` reads the setting back as ``''``, not NULL,
-    after that transaction ends, so without the armed test an unarmed session
-    would match every row whose owner column holds an empty string.
-    """
-    column = '"' + scope.owner_column.replace('"', '""') + '"'
-    predicate = f"{column}::text = current_setting('app.current_user_id', true) AND {_USER_ARMED}"
-    if scope.shared_when_null:
-        predicate = f"({predicate}) OR ({column} IS NULL AND {_USER_ARMED})"
-    return (
-        f"CREATE POLICY {OWNER_POLICY_NAME} ON {qualified} "
-        f"USING ({predicate}) WITH CHECK ({predicate})"
-    )
 
 
 # Tenant tables the PATIENT principal may reach, mapped to the column that
@@ -1743,7 +1683,7 @@ def _owner_policy_statement(qualified: str, scope: OwnerScope) -> str:
 # itself through ``register_overlay_patient_scoped`` in its own change.
 #
 # IMPORTANT — where these policies do and do not apply. RLS is applied
-# per tenant schema, and ``enable_rls_on_schema`` deliberately returns
+# per tenant schema, and ``infer_rls_on_schema`` deliberately returns
 # early for ``DEFAULT_PRACTICE_SCHEMA`` — which is now only ever the
 # provisioning template. Every deployment runs a real ``practice_*``
 # schema (PABLO-2g6), so these policies are live everywhere and
@@ -1988,50 +1928,13 @@ PATIENT_WRITABLE_TABLES: dict[str, str] = {
     "chat_messages": "conversation_id",
 }
 
-# Of the writable ones, the ones a patient may also DELETE. A third registry
-# rather than a widening of "writable", because the two chat tables are the
-# only case where the patient owns the row outright and purging it is the
-# feature: a patient who deletes a conversation expects it gone, not
-# archived. ``outcome_measures`` stays out — a screener result is part of
-# the clinical record once submitted, and the write arm exists so the form
-# can save it, not so it can be withdrawn.
-#
-# ``patient_intake_artifacts`` joins them for a narrower reason. A patient
-# who photographs the back of their card badly has to be able to take it
-# again, and "take it again" means the first one goes: an artifact left
-# behind would hold the one slot the card's back has. The document it
-# pointed at is tombstoned in the same breath by the route. Only before the
-# form is handed in — afterwards the route refuses, because what was
-# submitted has to stay what was submitted.
-PATIENT_DELETABLE_TABLES: frozenset[str] = frozenset(
-    {"chat_conversations", "chat_messages", "patient_intake_artifacts"}
-)
-
-# An extra condition ANDed onto the patient's WRITE arms only, for the
-# tables where "may read" and "may write" are not the same set of rows.
-#
-# Row-level security has no column granularity, so a write grant is
-# ordinarily as wide as the row — which is why every other narrowing in
-# this feature is the route layer's. This registry exists for the one case
-# the route layer cannot make safe on its own: a table whose rows are
-# mostly the practice's acts, carrying one kind the patient causes. A
-# patient may write that kind and no other, and saying so in the policy
-# means a route that forgot cannot mint an acceptance under a patient
-# principal.
-#
-# Read stays wide on purpose: the patient is shown the correction the
-# practice asked for, which is a row they may not write.
-PATIENT_WRITE_NARROWING: dict[str, str] = {
-    "patient_intake_review_events": "kind = 'corrected'",
-}
-
 
 def register_overlay_patient_scoped(
     table_name: str, key_column: str = "patient_id", *, writable: bool = False
 ) -> None:
     """Register a tenant table as reachable by the patient principal.
 
-    ``enable_rls_on_schema`` adds an **additive** patient policy to every
+    ``infer_rls_on_schema`` adds an **additive** patient policy to every
     registered table: Postgres permissive policies OR together, so the
     patient arm widens access for a patient principal without altering —
     or even touching the text of — the clinician policy beside it.
@@ -2046,7 +1949,7 @@ def register_overlay_patient_scoped(
 
     Registration is a deployment-level statement about the product, so it
     happens at bootstrap, not per-request. A registered table missing
-    ``key_column`` makes ``enable_rls_on_schema`` raise rather than ship a
+    ``key_column`` makes ``infer_rls_on_schema`` raise rather than ship a
     policy that silently matches nothing.
     """
     PATIENT_READABLE_TABLES[table_name] = key_column
@@ -2054,268 +1957,8 @@ def register_overlay_patient_scoped(
         PATIENT_WRITABLE_TABLES[table_name] = key_column
 
 
-def _patient_principal_predicate(key_column: str) -> str:
-    """The row test for "this row belongs to the calling patient".
-
-    Same ``::text``-cast idiom as the clinician arm: the column is a native
-    ``uuid`` and the GUC is always text, so casting the column (rather than
-    the GUC) means an unset GUC yields NULL and matches nothing — fail
-    closed, with no ``invalid input syntax for uuid`` path an attacker
-    could use to distinguish states.
-    """
-    return f"{key_column}::text = current_setting('app.current_patient_id', true)"
-
-
-def _patient_principal_predicate_for(
-    table_name: str, key_column: str, schema_name: str, qualified: str
-) -> str:
-    """The patient row test for one table, bespoke where the shape demands it.
-
-    Most tables are owned by a patient through a plain column and take
-    :func:`_patient_principal_predicate` unchanged. Three tables are not,
-    and each is a different kind of not.
-
-    ``patient_documents`` carries the right column, and the rows it matches
-    are genuinely the patient's own — they are on that patient's chart. But
-    the chart is not the portal. The same table holds the clinician's working
-    material and the ``psychotherapy_notes`` carve-out that patient
-    right-of-access explicitly does not reach (§164.524(a)(1)(i)), so the
-    plain predicate would make the strictest category in the system readable
-    by the person it is withheld from, the moment a route forgot its filter.
-    The category test joins the predicate here so that forgetting is not
-    sufficient. The routes filter too, and the repository filters again:
-    none of the three is the reason to skip the others.
-
-    ``chat_conversations`` carries the right column but the wrong meaning.
-    Its ``patient_id`` names the conversation's *subject*, and a clinician's
-    chat about a patient is subject to that same patient — so the plain
-    predicate would let a patient read the clinician's conversations about
-    them, which is the opposite of what a patient-facing surface should
-    disclose. ``owner_user_id IS NULL`` is what distinguishes the rows the
-    patient started (the column is nullable precisely to carry that
-    distinction), so it joins the predicate here.
-
-    The route layer tests the same thing independently, and deliberately:
-    a policy is a backstop for a route that forgot, and a route check is a
-    backstop for a schema that was migrated without its policies. Neither
-    is the reason to skip the other.
-
-    ``chat_messages`` has no owning column at all — not ``patient_id``, not
-    ``user_id`` — so it is scoped through the parent conversation, and
-    inherits both halves of the test above by construction.
-
-    ``homework_assignments`` carries the right column, but a row the clinician
-    withdrew is no longer the client's. The status test keeps it off the
-    portal even if a route forgot.
-    """
-    if table_name == "patient_documents":
-        from ..models import PATIENT_FACING_CATEGORIES
-
-        # Rendered from the enum rather than spelled out, so a category
-        # added to the patient's surface cannot reach the routes while the
-        # policy still refuses it.
-        allowed = ", ".join(f"'{c.value}'" for c in sorted(PATIENT_FACING_CATEGORIES))
-        return f"{_patient_principal_predicate(key_column)} AND {qualified}.category IN ({allowed})"
-    if table_name == "chat_conversations":
-        return f"{_patient_principal_predicate(key_column)} AND {qualified}.owner_user_id IS NULL"
-    if table_name == "homework_assignments":
-        # A withdrawn assignment is no longer the client's.
-        return (
-            f"{_patient_principal_predicate(key_column)} "
-            f"AND {qualified}.status IN ('assigned', 'done')"
-        )
-    if table_name == "chat_messages":
-        # ``schema_name`` and ``qualified`` are validated identifiers (see
-        # ``_validate_schema_name``) composed with fixed table names; the
-        # only interpolation is ours, never a caller's.
-        parent = f"{schema_name}.chat_conversations"
-        owns = "c.patient_id::text = current_setting('app.current_patient_id', true)"
-        # Every identifier below is validated (see _validate_schema_name) or
-        # a literal table name; no caller input reaches the string.
-        return (
-            f"EXISTS (SELECT 1 FROM {parent} c "  # noqa: S608
-            f"WHERE c.id = {qualified}.{key_column} "
-            f"AND {owns} AND c.owner_user_id IS NULL)"
-        )
-    return _patient_principal_predicate(key_column)
-
-
-def _patient_principal_policy_statements(
-    schema_name: str, table_name: str, columns: set[str]
-) -> list[str]:
-    """The additive patient-principal policies for a registered table.
-
-    Planned for every table before the clinician policy shape is chosen, so
-    a registered table gets its patient arm regardless of which clinician
-    branch handles it.
-
-    Unregistered tables get nothing — which is the point. A clinician-
-    scoped table keyed on ``app.current_user_id`` fails closed for a
-    patient principal automatically, because a patient request never arms
-    that GUC. That is asserted directly in the integration suite rather
-    than assumed.
-
-    ``columns`` must be the table's FULL column set, not the scoping-column
-    subset the policy-shape branches switch on. Against the subset this
-    check could only ever accept ``patient_id`` or ``id`` — the two key
-    columns core happens to use — and would reject every other one, so the
-    first table registered on, say, ``submitted_by_patient_id`` would fail
-    tenant provisioning over a column that is right there in the table.
-    Worse, the unit-level registry test would stay green throughout,
-    because it checks the ORM metadata, which has all the columns.
-    """
-    qualified = f"{schema_name}.{table_name}"
-    key_column = PATIENT_READABLE_TABLES.get(table_name)
-    if key_column is None:
-        return []
-
-    if key_column not in columns:
-        raise RuntimeError(
-            f"enable_rls_on_schema: {qualified} is registered patient-scoped on "
-            f"'{key_column}', but that column is not present (columns found: "
-            f"{sorted(columns)}). Refusing to create a policy that would match "
-            f"nothing — fix the registration or the table."
-        )
-
-    predicate = _patient_principal_predicate_for(table_name, key_column, schema_name, qualified)
-    statements = [
-        f"CREATE POLICY rls_patient_self_read ON {qualified} FOR SELECT USING ({predicate})"
-    ]
-
-    if table_name in PATIENT_WRITABLE_TABLES:
-        # The write arm, which is the read predicate unless the table asked
-        # for less (see ``PATIENT_WRITE_NARROWING``). The extra condition is
-        # a fixed string from this module, never a caller's.
-        narrowing = PATIENT_WRITE_NARROWING.get(table_name)
-        writable = predicate if narrowing is None else f"({predicate}) AND ({narrowing})"
-        statements.append(
-            f"CREATE POLICY rls_patient_self_write ON {qualified} "
-            f"FOR UPDATE USING ({writable}) WITH CHECK ({writable})"
-        )
-        # INSERT needs a policy of its own: an UPDATE policy does not cover
-        # it, and under FORCE ROW LEVEL SECURITY an INSERT with no matching
-        # policy is refused outright — which is why a table registered
-        # ``writable`` was, until this arm existed, still unwritable by the
-        # patient the registration names. ``WITH CHECK`` only, since there
-        # is no prior row for ``USING`` to test: the predicate pins the NEW
-        # row's owning column to the calling patient, and that is what stops
-        # A from writing a row owned by B.
-        statements.append(
-            f"CREATE POLICY rls_patient_self_insert ON {qualified} "
-            f"FOR INSERT WITH CHECK ({writable})"
-        )
-
-    if table_name in PATIENT_DELETABLE_TABLES:
-        # DELETE is the quiet one. With no DELETE policy the row is simply
-        # not visible to the command, so a purge deletes zero rows without
-        # an error and the caller is told it succeeded. The arm makes the
-        # patient's own rows deletable and nothing else: the predicate is
-        # the same ownership pair the read arm uses.
-        statements.append(
-            f"CREATE POLICY rls_patient_self_delete ON {qualified} FOR DELETE USING ({predicate})"
-        )
-    return statements
-
-
-#: What the hard purge (``app.jobs.hard_purge_cron``) does to each table it
-#: touches, beyond reading it. ``patients`` also needs ``lock``: the job takes
-#: the row ``FOR UPDATE`` so a restore cannot race the purge, and Postgres
-#: tests that against the UPDATE policies. ``patient_documents`` and
-#: ``session_dictations`` are read for their storage paths only; their rows go
-#: with the patient by foreign-key cascade, which row security does not apply to.
-#: ``tasks`` is deleted by the job except for compliance tasks; the job's
-#: ``_PATIENT_ROW_TABLES`` says why the tables it deletes by name are. The
-#: intake, charge, payment-method and calendar tables keep their ``delete``
-#: here although they now go by foreign-key cascade (``8c5e65a0e56a``):
-#: narrowing a table's policies is a reconcile change of its own.
-PATIENT_PURGE_TABLES: dict[str, frozenset[str]] = {
-    "patients": frozenset({"read", "lock", "delete"}),
-    "appointments": frozenset({"read", "delete"}),
-    "notes": frozenset({"read", "delete"}),
-    "therapy_sessions": frozenset({"read", "delete"}),
-    "patient_source_mappings": frozenset({"read", "delete"}),
-    "chat_conversations": frozenset({"read", "delete"}),
-    "chat_messages": frozenset({"read", "delete"}),
-    "patient_documents": frozenset({"read"}),
-    "session_dictations": frozenset({"read"}),
-    "patient_message_threads": frozenset({"read", "delete"}),
-    "patient_intake_assignments": frozenset({"read", "delete"}),
-    "patient_intake_submissions": frozenset({"read", "delete"}),
-    "patient_charges": frozenset({"read", "delete"}),
-    "patient_payment_methods": frozenset({"read", "delete"}),
-    "external_calendar_events": frozenset({"read", "delete"}),
-    "tasks": frozenset({"read", "delete"}),
-}
-
-#: ``coalesce`` because a connection that never set the setting reads it as
-#: NULL, not ``''``, and ``NULL = 'on'`` is NULL. ``NULL AND EXISTS (...)``
-#: cannot short-circuit (it is false if the EXISTS is false), so the purge
-#: arm ran its ``patients`` subquery, row security and all, for every row of
-#: every ordinary read of these tables: about half the cost of counting a
-#: clinician's open notes. A NULL policy result already grants nothing, so
-#: who can read what is unchanged; the subquery just stops running.
-_PATIENT_PURGE_ARMED = "coalesce(current_setting('app.allow_patient_purge', true), '') = 'on'"
-
-
-def _patient_purge_policy_statements(schema_name: str, table_name: str) -> list[str]:
-    """The hard purge's policies on one table, gated on ``app.allow_patient_purge``.
-
-    The purge is not a principal: it has no clinician to arm, and the app
-    role does not bypass row-level security, so without these it reads no
-    patients and deletes nothing — and exits 0 as if it had. Same shape as
-    the audit retention purge's policies on ``audit_logs``, and the same
-    trust boundary: the only code in ``app`` that sets the setting is the
-    job, transaction-locally (``SET LOCAL``), so it never reaches a pooled
-    connection or a request. Anything that could set it some other way is
-    already running SQL as the schema owner, which can switch row security
-    off outright.
-
-    Narrow even when armed. ``patients`` admits only soft-deleted rows, and
-    every other table only rows whose patient is soft-deleted, so the setting
-    can never expose a current client. No INSERT arm, and the UPDATE arm on
-    ``patients`` exists only for the row lock: its ``WITH CHECK (false)``
-    refuses any actual update.
-
-    ``schema_name`` is validated and the table names are fixed; no caller
-    input reaches these strings.
-    """
-    commands = PATIENT_PURGE_TABLES.get(table_name)
-    if commands is None:
-        return []
-    qualified = f"{schema_name}.{table_name}"
-    patients = f"{schema_name}.patients"
-    if table_name == "patients":
-        predicate = f"{_PATIENT_PURGE_ARMED} AND deleted_at IS NOT NULL"
-    elif table_name == "chat_messages":
-        predicate = (
-            f"{_PATIENT_PURGE_ARMED} AND EXISTS ("  # noqa: S608
-            f"SELECT 1 FROM {schema_name}.chat_conversations c "
-            f"JOIN {patients} p ON p.id = c.patient_id "
-            f"WHERE c.id = {qualified}.conversation_id AND p.deleted_at IS NOT NULL)"
-        )
-    else:
-        predicate = (
-            f"{_PATIENT_PURGE_ARMED} AND EXISTS ("  # noqa: S608
-            f"SELECT 1 FROM {patients} p "
-            f"WHERE p.id = {qualified}.patient_id AND p.deleted_at IS NOT NULL)"
-        )
-    statements = [
-        f"CREATE POLICY rls_patient_purge_read ON {qualified} FOR SELECT USING ({predicate})"
-    ]
-    if "lock" in commands:
-        statements.append(
-            f"CREATE POLICY rls_patient_purge_lock ON {qualified} "
-            f"FOR UPDATE USING ({predicate}) WITH CHECK (false)"
-        )
-    if "delete" in commands:
-        statements.append(
-            f"CREATE POLICY rls_patient_purge_delete ON {qualified} FOR DELETE USING ({predicate})"
-        )
-    return statements
-
-
 class RlsReconcileCounts(NamedTuple):
-    """What one ``enable_rls_on_schema`` pass did to a schema.
+    """What one ``infer_rls_on_schema`` pass did to a schema.
 
     ``applied`` is the tables whose row-level security state it verified or
     set; ``skipped`` the ones it deliberately passed over (see the ``strict``
@@ -2340,7 +1983,7 @@ def engine_known_tenant_tables() -> set[str]:
     that appears in none of them was put there by a layer above the
     engine, after provisioning, and the engine has no way to know what
     its isolation boundary is supposed to be — so it is not the engine's
-    to police. See ``enable_rls_on_schema``'s ``strict`` argument.
+    to police. See ``infer_rls_on_schema``'s ``strict`` argument.
     """
     from .models import Base  # lazy import — avoid circular import
 
@@ -2353,480 +1996,54 @@ def engine_known_tenant_tables() -> set[str]:
     )
 
 
-def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per tenant-table shape
+def _registries() -> Registries:
+    """The registrations as they stand now, for the planner (read at call time)."""
+    return Registries(
+        owner_scoped=_OVERLAY_OWNER_SCOPED,
+        patient_readable=PATIENT_READABLE_TABLES,
+        patient_writable=PATIENT_WRITABLE_TABLES,
+    )
+
+
+def _plan_row_scoped_table(
     schema_name: str,
     table_name: str,
     columns: set[str],
     schema_tables: frozenset[str] = frozenset(),
 ) -> TablePlan:
-    """Every statement that sets one row-scoped table's RLS, in order, without running any.
-
-    The full drop-and-recreate: enable and force RLS, drop every policy name
-    this function has ever created, then create the ones the table's shape
-    calls for. ``enable_rls_on_schema`` runs it only when the table does not
-    already hold its result. Raises for a table that matches no policy shape.
-
-    ``schema_tables`` is every table in the schema, for a policy that reads
-    another table the schema may not have yet: older revisions run this
-    mid-chain.
-    """
-    qualified = f"{schema_name}.{table_name}"
-    statements: list[str] = []
-    statements.append(f"ALTER TABLE {qualified} ENABLE ROW LEVEL SECURITY")
-    statements.append(f"ALTER TABLE {qualified} FORCE ROW LEVEL SECURITY")
-    statements.append(f"DROP POLICY IF EXISTS rls_user_isolation ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_access ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_doc_access ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_note_access ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_note_child_access ON {qualified}")
-    # Per-command policies on ``patients`` (split out from the
-    # legacy single ALL policy to fix the INSERT chicken-and-egg).
-    # Idempotent for tables that don't have these policies.
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_modify ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_delete ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_insert ON {qualified}")
-    # The patient-principal arm. Dropped unconditionally so a table
-    # that is later UNregistered sheds its patient policy on the next
-    # run, rather than keeping a stale grant nobody is looking for.
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_self_read ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_self_write ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_self_insert ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_self_delete ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_practice_answers ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_purge_read ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_purge_lock ON {qualified}")
-    statements.append(f"DROP POLICY IF EXISTS rls_patient_purge_delete ON {qualified}")
-    # The owner-scoped shape. Dropped from every table, like the patient arm
-    # above, so a table whose registration is withdrawn sheds it. The drop
-    # changes no table's fingerprint: that hashes the CREATE statements only.
-    statements.append(f"DROP POLICY IF EXISTS {OWNER_POLICY_NAME} ON {qualified}")
-
-    # Additive: created before the clinician shape is chosen, because
-    # several of those branches return early. Permissive policies OR
-    # together, so this widens access for a patient principal without
-    # touching any clinician policy.
-    statements.extend(_patient_principal_policy_statements(schema_name, table_name, columns))
-    # Additive in the same way, and only under the hard purge's own setting.
-    statements.extend(_patient_purge_policy_statements(schema_name, table_name))
-
-    # Pick the policy shape:
-    #   * patient_documents — combined policy. Non-private rows
-    #     follow patient_access (co-treaters see the chart);
-    #     private rows collapse to uploader-only. Single CREATE
-    #     POLICY with an OR so PG can short-circuit.
-    #   * patients (the access target itself) — gate by id via the
-    #     has_patient_access function.
-    #   * Any other table with patient_id — gate by patient_id via
-    #     has_patient_access.
-    #   * Fallback to direct user_id ownership for tables that have
-    #     a user_id column but no patient_id (e.g. availability_rules,
-    #     google_calendar_tokens, ical_sync_configs).
-    #   * A table registered owner-scoped comes first: the registration
-    #     is the deployment saying which column owns the row, whatever
-    #     else the table carries.
-    owner_scope = _OVERLAY_OWNER_SCOPED.get(table_name)
-    if owner_scope is not None:
-        if owner_scope.owner_column not in columns:
-            raise RuntimeError(
-                f"enable_rls_on_schema: {qualified} is registered owner-scoped on "
-                f"'{owner_scope.owner_column}', but that column is not present "
-                f"(columns found: {sorted(columns)}). Refusing to create a policy "
-                f"that would match nothing — fix the registration or the table."
-            )
-        statements.append(_owner_policy_statement(qualified, owner_scope))
-        shared = ", NULL shared" if owner_scope.shared_when_null else ""
-        description = f"RLS (owner: {owner_scope.owner_column}{shared}) enabled on %s"
-        return TablePlan(tuple(statements), row_scoped=True, description=description)
-    if table_name == "patient_documents":
-        # Non-restricted categories (chart, consent) → patient_access
-        # (co-treaters share). category IN ('therapist_private',
-        # 'psychotherapy_notes') → uploader-only. Both restricted
-        # categories collapse to the same access predicate; the
-        # distinction matters at the disclosure-workflow layer, not
-        # RLS. Gated by the restricted set (not an enumerated
-        # allow-list) so adding a future non-restricted category
-        # needs no RLS change.
-        statements.append(
-            f"CREATE POLICY rls_patient_doc_access ON {qualified} "
-            f"USING ("
-            f"  (category NOT IN ('therapist_private', 'psychotherapy_notes') "
-            f"   AND has_patient_access("
-            f"    patient_id, current_setting('app.current_user_id', true)"
-            f"  )) "
-            f"  OR "
-            f"  (category IN ('therapist_private', 'psychotherapy_notes') "
-            f"   AND user_id::text = current_setting('app.current_user_id', true))"
-            f")"
-        )
-        description = (
-            "RLS (patient_doc_access: chart=patient_access, restricted=uploader) enabled on %s"
-        )
-        return TablePlan(tuple(statements), row_scoped=True, description=description)
-    if table_name == "notes" and "restricted" in columns:
-        # Same two-arm shape as patient_documents. An ordinary note
-        # follows patient_access (co-treaters share the chart); a
-        # restricted one (a psychotherapy note) is its author's alone.
-        # Keyed on the ``restricted`` column rather than on
-        # ``note_type`` so a future restricted type needs no RLS
-        # change. The column guard is what lets the heal revision
-        # earlier in the chain replay over a schema that predates it:
-        # such a schema falls through to the plain patient_access
-        # shape until its own upgrade adds the column.
-        statements.append(
-            f"CREATE POLICY rls_note_access ON {qualified} "
-            f"USING ("
-            f"  (NOT restricted "
-            f"   AND has_patient_access("
-            f"    patient_id, current_setting('app.current_user_id', true)"
-            f"  )) "
-            f"  OR "
-            f"  (restricted "
-            f"   AND author_user_id::text = current_setting('app.current_user_id', true))"
-            f")"
-        )
-        description = "RLS (note_access: shared=patient_access, restricted=author) enabled on %s"
-        return TablePlan(tuple(statements), row_scoped=True, description=description)
-    if table_name in NOTE_CHILD_TABLES:
-        # A note's signed versions and addenda carry its body and the
-        # clinician's words about it, so they are readable exactly when
-        # the note is. The subquery reads ``notes`` under its own row
-        # policy, so a restricted note's children stay its author's and
-        # an ordinary note's follow patient access, with no second copy
-        # of either predicate to drift. ``qualified`` and ``schema_name``
-        # are validated identifiers; nothing here is caller input.
-        statements.append(
-            f"CREATE POLICY rls_note_child_access ON {qualified} "  # noqa: S608
-            f"USING (EXISTS ("
-            f"  SELECT 1 FROM {schema_name}.notes n "
-            f"  WHERE n.id = {qualified}.note_id"
-            f"))"
-        )
-        description = "RLS (note_child_access: follows the parent note) enabled on %s"
-        return TablePlan(tuple(statements), row_scoped=True, description=description)
-    if table_name == "patient_source_mappings" and "scope" in columns:
-        # A calendar's answers are shared by every armed clinician, a
-        # feed's are their clinician's, and rows from before scopes carry
-        # plain-text identifiers and stay their owner's until adopted. The
-        # column guard lets the reconcile replay over a schema that
-        # predates the ``scope`` column: such a schema keeps the
-        # owner-only shape below until its own upgrade adds it.
-        # ``single_practice_migration`` mirrors this branch.
-        from .practice_answers import practice_answers_policy_statements
-
-        statements.extend(practice_answers_policy_statements(schema_name))
-        description = "RLS (practice answers; old rows owner-only) enabled on %s"
-        return TablePlan(tuple(statements), row_scoped=True, description=description)
-    if table_name == "patient_clinicians":
-        # The grant table itself: gating it via
-        # ``has_patient_access(patient_id, …)`` would recurse
-        # (the function reads patient_clinicians), and even a
-        # non-recursive check on ``patient_id`` would create the
-        # same INSERT chicken-and-egg as ``patients`` had — a
-        # new grant's row can't satisfy "has a grant for this
-        # patient" until that very grant exists. Gate by
-        # ``user_id`` directly: each clinician sees only their
-        # own grants, and INSERTs are permitted as long as the
-        # row's ``user_id`` matches the current user (i.e. you
-        # can't grant access to other clinicians from a normal
-        # request path — admin endpoints would run with a
-        # different effective user via SET ROLE or similar).
-        statements.append(
-            f"CREATE POLICY rls_user_isolation ON {qualified} "
-            f"USING (user_id::text = current_setting('app.current_user_id', true)) "
-            f"WITH CHECK (user_id::text = current_setting('app.current_user_id', true))"
-        )
-        description = "RLS (user_id) enabled on %s"
-    elif table_name == "patients":
-        # The ``patients`` table is the access-table target: a row's
-        # grant in ``patient_clinicians`` is what makes the row
-        # visible. Letting USING also gate INSERT (PG's default
-        # when WITH CHECK is omitted) creates a chicken-and-egg —
-        # ``has_patient_access(new_id, user)`` returns false for
-        # a brand-new patient because the grant doesn't exist yet,
-        # so the very first INSERT into a fresh tenant is rejected
-        # ("new row violates row-level security policy"). This is
-        # exactly the failure mode the 2026-05-17 pentest hit on
-        # freshly-provisioned ``practice_pentest_*`` schemas.
-        #
-        # Split the policy: USING gates SELECT/UPDATE/DELETE
-        # (only granted clinicians can read or modify rows), and
-        # an explicit ``WITH CHECK (true)`` permits INSERTs. The
-        # app inserts the patient + its primary-clinician grant
-        # in the same flush so a new patient is immediately
-        # visible to its creator. Other tables (sessions, notes,
-        # etc.) keep the USING-as-WITH-CHECK shape — they SHOULD
-        # require an existing grant to insert.
-        statements.append(
-            f"CREATE POLICY rls_patient_access ON {qualified} "
-            f"FOR SELECT USING (has_patient_access("
-            f"  id, current_setting('app.current_user_id', true)"
-            f"))"
-        )
-        statements.append(
-            f"CREATE POLICY rls_patient_modify ON {qualified} "
-            f"FOR UPDATE USING (has_patient_access("
-            f"  id, current_setting('app.current_user_id', true)"
-            f"))"
-        )
-        statements.append(
-            f"CREATE POLICY rls_patient_delete ON {qualified} "
-            f"FOR DELETE USING (has_patient_access("
-            f"  id, current_setting('app.current_user_id', true)"
-            f"))"
-        )
-        # The clinician chicken-and-egg: a brand-new patient has no
-        # ``patient_clinicians`` grant yet, so ``has_patient_access``
-        # is false on the very INSERT that creates them. The policy
-        # therefore cannot test patient access — but it must still
-        # name a principal. Requiring an armed ``app.current_user_id``
-        # admits any clinician (which is the point) while refusing a
-        # patient principal, who arms ``app.current_patient_id`` and
-        # leaves this one empty. ``WITH CHECK (true)`` admitted both.
-        statements.append(
-            f"CREATE POLICY rls_patient_insert ON {qualified} "
-            f"FOR INSERT WITH CHECK ("
-            f"coalesce(current_setting('app.current_user_id', true), '') <> ''"
-            f")"
-        )
-        description = "RLS (patient_access split policies) enabled on %s"
-    elif table_name == "audit_logs":
-        # audit_logs carries user_id, so without this branch it would
-        # take the generic clinician policy below — and that policy
-        # compares against ``app.current_user_id``, which a patient
-        # principal never arms. Every audit row a patient's own action
-        # produced would be refused at INSERT, which under
-        # § 164.312(b) is the one failure this table cannot have: the
-        # action still happens, and nothing records it.
-        #
-        # So the policy splits by who acted. Anything that is not a
-        # patient keeps exactly the predicate it has today, which is
-        # what keeps clinician rows, anonymous public-booking rows and
-        # system rows writing unchanged — they are all scoped to a
-        # user_id and arm the user GUC. A patient actor is checked
-        # against the patient GUC instead, and against their own id,
-        # so one patient cannot write a row in another's name.
-        insert_check = (
-            "(actor_type IS DISTINCT FROM 'patient' AND "
-            "user_id::text = current_setting('app.current_user_id', true)) OR "
-            "(actor_type = 'patient' AND "
-            "user_id::text = current_setting('app.current_patient_id', true))"
-        )
-        # Reads: an actor reads the rows they are the actor of. A
-        # patient principal reads nothing at all.
-        #
-        # The one widening is the practice owner, who reads every row
-        # about a client they have access to, whoever wrote it — the
-        # review of activity on a client's record that the practice is
-        # responsible for (§ 164.308(a)(1)(ii)(D)). That is its own
-        # SELECT-only policy below, so it adds reads and nothing else.
-        #
-        # The audit log is still a compliance record, not a
-        # read-surface for product behaviour. When a clinically
-        # meaningful signal matters — that an intake packet was
-        # completed, and when — it belongs in a domain column that
-        # says so, queried like any other clinical fact. Deriving it
-        # from audit rows would make the compliance record load-bearing
-        # for product behaviour.
-        select_using = "user_id::text = current_setting('app.current_user_id', true)"
-        # The practice is found through this table's own schema, not a
-        # schema name written into the policy: the tenant template is
-        # captured from ``practice`` and rewrites only ``practice.``-
-        # qualified names, which a regclass literal is and a string
-        # literal is not. Same text as migration ``a7e3c5d19b42``;
-        # ``test_audit_policy_parity`` holds the two together.
-        #
-        # No name it reaches may depend on the caller's search_path: it is
-        # evaluated wherever an audit row is read, including the
-        # RETURNING of an INSERT made from a session not scoped to this
-        # tenant. ``has_patient_access`` is called schema-qualified, and
-        # since ``a7e3c5d19b42`` its SQL-standard body is bound to its own
-        # schema's ``patient_clinicians``, not found through the path.
-        #
-        # ``qualified`` is built from the validated schema name and a
-        # fixed table name; not user input.
-        owner_client_read = (
-            "patient_id IS NOT NULL "  # noqa: S608
-            f"AND {schema_name}.has_patient_access("
-            "patient_id, current_setting('app.current_user_id', true)) "
-            "AND EXISTS (SELECT 1 FROM platform.practices p "
-            "WHERE p.owner_user_id::text = current_setting('app.current_user_id', true) "
-            f"AND to_regclass(p.schema_name || '.audit_logs') = '{qualified}'::regclass)"
-        )
-        # The second widening: a clinician back from an away period reads
-        # what the colleague who covered it did on their clients, and
-        # nothing else of that colleague's. A row qualifies only if it was
-        # written under a covering grant (``app.away.coverage`` tags it with
-        # the period), the period is the reader's own, the row's actor is
-        # that period's covering colleague, and the reader still has
-        # access to the client. SELECT-only, like the owner's. Same text as
-        # migration ``e7b3d9a2c4f1``; ``test_audit_policy_parity`` holds the
-        # two together. Created only once the schema has the away-periods
-        # table: older revisions run this function mid-chain, before it.
-        coverage_read = (
-            "patient_id IS NOT NULL "  # noqa: S608
-            "AND (changes ->> 'coverage_period_id') IS NOT NULL "
-            f"AND EXISTS (SELECT 1 FROM {schema_name}.clinician_away_periods ap "
-            "WHERE ap.id::text = (audit_logs.changes ->> 'coverage_period_id') "
-            "AND ap.user_id::text = current_setting('app.current_user_id', true) "
-            "AND ap.covering_user_id::text = audit_logs.user_id) "
-            f"AND {schema_name}.has_patient_access("
-            "patient_id, current_setting('app.current_user_id', true))"
-        )
-        # One ALL policy, the same shape the generic branch uses, so
-        # UPDATE and DELETE keep a predicate. Splitting this into
-        # SELECT-only and INSERT-only policies would leave those two
-        # commands with no policy at all — under RLS that is not a
-        # refusal, it is a silent match against zero rows, which would
-        # turn a tampering attempt from a loud trigger error into a
-        # quiet no-op and would strand the retention purge.
-        # The retention purge is not a principal and has no identity to
-        # arm: ``_delete_expired`` sets ``search_path``, arms
-        # ``app.allow_audit_purge`` and issues one DELETE across every
-        # actor's rows. Under the actor policy alone that DELETE compares
-        # ``user_id`` against an unset GUC and matches nothing — silently,
-        # rowcount 0, a cron reporting a successful run having purged
-        # nothing while rows outlive ``expires_at`` forever.
-        #
-        # So the purge gets its own permissive policies, gated on the same
-        # GUC the append-only trigger already treats as the authorization
-        # to delete. No new trust boundary: anything that can set that GUC
-        # can already get a DELETE past the trigger, and RLS was only
-        # hiding the rows by accident.
-        #
-        # SELECT as well as DELETE, because ``_count_expired`` backs
-        # ``--dry-run`` and reads through the same predicate. Without it an
-        # operator asking whether the purge has work is told "none" while
-        # the real run deletes thousands — a worse failure than both
-        # reporting zero. Both are gated on the purge GUC, so an ordinary
-        # request (which never sets it) sees exactly what it saw before.
-        #
-        # Deliberately NOT ``FOR ALL``: that would also admit INSERT and
-        # UPDATE under the purge GUC, letting a purge-context session
-        # forge or rewrite rows. The trigger blocks UPDATE, but the policy
-        # should not be the thing relying on it.
-        purge_armed = "current_setting('app.allow_audit_purge', true) = 'on'"
-        statements.append(f"DROP POLICY IF EXISTS rls_user_isolation ON {qualified}")
-        statements.append(f"DROP POLICY IF EXISTS rls_audit_actor_access ON {qualified}")
-        statements.append(f"DROP POLICY IF EXISTS rls_audit_purge_delete ON {qualified}")
-        statements.append(f"DROP POLICY IF EXISTS rls_audit_purge_select ON {qualified}")
-        statements.append(f"DROP POLICY IF EXISTS rls_audit_owner_client_read ON {qualified}")
-        statements.append(f"DROP POLICY IF EXISTS rls_audit_coverage_read ON {qualified}")
-        statements.append(
-            f"CREATE POLICY rls_audit_actor_access ON {qualified} "
-            f"USING ({select_using}) WITH CHECK ({insert_check})"
-        )
-        statements.append(
-            f"CREATE POLICY rls_audit_owner_client_read ON {qualified} "
-            f"FOR SELECT USING ({owner_client_read})"
-        )
-        if "clinician_away_periods" in schema_tables:
-            statements.append(
-                f"CREATE POLICY rls_audit_coverage_read ON {qualified} "
-                f"FOR SELECT USING ({coverage_read})"
-            )
-        statements.append(
-            f"CREATE POLICY rls_audit_purge_delete ON {qualified} FOR DELETE USING ({purge_armed})"
-        )
-        statements.append(
-            f"CREATE POLICY rls_audit_purge_select ON {qualified} FOR SELECT USING ({purge_armed})"
-        )
-        description = "RLS (audit actor access + retention purge) enabled on %s"
-    elif "user_id" in columns:
-        # Tables where a row has a direct owning clinician
-        # (therapy_sessions, appointments, audit_logs, etc.).
-        # Each user sees only their own rows. WITH CHECK matches
-        # USING explicitly so INSERTs are permitted as long as the
-        # new row's ``user_id`` matches the current user — no
-        # chicken-and-egg, and you can't insert a row claiming
-        # someone else's user_id from a normal request path.
-        #
-        # ``patient_id`` is checked AFTER ``user_id`` (despite
-        # both columns sometimes coexisting on the same table —
-        # e.g. ``therapy_sessions``, ``audit_logs``) because the
-        # documented intent is "user owns the row directly", and
-        # the patient_id-based policy is only meant for tables
-        # that have *no* user_id column (currently just
-        # ``notes``).
-        statements.append(
-            f"CREATE POLICY rls_user_isolation ON {qualified} "
-            f"USING (user_id::text = current_setting('app.current_user_id', true)) "
-            f"WITH CHECK (user_id::text = current_setting('app.current_user_id', true))"
-        )
-        description = "RLS (user_id) enabled on %s"
-    elif "patient_id" in columns:
-        statements.append(
-            f"CREATE POLICY rls_patient_access ON {qualified} "
-            f"USING (has_patient_access("
-            f"  patient_id, "
-            f"  current_setting('app.current_user_id', true)"
-            f"))"
-        )
-        description = "RLS (patient_access) enabled on %s"
-    elif table_name == "chat_messages":
-        # chat_messages has neither user_id nor patient_id — gate
-        # by the parent conversation's patient. Without this branch
-        # the loop ENABLE+FORCEs RLS but leaves no policy, which is
-        # a deny-all configuration that only the BYPASSRLS-on-role
-        # posture mistakenly hides in production.
-        statements.append(f"DROP POLICY IF EXISTS rls_chat_message_access ON {qualified}")
-        # ``qualified`` + ``schema_name`` are validated identifiers
-        # built from the validated schema name (see _validate_schema_name
-        # earlier) and a fixed table name; not user input.
-        statements.append(
-            f"CREATE POLICY rls_chat_message_access ON {qualified} "  # noqa: S608
-            f"USING (EXISTS ("
-            f"  SELECT 1 FROM {schema_name}.chat_conversations c "
-            f"  WHERE c.id = {qualified}.conversation_id "
-            f"    AND has_patient_access("
-            f"      c.patient_id, "
-            f"      current_setting('app.current_user_id', true)"
-            f"    )"
-            f"))"
-        )
-        description = "RLS (chat_message_access via parent conversation) enabled on %s"
-    elif table_name == "compliance_documents":
-        # compliance_documents owns rows directly via
-        # ``uploaded_by_user_id`` — but the column isn't literally
-        # named ``user_id``, so the user_id branch above misses it
-        # and the table would otherwise fall through to a deny-all.
-        # Gate by the uploader rather than the parent
-        # ``compliance_item_id`` (which is nullable, so a parent-based
-        # policy would hide item-less documents); uploaded_by_user_id
-        # is NOT NULL, so every row is attributable.
-        owner = "uploaded_by_user_id::text = current_setting('app.current_user_id', true)"
-        statements.append(
-            f"CREATE POLICY rls_user_isolation ON {qualified} USING ({owner}) WITH CHECK ({owner})"
-        )
-        description = "RLS (uploaded_by_user_id) enabled on %s"
-    else:
-        # We force-enabled RLS at the top of the loop but matched no
-        # policy shape. Leaving it here would be a silent deny-all
-        # (the exact trap the chat_messages branch calls out). Fail
-        # loud so a newly-added tenant table can't ship deny-all:
-        # the author must add a policy branch above, or list the
-        # table in ``not_row_scoped`` if it isn't row-owned.
-        raise RuntimeError(
-            f"enable_rls_on_schema: no RLS policy defined for {qualified} "
-            f"(columns present: {sorted(columns)}). Add a policy branch "
-            f"or list the table in ``not_row_scoped`` — refusing to leave "
-            f"it deny-all."
-        )
-    return TablePlan(tuple(statements), row_scoped=True, description=description)
+    """``rls_inference.table._plan_row_scoped_table`` with this module's registries."""
+    return _plan_with_registries(
+        schema_name, table_name, columns, schema_tables, registries=_registries()
+    )
 
 
-def enable_rls_on_schema(  # noqa: PLR0915 — planning, verify and the registration guard
+def _patient_principal_policy_statements(
+    schema_name: str, table_name: str, columns: set[str]
+) -> list[str]:
+    """The patient-principal policies, with this module's registries."""
+    return _patient_statements_with_registries(
+        schema_name, table_name, columns, registries=_registries()
+    )
+
+
+def infer_rls_on_schema(  # noqa: PLR0915 — planning, verify and the registration guard
     session: Session, schema_name: str, *, strict: bool = True
 ) -> RlsReconcileCounts:
-    """Enable Row-Level Security on every patient-scoped table in the schema.
+    """Give a schema the row-level security its columns and registrations imply.
+
+    **Only the tenant template regen calls this.** It runs over a scratch
+    practice, and what it creates there is captured into the template's
+    row-level security section, which is what every live practice is then
+    made to match (``rls_runtime``). Nothing at run time infers a policy.
 
     Two policy shapes, picked by what columns the table has:
 
     * **user_id column** (clinician owns the row directly — patients,
       therapy_sessions, appointments, etc.): policy matches rows where
       ``user_id::text = current_setting('app.current_user_id', true)``.
-      This is the original direct-ownership shape; preserves prior
-      behavior so multi-clinician sharing on these tables remains a
-      follow-up. The ``::text`` cast compares the native-``uuid``
+      ``GRANT_READABLE_TABLES`` add a SELECT-only ``rls_grant_read``: a
+      live grant on the client reads them; writes stay with the owner.
+      The ``::text`` cast compares the native-``uuid``
       ``user_id`` column against the always-text GUC: an unset/empty
       GUC yields NULL/'' and matches nothing (fail-closed), with no
       ``invalid input syntax for uuid`` risk that casting the GUC the
@@ -3056,7 +2273,7 @@ def enable_rls_on_schema(  # noqa: PLR0915 — planning, verify and the registra
                 f"cannot be created"
             )
             if strict:
-                raise RuntimeError(f"enable_rls_on_schema: {message}")
+                raise RuntimeError(f"infer_rls_on_schema: {message}")
             logger.warning("rls reconcile: skipped %s", message)
             skipped.add(table_name)
             continue
@@ -3089,7 +2306,7 @@ def enable_rls_on_schema(  # noqa: PLR0915 — planning, verify and the registra
     _refuse_owner_and_not_row_scoped(set(owner_scoped), not_row_scoped)
     if ungranted or unreachable:
         raise RuntimeError(
-            f"enable_rls_on_schema: patient-scoped registrations got no policy in "
+            f"infer_rls_on_schema: patient-scoped registrations got no policy in "
             f"{schema_name} — skipped={sorted(ungranted)}, "
             f"registered-but-not-row-scoped={sorted(unreachable)}. A table listed in "
             f"PATIENT_READABLE_TABLES must be row-scoped and must carry one of the "
@@ -3114,12 +2331,12 @@ def enable_rls_on_schema(  # noqa: PLR0915 — planning, verify and the registra
         logger.info(plan.description, f"{schema_name}.{table_name}")
     record_fingerprints(session, schema_name, altered)
 
-    # The one read of ``patients`` that sees the whole practice: matching.
-    # Owner, grants and its two role-scoped policies — see the module.
-    from .practice_directory import apply_practice_directory_access
-
-    apply_practice_directory_access(session, schema_name)
-
+    # The practice directory's access (its read policies, grants and function
+    # ownership) is not set here. The template carries it for a new practice.
+    # The places that create or move a schema's objects another way call
+    # ``practice_directory.apply_practice_directory_access`` themselves: the
+    # revisions, the migrate fan-out, the archive restore and the
+    # single-practice conversion.
     session.commit()
     logger.info(
         "RLS reconcile on %s: %d tables verified, %d altered, %d skipped",
@@ -3132,7 +2349,7 @@ def enable_rls_on_schema(  # noqa: PLR0915 — planning, verify and the registra
 
 
 def rls_forced_tenant_tables() -> set[str]:
-    """Return every tenant table that enable_rls_on_schema force-enables RLS on.
+    """Return every tenant table that infer_rls_on_schema force-enables RLS on.
 
     Mirrors that function's selection: a table is RLS-forced if it carries any
     of user_id / patient_id / id (the columns the provisioning query keys on),
@@ -3140,7 +2357,7 @@ def rls_forced_tenant_tables() -> set[str]:
     ``not_row_scoped_tenant_tables``) whose isolation boundary is the schema, not
     a per-row policy. Derived from the ORM so a new RLS-bearing table — whether
     patient-access, user-owned, or special-cased — is covered automatically,
-    with no hand-maintained list. MUST stay consistent with enable_rls_on_schema.
+    with no hand-maintained list. MUST stay consistent with infer_rls_on_schema.
     """
     from .models import Base  # lazy import — avoid circular import
 
@@ -3159,17 +2376,29 @@ def rls_forced_tenant_tables() -> set[str]:
 # registers the Session listener that drops cached practice resolutions when a
 # mapping or practice row commits a change, and every writer of those rows
 # imports this package first. The tenant-session primitives are re-exported so
-# callers can import them from the package root without knowing the sub-module.
+# callers can import them from the package root without knowing the sub-module,
+# and the no-op ``enable_rls_on_schema`` because landed revisions import it here.
 from . import practice_resolution_cache  # noqa: E402
+from .rls_runtime import enable_rls_on_schema  # noqa: E402
 from .tenant_session import run_in_tenant, tenant_db_session  # noqa: E402
 
+# Names read from other modules rather than from here, so they have to be
+# exported deliberately or they read as dead constants. The row-security
+# planner's tables and ``OwnerScope`` live in ``rls_inference``; importers
+# have always read them from ``app.db``.
 __all__ = [
-    # Schema names. Read from other modules rather than from here, so they
-    # have to be exported deliberately or they read as dead constants.
     "DEFAULT_PRACTICE_ID",
     "DEFAULT_PRACTICE_OWN_SCHEMA",
     "DEFAULT_PRACTICE_SCHEMA",
+    "GRANT_READABLE_TABLES",
+    "NOTE_CHILD_TABLES",
+    "OWNER_POLICY_NAME",
+    "PATIENT_DELETABLE_TABLES",
+    "PATIENT_PURGE_TABLES",
+    "PATIENT_WRITE_NARROWING",
     "PLATFORM_SCHEMA",
+    "OwnerScope",
+    "enable_rls_on_schema",
     "practice_resolution_cache",
     "register_overlay_not_row_scoped",
     "register_overlay_owner_scoped",

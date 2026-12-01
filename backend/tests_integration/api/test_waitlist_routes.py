@@ -65,7 +65,7 @@ class _Seed:
 @pytest.fixture(scope="module")
 def tenant_schema(engine: Engine) -> Iterator[str]:
     """A practice provisioned the production way, mapped to ``_TENANT_EMAIL``."""
-    from tests_integration.database.test_tenant_resolution_db import (  # noqa: PLC0415
+    from tests_integration.database.test_tenant_resolution_db import (
         _seeded_practice,
     )
 
@@ -150,8 +150,8 @@ def client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[TestClient]:
     """The real route stack as the clinician, wired as the homework route suite is."""
-    from app.auth.providers import VerifiedIdentity  # noqa: PLC0415
-    from app.auth.service import (  # noqa: PLC0415
+    from app.auth.providers import VerifiedIdentity
+    from app.auth.service import (
         TenantContext,
         get_current_user,
         get_current_user_id,
@@ -160,9 +160,9 @@ def client(
         require_active_subscription,
         require_baa_acceptance,
     )
-    from app.db import arm_current_user_id, get_db_session  # noqa: PLC0415
-    from app.models import User  # noqa: PLC0415
-    from fastapi.testclient import TestClient  # noqa: PLC0415
+    from app.db import arm_current_user_id, get_db_session
+    from app.models import User
+    from fastapi.testclient import TestClient
 
     user = User(
         id=_CLINICIAN,
@@ -370,7 +370,7 @@ def test_the_engine_refuses_a_client_without_a_grant_on_its_own(
     so the only thing left between the request and the table is the engine's
     own grant check: none for the stranger, an expired one for the lapsed client.
     """
-    from types import SimpleNamespace  # noqa: PLC0415
+    from types import SimpleNamespace
 
     monkeypatch.setattr(
         "app.routes.waitlist.visible_patient",
@@ -398,8 +398,8 @@ def test_the_grant_check_decides_by_its_own_predicate(engine: Engine, tenant_sch
     through the client's own policy, because the grant table shows a session
     only its own user's grants.
     """
-    from app.waitlist.repository import WaitlistRepository  # noqa: PLC0415
-    from sqlalchemy.orm import Session as OrmSession  # noqa: PLC0415
+    from app.waitlist.repository import WaitlistRepository
+    from sqlalchemy.orm import Session as OrmSession
 
     now = datetime.now(UTC).replace(microsecond=0)
     held, lapsed, not_yet, deleted = (str(uuid.uuid4()) for _ in range(4))
@@ -467,3 +467,20 @@ def test_preferences_must_name_days_times_and_a_known_modality(
     assert client.post(base, json={**_PREFS, "days": []}).status_code == 422
     assert client.post(base, json={**_PREFS, "times": ["noon"]}).status_code == 422
     assert client.post(base, json={**_PREFS, "modality": "phone"}).status_code == 422
+
+
+def test_a_session_type_as_long_as_a_type_name_is_accepted(client: TestClient, seed: _Seed) -> None:
+    longest = "w" * 100
+    base = f"/api/patients/{seed.active[1]}/waitlist"
+    # Earlier tests in the module may leave this client on the list.
+    if (open_entry := client.get(base).json()["entry"]) is not None:
+        assert client.delete(f"/api/waitlist/{open_entry['id']}").status_code == 200
+    added = client.post(base, json={**_PREFS, "session_type": longest})
+    assert added.status_code == 201, added.text
+    assert added.json()["session_type"] == longest
+
+    entry_id = added.json()["id"]
+    renamed = client.patch(f"/api/waitlist/{entry_id}", json={"session_type": "v" * 100})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["session_type"] == "v" * 100
+    assert client.delete(f"/api/waitlist/{entry_id}").status_code == 200

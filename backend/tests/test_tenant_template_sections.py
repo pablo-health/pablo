@@ -21,10 +21,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from app.db.practice_directory import DIRECTORY_POLICY, DIRECTORY_ROLE, directory_access_sql
 from app.db.provisioning import (
     _TENANT_TEMPLATE_SQL_PATH,
     TEMPLATE_ROW_SECURITY_MARKER,
 )
+from app.db.rls_capture import row_security_section
 from app.db.rls_state import FINGERPRINT_PREFIX
 
 if TYPE_CHECKING:
@@ -59,7 +61,6 @@ def _fixture(name: str) -> str:
 
 def test_the_regen_script_and_provisioning_agree_on_the_marker(regen: ModuleType) -> None:
     assert regen.ROW_SECURITY_MARKER == TEMPLATE_ROW_SECURITY_MARKER
-    assert regen.FINGERPRINT_PREFIX == FINGERPRINT_PREFIX
 
 
 def test_the_row_security_section_names_no_schema_of_its_own(regen: ModuleType) -> None:
@@ -80,7 +81,18 @@ def test_every_policy_in_the_section_is_forced_and_fingerprinted() -> None:
         )
     )
     assert created, "the section carries no policies"
-    assert created <= commented
+    # The practice directory's read policies are the exception: the reconcile
+    # does not manage them, so it wrote no fingerprint to capture.
+    directory = {(name, table) for name, table in created if name == DIRECTORY_POLICY}
+    assert {table for _, table in directory} == {
+        "__TENANT_SCHEMA__.appointment_types",
+        "__TENANT_SCHEMA__.appointments",
+        "__TENANT_SCHEMA__.clinician_profiles",
+        "__TENANT_SCHEMA__.patient_clinicians",
+        "__TENANT_SCHEMA__.patient_coverage",
+        "__TENANT_SCHEMA__.patients",
+    }
+    assert created - directory <= commented
     forced = set(
         re.findall(
             r"^ALTER TABLE ONLY (\S+) FORCE ROW LEVEL SECURITY;$", row_security, re.MULTILINE
@@ -93,6 +105,50 @@ def test_every_policy_in_the_section_is_forced_and_fingerprinted() -> None:
     assert {table for _, table in created} <= forced
 
 
+def test_the_section_ends_with_the_directory_access_the_code_would_apply(
+    regen: ModuleType,
+) -> None:
+    """The grants, paths and ownership in the file are ``directory_access_sql``'s.
+
+    The capture cannot dump them, so the regen writes them out from the code.
+    Held here without a database: change the columns a directory function
+    reads and this fails until the template is regenerated.
+    """
+    _, row_security = _sections()
+    heading, found, access = row_security.partition(regen.DIRECTORY_ACCESS_HEADING)
+    assert found, "the section has no practice directory access; regenerate it"
+    assert access.lstrip("\n") == directory_access_sql("__TENANT_SCHEMA__")
+    assert "GRANT " not in heading
+    assert "OWNER TO" not in heading
+
+
+def test_the_directory_access_names_every_table_and_function_once() -> None:
+    sql = directory_access_sql("practice_x")
+    for table in (
+        "patients",
+        "patient_clinicians",
+        "appointments",
+        "patient_coverage",
+        "appointment_types",
+        "clinician_profiles",
+    ):
+        assert sql.count(f" ON practice_x.{table} TO {DIRECTORY_ROLE};") == 1
+    for function in (
+        "practice_client_directory()",
+        "practice_outside_appointment(text, text, text)",
+        "practice_claim_source(uuid)",
+        "practice_enrollment_status(uuid, uuid)",
+    ):
+        assert f"ALTER FUNCTION practice_x.{function} OWNER TO {DIRECTORY_ROLE};" in sql
+        assert (
+            f"ALTER FUNCTION practice_x.{function} "
+            "SET search_path = pg_catalog, practice_x, pg_temp;" in sql
+        )
+    # The role may create in the schema only while it is being made an owner.
+    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 4
+    assert sql.rstrip().endswith(f"REVOKE CREATE ON SCHEMA practice_x FROM {DIRECTORY_ROLE};")
+
+
 def test_the_schema_part_forces_nothing() -> None:
     """The template schema itself is built from the schema part, and must stay unforced."""
     body, _ = _sections()
@@ -100,7 +156,7 @@ def test_the_schema_part_forces_nothing() -> None:
 
 
 def test_the_extraction_keeps_flags_and_fingerprinted_policies(regen: ModuleType) -> None:
-    section = regen._row_security_section(
+    section = row_security_section(
         _fixture("row_security_capture.sql"), regen.CAPTURE_SCHEMA, _fixture("schema_part.sql")
     )
 
@@ -112,8 +168,12 @@ def test_the_extraction_keeps_flags_and_fingerprinted_policies(regen: ModuleType
         "COMMENT ON POLICY rls_note_access ON __TENANT_SCHEMA__.notes "
         "IS 'rls-fingerprint-v1-aaaa';" in section
     )
-    # Not the reconcile's (no fingerprint): its own pass re-applies it.
-    assert "rls_practice_directory_read" not in section
+    # Not the reconcile's, so no fingerprint; kept all the same, role and all.
+    assert (
+        "CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.patients "
+        "FOR SELECT TO pablo_practice_directory USING" in section
+    )
+    assert "COMMENT ON POLICY rls_practice_directory_read" not in section
     # Already created, identically, by the schema part: fingerprint only.
     assert "CREATE POLICY rls_audit_owner_client_read" not in section
     assert "DROP POLICY" not in section
@@ -123,7 +183,7 @@ def test_the_extraction_keeps_flags_and_fingerprinted_policies(regen: ModuleType
 
 def test_a_policy_the_schema_part_has_differently_is_replaced(regen: ModuleType) -> None:
     schema_part = _fixture("schema_part.sql").replace("patient_id IS NOT NULL", "true")
-    section = regen._row_security_section(
+    section = row_security_section(
         _fixture("row_security_capture.sql"), regen.CAPTURE_SCHEMA, schema_part
     )
     drop = "DROP POLICY rls_audit_owner_client_read ON __TENANT_SCHEMA__.audit_logs;"
@@ -138,5 +198,45 @@ def test_the_extraction_refuses_a_section_that_still_names_the_capture(
         "OR (restricted AND",
         "OR ('practice_template_capture' IS NOT NULL AND restricted AND",
     )
-    with pytest.raises(SystemExit, match="still names"):
-        regen._row_security_section(leaky, regen.CAPTURE_SCHEMA, _fixture("schema_part.sql"))
+    with pytest.raises(ValueError, match="still names"):
+        row_security_section(leaky, regen.CAPTURE_SCHEMA, _fixture("schema_part.sql"))
+
+
+def test_a_table_filter_keeps_only_those_tables(regen: ModuleType) -> None:
+    """A deployment capturing its own tables gets their statements and nothing else."""
+    section = row_security_section(
+        _fixture("row_security_capture.sql"),
+        regen.CAPTURE_SCHEMA,
+        _fixture("schema_part.sql"),
+        tables={"notes"},
+    )
+
+    assert "ALTER TABLE ONLY __TENANT_SCHEMA__.notes FORCE ROW LEVEL SECURITY;" in section
+    assert "ALTER TABLE __TENANT_SCHEMA__.notes ENABLE ROW LEVEL SECURITY;" in section
+    assert "CREATE POLICY rls_note_access ON __TENANT_SCHEMA__.notes USING" in section
+    assert "IS 'rls-fingerprint-v1-aaaa';" in section
+    assert "audit_logs" not in section
+    assert "patients" not in section
+
+
+def test_a_filter_naming_no_captured_table_keeps_nothing(regen: ModuleType) -> None:
+    """And a fingerprint on a table left out is not mistaken for one with no policy."""
+    section = row_security_section(
+        _fixture("row_security_capture.sql"),
+        regen.CAPTURE_SCHEMA,
+        _fixture("schema_part.sql"),
+        tables={"some_other_table"},
+    )
+
+    assert section.strip() == ""
+
+
+def test_no_filter_and_a_filter_naming_every_table_agree(regen: ModuleType) -> None:
+    capture = _fixture("row_security_capture.sql")
+    schema_part = _fixture("schema_part.sql")
+
+    every = {"notes", "audit_logs", "patients"}
+
+    assert row_security_section(capture, regen.CAPTURE_SCHEMA, schema_part) == row_security_section(
+        capture, regen.CAPTURE_SCHEMA, schema_part, tables=every
+    )

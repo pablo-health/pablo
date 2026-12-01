@@ -21,6 +21,7 @@ from ...scheduling_engine.models.appointment import Appointment, AppointmentStat
 from ...scheduling_engine.repositories.appointment import AppointmentRepository
 from ...utcnow import utc_now
 from ._grants import live_grant
+from .patient import _is_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -230,6 +231,15 @@ class PostgresAppointmentRepository(AppointmentRepository):
         )
         return [_row_to_appointment(r) for r in rows]
 
+    def clinician_for_patient_principal(self, appointment_id: str, patient_id: str) -> str | None:
+        """Whose diary holds the patient's own appointment, read as the patient; else ``None``."""
+        user_id = self._session.execute(
+            select(AppointmentRow.user_id).where(
+                AppointmentRow.id == appointment_id, AppointmentRow.patient_id == patient_id
+            )
+        ).scalar_one_or_none()
+        return None if user_id is None else str(user_id)
+
     def list_for_patient_principal(self, patient_id: str) -> list[PatientAppointmentResponse]:
         """A patient's own appointments, read as the patient.
 
@@ -292,7 +302,12 @@ class PostgresAppointmentRepository(AppointmentRepository):
 
     def count_by_range(self, user_id: str, start: str | datetime, end: str | datetime) -> int:
         """Aggregate variant of :meth:`list_by_range` — one COUNT, no rows
-        materialised, valid under column-scoped grants."""
+        materialised, valid under column-scoped grants.
+
+        ``user_id`` may be an audit actor id as recorded, which need not be
+        a uuid; such an actor owns no appointments, so the count is 0."""
+        if not _is_uuid(user_id):
+            return 0
         return (
             self._session.scalar(
                 select(func.count())

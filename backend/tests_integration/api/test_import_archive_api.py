@@ -51,6 +51,7 @@ pytestmark = pytest.mark.skipif(
 os.environ.setdefault("ENVIRONMENT", "development")
 
 _USER = "4c2e8a1f-6b3d-4e70-9c15-2a7d8e9f0b31"
+_PRACTICE_ID = f"import-test-{uuid.uuid4().hex[:8]}"
 _FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
 MAIN = _FIXTURES / "simplepractice_export"
 NO_DOB = _FIXTURES / "simplepractice_export_same_name_no_dob"
@@ -63,22 +64,34 @@ LULU, PABLO_A, PABLO = "112092152", "112092194", "112093920"
 @pytest.fixture
 def schema(engine: Engine) -> Iterator[str]:
     """A fresh practice per test: each journey starts from an empty chart."""
-    from app.db.provisioning import create_practice_schema  # noqa: PLC0415
+    from app.db.provisioning import create_practice_schema
 
     with engine.connect() as conn:
         conn.execute(text("SET search_path = practice, platform, public"))
         conn.commit()
     name = f"practice_test_import_{uuid.uuid4().hex[:10]}"
     create_practice_schema(engine, name)
+    # Importing is the practice owner's act; the importer here owns the practice.
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO platform.practices (id, name, schema_name, owner_email,"
+                " owner_user_id, product, status, is_active, created_at)"
+                " VALUES (:i, 'Import Test', :s, 'import-e2e@example.com',"
+                " CAST(:o AS uuid), 'pablo', 'active', true, now())"
+            ),
+            {"i": _PRACTICE_ID, "s": name, "o": _USER},
+        )
     yield name
     with engine.connect() as conn:
+        conn.execute(text("DELETE FROM platform.practices WHERE id = :p"), {"p": _PRACTICE_ID})
         conn.execute(text(f'DROP SCHEMA IF EXISTS "{name}" CASCADE'))
         conn.commit()
 
 
 @pytest.fixture
 def client(schema: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[TestClient]:
-    from app.auth.service import (  # noqa: PLC0415
+    from app.auth.service import (
         TenantContext,
         get_current_user,
         get_current_user_id,
@@ -87,10 +100,10 @@ def client(schema: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iter
         require_active_subscription,
         require_baa_acceptance,
     )
-    from app.db import arm_current_user_id, get_db_session  # noqa: PLC0415
-    from app.main import app  # noqa: PLC0415
-    from app.models import User  # noqa: PLC0415
-    from fastapi.testclient import TestClient  # noqa: PLC0415
+    from app.db import arm_current_user_id, get_db_session
+    from app.main import app
+    from app.models import User
+    from fastapi.testclient import TestClient
 
     user = User(
         id=_USER,
@@ -108,7 +121,7 @@ def client(schema: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iter
 
     def _ctx() -> TenantContext:
         arm_current_user_id(get_db_session(), _USER)
-        return TenantContext(user_id=_USER, practice_id="import-test", practice_schema=schema)
+        return TenantContext(user_id=_USER, practice_id=_PRACTICE_ID, practice_schema=schema)
 
     app.dependency_overrides[get_current_user_id] = lambda: _USER
     app.dependency_overrides[get_current_user] = lambda: user

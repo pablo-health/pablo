@@ -7,8 +7,9 @@
 -- with the real schema name before execution.
 --
 -- The section after the row-level security marker near the end is what
--- enable_rls_on_schema gives a practice schema. Provisioning applies it to
--- practice schemas and not to the template schema itself.
+-- enable_rls_on_schema gives a practice schema, followed by the practice
+-- directory's access. Provisioning applies it to practice schemas and not to
+-- the template schema itself.
 --
 -- Regenerate after any alembic revision that touches DDL:
 --   poetry run python backend/scripts/regen_tenant_template.py
@@ -72,6 +73,46 @@ CREATE FUNCTION __TENANT_SCHEMA__.has_patient_access(p_patient_id uuid, p_user_i
 
 
 
+CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) RETURNS TABLE(appointment_id uuid, clinician_id uuid, patient_id uuid, appointment_type_id uuid, start_at timestamp with time zone, service_code character varying, unit_count integer, modifiers jsonb, diagnosis_codes jsonb, place_of_service character varying, video_link text, first_name character varying, last_name character varying, date_of_birth date, sex character varying, address_line1 character varying, address_line2 character varying, city character varying, state character varying, postal_code character varying, phone character varying, rate_cents integer, coverage_id uuid, payer_id uuid, member_id character varying, group_number character varying, plan_name character varying, subscriber_relationship character varying, subscriber_first_name character varying, subscriber_last_name character varying, subscriber_date_of_birth date, subscriber_sex character varying, subscriber_address_line1 character varying, subscriber_address_line2 character varying, subscriber_city character varying, subscriber_state character varying, subscriber_postal_code character varying, default_fee_cents integer, npi_number character varying, taxonomy_code character varying)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+        SELECT a.id, a.user_id, a.patient_id, a.appointment_type_id, a.start_at,
+               a.service_code, a.unit_count, a.modifiers, a.diagnosis_codes,
+               a.place_of_service, a.video_link,
+               p.first_name, p.last_name, p.date_of_birth, p.sex, p.address_line1,
+               p.address_line2, p.city, p.state, p.postal_code, p.phone, p.rate_cents,
+               c.id, c.payer_id, c.member_id, c.group_number, c.plan_name,
+               c.subscriber_relationship, c.subscriber_first_name,
+               c.subscriber_last_name, c.subscriber_date_of_birth, c.subscriber_sex,
+               c.subscriber_address_line1, c.subscriber_address_line2,
+               c.subscriber_city, c.subscriber_state, c.subscriber_postal_code,
+               t.default_fee_cents, cp.npi_number, cp.taxonomy_code
+        FROM __TENANT_SCHEMA__.appointments a
+        JOIN __TENANT_SCHEMA__.patients p
+          ON p.id = a.patient_id AND p.deleted_at IS NULL
+        LEFT JOIN LATERAL (
+            SELECT pc.id, pc.payer_id, pc.member_id, pc.group_number, pc.plan_name,
+                   pc.subscriber_relationship, pc.subscriber_first_name,
+                   pc.subscriber_last_name, pc.subscriber_date_of_birth,
+                   pc.subscriber_sex, pc.subscriber_address_line1,
+                   pc.subscriber_address_line2, pc.subscriber_city,
+                   pc.subscriber_state, pc.subscriber_postal_code
+            FROM __TENANT_SCHEMA__.patient_coverage pc
+            WHERE pc.patient_id = a.patient_id AND pc.active
+            ORDER BY pc.created_at DESC, pc.id DESC
+            LIMIT 1
+        ) c ON true
+        LEFT JOIN __TENANT_SCHEMA__.appointment_types t
+          ON t.id = a.appointment_type_id AND t.user_id = a.user_id
+        LEFT JOIN __TENANT_SCHEMA__.clinician_profiles cp
+          ON cp.user_id = a.user_id
+        WHERE a.id = p_appointment_id
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
+    $$;
+
+
+
 CREATE FUNCTION __TENANT_SCHEMA__.practice_client_directory() RETURNS TABLE(id uuid, first_name character varying, last_name character varying, date_of_birth date, email character varying, clinician_ids uuid[])
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
@@ -90,6 +131,26 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_client_directory() RETURNS TABLE(id u
           AND p.status <> 'pending'
           AND coalesce(current_setting('app.current_user_id', true), '') <> ''
         GROUP BY p.id
+    $$;
+
+
+
+CREATE FUNCTION __TENANT_SCHEMA__.practice_enrollment_status(p_appointment_id uuid, p_payer_id uuid) RETURNS TABLE(status character varying)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+        SELECT pp.status
+        FROM __TENANT_SCHEMA__.appointments a
+        LEFT JOIN platform.payer_participations pp
+          ON pp.user_id = a.user_id
+         AND pp.payer_id = p_payer_id
+         AND pp.practice_id = (
+             SELECT c.relnamespace::pg_catalog.regnamespace::text
+             FROM pg_catalog.pg_class c
+             WHERE c.oid = '__TENANT_SCHEMA__.appointments'::pg_catalog.regclass
+         )
+        WHERE a.id = p_appointment_id
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
     $$;
 
 
@@ -162,7 +223,7 @@ CREATE TABLE __TENANT_SCHEMA__.appointments (
     end_at timestamp with time zone NOT NULL,
     duration_minutes integer NOT NULL,
     status character varying(20) NOT NULL,
-    session_type character varying(30) NOT NULL,
+    session_type character varying(100) NOT NULL,
     video_link text,
     video_platform character varying(30),
     notes text,
@@ -527,6 +588,68 @@ CREATE TABLE __TENANT_SCHEMA__.ehr_routes (
     last_success timestamp with time zone,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.eligibility_refresh_checks (
+    pass_id uuid NOT NULL,
+    item_id uuid NOT NULL,
+    status character varying(20) NOT NULL,
+    batch_id character varying(80),
+    CONSTRAINT ck_eligibility_refresh_checks_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'done'::character varying, 'failed'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.eligibility_refresh_items (
+    id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    coverage_id uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    status character varying(20) NOT NULL,
+    answered_by_pass_id uuid,
+    error_code character varying(40),
+    error_text text,
+    summary jsonb,
+    carveout_name character varying(255),
+    carveout_payer_id character varying(80),
+    carveout_member_id character varying(80),
+    CONSTRAINT ck_eligibility_refresh_items_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'done'::character varying, 'failed'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.eligibility_refresh_passes (
+    id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    pass_kind character varying(20) NOT NULL,
+    service_type character varying(4) NOT NULL,
+    ordinal integer NOT NULL,
+    status character varying(20) NOT NULL,
+    vendor_batch_ids jsonb NOT NULL,
+    submitted integer NOT NULL,
+    completed integer NOT NULL,
+    failed_count integer NOT NULL,
+    poll_attempts integer NOT NULL,
+    next_poll_at timestamp with time zone,
+    started_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT ck_eligibility_refresh_passes_kind CHECK (((pass_kind)::text = ANY ((ARRAY['primary'::character varying, 'carveout'::character varying, 'service_type'::character varying, 'recheck'::character varying])::text[]))),
+    CONSTRAINT ck_eligibility_refresh_passes_status CHECK (((status)::text = ANY ((ARRAY['planned'::character varying, 'submitted'::character varying, 'complete'::character varying, 'failed'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.eligibility_refresh_runs (
+    id uuid NOT NULL,
+    started_by_user_id uuid NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    status character varying(20) NOT NULL,
+    total integer NOT NULL,
+    check_count integer NOT NULL,
+    CONSTRAINT ck_eligibility_refresh_runs_status CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'complete'::character varying, 'failed'::character varying])::text[])))
 );
 
 
@@ -1142,6 +1265,14 @@ CREATE TABLE __TENANT_SCHEMA__.patient_message_attachments (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.patient_message_thread_reads (
+    thread_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    last_read_at timestamp with time zone NOT NULL
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.patient_message_threads (
     id uuid NOT NULL,
     patient_id uuid NOT NULL,
@@ -1686,7 +1817,7 @@ CREATE TABLE __TENANT_SCHEMA__.therapy_sessions (
     scheduled_at timestamp with time zone,
     video_link text,
     video_platform character varying(30),
-    session_type character varying(30),
+    session_type character varying(100),
     duration_minutes integer,
     source character varying(30),
     notes text,
@@ -1715,7 +1846,7 @@ CREATE TABLE __TENANT_SCHEMA__.waitlist_entries (
     days jsonb NOT NULL,
     times jsonb NOT NULL,
     modality character varying(16) NOT NULL,
-    session_type character varying(30),
+    session_type character varying(100),
     "position" integer NOT NULL,
     paused boolean DEFAULT false NOT NULL,
     no_auto_offer boolean DEFAULT false NOT NULL,
@@ -1838,6 +1969,26 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.ehr_prompts
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.ehr_routes
     ADD CONSTRAINT ehr_routes_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_checks
+    ADD CONSTRAINT eligibility_refresh_checks_pkey PRIMARY KEY (pass_id, item_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_passes
+    ADD CONSTRAINT eligibility_refresh_passes_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_runs
+    ADD CONSTRAINT eligibility_refresh_runs_pkey PRIMARY KEY (id);
 
 
 
@@ -2021,6 +2172,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.patient_message_attachments
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.patient_message_thread_reads
+    ADD CONSTRAINT patient_message_thread_reads_pkey PRIMARY KEY (thread_id, user_id);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.patient_message_threads
     ADD CONSTRAINT patient_message_threads_pkey PRIMARY KEY (id);
 
@@ -2158,6 +2314,16 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.therapy_sessions
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.appointment_types
     ADD CONSTRAINT uq_appointment_types_user_name UNIQUE (user_id, name);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT uq_eligibility_refresh_items_coverage UNIQUE (run_id, coverage_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_passes
+    ADD CONSTRAINT uq_eligibility_refresh_passes_ordinal UNIQUE (run_id, ordinal);
 
 
 
@@ -2883,6 +3049,10 @@ CREATE UNIQUE INDEX ux_chat_messages_conversation_sequence ON __TENANT_SCHEMA__.
 
 
 
+CREATE UNIQUE INDEX ux_eligibility_refresh_runs_one_open ON __TENANT_SCHEMA__.eligibility_refresh_runs USING btree ((true)) WHERE ((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying])::text[]));
+
+
+
 CREATE UNIQUE INDEX ux_inbox_item_states_live ON __TENANT_SCHEMA__.inbox_item_states USING btree (user_id, source_kind, source_id) WHERE (superseded_by IS NULL);
 
 
@@ -2996,6 +3166,41 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.diagnostic_assessments
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.diagnostic_assessments
     ADD CONSTRAINT diagnostic_assessments_session_id_fkey FOREIGN KEY (session_id) REFERENCES __TENANT_SCHEMA__.therapy_sessions(id) ON DELETE SET NULL;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_checks
+    ADD CONSTRAINT eligibility_refresh_checks_item_id_fkey FOREIGN KEY (item_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_items(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_checks
+    ADD CONSTRAINT eligibility_refresh_checks_pass_id_fkey FOREIGN KEY (pass_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_passes(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_answered_by_pass_id_fkey FOREIGN KEY (answered_by_pass_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_passes(id) ON DELETE SET NULL;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_coverage_id_fkey FOREIGN KEY (coverage_id) REFERENCES __TENANT_SCHEMA__.patient_coverage(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items
+    ADD CONSTRAINT eligibility_refresh_items_run_id_fkey FOREIGN KEY (run_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_runs(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_passes
+    ADD CONSTRAINT eligibility_refresh_passes_run_id_fkey FOREIGN KEY (run_id) REFERENCES __TENANT_SCHEMA__.eligibility_refresh_runs(id) ON DELETE CASCADE;
 
 
 
@@ -3299,6 +3504,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.patient_medications
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.patient_message_thread_reads
+    ADD CONSTRAINT patient_message_thread_reads_thread_id_fkey FOREIGN KEY (thread_id) REFERENCES __TENANT_SCHEMA__.patient_message_threads(id) ON DELETE CASCADE;
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.patient_message_threads
     ADD CONSTRAINT patient_message_threads_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
 
@@ -3502,6 +3712,8 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.compliance_documents FORCE ROW LEVEL SECURITY
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.diagnostic_assessments FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items FORCE ROW LEVEL SECURITY;
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.external_calendar_events FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.google_calendar_settings FORCE ROW LEVEL SECURITY;
@@ -3555,6 +3767,8 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.patient_intake_submissions FORCE ROW LEVEL SE
 ALTER TABLE ONLY __TENANT_SCHEMA__.patient_medications FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.patient_message_attachments FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.patient_message_thread_reads FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.patient_message_threads FORCE ROW LEVEL SECURITY;
 
@@ -3624,6 +3838,8 @@ ALTER TABLE __TENANT_SCHEMA__.compliance_documents ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.diagnostic_assessments ENABLE ROW LEVEL SECURITY;
 
+ALTER TABLE __TENANT_SCHEMA__.eligibility_refresh_items ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE __TENANT_SCHEMA__.external_calendar_events ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.google_calendar_settings ENABLE ROW LEVEL SECURITY;
@@ -3679,6 +3895,8 @@ ALTER TABLE __TENANT_SCHEMA__.patient_intake_submissions ENABLE ROW LEVEL SECURI
 ALTER TABLE __TENANT_SCHEMA__.patient_medications ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.patient_message_attachments ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE __TENANT_SCHEMA__.patient_message_thread_reads ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.patient_message_threads ENABLE ROW LEVEL SECURITY;
 
@@ -3736,6 +3954,14 @@ CREATE POLICY rls_chat_message_access ON __TENANT_SCHEMA__.chat_messages USING (
 
 COMMENT ON POLICY rls_chat_message_access ON __TENANT_SCHEMA__.chat_messages IS 'rls-fingerprint-v1-43f34a525db9372464cd27c0fdaf30345fb53e90f9f78514230bd89e5d7b9bef';
 
+CREATE POLICY rls_grant_read ON __TENANT_SCHEMA__.appointments FOR SELECT USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
+
+COMMENT ON POLICY rls_grant_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-78cde86433e089c471584841ad716d278f99080bbe15444144af7ff191b334d5';
+
+CREATE POLICY rls_grant_read ON __TENANT_SCHEMA__.therapy_sessions FOR SELECT USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
+
+COMMENT ON POLICY rls_grant_read ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-fingerprint-v1-b784731885ee3ba703eb70c91a3fe08c77c22d4a82872429590988408c8bcc12';
+
 CREATE POLICY rls_note_access ON __TENANT_SCHEMA__.notes USING ((((NOT restricted) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying)) OR (restricted AND ((author_user_id)::text = current_setting('app.current_user_id'::text, true)))));
 
 COMMENT ON POLICY rls_note_access ON __TENANT_SCHEMA__.notes IS 'rls-fingerprint-v1-32ba5c337260ce18807032cf7189eff3c9e3e445c239c91400afa41480ff8743';
@@ -3785,6 +4011,10 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.client_ai_consent_even
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.diagnostic_assessments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
 COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.diagnostic_assessments IS 'rls-fingerprint-v1-b164c2d3a2b313b8425c80dddbe502541137a85bb885602d3347e20b8a913d3a';
+
+CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.eligibility_refresh_items USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
+
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.eligibility_refresh_items IS 'rls-fingerprint-v1-0473ad29d51df76c4f150125c81279729d7db49dacb54521e38512c5980c00a3';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.homework_assignments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
@@ -3916,7 +4146,7 @@ CREATE POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.appointments FOR DEL
    FROM __TENANT_SCHEMA__.patients p
   WHERE ((p.id = appointments.patient_id) AND (p.deleted_at IS NOT NULL))))));
 
-COMMENT ON POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-192dc6aff35fc3d87af085e1c16bf6a5e13f501fcced843c03ae853d4dea0684';
+COMMENT ON POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-78cde86433e089c471584841ad716d278f99080bbe15444144af7ff191b334d5';
 
 CREATE POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.chat_conversations FOR DELETE USING (((COALESCE(current_setting('app.allow_patient_purge'::text, true), ''::text) = 'on'::text) AND (EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.patients p
@@ -3993,7 +4223,7 @@ CREATE POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.therapy_sessions FOR
    FROM __TENANT_SCHEMA__.patients p
   WHERE ((p.id = therapy_sessions.patient_id) AND (p.deleted_at IS NOT NULL))))));
 
-COMMENT ON POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-fingerprint-v1-f3d648e1eb7f091b640e9310ab0051a512a973d82c45dfd9e8712de075fc47aa';
+COMMENT ON POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-fingerprint-v1-b784731885ee3ba703eb70c91a3fe08c77c22d4a82872429590988408c8bcc12';
 
 CREATE POLICY rls_patient_purge_lock ON __TENANT_SCHEMA__.patients FOR UPDATE USING (((COALESCE(current_setting('app.allow_patient_purge'::text, true), ''::text) = 'on'::text) AND (deleted_at IS NOT NULL))) WITH CHECK (false);
 
@@ -4003,7 +4233,7 @@ CREATE POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.appointments FOR SELEC
    FROM __TENANT_SCHEMA__.patients p
   WHERE ((p.id = appointments.patient_id) AND (p.deleted_at IS NOT NULL))))));
 
-COMMENT ON POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-192dc6aff35fc3d87af085e1c16bf6a5e13f501fcced843c03ae853d4dea0684';
+COMMENT ON POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-78cde86433e089c471584841ad716d278f99080bbe15444144af7ff191b334d5';
 
 CREATE POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.chat_conversations FOR SELECT USING (((COALESCE(current_setting('app.allow_patient_purge'::text, true), ''::text) = 'on'::text) AND (EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.patients p
@@ -4092,7 +4322,7 @@ CREATE POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.therapy_sessions FOR S
    FROM __TENANT_SCHEMA__.patients p
   WHERE ((p.id = therapy_sessions.patient_id) AND (p.deleted_at IS NOT NULL))))));
 
-COMMENT ON POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-fingerprint-v1-f3d648e1eb7f091b640e9310ab0051a512a973d82c45dfd9e8712de075fc47aa';
+COMMENT ON POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-fingerprint-v1-b784731885ee3ba703eb70c91a3fe08c77c22d4a82872429590988408c8bcc12';
 
 CREATE POLICY rls_patient_self_delete ON __TENANT_SCHEMA__.chat_conversations FOR DELETE USING ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND (owner_user_id IS NULL)));
 
@@ -4180,7 +4410,7 @@ COMMENT ON POLICY rls_patient_self_insert ON __TENANT_SCHEMA__.refill_requests I
 
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.appointments FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
 
-COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-192dc6aff35fc3d87af085e1c16bf6a5e13f501fcced843c03ae853d4dea0684';
+COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-78cde86433e089c471584841ad716d278f99080bbe15444144af7ff191b334d5';
 
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.chat_conversations FOR SELECT USING ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND (owner_user_id IS NULL)));
 
@@ -4332,13 +4562,25 @@ CREATE POLICY rls_practice_answers ON __TENANT_SCHEMA__.patient_source_mappings 
 
 COMMENT ON POLICY rls_practice_answers ON __TENANT_SCHEMA__.patient_source_mappings IS 'rls-fingerprint-v1-bc8d9708a09ae42abf5743aa22b7049ae939ca0813f7077247a98f0c0c14b40a';
 
+CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.appointment_types FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
+
+CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.appointments FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
+
+CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.clinician_profiles FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
+
+CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.patient_clinicians FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
+
+CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.patient_coverage FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
+
+CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.patients FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
+
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointment_types USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 
 COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointment_types IS 'rls-fingerprint-v1-6e98419bf5a40c0bc01b8b370a27670bf9f0a47985e7bf5b249ea6d3f6bd03b5';
 
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointments USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 
-COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-192dc6aff35fc3d87af085e1c16bf6a5e13f501fcced843c03ae853d4dea0684';
+COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-78cde86433e089c471584841ad716d278f99080bbe15444144af7ff191b334d5';
 
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.availability_rules USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 
@@ -4384,6 +4626,10 @@ CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.patient_clinicians USING (
 
 COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.patient_clinicians IS 'rls-fingerprint-v1-1ee24a53860df4af1410859b56fd179235521d720d2f49bf2d455e9a18283c33';
 
+CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.patient_message_thread_reads USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
+
+COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.patient_message_thread_reads IS 'rls-fingerprint-v1-7d07464e95f89b1ada668065d51d33e57d690956212c84af2889b2d023a2860b';
+
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.supervision_hours USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 
 COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.supervision_hours IS 'rls-fingerprint-v1-73b7981c2c5da9aaa759f7518fe4c06246b2d3418bc638d4b69bdb3257eaaed7';
@@ -4402,8 +4648,56 @@ COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.telehealth_connections
 
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.therapy_sessions USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 
-COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-fingerprint-v1-f3d648e1eb7f091b640e9310ab0051a512a973d82c45dfd9e8712de075fc47aa';
+COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-fingerprint-v1-b784731885ee3ba703eb70c91a3fe08c77c22d4a82872429590988408c8bcc12';
 
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 
 COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries IS 'rls-fingerprint-v1-6c650e863fa6178eec9df9bb53691b1168f969f224a9f1cf1d455c71d6370e50';
+
+-- Practice directory access: grants, pinned search paths and function ownership.
+
+GRANT USAGE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+
+GRANT SELECT (id, first_name, last_name, date_of_birth, email, status, deleted_at, sex, address_line1, address_line2, city, state, postal_code, phone, rate_cents) ON __TENANT_SCHEMA__.patients TO pablo_practice_directory;
+
+GRANT SELECT (patient_id, user_id, starts_at, expires_at) ON __TENANT_SCHEMA__.patient_clinicians TO pablo_practice_directory;
+
+GRANT SELECT (id, outside_source, outside_calendar_id, outside_event_id, status, created_at, user_id, patient_id, appointment_type_id, start_at, service_code, unit_count, modifiers, diagnosis_codes, place_of_service, video_link) ON __TENANT_SCHEMA__.appointments TO pablo_practice_directory;
+
+GRANT SELECT (id, patient_id, payer_id, member_id, group_number, plan_name, subscriber_relationship, subscriber_first_name, subscriber_last_name, subscriber_date_of_birth, subscriber_sex, subscriber_address_line1, subscriber_address_line2, subscriber_city, subscriber_state, subscriber_postal_code, active, created_at) ON __TENANT_SCHEMA__.patient_coverage TO pablo_practice_directory;
+
+GRANT SELECT (id, user_id, default_fee_cents) ON __TENANT_SCHEMA__.appointment_types TO pablo_practice_directory;
+
+GRANT SELECT (user_id, npi_number, taxonomy_code) ON __TENANT_SCHEMA__.clinician_profiles TO pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_client_directory() SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_client_directory() OWNER TO pablo_practice_directory;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_outside_appointment(text, text, text) SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_outside_appointment(text, text, text) OWNER TO pablo_practice_directory;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_claim_source(uuid) SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_claim_source(uuid) OWNER TO pablo_practice_directory;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_enrollment_status(uuid, uuid) SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_enrollment_status(uuid, uuid) OWNER TO pablo_practice_directory;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;

@@ -398,3 +398,20 @@ class IntakeCoverage(BaseModel):
     subscriber_first_name: str | None = Field(default=None, max_length=255)
     subscriber_last_name: str | None = Field(default=None, max_length=255)
     subscriber_date_of_birth: date | None = None
+
+
+class CoverageImportProblem(BaseModel):
+    """A row of the coverage CSV that was not imported, and what to fix."""
+
+    row_number: int
+    problem: str
+
+
+class CoverageImportResponse(BaseModel):
+    """What applying a coverage CSV did. A replaced plan counts as updated."""
+
+    created: int
+    updated: int
+    unchanged: int
+    rejected: int
+    rows: list[CoverageImportProblem]

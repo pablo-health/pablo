@@ -87,7 +87,7 @@ _PARENT_REVISION = "b3d8f1a06c57"
 
 
 def _new_schema(engine: Engine, label: str) -> str:
-    from app.db.provisioning import create_practice_schema  # noqa: PLC0415
+    from app.db.provisioning import create_practice_schema
 
     # Warm the pool so policy CREATEs referencing ``has_patient_access``
     # (which lives in ``practice``) resolve.
@@ -437,7 +437,7 @@ def _rebuild_through_the_chain(engine: Engine, schema: str, *, prior_ddl: bool) 
     (``prior_ddl=False``) or over one that already does because something
     created it before the engine owned it (``prior_ddl=True``).
     """
-    from app.db.migrate_tenants import upgrade_tenant_schema  # noqa: PLC0415
+    from app.db.migrate_tenants import upgrade_tenant_schema
 
     with engine.begin() as conn:
         conn.execute(text(f"SET search_path = {schema}, platform, public"))
@@ -455,19 +455,14 @@ def _rebuild_through_the_chain(engine: Engine, schema: str, *, prior_ddl: bool) 
 
 
 def _reapply_policies(engine: Engine, schema: str) -> None:
-    """Re-run the provisioning RLS step, as ``create_practice_schema`` does.
+    """Run the pass every migrate ends with, as the deploy does.
 
-    The chain creates the table; the policies come from
-    ``enable_rls_on_schema``, which provisioning runs after the template is
-    applied. ``search_path`` must name the schema first, because
-    ``has_patient_access`` lives in it.
+    The chain creates the tables; their policies come from the tenant
+    templates, applied by ``reconcile_tenant_rls`` once the chain is done.
     """
-    from app.db import PLATFORM_SCHEMA, enable_rls_on_schema  # noqa: PLC0415
-    from sqlalchemy.orm import Session as OrmSession  # noqa: PLC0415
+    from app.db.migrate_tenants import reconcile_tenant_rls
 
-    with OrmSession(engine) as session:
-        session.execute(text(f"SET search_path = {schema}, {PLATFORM_SCHEMA}, public"))
-        enable_rls_on_schema(session, schema)
+    reconcile_tenant_rls(engine, schema)
 
 
 @pytest.fixture(scope="module")
@@ -563,7 +558,7 @@ class TestFreshAndMigratedAgree:
                     {"r": _PARENT_REVISION},
                 )
 
-            from app.db.migrate_tenants import upgrade_tenant_schema  # noqa: PLC0415
+            from app.db.migrate_tenants import upgrade_tenant_schema
 
             result = upgrade_tenant_schema(engine, schema)
             assert result.status.value == "success", result.detail

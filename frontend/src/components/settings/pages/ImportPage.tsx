@@ -28,6 +28,7 @@ import {
   type ImportDecisions,
   type ImportRunDetail,
 } from "@/lib/api/migration"
+import { CoverageImportCard } from "../import/CoverageImportCard"
 import { ImportHistory } from "../import/ImportHistory"
 import { ImportReview } from "../import/ImportReview"
 import { importKeys, useImportHistory, useImportRun } from "../import/useImport"
@@ -257,6 +258,8 @@ export function ImportPage() {
           </div>
         )}
       </SettingsCard>
+
+      <CoverageImportCard />
 
       {history.data && history.data.runs.length > 0 && (
         <SettingsCard title="Import history" description="Every import, newest first.">

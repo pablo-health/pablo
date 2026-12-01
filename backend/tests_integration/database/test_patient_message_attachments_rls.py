@@ -70,7 +70,7 @@ _PARENT_REVISION = "c5e1a9f0d248"
 
 
 def _new_schema(engine: Engine, label: str) -> str:
-    from app.db.provisioning import create_practice_schema  # noqa: PLC0415
+    from app.db.provisioning import create_practice_schema
 
     # Warm the pool so policy CREATEs referencing ``has_patient_access``
     # (which lives in ``practice``) resolve.
@@ -730,7 +730,7 @@ def _rebuild_through_the_chain(engine: Engine, schema: str) -> None:
     constraint as nothing to do, which is what a fan-out over a schema that
     has seen the revision before actually meets.
     """
-    from app.db.migrate_tenants import upgrade_tenant_schema  # noqa: PLC0415
+    from app.db.migrate_tenants import upgrade_tenant_schema
 
     with engine.begin() as conn:
         conn.execute(text(f"SET search_path = {schema}, platform, public"))
@@ -745,13 +745,14 @@ def _rebuild_through_the_chain(engine: Engine, schema: str) -> None:
 
 
 def _reapply_policies(engine: Engine, schema: str) -> None:
-    """Re-run the provisioning RLS step, as ``create_practice_schema`` does."""
-    from app.db import PLATFORM_SCHEMA, enable_rls_on_schema  # noqa: PLC0415
-    from sqlalchemy.orm import Session as OrmSession  # noqa: PLC0415
+    """Run the pass every migrate ends with, as the deploy does.
 
-    with OrmSession(engine) as session:
-        session.execute(text(f"SET search_path = {schema}, {PLATFORM_SCHEMA}, public"))
-        enable_rls_on_schema(session, schema)
+    The chain creates the tables; their policies come from the tenant
+    templates, applied by ``reconcile_tenant_rls`` once the chain is done.
+    """
+    from app.db.migrate_tenants import reconcile_tenant_rls
+
+    reconcile_tenant_rls(engine, schema)
 
 
 @pytest.fixture(scope="module")

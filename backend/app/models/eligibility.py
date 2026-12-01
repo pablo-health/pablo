@@ -26,7 +26,7 @@ from pydantic import BaseModel
 #: AAA rejection (the payer never answered the coverage question).
 EligibilityStatus = Literal["active", "inactive", "unknown", "error"]
 
-EligibilityTrigger = Literal["intake", "save", "manual", "scheduled"]
+EligibilityTrigger = Literal["intake", "save", "manual", "scheduled", "refresh"]
 
 
 class CarveoutAdministrator(BaseModel):

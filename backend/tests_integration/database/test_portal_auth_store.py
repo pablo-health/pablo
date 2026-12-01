@@ -63,7 +63,6 @@ _SESSIONS = "companion_sessions"
 
 _PATIENT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 _PATIENT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-_NOW = int(time.time())
 
 # The revision this one follows. Rolling a schema back to it and forward
 # again replays exactly the revision under test.
@@ -71,7 +70,7 @@ _PARENT_REVISION = "d3b71f0c85a4"
 
 
 def _new_schema(engine: Engine, label: str) -> str:
-    from app.db.provisioning import create_practice_schema  # noqa: PLC0415
+    from app.db.provisioning import create_practice_schema
 
     # Warm the pool so policy CREATEs referencing ``has_patient_access``
     # (which lives in ``practice``) resolve.
@@ -128,27 +127,38 @@ def _scoped(engine: Engine, schema: str) -> Session:
     return session
 
 
+def _now() -> int:
+    # Read per call: the store compares expiry with the database clock, and
+    # this file can run many minutes after it is imported.
+    return int(time.time())
+
+
 def _challenge(
-    jti: str, *, patient_id: str = _PATIENT_A, tenant: str = "practice", expires_in: int = 900
+    jti: str,
+    *,
+    patient_id: str = _PATIENT_A,
+    tenant: str = "practice",
+    expires_in: int = 900,
+    now: int | None = None,
 ) -> InviteChallenge:
     return InviteChallenge(
         jti=jti,
         patient_id=patient_id,
         tenant=tenant,
         otp_hash=f"hash-of-{jti}",
-        expires_at=_NOW + expires_in,
+        expires_at=(_now() if now is None else now) + expires_in,
     )
 
 
 def _session_record(
-    jti: str, *, patient_id: str = _PATIENT_A, ttl: int = 3600, chain_started_at: int = _NOW
+    jti: str, *, now: int, patient_id: str = _PATIENT_A, ttl: int = 3600
 ) -> PortalSessionRecord:
     return PortalSessionRecord(
         jti=jti,
         patient_id=patient_id,
-        issued_at=_NOW,
-        expires_at=_NOW + ttl,
-        chain_started_at=chain_started_at,
+        issued_at=now,
+        expires_at=now + ttl,
+        chain_started_at=now,
     )
 
 
@@ -172,7 +182,8 @@ def sessions(engine: Engine, tenant_schema: str) -> Iterator[DbPortalSessionStor
 
 
 def test_challenge_round_trips(challenges: DbPortalAuthStore) -> None:
-    challenges.put_challenge(_challenge("jti-round-trip"))
+    now = _now()
+    challenges.put_challenge(_challenge("jti-round-trip", now=now))
 
     stored = challenges.get_challenge("jti-round-trip")
 
@@ -183,7 +194,7 @@ def test_challenge_round_trips(challenges: DbPortalAuthStore) -> None:
     assert stored.consumed is False
     # Seconds survive the TIMESTAMPTZ round trip, which the TTL checks in the
     # service depend on.
-    assert stored.expires_at == _NOW + 900
+    assert stored.expires_at == now + 900
 
 
 def test_challenge_tenant_comes_from_the_binding_not_the_row(
@@ -267,7 +278,7 @@ def test_an_invitation_is_stored_with_no_code(challenges: DbPortalAuthStore) -> 
             patient_id=_PATIENT_A,
             tenant="practice",
             otp_hash=None,
-            expires_at=_NOW + 7 * 86_400,
+            expires_at=_now() + 7 * 86_400,
         )
     )
 
@@ -281,16 +292,17 @@ def test_set_code_replaces_the_code_and_keeps_the_attempts(
     challenges: DbPortalAuthStore,
 ) -> None:
     """A resend is a new hash and a new window, and never a fresh count."""
+    now = _now()
     challenges.put_challenge(_challenge("jti-resend"))
     challenges.increment_attempts("jti-resend")
 
-    challenges.set_code("jti-resend", otp_hash="first", code_expires_at=_NOW + 900)
-    challenges.set_code("jti-resend", otp_hash="second", code_expires_at=_NOW + 1_000)
+    challenges.set_code("jti-resend", otp_hash="first", code_expires_at=now + 900)
+    challenges.set_code("jti-resend", otp_hash="second", code_expires_at=now + 1_000)
 
     stored = challenges.get_challenge("jti-resend")
     assert stored is not None
     assert stored.otp_hash == "second"
-    assert stored.code_expires_at == _NOW + 1_000
+    assert stored.code_expires_at == now + 1_000
     assert stored.attempts == 1
 
 
@@ -300,72 +312,78 @@ def test_set_code_replaces_the_code_and_keeps_the_attempts(
 
 
 def test_session_round_trips(sessions: DbPortalSessionStore) -> None:
-    sessions.record(_session_record("sjti-round-trip"))
+    now = _now()
+    sessions.record(_session_record("sjti-round-trip", now=now))
 
     stored = sessions.get("sjti-round-trip")
 
     assert stored is not None
     assert stored.patient_id == _PATIENT_A
     assert stored.revoked_at is None
-    assert stored.chain_started_at == _NOW
-    assert stored.is_live(now=_NOW) is True
+    assert stored.chain_started_at == now
+    assert stored.is_live(now=now) is True
 
 
 def test_revoke_stops_a_session_being_live(sessions: DbPortalSessionStore) -> None:
-    sessions.record(_session_record("sjti-revoke"))
-    sessions.revoke("sjti-revoke", at=_NOW + 10)
+    now = _now()
+    sessions.record(_session_record("sjti-revoke", now=now))
+    sessions.revoke("sjti-revoke", at=now + 10)
 
     stored = sessions.get("sjti-revoke")
     assert stored is not None
-    assert stored.revoked_at == _NOW + 10
-    assert stored.is_live(now=_NOW + 20) is False
+    assert stored.revoked_at == now + 10
+    assert stored.is_live(now=now + 20) is False
 
 
 def test_revoke_keeps_the_first_revocation_time(sessions: DbPortalSessionStore) -> None:
     """When access actually ended is a compliance fact; a second revoke must
     not rewrite it."""
-    sessions.record(_session_record("sjti-twice"))
-    sessions.revoke("sjti-twice", at=_NOW + 10)
-    sessions.revoke("sjti-twice", at=_NOW + 500)
+    now = _now()
+    sessions.record(_session_record("sjti-twice", now=now))
+    sessions.revoke("sjti-twice", at=now + 10)
+    sessions.revoke("sjti-twice", at=now + 500)
 
     stored = sessions.get("sjti-twice")
     assert stored is not None
-    assert stored.revoked_at == _NOW + 10
+    assert stored.revoked_at == now + 10
 
 
 def test_expired_session_is_not_live(sessions: DbPortalSessionStore) -> None:
-    sessions.record(_session_record("sjti-expired", ttl=-1))
+    now = _now()
+    sessions.record(_session_record("sjti-expired", now=now, ttl=-1))
 
     stored = sessions.get("sjti-expired")
     assert stored is not None
-    assert stored.is_live(now=_NOW) is False
+    assert stored.is_live(now=now) is False
 
 
 def test_revoke_all_for_patient_is_the_kill_switch(
     sessions: DbPortalSessionStore,
 ) -> None:
-    sessions.record(_session_record("sjti-kill-1"))
-    sessions.record(_session_record("sjti-kill-2"))
-    sessions.record(_session_record("sjti-other", patient_id=_PATIENT_B))
+    now = _now()
+    sessions.record(_session_record("sjti-kill-1", now=now))
+    sessions.record(_session_record("sjti-kill-2", now=now))
+    sessions.record(_session_record("sjti-other", now=now, patient_id=_PATIENT_B))
 
-    revoked = sessions.revoke_all_for_patient(_PATIENT_A, at=_NOW + 5)
+    revoked = sessions.revoke_all_for_patient(_PATIENT_A, at=now + 5)
 
     assert revoked == 2
-    assert sessions.live_count_for_patient(_PATIENT_A, now=_NOW + 5) == 0
-    assert sessions.live_count_for_patient(_PATIENT_B, now=_NOW + 5) == 1
+    assert sessions.live_count_for_patient(_PATIENT_A, now=now + 5) == 0
+    assert sessions.live_count_for_patient(_PATIENT_B, now=now + 5) == 1
     # Idempotent: a second sweep has nothing left to revoke.
-    assert sessions.revoke_all_for_patient(_PATIENT_A, at=_NOW + 6) == 0
+    assert sessions.revoke_all_for_patient(_PATIENT_A, at=now + 6) == 0
 
 
 def test_live_count_excludes_expired_and_revoked(
     sessions: DbPortalSessionStore,
 ) -> None:
-    sessions.record(_session_record("sjti-count-live"))
-    sessions.record(_session_record("sjti-count-expired", ttl=-1))
-    sessions.record(_session_record("sjti-count-revoked"))
-    sessions.revoke("sjti-count-revoked", at=_NOW)
+    now = _now()
+    sessions.record(_session_record("sjti-count-live", now=now))
+    sessions.record(_session_record("sjti-count-expired", now=now, ttl=-1))
+    sessions.record(_session_record("sjti-count-revoked", now=now))
+    sessions.revoke("sjti-count-revoked", at=now)
 
-    assert sessions.live_count_for_patient(_PATIENT_A, now=_NOW) == 1
+    assert sessions.live_count_for_patient(_PATIENT_A, now=now) == 1
 
 
 def test_rotation_leaves_exactly_one_live_session(
@@ -373,14 +391,15 @@ def test_rotation_leaves_exactly_one_live_session(
 ) -> None:
     """What refresh does, at the store level: the replacement carries the
     chain start forward and the old row is retired."""
-    sessions.record(_session_record("sjti-old"))
-    sessions.revoke("sjti-old", at=_NOW + 30)
-    sessions.record(_session_record("sjti-new", chain_started_at=_NOW))
+    now = _now()
+    sessions.record(_session_record("sjti-old", now=now))
+    sessions.revoke("sjti-old", at=now + 30)
+    sessions.record(_session_record("sjti-new", now=now))
 
-    assert sessions.live_count_for_patient(_PATIENT_A, now=_NOW + 30) == 1
+    assert sessions.live_count_for_patient(_PATIENT_A, now=now + 30) == 1
     fresh = sessions.get("sjti-new")
     assert fresh is not None
-    assert fresh.chain_started_at == _NOW
+    assert fresh.chain_started_at == now
 
 
 # ---------------------------------------------------------------------------
@@ -423,7 +442,8 @@ def test_a_freshly_provisioned_practice_can_hold_both_rows(
         store = DbPortalAuthStore(session, tenant=tenant_schema)
         store.put_challenge(_challenge("jti-fresh", tenant=tenant_schema))
         sessions = DbPortalSessionStore(session)
-        sessions.record(_session_record("sjti-fresh"))
+        now = _now()
+        sessions.record(_session_record("sjti-fresh", now=now))
 
         assert store.get_challenge("jti-fresh") is not None
         assert sessions.get("sjti-fresh") is not None
@@ -534,7 +554,7 @@ def _rebuild_through_the_chain(engine: Engine, schema: str) -> None:
     This is how an existing practice gets them: not from the template but
     from the revision, replayed here over a schema that does not have them.
     """
-    from app.db.migrate_tenants import upgrade_tenant_schema  # noqa: PLC0415
+    from app.db.migrate_tenants import upgrade_tenant_schema
 
     with engine.begin() as conn:
         conn.execute(text(f"SET search_path = {schema}, platform, public"))
@@ -550,12 +570,14 @@ def _rebuild_through_the_chain(engine: Engine, schema: str) -> None:
 
 
 def _reapply_policies(engine: Engine, schema: str) -> None:
-    """Re-run the provisioning RLS step, as ``create_practice_schema`` does."""
-    from app.db import PLATFORM_SCHEMA, enable_rls_on_schema  # noqa: PLC0415
+    """Run the pass every migrate ends with, as the deploy does.
 
-    with Session(engine) as session:
-        session.execute(text(f"SET search_path = {schema}, {PLATFORM_SCHEMA}, public"))
-        enable_rls_on_schema(session, schema)
+    The chain creates the tables; their policies come from the tenant
+    templates, applied by ``reconcile_tenant_rls`` once the chain is done.
+    """
+    from app.db.migrate_tenants import reconcile_tenant_rls
+
+    reconcile_tenant_rls(engine, schema)
 
 
 @pytest.fixture(scope="module")
@@ -614,11 +636,11 @@ def test_an_invitation_in_flight_redeems_after_the_migration(engine: Engine) -> 
     """A row written when the code went out with the invitation — a hash, no
     code window — crosses the migration and still redeems, on the
     invitation's own expiry."""
-    from app.db.migrate_tenants import upgrade_tenant_schema  # noqa: PLC0415
-    from app.portal import tokens  # noqa: PLC0415
-    from app.portal.delivery import FakeSmsGateway  # noqa: PLC0415
-    from app.portal.otp import hash_otp  # noqa: PLC0415
-    from app.portal.service import PortalAuthConfig, PortalAuthService  # noqa: PLC0415
+    from app.db.migrate_tenants import upgrade_tenant_schema
+    from app.portal import tokens
+    from app.portal.delivery import FakeSmsGateway
+    from app.portal.otp import hash_otp
+    from app.portal.service import PortalAuthConfig, PortalAuthService
 
     key = "migration-test-signing-key-not-a-real-secret"
     schema = _new_schema(engine, "portal_in_flight")

@@ -148,6 +148,7 @@ class AuditAction(StrEnum):
 
     # EHR navigation
     EHR_NAVIGATE = "ehr_navigate"
+    EHR_ROUTE_STEP_UPDATED = "ehr_route_step_updated"
 
     # User reading their own audit trail (meta-audit).
     SELF_AUDIT_VIEWED = "self_audit_viewed"
@@ -187,6 +188,8 @@ class AuditAction(StrEnum):
     ONBOARDING_BAA_ACCEPTED = "onboarding_baa_accepted"
     ONBOARDING_MFA_ENROLLED = "onboarding_mfa_enrolled"
     ONBOARDING_SECURITY_GUIDE_ACKNOWLEDGED = "onboarding_security_guide_acknowledged"
+    # A clinician who does not own the practice was shown that its agreement is in force.
+    ONBOARDING_PRACTICE_AGREEMENT_NOTICE_SEEN = "onboarding_practice_agreement_notice_seen"
     ONBOARDING_COMPLETED = "onboarding_completed"
 
     # The practice owner changing the practice's display name, and choosing to
@@ -725,17 +728,17 @@ class AuditAction(StrEnum):
     # text a clinician can type anything into.
     PATIENT_PAYMENT_RECORDED = "patient_payment_recorded"
 
-    # Coverage on file. A client's plan — payer, member id, subscriber — is
-    # protected health information about a named person, so reading or
-    # writing it is a patient-record access and is audited as such. The
-    # `changes` payload carries the coverage row id and the payer row id
-    # only: never the member id or anything about the subscriber.
+    # Coverage on file. A client's plan (payer, member id, subscriber) is PHI,
+    # so reading or writing it is audited as a patient-record access. The
+    # `changes` payload carries the coverage and payer row ids, or a CSV
+    # import's counts: never the member id or anything about the subscriber.
     PATIENT_COVERAGE_VIEWED = "patient_coverage_viewed"
     PATIENT_COVERAGE_CREATED = "patient_coverage_created"
     PATIENT_COVERAGE_UPDATED = "patient_coverage_updated"
     PATIENT_COVERAGE_DEACTIVATED = "patient_coverage_deactivated"
     # An eligibility check discloses the client to the payer; one row per check.
     PATIENT_COVERAGE_VERIFIED = "patient_coverage_verified"
+    CLIENTS_COVERAGE_IMPORTED = "clients_coverage_imported"
 
     # Claims. A claim carries the client's diagnoses and the subscriber's
     # demographics, so building, reading or moving one is a patient-record

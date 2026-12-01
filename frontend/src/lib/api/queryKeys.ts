@@ -384,6 +384,11 @@ const baseQueryKeys = {
     all: ["practiceAdmins"] as const,
   },
 
+  // Open invitations into the practice
+  practiceInvites: {
+    all: ["practiceInvites"] as const,
+  },
+
   // The running and the latest release, on a deployment that updates itself
   softwareUpdate: {
     all: ["softwareUpdate"] as const,
