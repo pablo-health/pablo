@@ -50,6 +50,8 @@ function postLoginDestination(): string {
   return safeReturnTo(getUrlParam("returnTo"))
 }
 
+const INVITE_PATH = "/invite"
+
 // A deployment can lay out the wide-screen panel its own way; see the slot.
 const BrandPanel = LoginBrandPanelExtension ?? LoginBrandPanel
 // And may put a message at the top of the form, at every width; see the slot.
@@ -61,6 +63,9 @@ export function FirebaseLoginScreen() {
 
   const [email, setEmail] = useState("")
   const [isSignUp, setIsSignUp] = useState(false)
+  // Read once: the URL can move before a sign-in finishes, and both pushes
+  // below must agree on where it goes.
+  const [destination] = useState(postLoginDestination)
 
   // Whether this mount was reached via a forced logout — an idle timeout, or a
   // session whose token expired/was revoked. Captured synchronously (before the
@@ -154,9 +159,9 @@ export function FirebaseLoginScreen() {
   // re-login navigates via finishLogin(), not this effect.
   useEffect(() => {
     if (user && !authLoading && !isSignUp && !cameFromForcedLogout) {
-      router.push(postLoginDestination())
+      router.push(destination)
     }
-  }, [user, authLoading, router, isSignUp, cameFromForcedLogout])
+  }, [user, authLoading, router, isSignUp, cameFromForcedLogout, destination])
 
   const finishLogin = async (credential: UserCredential) => {
     const idToken = await credential.user.getIdToken()
@@ -179,12 +184,15 @@ export function FirebaseLoginScreen() {
     // the "already authenticated" effect above — which fires on a session that
     // may still be the stale one being cleared — this runs only after a
     // credential has actually resolved, so the session behind it is fresh.
-    router.push(postLoginDestination())
+    router.push(destination)
   }
 
   return (
     <CredentialBlock
       onCredential={finishLogin}
+      // The probe's status read would place a new account in a practice
+      // before the invitation it came to accept can.
+      skipPasskeyStepUp={destination === INVITE_PATH}
       email={email}
       onEmailChange={setEmail}
       showLastUsed

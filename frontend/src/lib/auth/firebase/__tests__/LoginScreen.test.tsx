@@ -9,13 +9,15 @@ import { render } from "@testing-library/react"
 // to finish, or getFirebaseAuth() throws and the error boundary replaces
 // the login screen.
 
-const { authState, getFirebaseAuth, clearStaleSession } = vi.hoisted(() => ({
+const { authState, getFirebaseAuth, clearStaleSession, push, blockProps } = vi.hoisted(() => ({
   authState: { user: null, loading: true },
   getFirebaseAuth: vi.fn(),
   clearStaleSession: vi.fn(),
+  push: vi.fn(),
+  blockProps: {} as Record<string, unknown>,
 }))
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push }) }))
 vi.mock("next/image", () => ({ default: () => null }))
 vi.mock("@/lib/firebase", () => ({ getFirebaseAuth }))
 vi.mock("../client", () => ({ clearStaleSession }))
@@ -28,7 +30,10 @@ vi.mock("@/components/auth", () => ({
   AuthCard: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   AuthFooter: () => null,
   AuthHeader: () => null,
-  CredentialBlock: ({ notice }: { notice?: string }) => <p>{notice}</p>,
+  CredentialBlock: (props: { notice?: string }) => {
+    Object.assign(blockProps, props)
+    return <p>{props.notice}</p>
+  },
 }))
 vi.mock("@/components/theme/ThemeSwitcher", () => ({ ThemeSwitcher: () => null }))
 
@@ -75,5 +80,43 @@ describe("FirebaseLoginScreen forced-logout arrival", () => {
 
     expect(getByText(/already linked to a different sign-in/)).toBeTruthy()
     expect(clearStaleSession).toHaveBeenCalledWith(FIREBASE_AUTH)
+  })
+})
+
+describe("FirebaseLoginScreen destination", () => {
+  beforeEach(() => {
+    authState.loading = false
+    push.mockReset()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    window.history.replaceState({}, "", "/")
+  })
+
+  const credential = {
+    user: { getIdToken: vi.fn().mockResolvedValue("id-token"), refreshToken: "r" },
+  }
+
+  it("goes where returnTo said even after the address bar has moved", async () => {
+    window.history.replaceState({}, "", "/login?returnTo=%2Finvite")
+    render(<FirebaseLoginScreen />)
+    window.history.replaceState({}, "", "/login")
+
+    await (blockProps.onCredential as (c: unknown) => Promise<void>)(credential)
+
+    expect(push).toHaveBeenLastCalledWith("/invite")
+  })
+
+  it("skips the passkey probe only on the way to an invitation", () => {
+    window.history.replaceState({}, "", "/login?returnTo=%2Finvite")
+    const { unmount } = render(<FirebaseLoginScreen />)
+    expect(blockProps.skipPasskeyStepUp).toBe(true)
+    unmount()
+
+    window.history.replaceState({}, "", "/login?returnTo=%2Fclients")
+    render(<FirebaseLoginScreen />)
+    expect(blockProps.skipPasskeyStepUp).toBe(false)
   })
 })

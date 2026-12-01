@@ -172,6 +172,20 @@ describe("CredentialBlock passkey step-up", () => {
 
     await waitFor(() => expect(onCredential).toHaveBeenCalledWith(credential, "email"))
   })
+
+  // The status read places a new account in a practice, so an invitation
+  // sign-in must not make it.
+  it("makes no status read when the host skips the step-up", async () => {
+    const credential = firstFactorCredential()
+    signInWithEmailAndPassword.mockResolvedValue(credential)
+    getUserStatus.mockResolvedValue({ session_mfa_satisfied: false, has_passkey: true })
+
+    const { onCredential, container } = renderBlock({ skipPasskeyStepUp: true })
+    await signInWithPassword(container)
+
+    await waitFor(() => expect(onCredential).toHaveBeenCalledWith(credential, "email"))
+    expect(getUserStatus).not.toHaveBeenCalled()
+  })
 })
 
 describe("CredentialBlock passkey gating", () => {
