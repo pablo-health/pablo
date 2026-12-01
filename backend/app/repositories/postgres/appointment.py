@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -51,6 +52,15 @@ _NO_OVERLAP_CONSTRAINTS = frozenset(
         "uq_appointments_user_start_active",
     }
 )
+
+
+def _is_uuid(value: str) -> bool:
+    """True iff ``value`` is a syntactically valid UUID string."""
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
@@ -301,7 +311,12 @@ class PostgresAppointmentRepository(AppointmentRepository):
 
     def count_by_range(self, user_id: str, start: str | datetime, end: str | datetime) -> int:
         """Aggregate variant of :meth:`list_by_range` — one COUNT, no rows
-        materialised, valid under column-scoped grants."""
+        materialised, valid under column-scoped grants.
+
+        ``user_id`` may be an audit actor id as recorded, which need not be
+        a uuid; such an actor owns no appointments, so the count is 0."""
+        if not _is_uuid(user_id):
+            return 0
         return (
             self._session.scalar(
                 select(func.count())
