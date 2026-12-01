@@ -23,7 +23,7 @@
 #   subprocessors[].baa_reference   — internal pointer (locker, contract id, filename)
 #   subprocessors[].notes           — free-text scope / usage description
 #
-# Last reviewed: 2026-04-22
+# Last reviewed: 2026-12-01
 
 subprocessors:
   - name: Google Cloud Platform
@@ -47,7 +47,31 @@ subprocessors:
       Identity Platform / Firebase Auth, and Vertex AI (Claude +
       Gemini inference). The Google Cloud BAA does NOT cover public
       generativelanguage.googleapis.com (Gemini direct) or
-      api.anthropic.com — those are separately non-covered.
+      api.anthropic.com — those are separately non-covered. Accepting
+      it for the Cloud project does NOT cover Google Calendar or
+      Google Meet in a Workspace account; see the Google Workspace
+      entry below.
+
+  - name: Google Workspace (Calendar, Meet)
+    covered_by: direct-baa
+    domains:
+      - calendar.google.com
+      - meet.google.com
+    baa_signed: null  # Set to the date your Workspace administrator accepted it
+    baa_reference: "Google BAA accepted for Workspace — Admin console → Account settings → Legal and compliance"
+    notes: >-
+      Accepted separately from the Cloud project's BAA, by a Workspace
+      administrator in the Admin console. Needed only when
+      a clinician connects a Google calendar or holds sessions on Meet.
+      Pablo writes each appointment to the connected calendar (time,
+      title, appointment type, video link), and Meet carries the
+      session itself. The connected account must be a Google Workspace
+      account whose administrator has accepted the BAA there; a
+      personal Google account cannot accept one and must not be
+      connected. The Calendar API is called at www.googleapis.com,
+      which the hostname match above clears under the Google Cloud
+      entry, so this entry is the record that the Workspace
+      acceptance is the one that applies.
 
   - name: AssemblyAI
     covered_by: direct-baa

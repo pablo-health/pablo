@@ -8,7 +8,7 @@
  * `key` query parameter is required by shape and ignored by value.
  */
 
-import { AUTH_EMULATOR_URL, BACKEND_URL } from "./stack"
+import { AUTH_EMULATOR_URL, BACKEND_URL, FIREBASE_PROJECT_ID } from "./stack"
 
 const IDENTITY_TOOLKIT = `${AUTH_EMULATOR_URL}/identitytoolkit.googleapis.com/v1`
 
@@ -113,6 +113,30 @@ export async function changeEmulatorEmail(uid: string, email: string): Promise<v
     { localId: uid, email, emailVerified: true },
     { Authorization: "Bearer owner" },
   )
+}
+
+/**
+ * The app's own page for the newest verification email sent to *email*: the
+ * `/auth/action` path the mail's link would open, with the code and the
+ * continue URL the app asked for.
+ */
+export async function verifyEmailActionPath(email: string): Promise<string> {
+  const response = await fetch(
+    `${AUTH_EMULATOR_URL}/emulator/v1/projects/${FIREBASE_PROJECT_ID}/oobCodes`,
+  )
+  if (!response.ok) throw new Error(`emulator oobCodes failed: ${response.status}`)
+  const { oobCodes } = (await response.json()) as {
+    oobCodes: { email: string; requestType: string; oobLink: string }[]
+  }
+  const sent = oobCodes.filter((c) => c.email === email && c.requestType === "VERIFY_EMAIL").at(-1)
+  if (!sent) throw new Error(`no verification email for ${email}`)
+  const link = new URL(sent.oobLink).searchParams
+  const action = new URLSearchParams({
+    mode: "verifyEmail",
+    oobCode: link.get("oobCode") ?? "",
+    continueUrl: link.get("continueUrl") ?? "",
+  })
+  return `/auth/action?${action}`
 }
 
 export class ApiError extends Error {

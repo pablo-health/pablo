@@ -5,7 +5,8 @@
  *
  * Four sections read from one call to `GET /api/billing/report`: A/R aging
  * (a live snapshot as of the window's end, not filtered by it), payer mix,
- * collections rate, and claim-to-payment lag. There is no default window —
+ * collections rate, and claim-to-payment lag. The two payer sections show
+ * only when `useFilesClaims()` says this practice files claims. There is no default window —
  * the caller picks one, because a report that silently means "this month"
  * answers a question nobody asked.
  *
@@ -30,6 +31,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useFilesClaims } from "./billingSlots.extensions"
 
 function isoDate(date: Date): string {
   return date.toISOString().slice(0, 10)
@@ -186,6 +188,7 @@ export function ReportsView() {
   const [appliedRange, setAppliedRange] = useState({ from, to })
 
   const { data, isLoading, error } = useBillingReport(appliedRange.from, appliedRange.to)
+  const filesClaims = useFilesClaims() === true
   const rangeInvalid = !from || !to || to < from
 
   return (
@@ -239,9 +242,9 @@ export function ReportsView() {
       {data && (
         <div className="grid gap-6 sm:grid-cols-2">
           <AgingSection buckets={data.aging.buckets} />
-          <PayerMixSection entries={data.payer_mix.entries} />
+          {filesClaims && <PayerMixSection entries={data.payer_mix.entries} />}
           <CollectionsRateSection collectionsRate={data.collections_rate} />
-          <ClaimLagSection byPayer={data.claim_payment_lag.by_payer} />
+          {filesClaims && <ClaimLagSection byPayer={data.claim_payment_lag.by_payer} />}
         </div>
       )}
     </div>

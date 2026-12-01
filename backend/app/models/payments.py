@@ -194,10 +194,16 @@ class ChargeAmountResponse(BaseModel):
     type sets a rate. That is not zero and must not be rendered as free — it
     means the UI has to ask for an amount, exactly as the charge route would
     refuse without one.
+
+    ``application_fee_cents`` is the deployment's fee on that amount, taken
+    from the payment by the processor; ``application_fee_bps`` lets the UI
+    work it out for an amount the clinician types.
     """
 
     amount_cents: int | None = None
     currency: str
+    application_fee_bps: int = 0
+    application_fee_cents: int | None = None
 
 
 class ChargeResponse(BaseModel):

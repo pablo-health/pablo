@@ -22,6 +22,8 @@ from typing import Protocol
 
 from ..settings import get_settings
 
+MAX_APPLICATION_FEE_BPS = 10_000
+
 
 @dataclass(frozen=True, slots=True)
 class PaymentCredentials:
@@ -32,11 +34,26 @@ class PaymentCredentials:
     here so whatever resolves the secret key also resolves the publishable key
     that must match it: a live secret key with a test publishable key collects
     cards that can never be charged, and neither side reports anything wrong.
+
+    ``application_fee_bps`` is the deployment's share of each charge, in basis
+    points, sent as ``application_fee_amount``. Stripe takes one only on a
+    charge made for another account, so a fee needs an ``account_id``.
     """
 
     secret_key: str
     account_id: str | None = None
     publishable_key: str = ""
+    application_fee_bps: int = 0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.application_fee_bps <= MAX_APPLICATION_FEE_BPS:
+            raise ValueError(f"application_fee_bps must be 0..{MAX_APPLICATION_FEE_BPS}")
+        if self.application_fee_bps and self.account_id is None:
+            raise ValueError("an application fee needs an account_id")
+
+    def application_fee_cents(self, amount_cents: int) -> int:
+        """The fee on a charge of ``amount_cents``, rounded half up to the cent."""
+        return (amount_cents * self.application_fee_bps + 5_000) // 10_000
 
 
 class PaymentCredentialProvider(Protocol):

@@ -573,9 +573,7 @@ def world(
     stripe = _FakeStripe()
     monkeypatch.setattr("app.routes.patient_payments.get_payment_credential_provider", _Credentials)
     monkeypatch.setattr("app.routes.patient_payments.stripe_request", stripe.stripe_request)
-    monkeypatch.setattr(
-        "app.routes.patient_payments.payment_intent_request", stripe.payment_intent_request
-    )
+    monkeypatch.setattr("app.payments.charge.payment_intent_request", stripe.payment_intent_request)
 
     fastapi_app.dependency_overrides[get_current_user_id] = lambda: caller.user.id
     fastapi_app.dependency_overrides[get_current_user] = _user_now

@@ -50,6 +50,8 @@ function postLoginDestination(): string {
   return safeReturnTo(getUrlParam("returnTo"))
 }
 
+const INVITE_PATH = "/invite"
+
 // A deployment can lay out the wide-screen panel its own way; see the slot.
 const BrandPanel = LoginBrandPanelExtension ?? LoginBrandPanel
 // And may put a message at the top of the form, at every width; see the slot.
@@ -61,6 +63,13 @@ export function FirebaseLoginScreen() {
 
   const [email, setEmail] = useState("")
   const [isSignUp, setIsSignUp] = useState(false)
+  // Read once, after mount: a client-side link to /login renders this before
+  // the address bar changes, and the address bar moves on before finishLogin.
+  const [destination, setDestination] = useState<string | null>(null)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDestination(postLoginDestination())
+  }, [])
 
   // Whether this mount was reached via a forced logout — an idle timeout, or a
   // session whose token expired/was revoked. Captured synchronously (before the
@@ -153,10 +162,10 @@ export function FirebaseLoginScreen() {
   // being cleared; bouncing back would re-enter the 401 loop). A genuine
   // re-login navigates via finishLogin(), not this effect.
   useEffect(() => {
-    if (user && !authLoading && !isSignUp && !cameFromForcedLogout) {
-      router.push(postLoginDestination())
+    if (destination && user && !authLoading && !isSignUp && !cameFromForcedLogout) {
+      router.push(destination)
     }
-  }, [user, authLoading, router, isSignUp, cameFromForcedLogout])
+  }, [user, authLoading, router, isSignUp, cameFromForcedLogout, destination])
 
   const finishLogin = async (credential: UserCredential) => {
     const idToken = await credential.user.getIdToken()
@@ -179,12 +188,18 @@ export function FirebaseLoginScreen() {
     // the "already authenticated" effect above — which fires on a session that
     // may still be the stale one being cleared — this runs only after a
     // credential has actually resolved, so the session behind it is fresh.
-    router.push(postLoginDestination())
+    router.push(destination ?? postLoginDestination())
   }
 
   return (
     <CredentialBlock
       onCredential={finishLogin}
+      // The probe's status read would place a new account in a practice
+      // before the invitation it came to accept can.
+      skipPasskeyStepUp={destination === INVITE_PATH}
+      // Verifying in a new tab must land on the invitation, not the dashboard,
+      // whose first request would place the account first.
+      verifyEmailContinuePath={destination === INVITE_PATH ? INVITE_PATH : undefined}
       email={email}
       onEmailChange={setEmail}
       showLastUsed

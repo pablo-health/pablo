@@ -27,6 +27,7 @@ const mockUsePatientBalance = vi.fn()
 const mockUsePatientCharges = vi.fn()
 const mockUsePatientCard = vi.fn()
 const mockUseCardPaymentsConfigured = vi.fn()
+const mockUseChargeAmount = vi.fn()
 const mockChargeBalance = vi.fn()
 const mockFetchStatement = vi.fn()
 const mockCreateWriteOff = vi.fn()
@@ -37,6 +38,7 @@ vi.mock("@/hooks/usePayments", () => ({
   usePatientCharges: (...args: unknown[]) => mockUsePatientCharges(...args),
   usePatientCard: (...args: unknown[]) => mockUsePatientCard(...args),
   useCardPaymentsConfigured: () => mockUseCardPaymentsConfigured(),
+  useChargeAmount: (...args: unknown[]) => mockUseChargeAmount(...args),
   useChargeBalance: () => ({
     mutateAsync: mockChargeBalance,
     isPending: false,
@@ -129,8 +131,20 @@ function setup({
   charges = [] as ChargeResponse[],
   card = CARD as CardOnFileResponse | null,
   takesCards = true as boolean | undefined,
+  feeBps = 0 as number | null,
+  feeError = null as Error | null,
+  refetchFee = vi.fn(),
 } = {}) {
   mockUseCardPaymentsConfigured.mockReturnValue(takesCards)
+  mockUseChargeAmount.mockReturnValue({
+    data:
+      feeBps === null
+        ? undefined
+        : { amount_cents: null, currency: "usd", application_fee_bps: feeBps, application_fee_cents: null },
+    isLoading: feeBps === null && feeError === null,
+    error: feeError,
+    refetch: refetchFee,
+  })
   mockUsePatientBalance.mockReturnValue({ data: balanceData, isLoading: false, error: null })
   mockUsePatientCharges.mockReturnValue({ data: charges, isLoading: false, error: null })
   mockUsePatientCard.mockReturnValue({ data: card, isLoading: false, error: null })
@@ -241,6 +255,45 @@ describe("BalanceTab", () => {
 
       expect(screen.getByRole("button", { name: /Charge balance/ })).toBeDisabled()
       expect(screen.getByText(/No card on file for this client/)).toBeInTheDocument()
+    })
+
+    it("shows the platform fee on the balance before charging it", () => {
+      setup({ balanceData: balance({ owed_cents: 15000, balance_cents: 15000 }), feeBps: 20 })
+
+      expect(
+        screen.getByText("A 0.2% platform fee ($0.30) comes out of this payment."),
+      ).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /Charge balance/ })).toBeEnabled()
+    })
+
+    it("says nothing about a fee when there is none", () => {
+      setup({ balanceData: balance({ owed_cents: 15000, balance_cents: 15000 }) })
+
+      expect(screen.queryByText(/platform fee/)).not.toBeInTheDocument()
+    })
+
+    it("waits to charge until the fee is known", () => {
+      setup({
+        balanceData: balance({ owed_cents: 15000, balance_cents: 15000 }),
+        feeBps: null,
+      })
+
+      expect(screen.getByRole("button", { name: /Charge balance/ })).toBeDisabled()
+    })
+
+    it("says why it cannot charge when the fee could not be loaded", async () => {
+      const refetch = vi.fn()
+      setup({
+        balanceData: balance({ owed_cents: 15000, balance_cents: 15000 }),
+        feeBps: null,
+        feeError: new Error("503"),
+        refetchFee: refetch,
+      })
+
+      expect(screen.getByRole("button", { name: /Charge balance/ })).toBeDisabled()
+      expect(screen.getByRole("alert")).toHaveTextContent(/could not be loaded/)
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }))
+      expect(refetch).toHaveBeenCalled()
     })
 
     it("charges without sending an amount, so the server reads the current one", async () => {

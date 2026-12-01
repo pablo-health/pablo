@@ -34,7 +34,6 @@ def _request(**subscriber: str | None) -> EligibilityRequest:
         "firstName": "Ann",
         "lastName": "Lee",
         "dateOfBirth": "19800101",
-        "gender": "F",
     } | subscriber
     return EligibilityRequest(
         tradingPartnerServiceId="87726",
@@ -56,7 +55,6 @@ class TestBatchProblem:
             ("lastName", "", "name"),
             ("dateOfBirth", None, "date of birth"),
             ("dateOfBirth", "1980-01-01", "date of birth"),
-            ("gender", "U", "M or F"),
         ],
     )
     def test_each_field_the_vendor_needs(self, field: str, value: str | None, says: str) -> None:
@@ -74,11 +72,6 @@ class TestBatchProblem:
 class TestForBatch:
     def test_asks_one_service_type(self) -> None:
         assert for_batch(_request(), "CF").encounter.serviceTypeCodes == ["CF"]  # type: ignore[union-attr]
-
-    def test_an_unspecified_sex_is_left_off_not_refused(self) -> None:
-        req = for_batch(_request(gender="U"), "MH")
-        assert req.subscriber.gender is None
-        assert batch_problem(req) is None
 
 
 def _summary(

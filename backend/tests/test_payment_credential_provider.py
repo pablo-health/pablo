@@ -102,3 +102,30 @@ class TestRegistration:
         register_payment_credential_provider(None)
 
         assert isinstance(get_payment_credential_provider(), SettingsPaymentCredentialProvider)
+
+
+class TestApplicationFee:
+    @pytest.mark.parametrize(
+        ("amount_cents", "fee_cents"),
+        [(15_000, 30), (12_345, 25), (9_999, 20), (250, 1), (249, 0)],
+    )
+    def test_the_fee_rounds_half_up_to_the_cent(self, amount_cents: int, fee_cents: int) -> None:
+        credentials = PaymentCredentials(
+            secret_key=_CUSTOM_KEY, account_id="acct_p1", application_fee_bps=20
+        )
+        assert credentials.application_fee_cents(amount_cents) == fee_cents
+
+    def test_no_fee_by_default(self) -> None:
+        assert PaymentCredentials(secret_key=_CUSTOM_KEY).application_fee_cents(15_000) == 0
+
+    def test_a_fee_without_an_account_is_refused(self) -> None:
+        # Stripe takes an application fee only on a charge made for another account.
+        with pytest.raises(ValueError, match="account_id"):
+            PaymentCredentials(secret_key=_CUSTOM_KEY, application_fee_bps=20)
+
+    @pytest.mark.parametrize("bps", [-1, 10_001])
+    def test_a_fee_outside_the_whole_amount_is_refused(self, bps: int) -> None:
+        with pytest.raises(ValueError, match="application_fee_bps"):
+            PaymentCredentials(
+                secret_key=_CUSTOM_KEY, account_id="acct_p1", application_fee_bps=bps
+            )

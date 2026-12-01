@@ -96,6 +96,8 @@ describe("PatientChartTabs", () => {
     vi.mocked(paymentsApi.fetchChargeAmount).mockResolvedValue({
       amount_cents: null,
       currency: "usd",
+      application_fee_bps: 0,
+      application_fee_cents: null,
     })
     vi.mocked(paymentsApi.fetchPatientBalance).mockResolvedValue({
       owed_cents: 0,

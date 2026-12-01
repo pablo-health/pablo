@@ -28,6 +28,7 @@ import { formatCents } from "@/lib/money"
 import type { UnbilledSessionItem } from "@/types/billing"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useFilesClaims } from "./billingSlots.extensions"
 import { ChargeCopay, offersCopay } from "./ChargeCopay"
 import { ClaimStateBadge } from "./claims/ClaimBadges"
 import { ClaimReviewDialog } from "./claims/ClaimReviewDialog"
@@ -86,10 +87,15 @@ function offersClaim(item: UnbilledSessionItem): boolean {
 function QueueRow({ item, timeZone }: { item: UnbilledSessionItem; timeZone: string }) {
   const [reviewing, setReviewing] = useState(false)
   const [fullRate, setFullRate] = useState(false)
-  const claim = item.claim
+  // Without claims, a covered client pays the full rate: no copay, no claim.
+  // Until that is known, offer no charge, or a copay row would bill full rate.
+  const answer = useFilesClaims()
+  const known = answer !== undefined
+  const filesClaims = answer === true
+  const claim = filesClaims ? item.claim : null
   const draft = claim !== null && claim.state === "draft"
   const filed = claim !== null && claim.frequency_code !== "8" && !draft
-  const copay = offersCopay(item)
+  const copay = filesClaims && offersCopay(item)
 
   return (
     <li
@@ -122,12 +128,12 @@ function QueueRow({ item, timeZone }: { item: UnbilledSessionItem; timeZone: str
             Charge a different amount
           </Button>
         )}
-        {(!copay || fullRate) && (
+        {known && (!copay || fullRate) && (
           <Button asChild variant="outline" size="sm">
             <Link href={`/dashboard/sessions/${item.session_id}`}>Charge card</Link>
           </Button>
         )}
-        {(offersClaim(item) || draft) && item.appointment_id !== null && (
+        {filesClaims && (offersClaim(item) || draft) && item.appointment_id !== null && (
           <>
             <Button size="sm" data-testid="file-claim" onClick={() => setReviewing(true)}>
               {draft ? "Review and file" : "File claim"}

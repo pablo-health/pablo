@@ -355,7 +355,6 @@ class EligibilitySubscriber(BaseModel):
     lastName: str | None = None
     #: ``YYYYMMDD``, the vendor's date format on this API.
     dateOfBirth: str | None = None
-    gender: Literal["M", "F", "U"] | None = None
     groupNumber: str | None = None
 
 
@@ -371,7 +370,6 @@ class EligibilityDependent(BaseModel):
     firstName: str
     lastName: str
     dateOfBirth: str | None = None
-    gender: Literal["M", "F", "U"] | None = None
 
 
 class EligibilityEncounter(BaseModel):

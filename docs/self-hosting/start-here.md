@@ -174,8 +174,24 @@ before, and restarts Pablo with transcription on.
 ## 6. Google sign-in and Google Calendar
 
 One step in the Google Cloud console turns on both: sign-in with your Google
-account, and syncing your Google Calendar. Your calendar data goes from Google
-to your server and nowhere else.
+account, and syncing your Google Calendar.
+
+**Before you connect a calendar, you need Google's Workspace BAA.** Syncing
+goes both ways: Pablo reads your calendar, and writes each Pablo appointment
+to it with the time, a title and the appointment type. That makes Google
+Calendar a place client information lives, and Meet too if you hold sessions
+there.
+
+- Use a Google Workspace account, and have its administrator accept the
+  BAA in the Admin console, under Account settings, Legal and compliance
+  ([Google's instructions](https://support.google.com/a/answer/3407054)).
+- This is a second acceptance. The one you made for Google Cloud in
+  [section 1](#1-what-you-need-before-you-start) does not cover your
+  Workspace account.
+- **Do not connect a personal Google account (`@gmail.com`).** Google
+  offers the BAA to Workspace customers, not to personal accounts.
+
+Signing in with Google needs neither; any Google account can sign in.
 
 Run the installer again with your project and answer **y**:
 
@@ -200,7 +216,7 @@ filled in. In short:
    the origins and redirect URIs it prints.
 5. Paste the client ID and secret into the installer.
 
-Then connect your calendar in Pablo's settings.
+Then connect your Workspace calendar in Pablo's settings.
 
 ## 7. The desktop app
 

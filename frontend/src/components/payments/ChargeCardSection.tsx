@@ -25,8 +25,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
-import { dollarsToCents, formatCents } from "@/lib/money"
-import { declineReason, formatCard } from "@/lib/paymentDisplay"
+import { dollarsToCents, feeCents, formatCents } from "@/lib/money"
+import { declineReason, formatCard, platformFeeLine } from "@/lib/paymentDisplay"
 import {
   useCardPaymentsConfigured,
   useChargeAmount,
@@ -36,6 +36,7 @@ import {
 import type { ChargeResponse } from "@/types/payments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { AddCardDialog } from "./AddCardDialog"
+import { ChargePreviewError } from "./ChargePreviewError"
 
 interface ChargeCardSectionProps {
   patientId: string
@@ -67,6 +68,13 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
   const currency = amount.data?.currency ?? "usd"
   const typedCents = dollarsToCents(typedAmount)
   const chargeCents = resolvedCents ?? typedCents
+  const feeBps = amount.data?.application_fee_bps ?? 0
+  const chargeFeeCents =
+    resolvedCents !== null
+      ? (amount.data?.application_fee_cents ?? 0)
+      : typedCents !== null
+        ? feeCents(typedCents, feeBps)
+        : null
 
   async function handleCharge() {
     if (chargeCents === null) return
@@ -122,6 +130,20 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
     )
   }
 
+  // An unknown fee is not a zero fee: without the preview there is no charge.
+  if (amount.error) {
+    return (
+      <div className="space-y-3">
+        <h3 className="text-lg font-semibold text-neutral-900">Payment</h3>
+        <p className="flex items-center gap-2 text-sm text-neutral-600">
+          <CreditCard className="h-4 w-4 text-neutral-400" />
+          {formatCard(card.data)}
+        </p>
+        <ChargePreviewError onRetry={() => void amount.refetch()} />
+      </div>
+    )
+  }
+
   const declined = result?.status === "failed"
 
   return (
@@ -149,6 +171,12 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
             default.
           </p>
         </div>
+      )}
+
+      {chargeFeeCents !== null && feeBps > 0 && (
+        <p className="text-xs text-neutral-500">
+          {platformFeeLine(feeBps, chargeFeeCents, currency)}
+        </p>
       )}
 
       {declined && result && (
