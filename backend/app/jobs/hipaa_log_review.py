@@ -27,6 +27,8 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from ..logging_config import configure_job_logging
+from ..reliability import LLM_JOB, RetryPolicy
+from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
 
 logger = logging.getLogger("hipaa_log_review")
 
@@ -144,6 +146,12 @@ information. If the input is empty or too sparse, say so and stop.
 
 
 MONTHLY_WINDOW_HOURS = 24 * 30
+
+# A 30-day payload does not finish inside the 60 s default call deadline.
+# Worst case per model-reviewed practice is 2 x 240 s + backoff (~8 min),
+# inside the job's 30 min task timeout; fewer attempts bound a hung call.
+MONTHLY_TIMEOUT_SECONDS = 240.0
+MONTHLY_LLM_POLICY = RetryPolicy(max_attempts=2, base_delay=1.0, max_delay=30.0, deadline=None)
 
 
 def run(
@@ -600,6 +608,9 @@ def _ask_model(
     # Thinking models spend part of the output budget on reasoning before
     # emitting the report; size generously so the narrative isn't truncated.
     max_output_tokens = int(os.environ.get("HIPAA_REVIEW_MAX_OUTPUT_TOKENS", "8192"))
+    monthly = review_mode == "monthly"
+    default_timeout = MONTHLY_TIMEOUT_SECONDS if monthly else DEFAULT_VERTEX_TIMEOUT_SECONDS
+    timeout_seconds = float(os.environ.get("HIPAA_REVIEW_TIMEOUT_SECONDS", default_timeout))
     user_content = (
         f"Review the following audit log entries:\n\n```json\n{json.dumps(payload, indent=2)}\n```"
     )
@@ -612,6 +623,8 @@ def _ask_model(
         temperature=0.3,
         max_output_tokens=max_output_tokens,
         feature="hipaa_log_review",
+        timeout_seconds=timeout_seconds,
+        policy=MONTHLY_LLM_POLICY if monthly else LLM_JOB,
     )
     if not report:
         # An empty response must fail the tenant's review loudly (exit 1,

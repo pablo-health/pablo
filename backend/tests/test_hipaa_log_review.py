@@ -98,6 +98,38 @@ class TestAskModelEmptyResponse:
             hipaa_log_review._ask_model({"entries": [{"id": "x"}], "user_aggregates": []})
 
 
+class TestAskModelTimeout:
+    @pytest.mark.parametrize(
+        ("review_mode", "env_timeout", "timeout", "attempts"),
+        [
+            ("daily", None, 60.0, 4),
+            ("monthly", None, 240.0, 2),
+            ("daily", "123", 123.0, 4),
+            ("monthly", "123", 123.0, 2),
+        ],
+    )
+    def test_monthly_gets_longer_deadline_and_fewer_attempts(
+        self,
+        monkeypatch,  # type: ignore[no-untyped-def]
+        review_mode: str,
+        env_timeout: str | None,
+        timeout: float,
+        attempts: int,
+    ) -> None:
+        monkeypatch.setenv("HIPAA_REVIEW_MODEL", "gemini-test")
+        if env_timeout is None:
+            monkeypatch.delenv("HIPAA_REVIEW_TIMEOUT_SECONDS", raising=False)
+        else:
+            monkeypatch.setenv("HIPAA_REVIEW_TIMEOUT_SECONDS", env_timeout)
+        with patch(
+            "app.services.text_llm_gateway.generate_text", return_value="Overall severity: NONE"
+        ) as mock_generate:
+            hipaa_log_review._ask_model({"entries": []}, review_mode=review_mode)
+        kwargs = mock_generate.call_args.kwargs
+        assert kwargs["timeout_seconds"] == timeout
+        assert kwargs["policy"].max_attempts == attempts
+
+
 class TestWriteReport:
     def test_stdout_when_no_bucket(self, capsys) -> None:  # type: ignore[no-untyped-def]
         uri = hipaa_log_review._write_report("hello", gcs_bucket=None)
