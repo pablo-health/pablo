@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { useLayoutEffect } from "react"
 import { render } from "@testing-library/react"
 
 // A forced logout arrives on /login as a fresh page load. AuthProvider
@@ -99,10 +100,22 @@ describe("FirebaseLoginScreen destination", () => {
     user: { getIdToken: vi.fn().mockResolvedValue("id-token"), refreshToken: "r" },
   }
 
-  it("goes where returnTo said even after the address bar has moved", async () => {
-    window.history.replaceState({}, "", "/login?returnTo=%2Finvite")
-    render(<FirebaseLoginScreen />)
-    window.history.replaceState({}, "", "/login")
+  // Next renders the page a Link opens before it updates the address bar.
+  function ArriveByLink({ to }: { to: string }) {
+    useLayoutEffect(() => window.history.replaceState({}, "", to), [to])
+    return null
+  }
+
+  it("goes where returnTo said when a link opened it and the address bar has since moved", async () => {
+    window.history.replaceState({}, "", "/invite")
+    render(
+      <>
+        <ArriveByLink to="/login?returnTo=%2Finvite" />
+        <FirebaseLoginScreen />
+      </>,
+    )
+    expect(blockProps.skipPasskeyStepUp).toBe(true)
+    window.history.replaceState({}, "", "/invite")
 
     await (blockProps.onCredential as (c: unknown) => Promise<void>)(credential)
 
