@@ -948,6 +948,54 @@ class TestGetCurrentUser:
 
         assert exc_info.value.detail["error"]["code"] == "EMAIL_NOT_VERIFIED"  # type: ignore[index]
 
+    def test_an_unverified_reserved_test_address_is_refused_unless_asked_for(self) -> None:
+        """A self-hosted project is not named like production, so the project
+        name alone must not switch the reserved addresses on."""
+        decoded = {"uid": "e2e-selfhost", "email": "e2etest-deadbeef@pablo.health", "firebase": {}}
+
+        with patch("app.auth.service.get_settings") as mock_settings:
+            mock_settings.return_value.restrict_signups = True
+            mock_settings.return_value.is_prod_project = False
+            mock_settings.return_value.allow_reserved_test_identities = False
+            with pytest.raises(HTTPException) as exc_info:
+                get_current_user(
+                    _mock_request(),
+                    decoded,
+                    InMemoryUserRepository(),
+                    InMemoryAllowlistRepository(),
+                    _identity_repo_for(),
+                )
+
+        assert exc_info.value.detail["error"]["code"] == "EMAIL_NOT_VERIFIED"  # type: ignore[index]
+
+    def test_a_reserved_test_address_meets_the_allowlist_unless_asked_for(self) -> None:
+        decoded = {
+            "uid": "e2e-selfhost",
+            "email": "e2etest-deadbeef@pablo.health",
+            "email_verified": True,
+            "firebase": {},
+        }
+        user_repo = InMemoryUserRepository()
+
+        with (
+            patch("app.auth.service.get_settings") as mock_settings,
+            patch("app.auth.service._email_has_tenant_mapping", return_value=False),
+        ):
+            mock_settings.return_value.restrict_signups = True
+            mock_settings.return_value.is_prod_project = False
+            mock_settings.return_value.allow_reserved_test_identities = False
+            with pytest.raises(HTTPException) as exc_info:
+                get_current_user(
+                    _mock_request(),
+                    decoded,
+                    user_repo,
+                    InMemoryAllowlistRepository(),
+                    _identity_repo_for(),
+                )
+
+        assert exc_info.value.status_code == 403
+        assert user_repo.get_by_email("e2etest-deadbeef@pablo.health") is None
+
     def test_an_email_looked_up_from_the_provider_must_be_verified_too(self) -> None:
         """A token without an email falls back to the provider's user record;
         that address is held to the same rule."""

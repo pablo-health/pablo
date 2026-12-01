@@ -67,6 +67,14 @@ def test_is_prod_project_default_is_false() -> None:
     assert not _make(environment="development").is_prod_project
 
 
+def test_reserved_test_identities_are_off_unless_asked_for() -> None:
+    """The self-hosted installer names projects ``pablo-<hex>``, which does
+    not read as production, so the project name cannot be the only guard."""
+    settings = _make(environment="production", gcp_project_id="pablo-a1b2c3")
+    assert not settings.is_prod_project
+    assert not settings.allow_reserved_test_identities
+
+
 def test_internal_actor_user_ids_default_is_empty() -> None:
     assert _make().internal_actor_user_ids == set()
 

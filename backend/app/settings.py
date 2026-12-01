@@ -113,6 +113,15 @@ class Settings(BaseSettings):
             "Example: E2E_TEST_EMAILS=test@pablo.health"
         ),
     )
+    allow_reserved_test_identities: bool = Field(
+        default=False,
+        description=(
+            "Honour the reserved e2etest-/pentestuser- addresses: they skip the "
+            "sign-up allowlist and email verification. For a deployment that "
+            "runs the end-to-end or pentest suites and holds no real records. "
+            "Never honoured in a production project, whatever this says."
+        ),
+    )
 
     # Server-enforced session idle timeout. The frontend IdleTimeout
     # component handles the warning dialog and proactive logout for
@@ -2556,6 +2565,11 @@ class Settings(BaseSettings):
         the environment is labeled. A deployment with no project id at all
         (self-hosted off GCP) falls back to the environment string, so
         "production" still means no test bypasses there.
+
+        This is the second guard, not the only one. A self-hosted install
+        holds real records in a project named whatever its owner chose, so
+        the name cannot say it is production; the bypasses also need
+        ``allow_reserved_test_identities``, which is off unless set.
         """
         if self.gcp_project_id:
             return bool(_PROD_PROJECT_PATTERN.search(self.gcp_project_id))

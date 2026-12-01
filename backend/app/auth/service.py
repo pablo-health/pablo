@@ -665,13 +665,16 @@ def _email_not_verified_error() -> HTTPException:
 
 
 def _is_reserved_test_email(email: str) -> bool:
-    """Whether *email* is a reserved pentest or e2e identity outside production.
+    """Whether *email* is a reserved pentest or e2e identity this deployment honours.
 
-    Firebase does not verify the address at sign-up, so these shapes are
-    honoured only off the production project — an attacker could otherwise
-    mint a token for an arbitrary ``e2etest-<hex>@pablo.health`` address.
+    Firebase does not verify the address at sign-up, so anyone can mint a
+    token for an arbitrary ``e2etest-<hex>@pablo.health`` address. The shapes
+    are therefore honoured only where the deployment has asked for them
+    (``allow_reserved_test_identities``, off by default) and never on the
+    production project.
     """
-    if not email or get_settings().is_prod_project:
+    settings = get_settings()
+    if not email or settings.is_prod_project or not settings.allow_reserved_test_identities:
         return False
     return bool(PENTEST_EMAIL_PATTERN.match(email) or E2E_EMAIL_PATTERN.match(email))
 

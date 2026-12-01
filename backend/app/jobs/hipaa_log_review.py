@@ -508,12 +508,14 @@ def _load_review_payload(
     from ..settings import get_settings  # noqa: PLC0415
 
     settings = get_settings()
-    # Withheld in a production project, exactly as the reserved identity's
-    # own sign-in bypass is, so a real signup can never reach this set by
-    # choosing an address. Even outside production the pattern is anchored
-    # and names a domain the deployment owns, so matching it is not
-    # something an outside account can arrange for itself.
-    e2e_identity_pattern = None if settings.is_prod_project else E2E_EMAIL_PATTERN
+    # Under the same two guards as the reserved identity's own sign-in
+    # bypass, so a real signup can never reach this set by choosing an
+    # address: a deployment that has not asked for test identities reviews
+    # an account with that address like any other.
+    reserved_identities_honoured = (
+        settings.allow_reserved_test_identities and not settings.is_prod_project
+    )
+    e2e_identity_pattern = E2E_EMAIL_PATTERN if reserved_identities_honoured else None
 
     session = create_standalone_session(practice_schema=practice_schema)
     try:
