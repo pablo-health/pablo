@@ -83,6 +83,25 @@ describe("ChargeCardSection", () => {
     mockUseCreateCharge.mockReturnValue({ mutateAsync: mockCharge, isPending: false })
   })
 
+  it("offers no charge when the preview fails, since the fee is unknown", async () => {
+    const refetch = vi.fn()
+    mockUseChargeAmount.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error("503"),
+      refetch,
+    })
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not be loaded/)
+    expect(screen.queryByLabelText("Amount")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Charge/ })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(refetch).toHaveBeenCalled()
+    expect(mockCharge).not.toHaveBeenCalled()
+  })
+
   it("shows the card and the amount before anything is charged", () => {
     render(<ChargeCardSection patientId="patient-1" />)
 

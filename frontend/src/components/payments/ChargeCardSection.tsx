@@ -36,6 +36,7 @@ import {
 import type { ChargeResponse } from "@/types/payments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { AddCardDialog } from "./AddCardDialog"
+import { ChargePreviewError } from "./ChargePreviewError"
 
 interface ChargeCardSectionProps {
   patientId: string
@@ -125,6 +126,20 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
           Charged {formatCents(result.amount_cents, result.currency)} to{" "}
           {formatCard(card.data)}.
         </p>
+      </div>
+    )
+  }
+
+  // An unknown fee is not a zero fee: without the preview there is no charge.
+  if (amount.error) {
+    return (
+      <div className="space-y-3">
+        <h3 className="text-lg font-semibold text-neutral-900">Payment</h3>
+        <p className="flex items-center gap-2 text-sm text-neutral-600">
+          <CreditCard className="h-4 w-4 text-neutral-400" />
+          {formatCard(card.data)}
+        </p>
+        <ChargePreviewError onRetry={() => void amount.refetch()} />
       </div>
     )
   }

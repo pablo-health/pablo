@@ -51,6 +51,7 @@ import {
 } from "@/hooks/usePayments"
 import type { ChargeResponse, VisitBalanceResponse } from "@/types/payments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { ChargePreviewError } from "./ChargePreviewError"
 import { RecordPaymentDialog } from "./RecordPaymentDialog"
 import { SuperbillDialog } from "./SuperbillDialog"
 import { WriteOffDialog } from "./WriteOffDialog"
@@ -202,6 +203,9 @@ export function BalanceTab({ patientId }: BalanceTabProps) {
       </section>
 
       {canCharge && feeLine && <p className="text-xs text-neutral-500">{feeLine}</p>}
+      {!readOnly && !cardsUnavailable && owed > 0 && card.data?.chargeable && chargeAmount.error && (
+        <ChargePreviewError onRetry={() => void chargeAmount.refetch()} />
+      )}
 
       {!readOnly && !cardsUnavailable && owed > 0 && !card.data?.chargeable && (
         <p className="text-sm text-neutral-500">

@@ -57,7 +57,7 @@ def take_the_money(  # noqa: PLR0913 — keyword-only, every argument a distinct
         # (a 400, which this route turns into a 502). It goes on the confirm
         # below instead; splitting create from confirm is what buys the
         # committed intent id in step 2.
-        # Cards only, for the same reason as the SetupIntent above: without it
+        # Cards only, as on the SetupIntent in routes/patient_payments.py: without it
         # the account's payment-method configuration decides, and a
         # redirect-based method cannot be charged with nobody at the keyboard.
         # This intent already names a specific payment_method, so the account

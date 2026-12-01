@@ -132,6 +132,8 @@ function setup({
   card = CARD as CardOnFileResponse | null,
   takesCards = true as boolean | undefined,
   feeBps = 0 as number | null,
+  feeError = null as Error | null,
+  refetchFee = vi.fn(),
 } = {}) {
   mockUseCardPaymentsConfigured.mockReturnValue(takesCards)
   mockUseChargeAmount.mockReturnValue({
@@ -139,8 +141,9 @@ function setup({
       feeBps === null
         ? undefined
         : { amount_cents: null, currency: "usd", application_fee_bps: feeBps, application_fee_cents: null },
-    isLoading: feeBps === null,
-    error: null,
+    isLoading: feeBps === null && feeError === null,
+    error: feeError,
+    refetch: refetchFee,
   })
   mockUsePatientBalance.mockReturnValue({ data: balanceData, isLoading: false, error: null })
   mockUsePatientCharges.mockReturnValue({ data: charges, isLoading: false, error: null })
@@ -276,6 +279,21 @@ describe("BalanceTab", () => {
       })
 
       expect(screen.getByRole("button", { name: /Charge balance/ })).toBeDisabled()
+    })
+
+    it("says why it cannot charge when the fee could not be loaded", async () => {
+      const refetch = vi.fn()
+      setup({
+        balanceData: balance({ owed_cents: 15000, balance_cents: 15000 }),
+        feeBps: null,
+        feeError: new Error("503"),
+        refetchFee: refetch,
+      })
+
+      expect(screen.getByRole("button", { name: /Charge balance/ })).toBeDisabled()
+      expect(screen.getByRole("alert")).toHaveTextContent(/could not be loaded/)
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }))
+      expect(refetch).toHaveBeenCalled()
     })
 
     it("charges without sending an amount, so the server reads the current one", async () => {
