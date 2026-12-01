@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import app.services.audit_review_service as audit_review_service_mod
 import pytest
-from app.jobs.hipaa_log_review import _report_header
+from app.jobs.log_review_practice import report_header
 from app.models import Patient, User
 from app.models.audit import AuditAction, AuditLogEntry, ResourceType
 from app.repositories.audit import InMemoryAuditRepository
@@ -1165,10 +1165,10 @@ class TestActorsAndWindow:
         self._seed(audit_repo, patient_repo, user_repo)
         payload = service.compute_payload(
             window_hours=_FEW_DAYS,
-            authorized_user_ids={"u1"},
-            practice_member_ids={"u1"},
+            authorized_user_ids={"u1", "u2"},
+            practice_member_ids={"u1", "u2"},
             practice_owner_email="jane@example.com",
-            display_timezone="America/New_York",
+            display_timezone=ZoneInfo("America/New_York"),
         )
         jane = payload.actors["u1"]
         assert payload.people["u1"] == {"name": "Jane Smith", "email": "Jane@Example.com"}
@@ -1183,6 +1183,18 @@ class TestActorsAndWindow:
             f"({start.astimezone(ny):{f}} → {end.astimezone(ny):{f}} America/New_York)"
         )
         assert jane["activity_span"] == jane["flagged_span"]
+
+    def test_informational_rows_do_not_flag_a_solo_clinician(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo
+    ) -> None:
+        self._seed(audit_repo, patient_repo, user_repo)
+        payload = service.compute_payload(
+            window_hours=_FEW_DAYS, authorized_user_ids={"u1"}, practice_member_ids={"u1"}
+        )
+        assert payload.summary["informational_flags"] == {"is_same_last_name": 2}
+        assert payload.actors["u1"]["flagged_span"] is None
+        assert payload.actors["u1"]["activity_span"] is not None
+        assert payload.actors["gone"]["flagged_span"] is not None
 
     def test_deleted_account_is_named_as_such(  # type: ignore[no-untyped-def]
         self, service, audit_repo, patient_repo, user_repo
@@ -1218,14 +1230,16 @@ class TestActorsAndWindow:
     ) -> None:
         self._seed(audit_repo, patient_repo, user_repo)
         result = service.compute_payload(
-            window_hours=_FEW_DAYS, authorized_user_ids={"u1"}, practice_member_ids={"u1"}
+            window_hours=_FEW_DAYS,
+            authorized_user_ids={"u1", "u2"},
+            practice_member_ids={"u1", "u2"},
         )
         payload = result.to_dict()
         # The model's input carries no person's name: with is_same_last_name,
         # the user's surname would be the client's.
         assert "Zebulon" not in json.dumps(payload)
         assert "Jane" not in json.dumps(payload)
-        header = _report_header({**payload, "people": result.people})
+        header = report_header({**payload, "people": result.people})
         assert "Jane Smith <Jane@Example.com>" in header
         assert "Zebulon" not in header
 

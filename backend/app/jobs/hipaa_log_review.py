@@ -23,11 +23,11 @@ import logging
 import os
 import re
 import sys
-from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from ..logging_config import configure_job_logging
+from .log_review_practice import practice_record, practice_roster, report_header
 
 logger = logging.getLogger("hipaa_log_review")
 
@@ -423,8 +423,10 @@ def _review_tenant(
         report = _ask_model(payload, review_mode=review_mode)
         if summary.get("informational_flags"):
             report += f"\n{SINGLE_CLINICIAN_NOTE}\n"
-    report = _report_header(payload) + report
+    # Severity comes from the body alone: the header carries names, which a
+    # user chooses and could shape like a severity line.
     severity = _parse_severity(report)
+    report = report_header(payload) + report
 
     report_path = _write_report(
         report, gcs_bucket, review_mode=review_mode, tenant_schema=practice_schema
@@ -511,37 +513,6 @@ def _deterministic_clean_report(summary: dict[str, Any], review_mode: str) -> st
     )
 
 
-def _report_header(payload: dict[str, Any]) -> str:
-    """Title, practice, window and the people behind any flag, written by code
-    so every report carries them whatever the model wrote."""
-    practice = payload.get("practice") or {}
-    window = payload["summary"].get("review_window") or {}
-    name = practice.get("name") or "practice with no registry record"
-    facts = [f"{k}: {v}" for k, v in (practice.get("labels") or {}).items()]
-    if practice.get("is_test"):
-        facts.append("test practice")
-    if practice.get("deleted"):
-        facts.append("deleted")
-    lines = [f"# HIPAA Log Review — {name}" + (f" ({', '.join(facts)})" if facts else "")]
-    if window:
-        lines.append(f"Window: {window['hours']} hours, {window['span']}")
-    people = payload.get("people") or {}
-    flagged = []
-    for uid, a in (payload.get("actors") or {}).items():
-        if not a.get("flagged_span"):
-            continue
-        person = people.get(uid) or {}
-        who = person.get("name") or "unknown name"
-        email = f" <{person['email']}>" if person.get("email") else ""
-        owner = ", practice owner" if a.get("is_practice_owner") else ""
-        flagged.append(
-            f"- {who}{email}, {a['role']}{owner} (user {uid}): flagged {a['flagged_span']};"
-            f" all activity {a['activity_span']}"
-        )
-    lines += ["", "## Who and when", *(flagged or ["No flagged activity."]), "", ""]
-    return "\n".join(lines)
-
-
 def _informational_anomalies(informational: dict[str, int]) -> str:
     if not informational:
         return "## Anomalies\nNone.\n\n"
@@ -564,6 +535,7 @@ def _load_review_payload(
     )
     from ..repositories.postgres.user import PostgresUserRepository  # noqa: PLC0415
     from ..services.audit_review_service import AuditReviewService  # noqa: PLC0415
+    from ..services.refill_turnaround import owner_and_zone  # noqa: PLC0415
     from ..settings import get_settings  # noqa: PLC0415
 
     settings = get_settings()
@@ -576,13 +548,12 @@ def _load_review_payload(
 
     session = create_standalone_session(practice_schema=practice_schema)
     try:
-        roster = _practice_roster(session, practice_schema)
-        practice = _practice_record(session, practice_schema)
-        user_repo = PostgresUserRepository(session)
+        roster = practice_roster(session, practice_schema)
+        practice = practice_record(session, practice_schema)
         service = AuditReviewService(
             audit_repo=PostgresAuditRepository(session),
             patient_repo=PostgresPatientRepository(session),
-            user_repo=user_repo,
+            user_repo=PostgresUserRepository(session),
             appointment_repo=PostgresAppointmentRepository(session),
             session_repo=PostgresTherapySessionRepository(session),
         )
@@ -594,7 +565,7 @@ def _load_review_payload(
             internal_actor_email_pattern=e2e_identity_pattern,
             practice_member_ids=roster.members if roster else None,
             practice_owner_email=practice["owner_email"],
-            display_timezone=_owner_timezone(user_repo, practice["owner_email"]),
+            display_timezone=owner_and_zone(session, practice_schema)[1],
         )
         out = payload.to_dict()
         out["practice"] = {k: v for k, v in practice.items() if k != "owner_email"}
@@ -602,92 +573,6 @@ def _load_review_payload(
         return out
     finally:
         session.close()
-
-
-PracticeLabels = Callable[[str], dict[str, str]]
-_practice_label_providers: list[PracticeLabels] = []
-
-
-def register_practice_labels(provider: PracticeLabels) -> None:
-    """Add facts a deployment keeps about a practice (by practice id) to the
-    report's title line. Workforce and business facts only, never PHI."""
-    _practice_label_providers.append(provider)
-
-
-def _practice_record(session: Any, practice_schema: str) -> dict[str, Any]:
-    """The practice under review, as the report names it. A schema with no
-    registry row (or a row since deleted) still gets a record that says so."""
-    from sqlalchemy import text  # noqa: PLC0415
-
-    row = session.execute(
-        text(
-            "SELECT id, name, owner_email, is_pentest, deleted_at"
-            " FROM platform.practices WHERE schema_name = :s"
-        ),
-        {"s": practice_schema},
-    ).first()
-    if row is None:
-        return {"name": None, "owner_email": None, "is_test": False, "deleted": False}
-    labels: dict[str, str] = {}
-    for provider in _practice_label_providers:
-        try:
-            labels.update(provider(row.id))
-        except Exception:
-            logger.exception("practice label provider failed schema=%s", practice_schema)
-    return {
-        "name": row.name,
-        "owner_email": row.owner_email,
-        "is_test": bool(row.is_pentest),
-        "deleted": row.deleted_at is not None,
-        "labels": labels,
-    }
-
-
-def _owner_timezone(user_repo: Any, owner_email: str | None) -> str:
-    owner = user_repo.get_by_email(owner_email) if owner_email else None
-    return user_repo.get_preferences(owner.id).timezone if owner else "UTC"
-
-
-class Roster(NamedTuple):
-    members: set[str]
-    admins: set[str]
-
-
-def _practice_roster(session: Any, practice_schema: str) -> Roster | None:
-    """The user_ids that legitimately act in ``practice_schema``: its members
-    (``platform.email_tenant_mappings`` plus the owner) and the platform
-    admins, kept apart because only members say how many clinicians it has.
-
-    ``None`` when the schema has no platform tenant_id: "foreign actor" is
-    then undefined and the check is skipped, not guessed. Emails match
-    case-insensitively.
-    """
-    from sqlalchemy import text  # noqa: PLC0415
-
-    tenant_id = session.execute(
-        text("SELECT tenant_id FROM platform.practices WHERE schema_name = :s"),
-        {"s": practice_schema},
-    ).scalar()
-    if not tenant_id:
-        return None
-
-    members = session.execute(
-        text(
-            "SELECT u.id FROM platform.users u "
-            "JOIN platform.email_tenant_mappings m "
-            "  ON lower(u.email) = lower(m.email) "
-            "WHERE m.tenant_id = :tid "
-            "UNION "
-            "SELECT u.id FROM platform.users u "
-            "JOIN platform.practices p ON lower(p.owner_email) = lower(u.email) "
-            "WHERE p.tenant_id = :tid"
-        ),
-        {"tid": tenant_id},
-    ).fetchall()
-    admins = session.execute(
-        text("SELECT id FROM platform.users WHERE is_platform_admin = TRUE")
-    ).fetchall()
-    return Roster(members={str(r[0]) for r in members}, admins={str(r[0]) for r in admins})
 
 
 def _ask_model(

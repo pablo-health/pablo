@@ -25,9 +25,8 @@ from __future__ import annotations
 import statistics
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
     import re
@@ -189,7 +188,7 @@ class AuditReviewService:
         internal_actor_email_pattern: re.Pattern[str] | None = None,
         practice_member_ids: set[str] | None = None,
         practice_owner_email: str | None = None,
-        display_timezone: str = "UTC",
+        display_timezone: tzinfo = UTC,
     ) -> ReviewPayload:
         """Build the full review payload.
 
@@ -299,19 +298,19 @@ class AuditReviewService:
         curated = self._curate_entries(entries, aggregates)
         summary["entries_sent"] = len(curated)
         summary["entries_omitted"] = len(entries) - len(curated)
-        zone = ZoneInfo(display_timezone)
         now = datetime.now(UTC)
         summary["review_window"] = {
             "hours": window_hours,
-            "span": _span(now - timedelta(hours=window_hours), now, zone),
+            "span": _span(now - timedelta(hours=window_hours), now, display_timezone),
         }
         actors, people = self._actors(
             entries,
             aggregates,
+            alarm_flags=alarm_flags,
             internal_actors=internal_actors,
             member_ids=practice_member_ids,
             owner_email=practice_owner_email,
-            zone=zone,
+            zone=display_timezone,
         )
 
         return ReviewPayload(
@@ -327,10 +326,11 @@ class AuditReviewService:
         entries: list[dict],
         aggregates: list[dict],
         *,
+        alarm_flags: tuple[str, ...],
         internal_actors: set[str],
         member_ids: set[str] | None,
         owner_email: str | None,
-        zone: ZoneInfo,
+        zone: tzinfo,
     ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, str | None]]]:
         """Who each user in the window is, when they acted and were flagged,
         and (apart, for the report only) their name and email."""
@@ -340,7 +340,7 @@ class AuditReviewService:
         for e in entries:
             ts = _parse_iso(e["timestamp"])
             times[e["user_id"]].append(ts)
-            if self._is_interesting(e) or e["user_id"] in alerted:
+            if self._is_interesting(e, alarm_flags) or e["user_id"] in alerted:
                 flagged[e["user_id"]].append(ts)
         out: dict[str, dict[str, Any]] = {}
         people: dict[str, dict[str, str | None]] = {}
@@ -740,13 +740,13 @@ def _parse_iso(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
-def _span(start: datetime, end: datetime, zone: ZoneInfo) -> str:
+def _span(start: datetime, end: datetime, zone: tzinfo) -> str:
     """``start → end`` in UTC, then in ``zone``, minutes resolution."""
     fmt = "%Y-%m-%d %H:%M"
     utc = f"{start.astimezone(UTC):{fmt}} → {end.astimezone(UTC):{fmt}} UTC"
-    if zone.key == "UTC":
+    if str(zone) == "UTC":
         return utc
-    return f"{utc} ({start.astimezone(zone):{fmt}} → {end.astimezone(zone):{fmt}} {zone.key})"
+    return f"{utc} ({start.astimezone(zone):{fmt}} → {end.astimezone(zone):{fmt}} {zone})"
 
 
 def _role(
