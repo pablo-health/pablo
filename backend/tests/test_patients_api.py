@@ -131,6 +131,24 @@ def test_update_patient_success(client: TestClient, sample_patient_data: dict[st
     assert data["updated_at"] != original_updated_at  # Should be updated
 
 
+def test_null_clears_the_clients_rate_and_note_but_no_other_field(
+    client: TestClient, sample_patient_data: dict[str, Any]
+) -> None:
+    patient_id = client.post("/api/patients", json=sample_patient_data).json()["id"]
+    url = f"/api/patients/{patient_id}"
+    client.patch(url, json={"rate_cents": 9000, "sliding_scale_note": "Reduced while studying"})
+
+    # Absent leaves both alone.
+    assert client.patch(url, json={"city": "Faketown"}).json()["rate_cents"] == 9000
+
+    cleared = client.patch(url, json={"rate_cents": None, "first_name": None}).json()
+    assert cleared["rate_cents"] is None
+    assert cleared["sliding_scale_note"] == "Reduced while studying"
+    assert cleared["first_name"] == "John"
+
+    assert client.patch(url, json={"sliding_scale_note": None}).json()["sliding_scale_note"] is None
+
+
 def test_delete_patient_success(client: TestClient, sample_patient_data: dict[str, Any]) -> None:
     """Test deleting a patient (THERAPY-9ig: attestation required)."""
     # Create patient
