@@ -18,4 +18,4 @@ root list, which keeps a one-line summary of each.
    route genuinely doesn't need audit, it probably isn't a PHI route;
    talk to a human before adding one with that pattern. Enforced at
    pre-commit time by `scripts/check_audit_params.py` and in CI.
-3. (retired 2026-12-01)
+3. (retired; numbering kept because other files cite #4–#7)
