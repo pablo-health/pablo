@@ -26,9 +26,7 @@ A solo mental-health clinician, often not technical, doing administration
 between sessions. They are mid-task and want to finish. They did not come to
 learn how claims work.
 
-Many work through a service like Headway, Alma, or Rula. **They may intend to
-stay there forever, and that is a good outcome.** Copy must never imply
-otherwise.
+Many work through a service like Headway, Alma, or Rula.
 
 ## Rules
 
@@ -56,7 +54,7 @@ otherwise.
 
 ### Respect what the reader already has
 
-- Never push someone to leave a service they use.
+- Copy may say plainly why a clinician might move their records.
 - Never imply Pablo holds, retrieved, or can separate data living in another
   system.
 - Recommend without requiring. An EIN and Type 2 NPI help some practices; a
