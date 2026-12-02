@@ -26,11 +26,13 @@ from app.claims.eligibility_refresh import (
     RefreshRunOpenError,
     collect,
     fail_run,
+    latest_run_id,
     next_collect,
     recheck,
     run_view,
     start_run,
 )
+from app.claims.eligibility_refresh_report import report_view
 from app.db import arm_current_user_id, set_tenant_schema
 from app.db.eligibility_refresh_models import (
     EligibilityRefreshItemRow,
@@ -100,6 +102,13 @@ def _carveout_without_payer_id() -> dict[str, Any]:
     return body
 
 
+def _active_with(*lines: dict[str, Any]) -> dict[str, Any]:
+    """The active 271 with extra mental-health benefit lines."""
+    body = _fixture("eligibility_271_active.json")
+    body["benefitsInformation"] = [*body["benefitsInformation"], *lines]
+    return body
+
+
 #: What the payer answers, by (member id, service type).
 _ANSWERS: dict[tuple[str, str], dict[str, Any] | None] = {
     ("ACTIVE", "MH"): _fixture("eligibility_271_active.json"),
@@ -115,6 +124,19 @@ _ANSWERS: dict[tuple[str, str], dict[str, Any] | None] = {
     ("THINX", "CF"): _fixture("eligibility_271_inactive.json"),
     ("THINX", "A6"): _no_benefits(),
     ("SILENT", "MH"): None,
+    ("PLANCHG", "MH"): _fixture("eligibility_271_active.json"),
+    ("PRIORAUTH", "MH"): _active_with(
+        {"code": "1", "serviceTypeCodes": ["MH"], "authOrCertIndicator": "Y"}
+    ),
+    ("COPAY", "MH"): _active_with(
+        {
+            "code": "B",
+            "serviceTypeCodes": ["MH"],
+            "benefitAmount": "25",
+            "timeQualifierCode": "27",
+            "inPlanNetworkIndicatorCode": "Y",
+        }
+    ),
 }
 
 
@@ -538,3 +560,94 @@ def test_logs_carry_no_member_id_or_name(
     _collect_until_settled(session, deps, run.id, _START)
     for leak in ("ACTIVE", "CARVE", "BH-777", "Client", "19800101"):
         assert leak not in caplog.text
+
+
+def _report_run(session: Session, *members: str) -> tuple[str, dict[str, str]]:
+    """Seed, run to settled, and return the run id and member id -> patient id."""
+    deps = _deps(session, _Batches())
+    cov = _seed(session, *members)
+    run, _ = start_run(session, deps, _USER, _START)
+    with pytest.raises(RefreshRunOpenError):
+        report_view(session, run.id)  # never a partial report
+    assert _collect_until_settled(session, deps, run.id, _START) == "complete"
+    patients = {m: session.get(PatientCoverageRow, c).patient_id for m, c in cov.items()}  # type: ignore[union-attr]
+    return run.id, patients
+
+
+def test_the_report_puts_each_client_in_the_first_group_that_applies(session: Session) -> None:
+    members = ("COPAY", "PRIORAUTH", "CARVE", "BADID", "PLANCHG", "INACTIVE", "THIN")
+    # The same plan as the 271's, spelled differently, is not a change.
+    same_plan = _seed(session, "ACTIVE")
+    session.get(PatientCoverageRow, same_plan["ACTIVE"]).plan_name = "gold plan  HMO"  # type: ignore[union-attr]
+    run_id, patients = _report_run(session, *members)
+    # The carve-out's 271 is the administrator's, so its plan is never compared.
+    for member in ("PLANCHG", "CARVE"):
+        session.scalars(
+            select(PatientCoverageRow).where(PatientCoverageRow.patient_id == patients[member])
+        ).one().plan_name = "Silver Plan PPO"
+    session.flush()
+
+    report = report_view(session, run_id)
+    assert report is not None
+    by_patient = {r.patient_id: r for r in report.rows}
+    rows = {m: by_patient[p] for m, p in patients.items()}
+    assert [r.group for r in report.rows] == [
+        "coverage_ended",
+        "plan_changed",
+        "check_failed",
+        "carveout",
+        "authorization",
+        "active",
+        "active",
+        "active",
+    ]
+    assert rows["INACTIVE"].group == "coverage_ended"
+    assert (rows["PLANCHG"].plan_name, rows["PLANCHG"].plan_on_file) == (
+        "Gold Plan HMO",
+        "Silver Plan PPO",
+    )
+    assert (rows["BADID"].group, rows["BADID"].error_code) == ("check_failed", "72")
+    carve = rows["CARVE"]
+    assert (carve.group, carve.carveout_name) == ("carveout", "EXAMPLE BEHAVIORAL HEALTH")
+    # The administrator answered, so its amounts are on the row.
+    assert (carve.answered_by, carve.deductible_remaining_cents) == ("carveout", 0)
+    assert rows["PRIORAUTH"].group == "authorization"
+    assert (rows["COPAY"].group, rows["COPAY"].copay_cents) == ("active", 2500)
+    assert rows["COPAY"].deductible_remaining_cents == 0
+    assert (rows["THIN"].answered_by, rows["THIN"].answered_service_type) == ("service_type", "A6")
+    assert rows["COPAY"].answered_by == "primary"
+    assert (report.clients_checked, report.needs_action) == (8, 5)
+    assert report.check_count == 11  # 8 primary, the carve-out, then CF and A6 for THIN
+    assert rows["BADID"].first_name == "Client"
+    assert latest_run_id(session) == run_id
+
+
+def test_a_client_in_two_groups_is_listed_once_with_the_other_noted(session: Session) -> None:
+    run_id, patients = _report_run(session, "CARVE")
+    item = session.scalars(
+        select(EligibilityRefreshItemRow).where(EligibilityRefreshItemRow.run_id == run_id)
+    ).one()
+    item.summary = {**item.summary, "requires_authorization": True}  # type: ignore[dict-item]
+    session.flush()
+    report = report_view(session, run_id)
+    assert report is not None
+    [row] = report.rows
+    assert (row.patient_id, row.group, row.also) == (
+        patients["CARVE"],
+        "carveout",
+        ["authorization"],
+    )
+
+
+def test_a_reader_sees_only_the_clients_they_have_access_to(session: Session) -> None:
+    run_id, patients = _report_run(session, "ACTIVE", "INACTIVE")
+    colleague = str(uuid.uuid4())
+    arm_current_user_id(session, colleague)  # a grant row is written as its holder
+    session.add(
+        PatientClinicianRow(patient_id=patients["ACTIVE"], user_id=colleague, granted_by=_USER_ID)
+    )
+    session.flush()
+    report = report_view(session, run_id)
+    assert report is not None
+    assert [r.patient_id for r in report.rows] == [patients["ACTIVE"]]
+    assert (report.clients_checked, report.check_count, report.needs_action) == (1, 1, 0)

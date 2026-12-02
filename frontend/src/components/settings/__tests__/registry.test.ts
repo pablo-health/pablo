@@ -107,6 +107,7 @@ describe("settings registry merge", () => {
       "billing-profile",
       "billing-contact",
       "insurance",
+      "refresh-eligibility",
       "credentialing",
       "credentialing-deprecated",
     ])

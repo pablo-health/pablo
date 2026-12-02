@@ -1,0 +1,167 @@
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""The report on a settled eligibility refresh: each client, and what to do next.
+
+Rows are read under the tenant session's patient-access policy, so the
+report and its counts hold only the clients the reader may see. The page
+writes the sentences; this returns the fields they come from. Nothing here
+logs.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, get_args
+
+from sqlalchemy import func, select
+
+from ..db.eligibility_refresh_models import (
+    OPEN_RUN_STATUSES,
+    EligibilityRefreshCheckRow,
+    EligibilityRefreshItemRow,
+    EligibilityRefreshPassRow,
+    EligibilityRefreshRunRow,
+)
+from ..db.models import PatientCoverageRow, PatientRow
+from ..models.eligibility import EligibilitySummary
+from ..models.eligibility_refresh import (
+    PassKind,
+    RefreshReportResponse,
+    RefreshReportRow,
+    ReportGroup,
+)
+from .eligibility_refresh import RefreshRunOpenError
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+_ORDER: tuple[ReportGroup, ...] = get_args(ReportGroup)
+_NO_ANSWER = "no_answer"
+_UNKNOWN_STATUS = "unknown_status"
+
+
+def _same_plan(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def _groups(
+    item: EligibilityRefreshItemRow,
+    summary: EligibilitySummary | None,
+    answered_by: PassKind | None,
+    plan_on_file: str | None,
+) -> list[ReportGroup]:
+    """Every group that applies to one client, in report order."""
+    found: set[ReportGroup] = set()
+    if item.status == "failed" or summary is None or summary.status in ("error", "unknown"):
+        found.add("check_failed")
+    if summary is not None and summary.status == "inactive":
+        found.add("coverage_ended")
+    active = summary is not None and summary.status == "active"
+    # A carve-out pass's plan is the administrator's, not the card's.
+    if (
+        active
+        and answered_by != "carveout"
+        and summary is not None
+        and summary.plan_name
+        and plan_on_file
+        and not _same_plan(summary.plan_name, plan_on_file)
+    ):
+        found.add("plan_changed")
+    if item.carveout_name or (summary is not None and summary.carveout_administrator):
+        found.add("carveout")
+    if summary is not None and summary.requires_authorization:
+        found.add("authorization")
+    if active and "check_failed" not in found:
+        found.add("active")
+    return [g for g in _ORDER if g in found]
+
+
+def _error_code(item: EligibilityRefreshItemRow, summary: EligibilitySummary | None) -> str | None:
+    if item.error_code:
+        return item.error_code
+    if summary is None:
+        return _NO_ANSWER
+    if summary.status == "unknown":
+        return _UNKNOWN_STATUS
+    return None
+
+
+def _row(
+    item: EligibilityRefreshItemRow,
+    patient: PatientRow,
+    plan_on_file: str | None,
+    answered: EligibilityRefreshPassRow | None,
+) -> RefreshReportRow:
+    summary = EligibilitySummary.model_validate(item.summary) if item.summary else None
+    kind: PassKind | None = answered.pass_kind if answered else None  # type: ignore[assignment]  # CHECK constraint
+    groups = _groups(item, summary, kind, plan_on_file)
+    carveout = item.carveout_name or (
+        summary.carveout_administrator.name if summary and summary.carveout_administrator else None
+    )
+    return RefreshReportRow(
+        patient_id=str(patient.id),
+        first_name=patient.first_name,
+        last_name=patient.last_name,
+        group=groups[0],
+        also=[g for g in groups[1:] if g != "active"],
+        answered_by=kind,
+        answered_service_type=answered.service_type if answered else None,
+        checked_at=summary.checked_at if summary else None,
+        plan_name=summary.plan_name if summary else None,
+        plan_on_file=plan_on_file,
+        copay_cents=summary.copay_cents if summary else None,
+        coinsurance_pct=summary.coinsurance_pct if summary else None,
+        deductible_remaining_cents=summary.deductible_remaining_cents if summary else None,
+        carveout_name=carveout,
+        error_code=_error_code(item, summary),
+        error_detail=item.error_text,
+    )
+
+
+def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
+    """The report, or ``None`` for no such run; :class:`RefreshRunOpenError` while it runs."""
+    run = session.get(EligibilityRefreshRunRow, run_id)
+    if run is None:
+        return None
+    if run.status in OPEN_RUN_STATUSES:
+        raise RefreshRunOpenError(run_id)
+    passes = {
+        p.id: p
+        for p in session.scalars(
+            select(EligibilityRefreshPassRow).where(EligibilityRefreshPassRow.run_id == run_id)
+        )
+    }
+    found = session.execute(
+        select(EligibilityRefreshItemRow, PatientRow, PatientCoverageRow.plan_name)
+        .join(PatientRow, PatientRow.id == EligibilityRefreshItemRow.patient_id)
+        .outerjoin(
+            PatientCoverageRow, PatientCoverageRow.id == EligibilityRefreshItemRow.coverage_id
+        )
+        .where(EligibilityRefreshItemRow.run_id == run_id)
+        .order_by(PatientRow.last_name_lower, PatientRow.first_name_lower, PatientRow.id)
+    ).all()
+    rows = [
+        _row(item, patient, plan, passes.get(item.answered_by_pass_id or ""))
+        for item, patient, plan in found
+    ]
+    rows.sort(key=lambda r: _ORDER.index(r.group))
+    sent = session.scalar(
+        select(func.count())
+        .select_from(EligibilityRefreshCheckRow)
+        .join(
+            EligibilityRefreshItemRow,
+            EligibilityRefreshItemRow.id == EligibilityRefreshCheckRow.item_id,
+        )
+        .where(
+            EligibilityRefreshItemRow.run_id == run_id,
+            EligibilityRefreshCheckRow.batch_id.is_not(None),
+        )
+    )
+    return RefreshReportResponse(
+        run_id=run.id,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        clients_checked=len(rows),
+        check_count=sent or 0,
+        needs_action=sum(1 for r in rows if r.group != "active"),
+        rows=rows,
+    )

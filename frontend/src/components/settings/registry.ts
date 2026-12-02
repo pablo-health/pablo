@@ -19,6 +19,7 @@ import {
   Plane,
   ListChecks,
   Receipt,
+  RefreshCw,
   ScrollText,
   ShieldCheck,
   ShieldPlus,
@@ -44,6 +45,7 @@ import { NoteTypesPage } from "./pages/NoteTypesPage"
 import { PatientPortalPage } from "./pages/PatientPortalPage"
 import { PracticeExportPage } from "./pages/PracticeExportPage"
 import { ProfilePage } from "./pages/ProfilePage"
+import { RefreshEligibilityPage } from "./pages/RefreshEligibilityPage"
 import { SchedulingPage } from "./pages/SchedulingPage"
 import { SecurityPage } from "./pages/SecurityPage"
 import { SessionsPage } from "./pages/SessionsPage"
@@ -286,6 +288,14 @@ const baseGroups: SettingsGroup[] = [
         icon: ShieldPlus,
         page: InsurancePage,
         desc: "Who you file claims with, and the filing deadlines each payer holds you to.",
+      },
+      {
+        id: "refresh-eligibility",
+        label: "Refresh eligibility",
+        icon: RefreshCw,
+        page: RefreshEligibilityPage,
+        desc: "Check every active {person}'s plan at once and see who to contact.",
+        claimsOnly: true,
       },
       {
         id: CREDENTIALING_SETTINGS_ID,
