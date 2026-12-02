@@ -8,6 +8,7 @@ assert the orchestration logic around it.
 
 import json
 import logging
+import re
 from datetime import UTC
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -99,6 +100,38 @@ class TestAskModelEmptyResponse:
             pytest.raises(RuntimeError, match="empty report"),
         ):
             hipaa_log_review._ask_model({"entries": [{"id": "x"}], "user_aggregates": []})
+
+
+class TestAskModelTimeout:
+    @pytest.mark.parametrize(
+        ("review_mode", "env_timeout", "timeout", "attempts"),
+        [
+            ("daily", None, 60.0, 4),
+            ("monthly", None, 240.0, 2),
+            ("daily", "123", 123.0, 4),
+            ("monthly", "123", 123.0, 2),
+        ],
+    )
+    def test_monthly_gets_longer_deadline_and_fewer_attempts(
+        self,
+        monkeypatch,  # type: ignore[no-untyped-def]
+        review_mode: str,
+        env_timeout: str | None,
+        timeout: float,
+        attempts: int,
+    ) -> None:
+        monkeypatch.setenv("HIPAA_REVIEW_MODEL", "gemini-test")
+        if env_timeout is None:
+            monkeypatch.delenv("HIPAA_REVIEW_TIMEOUT_SECONDS", raising=False)
+        else:
+            monkeypatch.setenv("HIPAA_REVIEW_TIMEOUT_SECONDS", env_timeout)
+        with patch(
+            "app.services.text_llm_gateway.generate_text", return_value="Overall severity: NONE"
+        ) as mock_generate:
+            hipaa_log_review._ask_model({"entries": []}, review_mode=review_mode)
+        kwargs = mock_generate.call_args.kwargs
+        assert kwargs["timeout_seconds"] == timeout
+        assert kwargs["policy"].max_attempts == attempts
 
 
 class TestWriteReport:
@@ -560,6 +593,27 @@ class TestRunRecord:
             uri = hipaa_log_review._write_run_record({"mode": "daily"}, gcs_bucket=None)
         assert uri is None
         client_cls.assert_not_called()
+
+
+class TestReservedIdentityPattern:
+    """The review sets aside as internal only the address shape the settings
+    hand it: none where reserved identities are not honoured."""
+
+    @pytest.mark.parametrize("pattern", [re.compile("^e2etest-"), None])
+    def test_the_pattern_comes_from_settings(self, pattern: object) -> None:
+        with (
+            patch("app.settings.get_settings") as get_settings,
+            patch("app.db.create_standalone_session"),
+            patch.object(hipaa_log_review, "practice_roster", return_value=None),
+            patch.object(hipaa_log_review, "practice_record", return_value={"owner_email": None}),
+            patch("app.services.refill_turnaround.owner_and_zone", return_value=(None, UTC)),
+            patch("app.services.audit_review_service.AuditReviewService") as service_cls,
+        ):
+            get_settings.return_value.reserved_e2e_email_pattern = pattern
+            hipaa_log_review._load_review_payload("practice_x", 24)
+
+        kwargs = service_cls.return_value.compute_payload.call_args.kwargs
+        assert kwargs["internal_actor_email_pattern"] is pattern
 
 
 class TestSingleClinicianInformational:

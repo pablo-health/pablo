@@ -28,6 +28,8 @@ from typing import Any, NamedTuple
 
 from ..logging_config import configure_job_logging
 from .log_review_practice import practice_record, practice_roster, report_header
+from ..reliability import LLM_JOB, RetryPolicy
+from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
 
 logger = logging.getLogger("hipaa_log_review")
 
@@ -162,6 +164,12 @@ empty or too sparse, say so and stop.
 
 
 MONTHLY_WINDOW_HOURS = 24 * 30
+
+# A 30-day payload does not finish inside the 60 s default call deadline.
+# Worst case per model-reviewed practice is 2 x 240 s + backoff (~8 min),
+# inside the job's 30 min task timeout; fewer attempts bound a hung call.
+MONTHLY_TIMEOUT_SECONDS = 240.0
+MONTHLY_LLM_POLICY = RetryPolicy(max_attempts=2, base_delay=1.0, max_delay=30.0, deadline=None)
 
 
 def run(
@@ -523,7 +531,6 @@ def _informational_anomalies(informational: dict[str, int]) -> str:
 def _load_review_payload(
     practice_schema: str, window_hours: int, review_mode: str = "daily"
 ) -> dict[str, Any]:
-    from ..auth.service import E2E_EMAIL_PATTERN  # noqa: PLC0415
     from ..db import create_standalone_session  # noqa: PLC0415
     from ..repositories.postgres.appointment import (  # noqa: PLC0415
         PostgresAppointmentRepository,
@@ -539,13 +546,6 @@ def _load_review_payload(
     from ..settings import get_settings  # noqa: PLC0415
 
     settings = get_settings()
-    # Withheld in a production project, exactly as the reserved identity's
-    # own sign-in bypass is, so a real signup can never reach this set by
-    # choosing an address. Even outside production the pattern is anchored
-    # and names a domain the deployment owns, so matching it is not
-    # something an outside account can arrange for itself.
-    e2e_identity_pattern = None if settings.is_prod_project else E2E_EMAIL_PATTERN
-
     session = create_standalone_session(practice_schema=practice_schema)
     try:
         roster = practice_roster(session, practice_schema)
@@ -562,7 +562,7 @@ def _load_review_payload(
             internal_actor_user_ids=settings.internal_actor_user_ids,
             authorized_user_ids=roster.members | roster.admins if roster else None,
             review_mode=review_mode,
-            internal_actor_email_pattern=e2e_identity_pattern,
+            internal_actor_email_pattern=settings.reserved_e2e_email_pattern,
             practice_member_ids=roster.members if roster else None,
             practice_owner_email=practice["owner_email"],
             display_timezone=owner_and_zone(session, practice_schema)[1],
@@ -605,6 +605,9 @@ def _ask_model(
     max_output_tokens = int(os.environ.get("HIPAA_REVIEW_MAX_OUTPUT_TOKENS", "8192"))
     # Names stay out of the model's input; the report header adds them.
     model_input = {k: v for k, v in payload.items() if k != "people"}
+    monthly = review_mode == "monthly"
+    default_timeout = MONTHLY_TIMEOUT_SECONDS if monthly else DEFAULT_VERTEX_TIMEOUT_SECONDS
+    timeout_seconds = float(os.environ.get("HIPAA_REVIEW_TIMEOUT_SECONDS", default_timeout))
     user_content = (
         "Review the following audit log entries:\n\n"
         f"```json\n{json.dumps(model_input, indent=2)}\n```"
@@ -618,6 +621,8 @@ def _ask_model(
         temperature=0.3,
         max_output_tokens=max_output_tokens,
         feature="hipaa_log_review",
+        timeout_seconds=timeout_seconds,
+        policy=MONTHLY_LLM_POLICY if monthly else LLM_JOB,
     )
     if not report:
         # An empty response must fail the tenant's review loudly (exit 1,

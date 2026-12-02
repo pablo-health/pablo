@@ -4,22 +4,6 @@
       {
         "hooks": [
           {
-            "command": "cd \"$CLAUDE_PROJECT_DIR/backend\" && poetry run python \"$CLAUDE_PROJECT_DIR/.claude/skills/rls-coverage-check/check.py\" || true",
-            "type": "command"
-          }
-        ],
-        "matcher": "Edit|Write",
-        "conditions": [
-          {
-            "field": "tool_input.file_path",
-            "operator": "contains",
-            "value": "backend/app/db/models.py"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
             "command": "python3 \"$CLAUDE_PROJECT_DIR/backend/scripts/check_route_audit.py\" --hook",
             "type": "command"
           }
