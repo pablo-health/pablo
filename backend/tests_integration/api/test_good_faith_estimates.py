@@ -144,6 +144,7 @@ def _book(
 ) -> None:
     series = str(uuid.uuid4()) if weeks > 1 else None
     slot = next(_MINUTES)
+    arm_current_user_id(session, clinician)  # RLS lets a clinician write only their own bookings
     for i in range(weeks):
         start = _ny(on + timedelta(weeks=i), 8 + slot, 0)
         PostgresAppointmentRepository(session).create(
@@ -166,6 +167,7 @@ def _book(
             )
         )
     session.flush()
+    arm_current_user_id(session, _USER_ID)
 
 
 def _sweep(session: Session, now: datetime) -> list[str]:
@@ -468,8 +470,10 @@ def test_without_a_booking_the_estimate_names_the_primary_clinician_or_refuses(
             created_at=_BOOKED_ON,
         )
     )
+    arm_current_user_id(session, _OTHER_ID)  # a clinician's own grant row is theirs to write
     session.add(PatientClinicianRow(patient_id=patient, user_id=_OTHER_ID, granted_by=_OTHER_ID))
     session.flush()
+    arm_current_user_id(session, _USER_ID)
     issued = api["client"].post(f"{base}/{first}/issue")
     assert issued.status_code == 200, issued.text
     assert "Jo Okafor" in _printed(issued.content)
