@@ -5,6 +5,7 @@
 import { SetupStepHead } from "@/components/setup"
 import { Button } from "@/components/ui/button"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
 import { currentStates, type CurrentStateId } from "./routes"
 
 /**
@@ -37,6 +38,7 @@ export function RouteStep({
 }) {
   const people = usePeopleTerm()
   const nothingPicked = selected.length === 0
+  const filesClaims = useFilesClaims() === true
 
   return (
     <div className="space-y-5">
@@ -47,7 +49,7 @@ export function RouteStep({
       />
 
       <div className="space-y-2">
-        {currentStates(people).map((option) => {
+        {currentStates(people, filesClaims).map((option) => {
           const isSelected = selected.includes(option.id)
           return (
             <label

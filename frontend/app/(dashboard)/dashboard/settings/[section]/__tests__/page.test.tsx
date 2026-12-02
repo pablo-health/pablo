@@ -18,6 +18,7 @@ const redirect = vi.hoisted(() =>
   })
 )
 const search = vi.hoisted(() => ({ current: new URLSearchParams() }))
+const claims = vi.hoisted(() => ({ answer: true as boolean | undefined }))
 
 vi.mock("next/navigation", () => ({
   notFound,
@@ -32,11 +33,20 @@ vi.mock("@/lib/featureGates", () => ({
   useFeaturePredicate: () => () => gate.allow === true,
 }))
 
+vi.mock("@/components/billing/billingSlots.extensions", () => ({
+  useFilesClaims: () => claims.answer,
+}))
+
 vi.mock("@/components/settings/registry", () => ({
   findSettingsItem: (id: string) =>
     ({
       appearance: { id: "appearance", page: () => <div data-testid="appearance-page" /> },
       portal: { id: "portal", feature: "patient_portal", page: () => <div data-testid="portal-page" /> },
+      credentialing: {
+        id: "credentialing",
+        claimsOnly: true,
+        page: () => <div data-testid="credentialing-page" />,
+      },
     })[id],
   movedSettingsHref: (section: string, params: URLSearchParams) =>
     section === "compliance" ? `/dashboard/settings/tasks?${params.toString()}` : null,
@@ -53,6 +63,7 @@ describe("SettingsSectionPage", () => {
   beforeEach(() => {
     routeParams.section = "appearance"
     gate.allow = true
+    claims.answer = true
     search.current = new URLSearchParams()
     notFound.mockClear()
     redirect.mockClear()
@@ -85,6 +96,31 @@ describe("SettingsSectionPage", () => {
     // until the per-account answer lands, and a 404 there is final.
     routeParams.section = "portal"
     gate.allow = null
+
+    const { container } = render(<SettingsSectionPage />)
+
+    expect(notFound).not.toHaveBeenCalled()
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it("renders a claims-only item for a practice that files claims", () => {
+    routeParams.section = "credentialing"
+
+    render(<SettingsSectionPage />)
+
+    expect(screen.getByTestId("credentialing-page")).toBeInTheDocument()
+  })
+
+  it("404s a claims-only item for a practice that does not file claims", () => {
+    routeParams.section = "credentialing"
+    claims.answer = false
+
+    expect(() => render(<SettingsSectionPage />)).toThrow("NEXT_NOT_FOUND")
+  })
+
+  it("renders nothing for a claims-only item until the answer is known", () => {
+    routeParams.section = "credentialing"
+    claims.answer = undefined
 
     const { container } = render(<SettingsSectionPage />)
 

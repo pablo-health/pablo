@@ -20,7 +20,7 @@ import { peopleWords } from "@/lib/peopleTerm"
 import { currentStates, type CurrentStateId, stepsForState } from "../routes"
 
 const people = peopleWords("clients")
-const CURRENT_STATES = currentStates(people)
+const CURRENT_STATES = currentStates(people, true)
 
 const ids = (state: CurrentStateId[] | null, wants = false, wantsCard = false) =>
   stepsForState(people, state, wants, wantsCard).map((s) => s.id)
