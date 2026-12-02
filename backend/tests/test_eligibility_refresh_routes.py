@@ -27,7 +27,11 @@ from app.claims.eligibility_refresh import Disclosure, RefreshRunOpenError
 from app.db import get_db_session
 from app.models import User
 from app.models.coverage import PatientCoverage
-from app.models.eligibility_refresh import RefreshRunResponse
+from app.models.eligibility_refresh import (
+    RefreshReportResponse,
+    RefreshReportRow,
+    RefreshRunResponse,
+)
 from app.repositories import (
     get_patient_coverage_repository,
     get_patient_repository,
@@ -111,6 +115,8 @@ def test_a_clinician_who_is_not_an_admin_gets_403_and_nothing_starts(
         ("post", "/api/eligibility/refresh-runs"),
         ("get", "/api/eligibility/refresh-runs/run-1"),
         ("post", "/api/eligibility/refresh-runs/run-1/recheck"),
+        ("get", "/api/eligibility/refresh-runs/run-1/report"),
+        ("get", "/api/eligibility/refresh-runs/latest"),
     ],
 )
 def test_a_plain_clinician_can_neither_start_nor_read_nor_recheck(
@@ -138,6 +144,78 @@ def test_a_second_start_while_a_run_is_open_is_409(harness: dict[str, Any]) -> N
     resp = harness["client"].post("/api/eligibility/refresh-runs")
     assert resp.status_code == 409
     assert harness["started"] == ["start"]
+
+
+def _report(*patient_ids: str) -> RefreshReportResponse:
+    started = datetime(2027, 1, 4, tzinfo=UTC)
+    rows = [
+        RefreshReportRow(
+            patient_id=pid,
+            first_name="Client",
+            last_name="One",
+            group="coverage_ended",
+            also=[],
+            answered_by="primary",
+            answered_service_type="MH",
+            checked_at=started,
+            plan_name=None,
+            plan_on_file=None,
+            copay_cents=None,
+            coinsurance_pct=None,
+            deductible_remaining_cents=None,
+            carveout_name=None,
+            error_code=None,
+            error_detail=None,
+        )
+        for pid in patient_ids
+    ]
+    return RefreshReportResponse(
+        run_id="run-1",
+        started_at=started,
+        finished_at=started,
+        clients_checked=len(rows),
+        check_count=len(rows),
+        needs_action=len(rows),
+        rows=rows,
+    )
+
+
+def test_the_report_audits_each_client_it_shows_and_logs_only_counts(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(routes, "report_view", lambda _s, _id: _report("pat-a", "pat-b"))
+    with caplog.at_level(logging.INFO, logger=routes.logger.name):
+        resp = harness["client"].get("/api/eligibility/refresh-runs/run-1/report")
+    assert resp.status_code == 200
+    assert [r["patient_id"] for r in resp.json()["rows"]] == ["pat-a", "pat-b"]
+    audited = [(e.action, e.resource_id, e.changes) for e in harness["audit"].all()]
+    assert audited == [
+        ("patient_coverage_viewed", p, {"run_id": "run-1", "report_group": "coverage_ended"})
+        for p in ("pat-a", "pat-b")
+    ]
+    assert "Client" not in caplog.text
+    assert "pat-a" not in caplog.text
+
+
+def test_the_report_of_a_run_still_open_is_409_and_of_no_run_404(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def still_running(_s: object, _id: str) -> None:
+        raise RefreshRunOpenError
+
+    monkeypatch.setattr(routes, "report_view", still_running)
+    resp = harness["client"].get("/api/eligibility/refresh-runs/run-1/report")
+    assert (resp.status_code, resp.json()["detail"]) == (409, routes._STILL_RUNNING)
+    monkeypatch.setattr(routes, "report_view", lambda _s, _id: None)
+    assert harness["client"].get("/api/eligibility/refresh-runs/run-1/report").status_code == 404
+
+
+def test_latest_is_null_before_the_first_run(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes, "latest_run_id", lambda _s: None)
+    resp = harness["client"].get("/api/eligibility/refresh-runs/latest")
+    assert (resp.status_code, resp.json()) == (200, None)
 
 
 @pytest.fixture

@@ -468,10 +468,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/software-update"),  # release versions; no patient data
         ("get", "/api/practice/domains"),  # practice hostnames; no patient data
         ("get", "/api/practice/domains/describe"),  # parses a typed hostname; reads nothing
-        (
-            "get",
-            "/api/practice/admins",
-        ),  # the practice's clinicians and who is an admin; no patient data
+        ("get", "/api/practice/admins"),  # clinicians and who is an admin; no patient data
         # practice_invites.py — invitations for clinicians to join the
         # practice; create, revoke and redeem are audited.
         ("get", "/api/practice/invites"),  # pending clinician invitations; no patient data
@@ -491,6 +488,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/sites/hosts/{host}"),  # host to host, no PHI
         ("get", "/api/sites/hosts/{host}/file"),  # a published website file
         ("get", "/api/eligibility/refresh-runs/{run_id}"),  # run and pass counts; no client
+        ("get", "/api/eligibility/refresh-runs/latest"),  # run and pass counts; no client
         # coverage.py — the practice's payer list; no client attached. Its
         # per-client routes live under /api/patients and are audited.
         ("get", "/api/payers"),  # practice payer list; no patient data

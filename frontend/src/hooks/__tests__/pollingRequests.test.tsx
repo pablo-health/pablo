@@ -33,6 +33,7 @@ import { useSessionDictations } from "../useDictations"
 import { usePatientDocument, usePatientDocuments } from "../usePatientDocuments"
 import { usePracticeDomains } from "../usePracticeDomains"
 import { useImportRun } from "@/components/settings/import/useImport"
+import { useLatestRefreshRun } from "@/components/settings/eligibilityRefresh/useEligibilityRefresh"
 import { SessionStatusBadge } from "@/components/sessions/SessionStatusBadge"
 import { SessionGeneratingOverlay } from "@/components/sessions/SessionGeneratingOverlay"
 
@@ -159,6 +160,7 @@ const POLLERS: [string, () => void, RegExp][] = [
   ["useSessionDictations", () => renderHook(() => useSessionDictations("s1"), { wrapper }), /dictations/],
   ["usePatientDocument", () => renderHook(() => usePatientDocument("d1"), { wrapper }), /d1/],
   ["useImportRun", () => renderHook(() => useImportRun("r1"), { wrapper }), /r1/],
+  ["useLatestRefreshRun", () => renderHook(() => useLatestRefreshRun(), { wrapper }), /latest/],
   [
     "usePracticeDomains while polling",
     () => renderHook(() => usePracticeDomains(Date.now() + 60_000), { wrapper }),

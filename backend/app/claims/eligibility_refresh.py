@@ -670,6 +670,15 @@ def run_view(session: Session, run_id: str) -> RefreshRunResponse | None:
     )
 
 
+def latest_run_id(session: Session) -> str | None:
+    """The practice's most recently started run."""
+    return session.scalar(
+        select(EligibilityRefreshRunRow.id)
+        .order_by(EligibilityRefreshRunRow.started_at.desc())
+        .limit(1)
+    )
+
+
 def _pending(session: Session, pass_id: str) -> int:
     return (
         session.scalar(

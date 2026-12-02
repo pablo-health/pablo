@@ -73,3 +73,46 @@ class RefreshRunResponse(BaseModel):
     started_at: datetime
     finished_at: datetime | None
     passes: list[RefreshPassResponse]
+
+
+#: The report's groups, in the order a row is placed: the first that applies wins.
+ReportGroup = Literal[
+    "coverage_ended", "plan_changed", "check_failed", "carveout", "authorization", "active"
+]
+
+
+class RefreshReportRow(BaseModel):
+    """One client and the fields the page writes its next step from.
+
+    ``also`` is every other action group that applies. Amounts are from the
+    answering 271; with ``answered_by == "carveout"`` they are the administrator's.
+    """
+
+    patient_id: str
+    first_name: str
+    last_name: str
+    group: ReportGroup
+    also: list[ReportGroup]
+    answered_by: PassKind | None
+    answered_service_type: str | None
+    checked_at: datetime | None
+    plan_name: str | None
+    plan_on_file: str | None
+    copay_cents: int | None
+    coinsurance_pct: float | None
+    deductible_remaining_cents: int | None
+    carveout_name: str | None
+    error_code: str | None
+    error_detail: str | None
+
+
+class RefreshReportResponse(BaseModel):
+    """The report on one settled run, counted over the clients the reader may see."""
+
+    run_id: str
+    started_at: datetime
+    finished_at: datetime | None
+    clients_checked: int
+    check_count: int
+    needs_action: int
+    rows: list[RefreshReportRow]
