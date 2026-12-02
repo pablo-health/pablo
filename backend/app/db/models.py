@@ -66,6 +66,10 @@ def _sql_in_list(values: tuple[str, ...]) -> str:
     return ", ".join(f"'{value}'" for value in values)
 
 
+def _sql_in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({_sql_in_list(values)})"
+
+
 class Base(DeclarativeBase):
     """Base class for all practice-schema ORM models."""
 

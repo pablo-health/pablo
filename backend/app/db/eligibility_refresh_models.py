@@ -28,7 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .models import Base, _sql_in_list
+from .models import Base, _sql_in
 
 RUN_STATUSES = ("queued", "running", "complete", "failed")
 OPEN_RUN_STATUSES = ("queued", "running")
@@ -37,21 +37,17 @@ PASS_STATUSES = ("planned", "submitted", "complete", "failed")
 ITEM_STATUSES = ("pending", "done", "failed")
 
 
-def _in(column: str, values: tuple[str, ...]) -> str:
-    return f"{column} IN ({_sql_in_list(values)})"
-
-
 class EligibilityRefreshRunRow(Base):
     """One refresh run. At most one is open per practice (partial unique index)."""
 
     __tablename__ = "eligibility_refresh_runs"
     __table_args__ = (
-        CheckConstraint(_in("status", RUN_STATUSES), name="ck_eligibility_refresh_runs_status"),
+        CheckConstraint(_sql_in("status", RUN_STATUSES), name="ck_eligibility_refresh_runs_status"),
         Index(
             "ux_eligibility_refresh_runs_one_open",
             text("(true)"),
             unique=True,
-            postgresql_where=text(_in("status", OPEN_RUN_STATUSES)),
+            postgresql_where=text(_sql_in("status", OPEN_RUN_STATUSES)),
         ),
     )
 
@@ -69,8 +65,12 @@ class EligibilityRefreshPassRow(Base):
 
     __tablename__ = "eligibility_refresh_passes"
     __table_args__ = (
-        CheckConstraint(_in("pass_kind", PASS_KINDS), name="ck_eligibility_refresh_passes_kind"),
-        CheckConstraint(_in("status", PASS_STATUSES), name="ck_eligibility_refresh_passes_status"),
+        CheckConstraint(
+            _sql_in("pass_kind", PASS_KINDS), name="ck_eligibility_refresh_passes_kind"
+        ),
+        CheckConstraint(
+            _sql_in("status", PASS_STATUSES), name="ck_eligibility_refresh_passes_status"
+        ),
         UniqueConstraint("run_id", "ordinal", name="uq_eligibility_refresh_passes_ordinal"),
     )
 
@@ -102,7 +102,9 @@ class EligibilityRefreshItemRow(Base):
 
     __tablename__ = "eligibility_refresh_items"
     __table_args__ = (
-        CheckConstraint(_in("status", ITEM_STATUSES), name="ck_eligibility_refresh_items_status"),
+        CheckConstraint(
+            _sql_in("status", ITEM_STATUSES), name="ck_eligibility_refresh_items_status"
+        ),
         UniqueConstraint("run_id", "coverage_id", name="uq_eligibility_refresh_items_coverage"),
     )
 
@@ -135,7 +137,9 @@ class EligibilityRefreshCheckRow(Base):
 
     __tablename__ = "eligibility_refresh_checks"
     __table_args__ = (
-        CheckConstraint(_in("status", ITEM_STATUSES), name="ck_eligibility_refresh_checks_status"),
+        CheckConstraint(
+            _sql_in("status", ITEM_STATUSES), name="ck_eligibility_refresh_checks_status"
+        ),
     )
 
     pass_id: Mapped[str] = mapped_column(

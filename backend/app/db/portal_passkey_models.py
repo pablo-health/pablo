@@ -36,11 +36,7 @@ from ..portal.store import (
     SECOND_STEPS,
     STEP_UP_PURPOSES,
 )
-from .models import Base, _sql_in_list
-
-
-def _in(column: str, values: tuple[str, ...]) -> str:
-    return f"{column} IN ({_sql_in_list(values)})"
+from .models import Base, _sql_in
 
 
 def _patient_fk() -> ForeignKey:
@@ -53,10 +49,10 @@ class PortalPasskeyCredentialRow(Base):
     __tablename__ = "portal_passkey_credentials"
     __table_args__ = (
         CheckConstraint(
-            _in("enrolled_via", ENROLLED_VIA), name="ck_portal_passkey_credentials_enrolled_via"
+            _sql_in("enrolled_via", ENROLLED_VIA), name="ck_portal_passkey_credentials_enrolled_via"
         ),
         CheckConstraint(
-            _in("revoked_by", REVOKED_BY), name="ck_portal_passkey_credentials_revoked_by"
+            _sql_in("revoked_by", REVOKED_BY), name="ck_portal_passkey_credentials_revoked_by"
         ),
         Index("ix_portal_passkey_credentials_patient", "patient_id"),
         Index("ix_portal_passkey_credentials_user_handle", "user_handle"),
@@ -84,7 +80,9 @@ class PortalPasskeyChallengeRow(Base):
 
     __tablename__ = "portal_passkey_challenges"
     __table_args__ = (
-        CheckConstraint(_in("ceremony", CEREMONIES), name="ck_portal_passkey_challenges_ceremony"),
+        CheckConstraint(
+            _sql_in("ceremony", CEREMONIES), name="ck_portal_passkey_challenges_ceremony"
+        ),
     )
 
     challenge_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -104,8 +102,12 @@ class PortalKnownBrowserRow(Base):
 
     __tablename__ = "portal_known_browsers"
     __table_args__ = (
-        CheckConstraint(_in("added_via", BROWSER_ADDED_VIA), name="ck_portal_known_browsers_added"),
-        CheckConstraint(_in("revoked_by", REVOKED_BY), name="ck_portal_known_browsers_revoked_by"),
+        CheckConstraint(
+            _sql_in("added_via", BROWSER_ADDED_VIA), name="ck_portal_known_browsers_added"
+        ),
+        CheckConstraint(
+            _sql_in("revoked_by", REVOKED_BY), name="ck_portal_known_browsers_revoked_by"
+        ),
         Index("ux_portal_known_browsers_token", "patient_id", "token_hash", unique=True),
     )
 
@@ -126,10 +128,10 @@ class PortalSignInApprovalRow(Base):
     __tablename__ = "portal_sign_in_approvals"
     __table_args__ = (
         CheckConstraint(
-            _in("status", APPROVAL_STATUSES), name="ck_portal_sign_in_approvals_status"
+            _sql_in("status", APPROVAL_STATUSES), name="ck_portal_sign_in_approvals_status"
         ),
         CheckConstraint(
-            _in("completed_via", SECOND_STEPS), name="ck_portal_sign_in_approvals_completed_via"
+            _sql_in("completed_via", SECOND_STEPS), name="ck_portal_sign_in_approvals_completed_via"
         ),
         Index("ix_portal_sign_in_approvals_patient", "patient_id"),
     )
@@ -164,7 +166,9 @@ class PortalStepUpTextRow(Base):
 
     __tablename__ = "portal_step_up_texts"
     __table_args__ = (
-        CheckConstraint(_in("purpose", STEP_UP_PURPOSES), name="ck_portal_step_up_texts_purpose"),
+        CheckConstraint(
+            _sql_in("purpose", STEP_UP_PURPOSES), name="ck_portal_step_up_texts_purpose"
+        ),
         Index("ix_portal_step_up_texts_sent_at", "sent_at"),
         Index("ix_portal_step_up_texts_patient", "patient_id", "sent_at"),
     )

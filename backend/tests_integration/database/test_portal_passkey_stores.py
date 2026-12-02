@@ -19,9 +19,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from alembic import command
-from app.db import PLATFORM_SCHEMA
-from app.db.migrate_tenants import _alembic_config_for, upgrade_tenant_schema
+from app.db.migrate_tenants import upgrade_tenant_schema
 from app.portal import db_store, store
 from app.portal.store import (
     ClientProtection,
@@ -42,6 +40,7 @@ from tests_integration.database.test_portal_auth_store import (
     _scoped,
     _shape,
 )
+from tests_integration.database.test_practice_owned_answers_db import _downgrade
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -165,12 +164,20 @@ def test_a_revoked_credential_is_no_longer_active(stores: _Stores) -> None:
     stores.credentials.add(_credential("cred-2"))
     stores.credentials.add(_credential("cred-b", patient_id=_PATIENT_B))
 
-    assert stores.credentials.revoke("cred-1", at=T0 + 5, by="patient") is True
-    assert stores.credentials.revoke("cred-1", at=T0 + 9, by="clinician") is False
+    assert stores.credentials.revoke(_PATIENT_A, "cred-1", at=T0 + 5, by="patient") is True
+    assert stores.credentials.revoke(_PATIENT_A, "cred-1", at=T0 + 9, by="clinician") is False
     assert stores.credentials.get_active("cred-1") is None
     assert stores.credentials.revoke_all(_PATIENT_A, at=T0 + 9, by="clinician") == 1
     assert stores.credentials.list_active(_PATIENT_A) == []
     assert [c.credential_id for c in stores.credentials.list_active(_PATIENT_B)] == ["cred-b"]
+
+
+def test_one_client_cannot_revoke_another_clients_credential(stores: _Stores) -> None:
+    theirs = _credential("cred-b", patient_id=_PATIENT_B)
+    stores.credentials.add(theirs)
+
+    assert stores.credentials.revoke(_PATIENT_A, "cred-b", at=T0 + 5, by="patient") is False
+    assert stores.credentials.get_active("cred-b") == theirs
 
 
 def test_a_challenge_is_spent_once(stores: _Stores) -> None:
@@ -220,12 +227,37 @@ def test_a_revoked_browser_is_no_longer_known(stores: _Stores) -> None:
     stores.browsers.add(_browser(_hash("t2")))
     stores.browsers.add(_browser(_hash("t3"), patient_id=_PATIENT_B))
 
-    assert stores.browsers.revoke(first.browser_key, at=T0 + 1, by="patient") is True
-    assert stores.browsers.revoke(first.browser_key, at=T0 + 2, by="patient") is False
+    assert stores.browsers.revoke(_PATIENT_A, first.browser_key, at=T0 + 1, by="patient") is True
+    assert stores.browsers.revoke(_PATIENT_A, first.browser_key, at=T0 + 2, by="patient") is False
     assert stores.browsers.find_active(_PATIENT_A, _hash("t1")) is None
     assert stores.browsers.revoke_all(_PATIENT_A, at=T0 + 3, by="clinician") == 1
     assert stores.browsers.list_active(_PATIENT_A) == []
     assert len(stores.browsers.list_active(_PATIENT_B)) == 1
+
+
+def test_one_client_cannot_revoke_another_clients_browser(stores: _Stores) -> None:
+    theirs = _browser(_hash("t1"), patient_id=_PATIENT_B)
+    stores.browsers.add(theirs)
+
+    assert stores.browsers.revoke(_PATIENT_A, theirs.browser_key, at=T0 + 1, by="patient") is False
+    assert stores.browsers.list_active(_PATIENT_B) == [theirs]
+
+
+def test_a_challenge_hash_is_issued_once(stores: _Stores) -> None:
+    challenge = PasskeyChallenge(_hash("c3"), "register", _PATIENT_A, expires_at=T0 + 300)
+    stores.challenges.put(challenge)
+    with pytest.raises((ValueError, IntegrityError)):
+        stores.challenges.put(replace(challenge, ceremony="authenticate"))
+
+
+def test_a_sign_in_approval_id_is_issued_once(stores: _Stores) -> None:
+    stores.credentials.add(_credential("cred-1"))
+    approval = SignInApproval(
+        str(uuid.uuid4()), _PATIENT_A, "cred-1", "Chrome on Windows", "pending", T0, T0 + 600
+    )
+    stores.approvals.add(approval)
+    with pytest.raises((ValueError, IntegrityError)):
+        stores.approvals.add(replace(approval, status="denied"))
 
 
 def test_pending_sign_ins_expire_for_one_client_only(stores: _Stores) -> None:
@@ -319,15 +351,6 @@ def test_a_fresh_practice_has_the_added_column(
     engine: Engine, tenant_schema: str, table: str, column: str
 ) -> None:
     assert any(c.startswith(f"{column} ") for c in _shape(engine, tenant_schema, table)["columns"])
-
-
-def _downgrade(engine: Engine, schema: str, target: str) -> None:
-    with engine.begin() as conn:
-        conn.execute(text(f"SET search_path = {schema}, {PLATFORM_SCHEMA}, public"))
-        cfg = _alembic_config_for(schema)
-        cfg.attributes["connection"] = conn
-        cfg.attributes["version_table_schema"] = schema
-        command.downgrade(cfg, target)
 
 
 def test_the_revision_steps_down_and_back_up_cleanly(engine: Engine) -> None:

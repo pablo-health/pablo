@@ -286,8 +286,11 @@ class PasskeyCredentialStore(Protocol):
     def add(self, credential: PasskeyCredential) -> None: ...
     def get_active(self, credential_id: str) -> PasskeyCredential | None: ...
     def list_active(self, patient_id: str) -> list[PasskeyCredential]: ...
-    def revoke(self, credential_id: str, *, at: int, by: RevokedBy) -> bool:
-        """Revoke one live credential; ``False`` if none was live."""
+    def revoke(self, patient_id: str, credential_id: str, *, at: int, by: RevokedBy) -> bool:
+        """Revoke one of this client's live credentials; ``False`` if none was live.
+
+        Scoped by client because these tables have no row security.
+        """
         ...
 
     def revoke_all(self, patient_id: str, *, at: int, by: RevokedBy) -> int: ...
@@ -334,7 +337,7 @@ class KnownBrowserStore(Protocol):
     def add(self, browser: KnownBrowser) -> None: ...
     def find_active(self, patient_id: str, token_hash: str) -> KnownBrowser | None: ...
     def list_active(self, patient_id: str) -> list[KnownBrowser]: ...
-    def revoke(self, browser_key: str, *, at: int, by: RevokedBy) -> bool: ...
+    def revoke(self, patient_id: str, browser_key: str, *, at: int, by: RevokedBy) -> bool: ...
     def revoke_all(self, patient_id: str, *, at: int, by: RevokedBy) -> int: ...
 
 
@@ -409,15 +412,18 @@ class InMemoryPasskeyCredentialStore:
             c for c in self._rows.values() if c.patient_id == patient_id and c.revoked_at is None
         ]
 
-    def revoke(self, credential_id: str, *, at: int, by: RevokedBy) -> bool:
+    def revoke(self, patient_id: str, credential_id: str, *, at: int, by: RevokedBy) -> bool:
         row = self.get_active(credential_id)
-        if row is None:
+        if row is None or row.patient_id != patient_id:
             return False
         self._rows[credential_id] = replace(row, revoked_at=at, revoked_by=by)
         return True
 
     def revoke_all(self, patient_id: str, *, at: int, by: RevokedBy) -> int:
-        return sum(self.revoke(c.credential_id, at=at, by=by) for c in self.list_active(patient_id))
+        return sum(
+            self.revoke(patient_id, c.credential_id, at=at, by=by)
+            for c in self.list_active(patient_id)
+        )
 
 
 @dataclass
@@ -425,6 +431,8 @@ class InMemoryPasskeyChallengeStore:
     _rows: dict[str, PasskeyChallenge] = field(default_factory=dict)
 
     def put(self, challenge: PasskeyChallenge) -> None:
+        if challenge.challenge_hash in self._rows:
+            raise ValueError("challenge already issued")
         self._rows[challenge.challenge_hash] = challenge
 
     def consume(
@@ -463,15 +471,18 @@ class InMemoryKnownBrowserStore:
             b for b in self._rows.values() if b.patient_id == patient_id and b.revoked_at is None
         ]
 
-    def revoke(self, browser_key: str, *, at: int, by: RevokedBy) -> bool:
+    def revoke(self, patient_id: str, browser_key: str, *, at: int, by: RevokedBy) -> bool:
         row = self._rows.get(browser_key)
-        if row is None or row.revoked_at is not None:
+        if row is None or row.patient_id != patient_id or row.revoked_at is not None:
             return False
         self._rows[browser_key] = replace(row, revoked_at=at, revoked_by=by)
         return True
 
     def revoke_all(self, patient_id: str, *, at: int, by: RevokedBy) -> int:
-        return sum(self.revoke(b.browser_key, at=at, by=by) for b in self.list_active(patient_id))
+        return sum(
+            self.revoke(patient_id, b.browser_key, at=at, by=by)
+            for b in self.list_active(patient_id)
+        )
 
 
 @dataclass
@@ -479,6 +490,8 @@ class InMemorySignInApprovalStore:
     _rows: dict[str, SignInApproval] = field(default_factory=dict)
 
     def add(self, approval: SignInApproval) -> None:
+        if approval.approval_id in self._rows:
+            raise ValueError("sign-in approval already exists")
         self._rows[approval.approval_id] = approval
 
     def get(self, approval_id: str) -> SignInApproval | None:

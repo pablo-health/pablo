@@ -394,9 +394,16 @@ class DbPasskeyCredentialStore(_SessionBound):
         self._session.flush()
         return _rowcount(result)
 
-    def revoke(self, credential_id: str, *, at: int, by: RevokedBy) -> bool:
-        where = PortalPasskeyCredentialRow.credential_id == credential_id
-        return self._revoke_where(where, at=at, by=by) > 0
+    def revoke(self, patient_id: str, credential_id: str, *, at: int, by: RevokedBy) -> bool:
+        return (
+            self._revoke_where(
+                PortalPasskeyCredentialRow.patient_id == patient_id,
+                PortalPasskeyCredentialRow.credential_id == credential_id,
+                at=at,
+                by=by,
+            )
+            > 0
+        )
 
     def revoke_all(self, patient_id: str, *, at: int, by: RevokedBy) -> int:
         return self._revoke_where(PortalPasskeyCredentialRow.patient_id == patient_id, at=at, by=by)
@@ -504,9 +511,15 @@ class DbKnownBrowserStore(_SessionBound):
         self._session.flush()
         return _rowcount(result)
 
-    def revoke(self, browser_key: str, *, at: int, by: RevokedBy) -> bool:
+    def revoke(self, patient_id: str, browser_key: str, *, at: int, by: RevokedBy) -> bool:
         return (
-            self._revoke_where(PortalKnownBrowserRow.browser_key == browser_key, at=at, by=by) > 0
+            self._revoke_where(
+                PortalKnownBrowserRow.patient_id == patient_id,
+                PortalKnownBrowserRow.browser_key == browser_key,
+                at=at,
+                by=by,
+            )
+            > 0
         )
 
     def revoke_all(self, patient_id: str, *, at: int, by: RevokedBy) -> int:
