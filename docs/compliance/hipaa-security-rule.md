@@ -51,7 +51,7 @@ incident.
 | Gate | File | What it enforces | §164 control supported |
 |---|---|---|---|
 | Version consistency | `.github/workflows/ci.yml` → `version-check` | Backend/frontend/min-client versions move together | §164.308(a)(5)(ii)(B) protection against malicious software (rollback safety) |
-| Lint (ruff + mypy) | `.github/workflows/ci.yml` → `backend` | Type safety + forbidden patterns (raw SQL in routes, PHI in logs) | §164.312(c)(1) integrity |
+| Lint (ruff + mypy) | `.github/workflows/ci.yml` → `backend` | Type safety + forbidden patterns (PHI in logs) | §164.312(c)(1) integrity |
 | Unit + integration tests (pytest) | `.github/workflows/ci.yml` → `backend` | Tenant-scoping, audit logging, auth guards | §164.312(a)(1), §164.312(b) |
 | pip-audit (Python deps) | `.github/workflows/ci.yml` → `backend` | No known-vulnerable Python package may merge | §164.308(a)(5)(ii)(B), §164.308(a)(8) |
 | npm audit (frontend) | `.github/workflows/ci.yml` → `frontend` | `--audit-level=high` gate on frontend deps | §164.308(a)(5)(ii)(B) |
@@ -84,7 +84,7 @@ the gate ran.
 | §164.308(a)(3)(ii)(B) | Workforce authorization | Met | Role enforcement in `backend/app/routes/admin.py` + tenant scoping in repositories. |
 | §164.308(a)(3)(ii)(C) | Termination procedures — revoke access on departure | Met | Firebase Auth account disable + `UPDATE users SET is_active = false` via admin route. Pentest §11 verifies the admin endpoints exist and require MFA. |
 | §164.308(a)(4)(ii)(A) | Isolating healthcare clearinghouse functions | N/A | Pablo is not a clearinghouse. |
-| §164.308(a)(4)(ii)(B) | Access authorization — granted per role | Met | `clinician`, `admin`, `owner` roles enforced in route handlers; tenant isolation enforced in repositories (see CLAUDE.md guardrail #3 — "no raw SQL in route handlers"). |
+| §164.308(a)(4)(ii)(B) | Access authorization — granted per role | Met | `clinician`, `admin`, `owner` roles enforced in route handlers; tenant isolation enforced by the per-practice schema and row-level security (CLAUDE.md guardrail #4; `backend/app/db/CLAUDE.md`, `test_rls_invariants.py`, `test_enable_rls_policy_coverage.py`). |
 | §164.308(a)(4)(ii)(C) | Access establishment & modification | Met | Admin routes create/modify users; every change is audit-logged. |
 | §164.308(a)(5)(i) | Security awareness & training | Partial / Operator-responsibility | Covered Entity owns workforce training. Pablo publishes `docs/SELF_HOSTING_HIPAA_GUIDE.md` for operator-level awareness. |
 | §164.308(a)(5)(ii)(A) | Security reminders | Operator-responsibility | — |
@@ -131,7 +131,7 @@ run. Every row has an observable runtime artifact.
 
 | Control | Requirement | Status | Evidence |
 |---|---|---|---|
-| §164.312(a)(1) | Unique user identification | Met | Firebase UID per user; `firebase_uid` column on `users` table. JWT carries the UID; it is stamped into every `audit_logs` row. Tenant isolation enforced in `backend/app/repositories/` (CLAUDE.md guardrail #3). |
+| §164.312(a)(1) | Unique user identification | Met | Firebase UID per user; `firebase_uid` column on `users` table. JWT carries the UID; it is stamped into every `audit_logs` row. Tenant isolation enforced by the per-practice schema and row-level security (CLAUDE.md guardrail #4). |
 | §164.312(a)(2)(i) | Unique user identification (req) | Met | Same as above. |
 | §164.312(a)(2)(ii) | Emergency access procedure | Partial / Operator-responsibility | There is no impersonation feature. Emergency access to a clinician's records is a coverage grant (a colleague gets access to that clinician's clients for a date range, audit-logged like any other access) or, for the operator, direct database access through IAP SSH, which Google's admin activity log records. The procedure for invoking either is the operator's to write. |
 | §164.312(a)(2)(iii) | Automatic logoff / session timeout | Met (code) | The backend ends a session after 15 minutes without activity (`idle_timeout_seconds`, `backend/app/settings.py`), tracked in Redis; requests the frontend makes on a timer carry `X-Pablo-Background: 1` and are checked without counting as activity, so a visible but unattended tab still times out; when that check cannot run the request is refused rather than allowed (`idle_session_fail_open=false`). The frontend warns and signs out proactively (`frontend/src/components/IdleTimeout.tsx`). Identity Platform ID tokens also expire hourly, which is not the control. |

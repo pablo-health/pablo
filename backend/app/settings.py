@@ -20,6 +20,7 @@ from typing import Literal
 from pydantic import Field, PositiveInt, SecretStr, field_validator, model_validator
 from pydantic_settings import SettingsConfigDict
 
+from .reserved_identities import E2E_EMAIL_PATTERN
 from .settings_test_identities import TestIdentitySettings
 
 # Matches -prod, -production, -prod<N> at end of project id. The
@@ -2551,6 +2552,11 @@ class Settings(TestIdentitySettings):
     def reserved_test_identities_honoured(self) -> bool:
         """The reserved addresses work only where asked for, and never in production."""
         return self.allow_reserved_test_identities and not self.is_prod_project
+
+    @property
+    def reserved_e2e_email_pattern(self) -> re.Pattern[str] | None:
+        """The e2e address shape the audit review treats as internal; None where not honoured."""
+        return E2E_EMAIL_PATTERN if self.reserved_test_identities_honoured else None
 
     @property
     def effective_firebase_project_id(self) -> str:

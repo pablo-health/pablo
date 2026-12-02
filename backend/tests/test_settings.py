@@ -83,6 +83,13 @@ def test_reserved_test_identities_need_the_setting_and_a_non_production_project(
     assert not _make(gcp_project_id="pablohealth-dev").reserved_test_identities_honoured
 
 
+def test_the_e2e_pattern_is_withheld_where_reserved_identities_are_not_honoured() -> None:
+    asked = {"allow_reserved_test_identities": True}
+    assert _make(gcp_project_id="pablohealth-dev", **asked).reserved_e2e_email_pattern
+    assert _make(gcp_project_id="pablohealth-prod", **asked).reserved_e2e_email_pattern is None
+    assert _make(gcp_project_id="pablohealth-dev").reserved_e2e_email_pattern is None
+
+
 def test_internal_actor_user_ids_default_is_empty() -> None:
     assert _make().internal_actor_user_ids == set()
 

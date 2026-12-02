@@ -28,7 +28,6 @@ from typing import Any, NamedTuple
 
 from ..logging_config import configure_job_logging
 from ..reliability import LLM_JOB, RetryPolicy
-from ..reserved_identities import E2E_EMAIL_PATTERN
 from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
 
 logger = logging.getLogger("hipaa_log_review")
@@ -115,6 +114,13 @@ The payload has two parts:
      that does not employ them. This is the deterministic cross-tenant
      breach signal and is computed in code; when present, treat it as
      HIGH unless an aggregate is also flagged ``is_internal_actor``.
+
+When ``summary.single_clinician_practice`` is true, the practice has one
+clinician, who created every chart: ``is_same_last_name`` and
+``is_no_treatment_relationship`` are then informational. Mention them, but
+never rate an anomaly above LOW on those two flags alone or in combination;
+``summary.informational_flags`` counts them. In a practice with more users
+they keep the weights above.
 
 Warmup note: a brand-new install, a first-week user, or a user
 returning after > 7 days away will have most flags FALSE. That means
@@ -410,9 +416,11 @@ def _review_tenant(
     # only when there is a genuine anomaly cluster worth narrating.
     if not summary["needs_model_review"]:
         report = _deterministic_clean_report(summary, review_mode)
-        severity = "NONE"
+        severity = _parse_severity(report)
     else:
         report = _ask_model(payload, review_mode=review_mode)
+        if summary.get("informational_flags"):
+            report += f"\n{SINGLE_CLINICIAN_NOTE}\n"
         severity = _parse_severity(report)
 
     report_path = _write_report(
@@ -467,14 +475,19 @@ def audit_rows_hidden(conn: Any, practice_schema: str) -> bool:
     return bool(live)
 
 
+SINGLE_CLINICIAN_NOTE = (
+    "Single-clinician practice; relationship rules (same surname, no treatment "
+    "relationship) are informational."
+)
+
+
 def _deterministic_clean_report(summary: dict[str, Any], review_mode: str) -> str:
     """Report for a window the deterministic pass classified as routine — no
-    model call. States only what code actually verified, so it is honest by
-    construction: it never claims a check it did not run (e.g. it does not
-    assert anything about cross-tenant access beyond the foreign-actor scan,
-    nor about off-hours), which is the false-assurance failure mode this
-    whole path exists to avoid."""
+    model call. States only what code actually verified, so it never claims a
+    check it did not run (the false-assurance failure this path avoids).
+    Informational relationship flags make it LOW, never higher."""
     total = summary["total_entries"]
+    informational: dict[str, int] = summary.get("informational_flags") or {}
     window = "30-day" if review_mode == "monthly" else "24-hour"
     if total == 0:
         return (
@@ -490,13 +503,20 @@ def _deterministic_clean_report(summary: dict[str, Any], review_mode: str) -> st
         "tenant; no exports or deletions, no bulk-delete or export-rate "
         "alerts, and no foreign-actor (cross-tenant) access. Classified "
         "routine by the deterministic pass; no model review was required.\n\n"
-        "## Anomalies\nNone.\n\n"
+        f"{_informational_anomalies(informational)}"
         "## No-op confirmations\n"
         "- All accesses backed by a live clinician grant.\n"
         "- No user_id outside this tenant's authorized roster.\n"
         "- No export, delete, bulk-delete, or export-rate-spike activity.\n\n"
-        "Overall severity: NONE\n"
+        f"Overall severity: {'LOW' if informational else 'NONE'}\n"
     )
+
+
+def _informational_anomalies(informational: dict[str, int]) -> str:
+    if not informational:
+        return "## Anomalies\nNone.\n\n"
+    counts = ", ".join(f"{flag} on {n} access(es)" for flag, n in informational.items())
+    return f"## Anomalies\n1. Severity: LOW — {counts}. {SINGLE_CLINICIAN_NOTE}\n\n"
 
 
 def _load_review_payload(
@@ -516,14 +536,9 @@ def _load_review_payload(
     from ..settings import get_settings  # noqa: PLC0415
 
     settings = get_settings()
-    # Under the same two guards as the reserved identity's own sign-in
-    # bypass, so a real signup can never reach this set by choosing an
-    # address: a deployment that has not asked for test identities reviews
-    # an account with that address like any other.
-    e2e_identity_pattern = E2E_EMAIL_PATTERN if settings.reserved_test_identities_honoured else None
-
     session = create_standalone_session(practice_schema=practice_schema)
     try:
+        roster = _practice_roster(session, practice_schema)
         service = AuditReviewService(
             audit_repo=PostgresAuditRepository(session),
             patient_repo=PostgresPatientRepository(session),
@@ -534,25 +549,29 @@ def _load_review_payload(
         payload = service.compute_payload(
             window_hours=window_hours,
             internal_actor_user_ids=settings.internal_actor_user_ids,
-            authorized_user_ids=_authorized_user_ids(session, practice_schema),
+            authorized_user_ids=roster.members | roster.admins if roster else None,
             review_mode=review_mode,
-            internal_actor_email_pattern=e2e_identity_pattern,
+            internal_actor_email_pattern=settings.reserved_e2e_email_pattern,
+            practice_member_ids=roster.members if roster else None,
         )
         return payload.to_dict()
     finally:
         session.close()
 
 
-def _authorized_user_ids(session: Any, practice_schema: str) -> set[str] | None:
-    """The set of user_ids that legitimately belong to ``practice_schema``:
-    its members (per ``platform.email_tenant_mappings``), its practice owner,
-    and all platform admins. Drives the reviewer's deterministic cross-tenant
-    (foreign-actor) check.
+class Roster(NamedTuple):
+    members: set[str]
+    admins: set[str]
 
-    Returns ``None`` when the schema has no platform tenant_id — a
-    self-hosted single-tenant install, where "foreign actor" is undefined
-    and the check must be skipped, not guessed. Email match is
-    case-insensitive (the mapping stores the login email; users store theirs).
+
+def _practice_roster(session: Any, practice_schema: str) -> Roster | None:
+    """The user_ids that legitimately act in ``practice_schema``: its members
+    (``platform.email_tenant_mappings`` plus the owner) and the platform
+    admins, kept apart because only members say how many clinicians it has.
+
+    ``None`` when the schema has no platform tenant_id: "foreign actor" is
+    then undefined and the check is skipped, not guessed. Emails match
+    case-insensitively.
     """
     from sqlalchemy import text  # noqa: PLC0415
 
@@ -563,7 +582,7 @@ def _authorized_user_ids(session: Any, practice_schema: str) -> set[str] | None:
     if not tenant_id:
         return None
 
-    rows = session.execute(
+    members = session.execute(
         text(
             "SELECT u.id FROM platform.users u "
             "JOIN platform.email_tenant_mappings m "
@@ -572,13 +591,14 @@ def _authorized_user_ids(session: Any, practice_schema: str) -> set[str] | None:
             "UNION "
             "SELECT u.id FROM platform.users u "
             "JOIN platform.practices p ON lower(p.owner_email) = lower(u.email) "
-            "WHERE p.tenant_id = :tid "
-            "UNION "
-            "SELECT id FROM platform.users WHERE is_platform_admin = TRUE"
+            "WHERE p.tenant_id = :tid"
         ),
         {"tid": tenant_id},
     ).fetchall()
-    return {str(r[0]) for r in rows}
+    admins = session.execute(
+        text("SELECT id FROM platform.users WHERE is_platform_admin = TRUE")
+    ).fetchall()
+    return Roster(members={str(r[0]) for r in members}, admins={str(r[0]) for r in admins})
 
 
 def _ask_model(

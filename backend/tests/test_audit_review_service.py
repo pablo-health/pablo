@@ -1023,3 +1023,93 @@ class TestMonthlyDiscovery:
             window_hours=_FEW_DAYS, authorized_user_ids={"u1"}, review_mode="monthly"
         )
         assert payload.summary["model_review_reason"] == "anomaly"
+
+
+class TestSingleClinicianRelationshipFlags:
+    """In a one-clinician practice the relationship flags are evidence only."""
+
+    def _seed_same_surname_view(self, audit_repo, patient_repo, user_repo) -> None:  # type: ignore[no-untyped-def]
+        user_repo.update(
+            User(id="u1", email="jane@example.com", name="Jane Smith", created_at=datetime.now(UTC))
+        )
+        patient_repo.create(
+            Patient(
+                id="p1",
+                first_name="Robert",
+                last_name="Smith",
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            ),
+            "u1",
+        )
+        audit_repo.append(
+            AuditLogEntry(
+                user_id="u1",
+                action=AuditAction.PATIENT_VIEWED.value,
+                resource_type=ResourceType.PATIENT.value,
+                resource_id="p1",
+                patient_id="p1",
+                timestamp=_recent(18),
+            )
+        )
+
+    @pytest.mark.parametrize(
+        ("members", "internal", "single"),
+        [
+            ({"u1"}, set(), True),
+            ({"u1", "e2e-bot"}, {"e2e-bot"}, True),
+            ({"u1", "associate"}, set(), False),
+            (None, set(), False),
+        ],
+    )
+    def test_practice_shape_decides_whether_same_surname_alarms(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo, members, internal, single
+    ) -> None:
+        self._seed_same_surname_view(audit_repo, patient_repo, user_repo)
+        payload = service.compute_payload(
+            window_hours=_FEW_DAYS,
+            authorized_user_ids={"u1", "associate", "e2e-bot"},
+            internal_actor_user_ids=internal,
+            practice_member_ids=members,
+        )
+        # The flag stays on the row, and the row is still shipped as evidence.
+        assert payload.entries[0]["is_same_last_name"] is True
+        assert payload.summary["single_clinician_practice"] is single
+        assert payload.summary["needs_model_review"] is not single
+        assert payload.summary["informational_flags"] == (
+            {"is_same_last_name": 1} if single else {}
+        )
+
+    def test_no_treatment_relationship_is_informational_too(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo, monkeypatch
+    ) -> None:
+        self._seed_same_surname_view(audit_repo, patient_repo, user_repo)
+        monkeypatch.setattr(service, "_has_no_treatment_relationship", lambda *_a, **_k: True)
+        payload = service.compute_payload(
+            window_hours=_FEW_DAYS, authorized_user_ids={"u1"}, practice_member_ids={"u1"}
+        )
+        assert payload.summary["needs_model_review"] is False
+        assert payload.summary["informational_flags"] == {
+            "is_same_last_name": 1,
+            "is_no_treatment_relationship": 1,
+        }
+
+    def test_other_signals_still_alarm_in_a_single_clinician_practice(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo
+    ) -> None:
+        self._seed_same_surname_view(audit_repo, patient_repo, user_repo)
+        audit_repo.append(
+            AuditLogEntry(
+                user_id="u1",
+                action=AuditAction.PATIENT_VIEWED.value,
+                resource_type=ResourceType.PATIENT.value,
+                resource_id="p-ungranted",
+                patient_id="p-ungranted",
+                timestamp=_recent(18),
+            )
+        )
+        payload = service.compute_payload(
+            window_hours=_FEW_DAYS, authorized_user_ids={"u1"}, practice_member_ids={"u1"}
+        )
+        assert payload.summary["needs_model_review"] is True
+        assert payload.summary["model_review_reason"] == "anomaly"
