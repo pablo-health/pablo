@@ -96,6 +96,8 @@ describe("PatientChartTabs", () => {
     vi.mocked(paymentsApi.fetchChargeAmount).mockResolvedValue({
       amount_cents: null,
       currency: "usd",
+      application_fee_bps: 0,
+      application_fee_cents: null,
     })
     vi.mocked(paymentsApi.fetchPatientBalance).mockResolvedValue({
       owed_cents: 0,
@@ -260,7 +262,7 @@ describe("PatientChartTabs", () => {
     })
   })
 
-  it("puts balance, payments and insurance under one Billing tab", async () => {
+  it("puts balance, rate, payments and insurance under one Billing tab", async () => {
     const user = userEvent.setup()
     render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
 
@@ -273,8 +275,13 @@ describe("PatientChartTabs", () => {
     const sections = within(panel)
       .getAllByRole("region")
       .map((region) => region.id)
-    expect(sections).toEqual(["billing-balance", "billing-payments", "billing-insurance"])
-    for (const name of ["Balance", "Payments", "Insurance"]) {
+    expect(sections).toEqual([
+      "billing-balance",
+      "billing-rate",
+      "billing-payments",
+      "billing-insurance",
+    ])
+    for (const name of ["Balance", "Rate", "Payments", "Insurance"]) {
       expect(within(panel).getByRole("region", { name })).toBeInTheDocument()
     }
   })

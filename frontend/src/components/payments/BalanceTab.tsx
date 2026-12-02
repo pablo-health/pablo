@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { fetchStatement, STATEMENT_FILENAME } from "@/lib/api/payments"
-import { formatCents } from "@/lib/money"
+import { feeCents, formatCents } from "@/lib/money"
 import {
   chargeKindLabel,
   chargeStatusBadge,
@@ -39,9 +39,11 @@ import {
   formatBalanceLine,
   formatChargeDate,
   paymentMethodLabel,
+  platformFeeLine,
 } from "@/lib/paymentDisplay"
 import {
   useCardPaymentsConfigured,
+  useChargeAmount,
   useChargeBalance,
   usePatientBalance,
   usePatientCard,
@@ -49,6 +51,7 @@ import {
 } from "@/hooks/usePayments"
 import type { ChargeResponse, VisitBalanceResponse } from "@/types/payments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { ChargePreviewError } from "./ChargePreviewError"
 import { RecordPaymentDialog } from "./RecordPaymentDialog"
 import { SuperbillDialog } from "./SuperbillDialog"
 import { WriteOffDialog } from "./WriteOffDialog"
@@ -65,6 +68,7 @@ export function BalanceTab({ patientId }: BalanceTabProps) {
   const charges = usePatientCharges(patientId)
   const takesCards = useCardPaymentsConfigured()
   const card = usePatientCard(patientId)
+  const chargeAmount = useChargeAmount(patientId)
   const chargeBalance = useChargeBalance()
   const { readOnly } = useReadOnlyMode()
   const people = usePeopleTerm()
@@ -103,8 +107,16 @@ export function BalanceTab({ patientId }: BalanceTabProps) {
   // bills insurance has clients who owe it money — so only the charge action
   // goes away, and stays away until it is known that cards are taken.
   const cardsUnavailable = !takesCards
+  // The fee rate rides on the charge-amount preview; until it is known the
+  // button waits, so no balance is charged before its fee has been shown.
+  const feeBps = chargeAmount.data?.application_fee_bps
+  const feeLine = feeBps === undefined ? null : platformFeeLine(feeBps, feeCents(owed, feeBps))
   const canCharge =
-    !readOnly && !cardsUnavailable && owed > 0 && Boolean(card.data?.chargeable)
+    !readOnly &&
+    !cardsUnavailable &&
+    owed > 0 &&
+    Boolean(card.data?.chargeable) &&
+    feeBps !== undefined
 
   async function handleCharge() {
     setFailure(null)
@@ -189,6 +201,11 @@ export function BalanceTab({ patientId }: BalanceTabProps) {
           )}
         </div>
       </section>
+
+      {canCharge && feeLine && <p className="text-xs text-neutral-500">{feeLine}</p>}
+      {!readOnly && !cardsUnavailable && owed > 0 && card.data?.chargeable && chargeAmount.error && (
+        <ChargePreviewError onRetry={() => void chargeAmount.refetch()} />
+      )}
 
       {!readOnly && !cardsUnavailable && owed > 0 && !card.data?.chargeable && (
         <p className="text-sm text-neutral-500">

@@ -127,6 +127,13 @@ export interface CredentialBlockProps {
   showLastUsed?: boolean
   /** Show the "Having trouble signing in?" storage-reset link (default false). */
   showAuthReset?: boolean
+  /**
+   * Skip the passkey step-up probe after a first-factor sign-in (default
+   * false). The app's own gate still asks for the passkey afterwards.
+   */
+  skipPasskeyStepUp?: boolean
+  /** Where the sign-up verification email leads back to (default "/login"). */
+  verifyEmailContinuePath?: string
   /** Host-supplied message surfaced in the block's error slot. */
   notice?: string
   /**
@@ -151,6 +158,8 @@ export function CredentialBlock({
   allowSignUp = true,
   showLastUsed = false,
   showAuthReset = false,
+  skipPasskeyStepUp = false,
+  verifyEmailContinuePath = "/login",
   notice,
   signUp,
   onSignUpChange,
@@ -229,7 +238,7 @@ export function CredentialBlock({
     // Prompt inline when a Firebase sign-in still needs Pablo's passkey.
     // Status failures fall through because the server-side dashboard gate is
     // authoritative and will route an unsatisfied session to step-up.
-    if (method !== "passkey") {
+    if (method !== "passkey" && !skipPasskeyStepUp) {
       try {
         const status = await getUserStatus(await credential.user.getIdToken())
         if (!status.session_mfa_satisfied && status.has_passkey) {
@@ -328,7 +337,7 @@ export function CredentialBlock({
         password
       )
       await sendEmailVerification(credential.user, {
-        url: `${window.location.origin}/login`,
+        url: `${window.location.origin}${verifyEmailContinuePath}`,
       })
       setStep("verify-email")
     } catch (err) {
@@ -477,7 +486,7 @@ export function CredentialBlock({
       }
       try {
         await sendEmailVerification(auth.currentUser, {
-          url: `${window.location.origin}/login`,
+          url: `${window.location.origin}${verifyEmailContinuePath}`,
         })
         setResendSent(true)
       } catch (err) {

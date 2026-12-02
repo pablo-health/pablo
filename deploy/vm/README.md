@@ -22,8 +22,13 @@ skip Google, and pass `--no-transcription` to leave transcription off.
 
 ## Google sign-in and calendar
 
-One OAuth client, in your own project, covers both. Your calendar data goes
-from Google to your VM and nowhere else. Because it is your own app rather
+One OAuth client, in your own project, covers both. Syncing goes both ways:
+Pablo reads your calendar and writes its appointments to it. Connect only a
+Google Workspace account whose administrator has accepted Google's BAA in
+the Admin console, never a personal Google account; accepting the BAA for
+your Cloud project does not cover Calendar or Meet
+([details](../../docs/SELF_HOSTING_HIPAA_GUIDE.md#business-associate-agreements)).
+Because it is your own app rather
 than one Google has reviewed, connecting your calendar shows Google's
 "unverified app" screen once. Choose Internal on the consent screen if you
 use Google Workspace and that screen does not appear. With External, publish

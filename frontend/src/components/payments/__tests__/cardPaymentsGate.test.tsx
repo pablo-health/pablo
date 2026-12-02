@@ -65,6 +65,8 @@ describe("the card payments gate", () => {
     vi.mocked(paymentsApi.fetchChargeAmount).mockResolvedValue({
       amount_cents: 15000,
       currency: "usd",
+      application_fee_bps: 0,
+      application_fee_cents: 0,
     })
     vi.mocked(paymentsApi.fetchPatientBalance).mockResolvedValue({
       owed_cents: 15000,

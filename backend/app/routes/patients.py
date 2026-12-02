@@ -90,6 +90,9 @@ _PATCHABLE_FIELDS: tuple[str, ...] = (
     "sex",
 )
 
+#: Patchable fields an explicit ``null`` clears; for the rest ``null`` means unchanged.
+_CLEARABLE_FIELDS: frozenset[str] = frozenset({"rate_cents", "sliding_scale_note"})
+
 
 def get_patient_repository(
     _ctx: TenantContext = Depends(get_tenant_context),
@@ -455,8 +458,8 @@ def update_patient(
     - **phone**: New phone number (optional)
     - **status**: New status - active, inactive, or on_hold (optional)
     - **date_of_birth**: New date of birth (optional)
-    - **rate_cents**: New per-patient rate override, in cents (optional)
-    - **sliding_scale_note**: New sliding-scale note (optional)
+    - **rate_cents**: New per-patient rate override, in cents (optional; ``null`` clears it)
+    - **sliding_scale_note**: New sliding-scale note (optional; ``null`` clears it)
     - **superbill_includes_diagnosis**: Whether superbills print the diagnosis (optional)
     - **address_line1/address_line2/city/state/postal_code**: New mailing address (optional)
     - **sex**: New sex on insurance card, the X12 DMG03 code set - M, F, or U (optional)
@@ -482,7 +485,8 @@ def update_patient(
     changed_fields: list[str] = []
     for field in _PATCHABLE_FIELDS:
         value = getattr(request, field)
-        if value is not None:
+        cleared = field in _CLEARABLE_FIELDS and field in request.model_fields_set
+        if value is not None or cleared:
             changed_fields.append(field)
             setattr(patient, field, value)
 

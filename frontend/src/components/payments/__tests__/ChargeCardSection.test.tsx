@@ -70,12 +70,36 @@ describe("ChargeCardSection", () => {
     mockUseCardPaymentsConfigured.mockReturnValue(true)
     mockUsePatientCard.mockReturnValue({ data: CARD, isLoading: false, error: null })
     mockUseChargeAmount.mockReturnValue({
-      data: { amount_cents: 15000, currency: "usd" },
+      data: {
+        amount_cents: 15000,
+        currency: "usd",
+        application_fee_bps: 0,
+        application_fee_cents: 0,
+      },
       isLoading: false,
       error: null,
     })
     mockCharge.mockResolvedValue(charge())
     mockUseCreateCharge.mockReturnValue({ mutateAsync: mockCharge, isPending: false })
+  })
+
+  it("offers no charge when the preview fails, since the fee is unknown", async () => {
+    const refetch = vi.fn()
+    mockUseChargeAmount.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error("503"),
+      refetch,
+    })
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/could not be loaded/)
+    expect(screen.queryByLabelText("Amount")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Charge/ })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(refetch).toHaveBeenCalled()
+    expect(mockCharge).not.toHaveBeenCalled()
   })
 
   it("shows the card and the amount before anything is charged", () => {
@@ -145,7 +169,12 @@ describe("ChargeCardSection", () => {
   it("asks for an amount when no rate is set, and sends what was typed", async () => {
     const user = userEvent.setup()
     mockUseChargeAmount.mockReturnValue({
-      data: { amount_cents: null, currency: "usd" },
+      data: {
+        amount_cents: null,
+        currency: "usd",
+        application_fee_bps: 0,
+        application_fee_cents: null,
+      },
       isLoading: false,
       error: null,
     })
@@ -161,6 +190,52 @@ describe("ChargeCardSection", () => {
       patientId: "patient-1",
       data: { amount_cents: 16010 },
     })
+  })
+
+  it("says nothing about a fee when there is none", () => {
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(screen.queryByText(/platform fee/)).not.toBeInTheDocument()
+  })
+
+  it("shows the fee on the resolved amount before charging", () => {
+    mockUseChargeAmount.mockReturnValue({
+      data: {
+        amount_cents: 15000,
+        currency: "usd",
+        application_fee_bps: 20,
+        application_fee_cents: 30,
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(
+      screen.getByText("A 0.2% platform fee ($0.30) comes out of this payment."),
+    ).toBeInTheDocument()
+  })
+
+  it("works the fee out for an amount the clinician types", async () => {
+    const user = userEvent.setup()
+    mockUseChargeAmount.mockReturnValue({
+      data: {
+        amount_cents: null,
+        currency: "usd",
+        application_fee_bps: 20,
+        application_fee_cents: null,
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(screen.queryByText(/platform fee/)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText("Amount"), "123.45")
+
+    expect(
+      screen.getByText("A 0.2% platform fee ($0.25) comes out of this payment."),
+    ).toBeInTheDocument()
   })
 
   it("renders nothing when the practice takes no cards", () => {

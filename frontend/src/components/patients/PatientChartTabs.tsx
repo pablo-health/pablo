@@ -30,6 +30,7 @@ import { ChartHistoryTab } from "@/components/chartHistory/ChartHistoryTab"
 import { MedicationsTab } from "@/components/medications/MedicationsTab"
 import { PaymentsTab } from "@/components/payments/PaymentsTab"
 import { BalanceTab } from "@/components/payments/BalanceTab"
+import { ClientRateSection } from "@/components/payments/ClientRateSection"
 import { InsuranceCard } from "@/components/insurance/InsuranceCard"
 import { IntakeCard } from "@/components/patients/IntakeCard"
 import { RecentlyDeletedSessions } from "@/components/sessions/RecentlyDeletedSessions"
@@ -74,9 +75,9 @@ const TABS = [
 /**
  * Balance, Payments and Insurance were tabs of their own before they became
  * sections of Billing. A link that still names one opens Billing and scrolls
- * to that section.
+ * to that section; `?tab=rate` does the same for Rate.
  */
-const BILLING_SECTIONS = ["balance", "payments", "insurance"] as const
+const BILLING_SECTIONS = ["balance", "rate", "payments", "insurance"] as const
 type BillingSectionKey = (typeof BILLING_SECTIONS)[number]
 
 const billingSectionId = (section: BillingSectionKey) => `billing-${section}`
@@ -313,6 +314,9 @@ export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProp
         <TabsContent value="billing" className="space-y-8 pt-4">
           <BillingSection section="balance" title="Balance">
             <BalanceTab patientId={patientId} />
+          </BillingSection>
+          <BillingSection section="rate" title="Rate">
+            <ClientRateSection patientId={patientId} />
           </BillingSection>
           <BillingSection section="payments" title="Payments">
             <PaymentsTab patientId={patientId} />
