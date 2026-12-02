@@ -324,14 +324,14 @@ def build_superbill(  # noqa: PLR0913 — every record the receipt is copied fro
                 Finding(
                     "blocking",
                     "no_visits",
-                    f"No visits between {_date(period_start)} and {_date(period_end)}. "
+                    f"No visits between {us_date(period_start)} and {us_date(period_end)}. "
                     "Choose other dates.",
                     "period",
                 )
             ]
         )
 
-    findings = _provider_findings(billing, tax_id)
+    findings = provider_findings(billing, tax_id)
     findings.extend(_patient_findings(patient, people))
     findings.extend(_service_findings(services, includes_diagnosis, people))
     if findings:
@@ -342,7 +342,7 @@ def build_superbill(  # noqa: PLR0913 — every record the receipt is copied fro
         patient_id=patient_id,
         period_start=period_start,
         period_end=period_end,
-        provider=_provider_block(billing, tax_id, license_for),
+        provider=provider_block(billing, tax_id, license_for),
         patient=patient,
         lines=tuple(_with_payments(services, paid)),
         charge_ids=charge_ids,
@@ -457,7 +457,7 @@ def _visit_services(  # noqa: PLR0913 — the period, the clock and the records 
     return services
 
 
-def _provider_block(
+def provider_block(
     billing: BillingSnapshot,
     tax_id: str | None,
     license_for: Callable[[str], ClinicianProfile | None],
@@ -485,7 +485,7 @@ def _provider_block(
     )
 
 
-def _provider_findings(billing: BillingSnapshot, tax_id: str | None) -> list[Finding]:
+def provider_findings(billing: BillingSnapshot, tax_id: str | None) -> list[Finding]:
     practice = {**billing.billing_provider.model_dump(), "tax_id": tax_id}
     fields = [
         f"rendering_provider.{name}"
@@ -511,7 +511,7 @@ def _service_findings(
 ) -> list[Finding]:
     findings: list[Finding] = []
     for position, service in enumerate(services):
-        when = _date(service.service_date)
+        when = us_date(service.service_date)
         # A line printed from a claim keeps the claim's values until it is rebuilt.
         rebuild = ", then rebuild the claim" if service.claim_id else ""
         if not service.cpt:
@@ -656,20 +656,20 @@ def _story(superbill: Superbill, people: PeopleWords) -> list:
     right = ParagraphStyle("sb-right", parent=body, alignment=TA_RIGHT)
     cell = ParagraphStyle("sb-cell", parent=body, fontSize=9, leading=11)
 
-    period = f"{_date(superbill.period_start)} to {_date(superbill.period_end)}"
+    period = f"{us_date(superbill.period_start)} to {us_date(superbill.period_end)}"
     story: list = [
         Paragraph("Superbill", title),
         Paragraph(f"Itemized receipt for services from {period}", body),
         Spacer(1, 8),
         Paragraph("Provider", heading),
-        _pairs(_provider_rows(superbill.provider)),
+        pairs_table(provider_rows(superbill.provider)),
         Paragraph(people.One, heading),
-        _pairs(_patient_rows(superbill.patient)),
+        pairs_table(patient_rows(superbill.patient)),
         Paragraph("Services", heading),
         _services_table(superbill, cell),
         Spacer(1, 6),
         Paragraph(
-            f"Balance: {_money(superbill.total_charge_cents - superbill.total_paid_cents)}",
+            f"Balance: {money(superbill.total_charge_cents - superbill.total_paid_cents)}",
             right,
         ),
         Spacer(1, 14),
@@ -682,7 +682,7 @@ def _story(superbill: Superbill, people: PeopleWords) -> list:
     return story
 
 
-def _provider_rows(provider: ProviderBlock) -> list[tuple[str, str]]:
+def provider_rows(provider: ProviderBlock) -> list[tuple[str, str]]:
     address = ", ".join(
         p
         for p in (
@@ -711,7 +711,7 @@ def _provider_rows(provider: ProviderBlock) -> list[tuple[str, str]]:
     return rows
 
 
-def _patient_rows(patient: PersonSnapshot) -> list[tuple[str, str]]:
+def patient_rows(patient: PersonSnapshot) -> list[tuple[str, str]]:
     address = ", ".join(
         p
         for p in (
@@ -723,14 +723,14 @@ def _patient_rows(patient: PersonSnapshot) -> list[tuple[str, str]]:
     )
     rows = [
         ("Name", " ".join(p for p in (patient.first_name, patient.last_name) if p)),
-        ("Date of birth", _date(patient.date_of_birth) if patient.date_of_birth else ""),
+        ("Date of birth", us_date(patient.date_of_birth) if patient.date_of_birth else ""),
     ]
     if address:
         rows.append(("Address", address))
     return rows
 
 
-def _pairs(rows: list[tuple[str, str]]) -> Table:
+def pairs_table(rows: list[tuple[str, str]]) -> Table:
     table = Table(rows, colWidths=[1.4 * inch, 5.0 * inch], hAlign="LEFT")
     table.setStyle(
         TableStyle(
@@ -760,13 +760,13 @@ def _services_table(superbill: Superbill, cell: ParagraphStyle) -> Table:
     for line in superbill.lines:
         rows.append(
             [
-                _date(line.service_date),
+                us_date(line.service_date),
                 " ".join((line.cpt, *line.modifiers)),
                 Paragraph(line.description or "", cell),
                 *([", ".join(line.diagnosis_codes)] if dx else []),
                 str(line.units),
-                _money(line.charge_cents),
-                _money(line.paid_cents),
+                money(line.charge_cents),
+                money(line.paid_cents),
             ]
         )
     blanks = ["", "", *([""] if dx else []), ""]
@@ -774,8 +774,8 @@ def _services_table(superbill: Superbill, cell: ParagraphStyle) -> Table:
         [
             "Total",
             *blanks,
-            _money(superbill.total_charge_cents),
-            _money(superbill.total_paid_cents),
+            money(superbill.total_charge_cents),
+            money(superbill.total_paid_cents),
         ]
     )
     description_width = 2.0 if dx else 3.0
@@ -802,7 +802,7 @@ def _services_table(superbill: Superbill, cell: ParagraphStyle) -> Table:
     return table
 
 
-def _date(value: date) -> str:
+def us_date(value: date) -> str:
     return value.strftime("%m/%d/%Y")
 
 
@@ -810,5 +810,5 @@ def _stamp(value: datetime) -> str:
     return value.strftime("%m/%d/%Y %H:%M %Z").strip()
 
 
-def _money(cents: int) -> str:
+def money(cents: int) -> str:
     return f"${cents_to_dollars(cents):,.2f}"

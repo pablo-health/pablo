@@ -674,6 +674,41 @@ CREATE TABLE __TENANT_SCHEMA__.external_calendar_events (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.good_faith_estimates (
+    id uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    status character varying(20) NOT NULL,
+    trigger character varying(20) NOT NULL,
+    delivered_via character varying(20),
+    signature_id uuid,
+    appointment_id uuid,
+    appointment_type_id uuid,
+    draft_key character varying(200),
+    scheduled_at timestamp with time zone,
+    requested_at timestamp with time zone,
+    due_by date,
+    period_start date NOT NULL,
+    period_end date NOT NULL,
+    line_items jsonb NOT NULL,
+    diagnosis_codes jsonb DEFAULT '[]'::jsonb NOT NULL,
+    provider jsonb,
+    tax_id_encrypted text,
+    total_cents integer,
+    issued_at timestamp with time zone,
+    issued_by uuid,
+    pdf_key text,
+    supersedes_id uuid,
+    created_by uuid,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_good_faith_estimates_delivered_via CHECK (((delivered_via IS NULL) OR ((delivered_via)::text = ANY ((ARRAY['packet_signature'::character varying, 'clinician'::character varying])::text[])))),
+    CONSTRAINT ck_good_faith_estimates_period CHECK (((period_end >= period_start) AND (period_end < (period_start + 366)))),
+    CONSTRAINT ck_good_faith_estimates_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'issued'::character varying, 'superseded'::character varying, 'void'::character varying])::text[]))),
+    CONSTRAINT ck_good_faith_estimates_trigger CHECK (((trigger)::text = ANY ((ARRAY['packet'::character varying, 'scheduled'::character varying, 'requested'::character varying, 'reissue'::character varying])::text[])))
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.google_calendar_settings (
     user_id uuid NOT NULL,
     app_calendar_id text,
@@ -1418,6 +1453,7 @@ CREATE TABLE __TENANT_SCHEMA__.patients (
     superbill_includes_diagnosis boolean DEFAULT false NOT NULL,
     pronouns character varying(64),
     emergency_contact text,
+    pays_without_insurance boolean,
     CONSTRAINT ck_patients_allergies_match_status CHECK ((((allergy_status)::text = 'recorded'::text) = (jsonb_array_length(allergies) > 0))),
     CONSTRAINT ck_patients_allergy_status CHECK (((allergy_status)::text = ANY ((ARRAY['not_recorded'::character varying, 'nkda'::character varying, 'recorded'::character varying])::text[]))),
     CONSTRAINT ck_patients_sex CHECK (((sex)::text = ANY ((ARRAY['M'::character varying, 'F'::character varying, 'U'::character varying])::text[])))
@@ -1999,6 +2035,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.appointments
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.external_calendar_events
     ADD CONSTRAINT external_calendar_events_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.good_faith_estimates
+    ADD CONSTRAINT good_faith_estimates_pkey PRIMARY KEY (id);
 
 
 
@@ -2633,6 +2674,10 @@ CREATE INDEX ix_external_calendar_events_user_answer ON __TENANT_SCHEMA__.extern
 
 
 
+CREATE INDEX ix_good_faith_estimates_patient_id ON __TENANT_SCHEMA__.good_faith_estimates USING btree (patient_id);
+
+
+
 CREATE INDEX ix_homework_assignments_patient_id ON __TENANT_SCHEMA__.homework_assignments USING btree (patient_id);
 
 
@@ -2990,6 +3035,10 @@ CREATE UNIQUE INDEX uq_appointments_outside_event_per_clinician ON __TENANT_SCHE
 
 
 CREATE UNIQUE INDEX uq_appointments_user_start_active ON __TENANT_SCHEMA__.appointments USING btree (user_id, start_at) WHERE ((status)::text <> 'cancelled'::text);
+
+
+
+CREATE UNIQUE INDEX uq_good_faith_estimates_draft_key ON __TENANT_SCHEMA__.good_faith_estimates USING btree (draft_key) WHERE (draft_key IS NOT NULL);
 
 
 
@@ -3364,6 +3413,21 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.payers
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.good_faith_estimates
+    ADD CONSTRAINT good_faith_estimates_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.good_faith_estimates
+    ADD CONSTRAINT good_faith_estimates_signature_id_fkey FOREIGN KEY (signature_id) REFERENCES __TENANT_SCHEMA__.patient_intake_signatures(id) ON DELETE SET NULL;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.good_faith_estimates
+    ADD CONSTRAINT good_faith_estimates_supersedes_id_fkey FOREIGN KEY (supersedes_id) REFERENCES __TENANT_SCHEMA__.good_faith_estimates(id) ON DELETE SET NULL;
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.homework_assignments
     ADD CONSTRAINT homework_assignments_note_id_fkey FOREIGN KEY (note_id) REFERENCES __TENANT_SCHEMA__.notes(id) ON DELETE SET NULL;
 
@@ -3716,6 +3780,8 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_items FORCE ROW LEVEL SEC
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.external_calendar_events FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.good_faith_estimates FORCE ROW LEVEL SECURITY;
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.google_calendar_settings FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.google_calendar_tokens FORCE ROW LEVEL SECURITY;
@@ -3841,6 +3907,8 @@ ALTER TABLE __TENANT_SCHEMA__.diagnostic_assessments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE __TENANT_SCHEMA__.eligibility_refresh_items ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.external_calendar_events ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE __TENANT_SCHEMA__.good_faith_estimates ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.google_calendar_settings ENABLE ROW LEVEL SECURITY;
 
@@ -4015,6 +4083,10 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.diagnostic_assessments
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.eligibility_refresh_items USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
 COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.eligibility_refresh_items IS 'rls-fingerprint-v1-0473ad29d51df76c4f150125c81279729d7db49dacb54521e38512c5980c00a3';
+
+CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.good_faith_estimates USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
+
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.good_faith_estimates IS 'rls-fingerprint-v1-85364b18ce6c2931c2df688b09806581d8e356f73926dd10755c0731bf656c81';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.homework_assignments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
@@ -4421,6 +4493,10 @@ CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.chat_messages FOR SELEC
   WHERE ((c.id = chat_messages.conversation_id) AND ((c.patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND (c.owner_user_id IS NULL)))));
 
 COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.chat_messages IS 'rls-fingerprint-v1-43f34a525db9372464cd27c0fdaf30345fb53e90f9f78514230bd89e5d7b9bef';
+
+CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.good_faith_estimates FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
+
+COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.good_faith_estimates IS 'rls-fingerprint-v1-85364b18ce6c2931c2df688b09806581d8e356f73926dd10755c0731bf656c81';
 
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.homework_assignments FOR SELECT USING ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((status)::text = ANY ((ARRAY['assigned'::character varying, 'done'::character varying])::text[]))));
 

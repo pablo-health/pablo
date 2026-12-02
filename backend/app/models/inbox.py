@@ -23,6 +23,7 @@ KIND_REFILL = "refill"
 KIND_INTAKE_REVIEW = "intake_review"
 KIND_NOTE_TO_SIGN = "note_to_sign"
 KIND_CALENDAR_CHANGE = "calendar_change"
+KIND_GOOD_FAITH_ESTIMATE = "good_faith_estimate"
 
 # What this engine writes into ``inbox_item_states.disposition``. Open-ended:
 # see :func:`hides` for how any value, known here or not, is read.

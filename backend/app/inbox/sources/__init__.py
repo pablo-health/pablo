@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from ..registry import InboxRegistry, get_inbox_registry
 from .calendar_changes import CalendarChangeSource
+from .good_faith_estimates import GoodFaithEstimateSource
 from .intake_reviews import IntakeReviewSource
 from .notes_to_sign import NoteToSignSource
 from .portal_messages import PortalMessageSource
@@ -26,6 +27,7 @@ def register_builtin_sources(registry: InboxRegistry | None = None) -> None:
         IntakeReviewSource(),
         NoteToSignSource(),
         CalendarChangeSource(),
+        GoodFaithEstimateSource(),
     ):
         if target.source(source.kind) is None:
             target.register_source(source)
@@ -33,6 +35,7 @@ def register_builtin_sources(registry: InboxRegistry | None = None) -> None:
 
 __all__ = [
     "CalendarChangeSource",
+    "GoodFaithEstimateSource",
     "IntakeReviewSource",
     "NoteToSignSource",
     "PortalMessageSource",
