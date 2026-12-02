@@ -22,8 +22,8 @@ from ..claims.good_faith_estimate import (
     EstimateDocument,
     due_by_at_scheduling,
     due_by_on_request,
-    quote,
     render_estimate_pdf,
+    twelve_months_from,
     valid_diagnosis_code,
 )
 from ..claims.good_faith_estimate_records import (
@@ -36,6 +36,7 @@ from ..claims.good_faith_estimate_records import (
     lines_of,
     list_drafts,
     list_for_patient,
+    next_booking_quote,
     update_draft,
     void,
 )
@@ -51,14 +52,11 @@ from ..models.good_faith_estimate import (
     UpdateGoodFaithEstimateRequest,
 )
 from ..repositories import (
-    get_appointment_repository,
-    get_appointment_type_repository,
     get_clinician_profile_repository,
     get_patient_repository,
     get_user_repository,
 )
 from ..scheduling_engine.services.business_days import local_date
-from ..scheduling_engine.services.rate_resolver import resolve_rate_cents
 from ..services import AuditService, get_audit_service
 from ..services.file_storage import FileStorageProvider, file_storage_from_settings
 from ..services.token_encryption import decrypt_tokens
@@ -75,8 +73,6 @@ if TYPE_CHECKING:
     from ..repositories.clinician_profile import ClinicianProfileRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.user import UserRepository
-    from ..scheduling_engine.repositories.appointment import AppointmentRepository
-    from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
 
 router = APIRouter(prefix="/api/patients", tags=["good-faith-estimates"])
 practice_router = APIRouter(prefix="/api/good-faith-estimates", tags=["good-faith-estimates"])
@@ -103,10 +99,6 @@ def get_estimate_bucket(settings: Settings = Depends(get_settings)) -> str:
 
 CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
 PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
-AppointmentsRepo = Annotated["AppointmentRepository", Depends(get_appointment_repository)]
-AppointmentTypesRepo = Annotated[
-    "AppointmentTypeRepository", Depends(get_appointment_type_repository)
-]
 ClinicianProfilesRepo = Annotated[
     "ClinicianProfileRepository", Depends(get_clinician_profile_repository)
 ]
@@ -204,8 +196,6 @@ def create_estimate(
     user: CurrentUser,
     patients: PatientsRepo,
     users: UsersRepo,
-    appointments: AppointmentsRepo,
-    appointment_types: AppointmentTypesRepo,
     audit: AuditService = Depends(get_audit_service),
 ) -> GoodFaithEstimateResponse:
     """A clinician's draft: on a client's request, or for a client the packet did not reach."""
@@ -213,28 +203,7 @@ def create_estimate(
     tz = _practice_timezone(users, user.id)
     now = utc_now()
     today = local_date(now, tz)
-    booked = [
-        a
-        for a in appointments.list_by_patient(user.id, patient_id)
-        if a.start_at >= now and a.status in ("pending", "confirmed")
-    ]
-    series = (
-        [
-            a
-            for a in booked
-            if booked
-            and (a.recurring_appointment_id or a.id)
-            == (booked[0].recurring_appointment_id or booked[0].id)
-        ]
-        if booked
-        else []
-    )
-    first_type = (
-        appointment_types.get(series[0].appointment_type_id, user.id)
-        if series and series[0].appointment_type_id
-        else None
-    )
-    quoted = quote(series, first_type, resolve_rate_cents(patient.rate_cents, first_type), tz)
+    quoted = next_booking_quote(get_db_session(), patient_id, patient.rate_cents, now, tz)
     lines = (
         [m.to_line() for m in body.line_items]
         if body.line_items
@@ -246,6 +215,10 @@ def create_estimate(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "Add the services and the dates they cover; this client has nothing booked.",
+        )
+    if end < start or end > twelve_months_from(start):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "A period of care runs at most 12 months."
         )
     fields = DraftFields(
         patient_id=patient_id,
@@ -262,15 +235,7 @@ def create_estimate(
         appointment_type_id=quoted.appointment_type_id if quoted else None,
         created_by=user.id,
     )
-    session = get_db_session()
-    try:
-        estimate_id = create_draft(session, fields, now)
-    except Exception as exc:
-        if "ck_good_faith_estimates_period" in str(exc):
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, "A period of care runs at most 12 months."
-            ) from exc
-        raise
+    estimate_id = create_draft(get_db_session(), fields, now)
     row = _estimate(patient_id, str(estimate_id))
     audit.log(
         AuditAction.GOOD_FAITH_ESTIMATE_DRAFTED,

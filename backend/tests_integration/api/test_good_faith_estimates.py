@@ -30,15 +30,12 @@ from app.db.provisioning import create_practice_schema
 from app.models import User
 from app.models.audit import AuditAction
 from app.repositories import (
-    get_appointment_repository,
-    get_appointment_type_repository,
     get_clinician_profile_repository,
     get_patient_repository,
     get_user_repository,
 )
 from app.repositories.audit import InMemoryAuditRepository
 from app.repositories.postgres.appointment import PostgresAppointmentRepository
-from app.repositories.postgres.appointment_type import PostgresAppointmentTypeRepository
 from app.repositories.postgres.patient import PostgresPatientRepository
 from app.routes import good_faith_estimates as routes
 from app.routes.claims import get_billing_profile_loader
@@ -330,8 +327,6 @@ def api(session: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     overrides: dict[Any, Any] = {
         require_baa_acceptance: lambda: _USER,
         get_patient_repository: lambda: PostgresPatientRepository(session),
-        get_appointment_repository: lambda: PostgresAppointmentRepository(session),
-        get_appointment_type_repository: lambda: PostgresAppointmentTypeRepository(session),
         get_user_repository: lambda: SimpleNamespace(
             get_preferences=lambda _uid: SimpleNamespace(timezone="America/New_York")
         ),

@@ -277,6 +277,31 @@ def _covered(session: Session, patient_id: str, quoted: Quote) -> bool:
     )
 
 
+def _quote(
+    types: PostgresAppointmentTypeRepository,
+    booked: list[Appointment],
+    rate_cents: int | None,
+    tz: tzinfo,
+) -> Quote | None:
+    first = booked[0]
+    kind = (
+        types.get(first.appointment_type_id, first.user_id) if first.appointment_type_id else None
+    )
+    return quote(booked, kind, resolve_rate_cents(rate_cents, kind), tz)
+
+
+def next_booking_quote(
+    session: Session, patient_id: str, rate_cents: int | None, now: datetime, tz: tzinfo
+) -> Quote | None:
+    """The quote for the client's soonest booking or series, from any clinician's calendar."""
+    series = _booked_by_series(session, [patient_id], now)
+    if not series:
+        return None
+    return _quote(
+        PostgresAppointmentTypeRepository(session), next(iter(series.values())), rate_cents, tz
+    )
+
+
 def draft_due_estimates(
     session: Session, *, now: datetime, tz_for: Callable[[str], tzinfo]
 ) -> list[str]:
@@ -300,17 +325,7 @@ def draft_due_estimates(
     for booked in _booked_by_series(session, patient_ids, now).values():
         first = booked[0]
         tz = tz_for(first.user_id)
-        appointment_type = (
-            types.get(first.appointment_type_id, first.user_id)
-            if first.appointment_type_id
-            else None
-        )
-        quoted = quote(
-            booked,
-            appointment_type,
-            resolve_rate_cents(rates[first.patient_id], appointment_type),
-            tz,
-        )
+        quoted = _quote(types, booked, rates[first.patient_id], tz)
         if quoted is None:
             continue
         scheduled_at = first.created_at or now
