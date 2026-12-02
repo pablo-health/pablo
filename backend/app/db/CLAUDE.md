@@ -121,11 +121,8 @@ summary that covers the alembic chains too.
    `apply_practice_directory_access`, because that is the only way a
    practice that already exists gets it.
 
-   That isolation contract is verified at **three layers**:
+   That isolation contract is verified in **three places**:
 
-   - **L2 real-time hook** — `.claude/settings.json` PostToolUse hook runs
-     `poetry run python .claude/skills/rls-coverage-check/check.py`
-     automatically after any Edit/Write to `backend/app/db/models.py`.
    - **L3 unit guard (CI)** — `backend/tests/test_enable_rls_policy_coverage.py`
      contains `test_every_real_tenant_table_is_classified` (iterates real ORM
      metadata to catch unclassified tables before integration) and
