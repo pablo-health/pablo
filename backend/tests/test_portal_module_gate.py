@@ -182,13 +182,15 @@ def test_every_patient_route_of_a_module_is_refused_when_the_practice_turned_it_
 #: own account (sign-in, the capability document, the profile), chat (its own
 #: gate, ``enable_patient_portal_chat``) and documents (the upload/download route
 #: intake and messaging share, so gating it would turn one module off from
-#: under another).
+#: under another) and the client's copy of a Good Faith Estimate (a notice the
+#: client must be given).
 NOT_A_MODULE_PREFIXES: tuple[str, ...] = (
     "/api/patient/auth",
     "/api/patient/capabilities",
     "/api/patient/profile",
     "/api/patient/chat",
     "/api/patient/documents",
+    "/api/patient/good-faith-estimates",
 )
 
 

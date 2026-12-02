@@ -111,11 +111,12 @@ class EstimateLine:
     def from_json(cls, data: dict[str, object]) -> EstimateLine:
         unit = data.get("unit_cents")
         code = data.get("service_code")
+        quantity = data.get("quantity")
         return cls(
             description=str(data.get("description") or ""),
             service_code=str(code) if code else None,
             unit_cents=int(unit) if isinstance(unit, int) else None,
-            quantity=int(data.get("quantity") or 1),  # type: ignore[call-overload]
+            quantity=quantity if isinstance(quantity, int) and quantity > 0 else 1,
         )
 
 

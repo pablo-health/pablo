@@ -534,6 +534,7 @@ def _document(
             decrypt_tokens(row.tax_id_encrypted).get("tax_id") if row.tax_id_encrypted else None
         )
         block = ProviderBlock(
+            # Written by provider_snapshot from a ProviderBlock, so every value is str | None.
             **{k: stored.get(k) for k in ProviderBlock.__dataclass_fields__ if k != "tax_id"},  # type: ignore[arg-type]
             tax_id=tax_id,
         )
