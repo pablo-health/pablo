@@ -83,6 +83,12 @@ ANOMALY_FLAGS: tuple[str, ...] = (
     "is_unauthorized_access",
 )
 
+# Flags borrowed from hospital-scale snooping detection: a staffer opening a
+# relative's or a stranger's chart. In a practice with one clinician, that
+# clinician created every chart, so these stay on the rows as evidence but
+# never route a window to the model or raise its severity.
+RELATIONSHIP_FLAGS: tuple[str, ...] = ("is_same_last_name", "is_no_treatment_relationship")
+
 # Hard cap on entries shipped to the model. Flagged rows are always
 # included; the remaining budget is filled with the most recent unflagged
 # rows for context. The ``summary`` block reports the full volume so the
@@ -174,6 +180,7 @@ class AuditReviewService:
         authorized_user_ids: set[str] | None = None,
         review_mode: str = "daily",
         internal_actor_email_pattern: re.Pattern[str] | None = None,
+        practice_member_ids: set[str] | None = None,
     ) -> ReviewPayload:
         """Build the full review payload.
 
@@ -204,6 +211,11 @@ class AuditReviewService:
         ``foreign_actor`` aggregate. When ``None`` (e.g. a self-hosted
         single-tenant install with no roster), the check is skipped rather
         than guessed.
+
+        ``practice_member_ids`` is the practice's own people, without platform
+        admins. When exactly one of them is not an internal actor, the
+        practice is single-clinician and ``RELATIONSHIP_FLAGS`` are
+        informational. ``None`` (no roster) keeps them alarming.
         """
         internal_actors = internal_actor_user_ids or set()
         entries = self._audit.metadata_for_review(
@@ -251,11 +263,26 @@ class AuditReviewService:
         for aggregate in aggregates:
             aggregate["is_internal_actor"] = aggregate["user_id"] in internal_actors
 
+        single_clinician = (
+            practice_member_ids is not None and len(practice_member_ids - internal_actors) == 1
+        )
+        alarm_flags = (
+            tuple(f for f in ANOMALY_FLAGS if f not in RELATIONSHIP_FLAGS)
+            if single_clinician
+            else ANOMALY_FLAGS
+        )
+
         # Deterministic curation: flagged rows (any anomaly, or tied to an
         # aggregate) are always shipped; the rest of the MAX_MODEL_ENTRIES
         # budget is the most recent unflagged rows. ``summary`` carries the
         # full volume so an omitted tail is never mistaken for "all clear".
-        summary = self._build_summary(entries, aggregates, review_mode)
+        summary = self._build_summary(entries, aggregates, review_mode, alarm_flags)
+        summary["single_clinician_practice"] = single_clinician
+        summary["informational_flags"] = (
+            {f: n for f in RELATIONSHIP_FLAGS if (n := sum(1 for e in entries if e.get(f)))}
+            if single_clinician
+            else {}
+        )
         curated = self._curate_entries(entries, aggregates)
         summary["entries_sent"] = len(curated)
         summary["entries_omitted"] = len(entries) - len(curated)
@@ -489,14 +516,13 @@ class AuditReviewService:
         ts = _parse_iso(entry["timestamp"])
         return OFF_HOURS_UTC_START <= ts.hour < OFF_HOURS_UTC_END
 
-    def _is_interesting(self, entry: dict) -> bool:
+    def _is_interesting(self, entry: dict, flags: tuple[str, ...] = ANOMALY_FLAGS) -> bool:
         """A row is "interesting" — not provably routine — when it trips any
-        anomaly flag, lands off-hours, or is a sensitive (export/delete)
-        action. Interesting rows route the window to the model and are
-        always shipped; everything else is routine read/create traffic the
-        deterministic pass already vouched for."""
+        of ``flags``, lands off-hours, or is a sensitive (export/delete)
+        action. Interesting rows are always shipped; those interesting under
+        the practice's alarm flags route the window to the model."""
         return (
-            any(entry.get(flag) for flag in ANOMALY_FLAGS)
+            any(entry.get(flag) for flag in flags)
             or bool(entry.get("is_off_hours"))
             or entry.get("action") in SENSITIVE_ACTIONS
         )
@@ -519,10 +545,14 @@ class AuditReviewService:
         return interesting[:MAX_MODEL_ENTRIES] + sample
 
     def _build_summary(
-        self, entries: list[dict], aggregates: list[dict], review_mode: str
+        self,
+        entries: list[dict],
+        aggregates: list[dict],
+        review_mode: str,
+        alarm_flags: tuple[str, ...] = ANOMALY_FLAGS,
     ) -> dict[str, Any]:
         action_counts: Counter[str] = Counter(e.get("action", "?") for e in entries)
-        flagged = [e for e in entries if self._is_interesting(e)]
+        flagged = [e for e in entries if self._is_interesting(e, alarm_flags)]
         total = len(entries)
         distinct_patients = len({e["patient_id"] for e in entries if e.get("patient_id")})
         entries_per_patient = total / max(distinct_patients, 1)
