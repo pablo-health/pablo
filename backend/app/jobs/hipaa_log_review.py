@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from ..logging_config import configure_job_logging
+from ..reserved_identities import E2E_EMAIL_PATTERN, reserved_identities_honoured
 
 logger = logging.getLogger("hipaa_log_review")
 
@@ -493,7 +494,6 @@ def _deterministic_clean_report(summary: dict[str, Any], review_mode: str) -> st
 def _load_review_payload(
     practice_schema: str, window_hours: int, review_mode: str = "daily"
 ) -> dict[str, Any]:
-    from ..auth.service import E2E_EMAIL_PATTERN  # noqa: PLC0415
     from ..db import create_standalone_session  # noqa: PLC0415
     from ..repositories.postgres.appointment import (  # noqa: PLC0415
         PostgresAppointmentRepository,
@@ -512,10 +512,7 @@ def _load_review_payload(
     # bypass, so a real signup can never reach this set by choosing an
     # address: a deployment that has not asked for test identities reviews
     # an account with that address like any other.
-    reserved_identities_honoured = (
-        settings.allow_reserved_test_identities and not settings.is_prod_project
-    )
-    e2e_identity_pattern = E2E_EMAIL_PATTERN if reserved_identities_honoured else None
+    e2e_identity_pattern = E2E_EMAIL_PATTERN if reserved_identities_honoured(settings) else None
 
     session = create_standalone_session(practice_schema=practice_schema)
     try:
