@@ -1533,18 +1533,15 @@ _OVERLAY_NOT_ROW_SCOPED: set[str] = set()
 #     nothing about anybody. What somebody SENDS BACK is a patient document
 #     linked by a per-patient artifact row, and both of those are
 #     row-scoped.
-#   * companion_auth_challenges / companion_sessions — the portal sign-in
-#     tables (``app.portal``). These need the registration for a sharper
-#     reason than the rest. Both carry ``patient_id``, so the column query
-#     reaches them and the generic branch would hand them the clinician
-#     ``has_patient_access`` policy — which the redemption path can never
-#     satisfy, because it runs BEFORE any principal exists: redeeming the
-#     invitation is what creates one. Their isolation boundary is the tenant
-#     schema, entered from the signature-verified token's tenant claim. The
-#     alternative — arming ``app.current_patient_id`` from the invitation's
-#     claims before the code is checked — was considered and rejected as an
-#     auth-strength inversion: it would scope database access to a patient
-#     who has not completed step-up.
+#   * companion_auth_challenges / companion_sessions and the portal_* passkey
+#     tables — portal sign-in (``app.portal``). They carry ``patient_id``, so
+#     the generic branch would hand them the clinician ``has_patient_access``
+#     policy, which sign-in can never satisfy: redeeming an invitation or
+#     finishing a passkey ceremony runs BEFORE any principal exists. Their
+#     boundary is the tenant schema, entered from the signature-verified
+#     token's tenant claim, or the practice the portal host resolves to.
+#     Arming ``app.current_patient_id`` before step-up was rejected as an
+#     auth-strength inversion.
 _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
     {
         "ehr_routes",
@@ -1561,6 +1558,12 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         "intake_blank_forms",
         "companion_auth_challenges",
         "companion_sessions",
+        "portal_passkey_credentials",
+        "portal_passkey_challenges",
+        "portal_known_browsers",
+        "portal_sign_in_approvals",
+        "portal_client_protection",
+        "portal_step_up_texts",
         # ``import_runs`` — one row per archive import a practice ran. Its preview
         # names every client in the archive (name, birthday, contact details), so
         # it is not content-free; but importing is the practice owner's and
