@@ -7,8 +7,8 @@ import { SetupNav, StepSaveProvider, SetupWizardShell, useStepSave } from "@/com
 import { Skeleton } from "@/components/ui/skeleton"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { usePreferences, useUpdatePreferences } from "@/hooks/usePreferences"
-import { CREDENTIALING_FEATURE } from "@/components/settings/paths"
-import { useFeature } from "@/lib/featureGates"
+import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
+import { useCredentialingOffered } from "@/components/settings/useCredentialingOffered"
 import { type CurrentStateId, stepsForState } from "./routes"
 import { STEP_BODIES } from "./stepBodies"
 import { useBillingSetupDraft } from "./useBillingSetupDraft"
@@ -78,10 +78,19 @@ function GetPaidWizardBody({ onSettled }: GetPaidWizardProps) {
   // A choice saved while credentialing was offered counts only while it still
   // is: without the feature there are no screens for it to add, and the done
   // step must not promise applications nobody will prepare.
-  const credentialingOffered = useFeature(CREDENTIALING_FEATURE)
+  const credentialingOffered = useCredentialingOffered()
   const wantsCredentialing = credentialingOffered && answers.wantsCredentialing
+  // Likewise "I bill insurance myself", for a practice that does not file claims here.
+  const filesClaims = useFilesClaims() === true
+  const state = useMemo(
+    () =>
+      filesClaims
+        ? answers.state
+        : (answers.state?.filter((id) => id !== "own_insurance") ?? null),
+    [filesClaims, answers.state],
+  )
 
-  const steps = stepsForState(people, answers.state, wantsCredentialing, answers.wantsCardPayments)
+  const steps = stepsForState(people, state, wantsCredentialing, answers.wantsCardPayments)
 
   // An unknown id — a step renamed, or one she no longer walks because she
   // unticked what added it — falls back to the start rather than a blank
@@ -142,8 +151,8 @@ function GetPaidWizardBody({ onSettled }: GetPaidWizardProps) {
   )
 
   const confirmChecklist = useCallback(
-    () => apply({ type: "answerChecklist", state: answers.state ?? [] }),
-    [apply, answers.state],
+    () => apply({ type: "answerChecklist", state: state ?? [] }),
+    [apply, state],
   )
 
   // Her real answer, not an absence of one. An empty list is what "not seeing
@@ -234,7 +243,7 @@ function GetPaidWizardBody({ onSettled }: GetPaidWizardProps) {
       }
     >
       <Body
-        selected={answers.state ?? []}
+        selected={state ?? []}
         wantsCredentialing={wantsCredentialing}
         wantsCardPayments={answers.wantsCardPayments}
         onToggle={toggle}

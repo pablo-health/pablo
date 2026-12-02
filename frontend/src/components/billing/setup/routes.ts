@@ -66,8 +66,11 @@ export interface CurrentStateOption {
  * because out-of-network therapists are a large share of private pay and would
  * not otherwise know which line is theirs.
  */
-export function currentStates(people: PeopleWords): readonly CurrentStateOption[] {
-  return [
+export function currentStates(
+  people: PeopleWords,
+  filesClaims: boolean,
+): readonly CurrentStateOption[] {
+  const options: CurrentStateOption[] = [
     {
       id: "self_pay",
       label: `${people.Many} pay me directly`,
@@ -84,6 +87,8 @@ export function currentStates(people: PeopleWords): readonly CurrentStateOption[
       detail: "I have at least one contract in my own name and submit my own claims.",
     },
   ]
+  // A practice that does not file claims here is not asked whether it bills insurers.
+  return filesClaims ? options : options.filter((option) => option.id !== "own_insurance")
 }
 
 /** The question every therapist answers. */

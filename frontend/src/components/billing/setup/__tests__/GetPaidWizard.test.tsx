@@ -29,6 +29,12 @@ const updatePreferences = vi.hoisted(() =>
 const useFeature = vi.hoisted(() => vi.fn((_name: string | undefined) => true))
 vi.mock("@/lib/featureGates", () => ({ useFeature: (name: string | undefined) => useFeature(name) }))
 
+// The practice files claims here unless a test says otherwise.
+const claims = vi.hoisted(() => ({ answer: true as boolean | undefined }))
+vi.mock("@/components/billing/billingSlots.extensions", () => ({
+  useFilesClaims: () => claims.answer,
+}))
+
 vi.mock("@/hooks/usePreferences", () => ({
   usePreferences: (...args: unknown[]) => usePreferences(...args),
   useUpdatePreferences: () => ({ mutateAsync: updatePreferences, isPending: false }),
@@ -71,6 +77,7 @@ const SELF_PAY = /Clients pay me directly/
 beforeEach(() => {
   vi.clearAllMocks()
   useFeature.mockImplementation(() => true)
+  claims.answer = true
   usePreferences.mockReturnValue({ data: prefs() })
 })
 
@@ -224,6 +231,67 @@ describe("a deployment that does not offer credentialing", () => {
     render(<GetPaidWizard />)
 
     expect(screen.queryByText("credentialing record step")).not.toBeInTheDocument()
+  })
+})
+
+describe.each([
+  ["does not file claims here", false],
+  ["has no claims answer yet", undefined],
+])("a practice that %s", (_label, answer) => {
+  beforeEach(() => {
+    claims.answer = answer
+  })
+
+  it("is not asked whether it bills insurance itself", () => {
+    render(<GetPaidWizard />)
+
+    expect(screen.getByText(SELF_PAY)).toBeInTheDocument()
+    expect(screen.queryByText("I bill insurance myself")).not.toBeInTheDocument()
+  })
+
+  it("is not offered credentialing on the plan screen", () => {
+    usePreferences.mockReturnValue({
+      data: prefs({ billing_setup_state: ["self_pay"], billing_setup_step: "plan" }),
+    })
+    render(<GetPaidWizard />)
+
+    expect(screen.queryByTestId("wants-credentialing")).not.toBeInTheDocument()
+  })
+
+  it("does not plan claims from an earlier answer", () => {
+    usePreferences.mockReturnValue({
+      data: prefs({
+        billing_setup_state: ["self_pay", "own_insurance"],
+        billing_setup_step: "plan",
+      }),
+    })
+    render(<GetPaidWizard />)
+
+    expect(
+      screen.queryByText("Claims for contracts you already have in your own name"),
+    ).not.toBeInTheDocument()
+  })
+})
+
+describe("a practice that files claims here", () => {
+  it("is asked whether it bills insurance itself", () => {
+    render(<GetPaidWizard />)
+
+    expect(screen.getByText("I bill insurance myself")).toBeInTheDocument()
+  })
+
+  it("plans claims from its answer", () => {
+    usePreferences.mockReturnValue({
+      data: prefs({
+        billing_setup_state: ["self_pay", "own_insurance"],
+        billing_setup_step: "plan",
+      }),
+    })
+    render(<GetPaidWizard />)
+
+    expect(
+      screen.getByText("Claims for contracts you already have in your own name"),
+    ).toBeInTheDocument()
   })
 })
 

@@ -98,6 +98,11 @@ export interface SettingsItem {
    */
   feature?: string
   /**
+   * Only for a practice that files claims here (`useFilesClaims`). Like
+   * `feature`, a false answer hides the nav item and 404s the route.
+   */
+  claimsOnly?: boolean
+  /**
    * False for a page reached from another page rather than from the nav: a
    * step that belongs to one card should be found on that card. Its route
    * still resolves. Defaults to true.
@@ -289,6 +294,7 @@ const baseGroups: SettingsGroup[] = [
         page: CredentialingStartPage,
         desc: "Start with your NPI. We look up what the registry already knows, so an application asks you for less.",
         feature: CREDENTIALING_FEATURE,
+        claimsOnly: true,
       },
       {
         // Hidden behind a feature no deployment turns on (see
@@ -300,6 +306,7 @@ const baseGroups: SettingsGroup[] = [
         page: CredentialingPage,
         desc: "The older full checklist. Being replaced by the screens above; still here because nothing else reaches the later tiers yet.",
         feature: CREDENTIALING_LEGACY_FEATURE,
+        claimsOnly: true,
       },
     ],
   },
