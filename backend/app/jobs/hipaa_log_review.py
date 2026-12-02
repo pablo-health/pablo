@@ -29,14 +29,24 @@ from typing import Any, NamedTuple
 from ..logging_config import configure_job_logging
 from ..reliability import LLM_JOB, RetryPolicy
 from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
+from .log_review_practice import practice_record, practice_roster, report_header
 
 logger = logging.getLogger("hipaa_log_review")
 
 SYSTEM_PROMPT = """\
-You are a HIPAA compliance analyst reviewing 24 hours of audit log
-metadata from a therapy documentation platform. The input is PHI-free:
-opaque UUIDs, timestamps, action strings, IPs, user agents, and
-field-name diffs.
+You are a HIPAA compliance analyst reviewing one window of audit log
+metadata from a therapy documentation platform. ``summary.review_window``
+gives its length and its dates; use those dates, never "this 24-hour
+period" for a longer window. The input is PHI-free: opaque ids,
+timestamps, action strings, IPs, user agents, field-name diffs, and the
+workforce details below.
+
+``practice`` names the practice under review. ``actors`` maps each
+user_id to that user's role, whether they own the practice, and the time
+spans of all their activity and of their flagged activity. Each anomaly
+you list gives the user_id with its role and owner status, and its own
+date and time range, in UTC and local time as the spans show them. The
+report's header, written after you, puts a name and email to each user_id.
 
 SCOPE — read this first. This input is the audit log of a SINGLE tenant
 for a single time window. Anomaly detection has ALREADY been performed
@@ -147,8 +157,9 @@ End the report with exactly one line in this form — the highest
 severity among the anomalies you listed, or NONE when there are none:
 Overall severity: HIGH|MEDIUM|LOW|NONE
 
-Reference users/patients by UUID only; never invent identifying
-information. If the input is empty or too sparse, say so and stop.
+Refer to users and clients by id only: the input carries no person's
+name, so never write or guess one. If the input is
+empty or too sparse, say so and stop.
 """
 
 
@@ -416,12 +427,14 @@ def _review_tenant(
     # only when there is a genuine anomaly cluster worth narrating.
     if not summary["needs_model_review"]:
         report = _deterministic_clean_report(summary, review_mode)
-        severity = _parse_severity(report)
     else:
         report = _ask_model(payload, review_mode=review_mode)
         if summary.get("informational_flags"):
             report += f"\n{SINGLE_CLINICIAN_NOTE}\n"
-        severity = _parse_severity(report)
+    # Severity comes from the body alone: the header carries names, which a
+    # user chooses and could shape like a severity line.
+    severity = _parse_severity(report)
+    report = report_header(payload) + report
 
     report_path = _write_report(
         report, gcs_bucket, review_mode=review_mode, tenant_schema=practice_schema
@@ -490,12 +503,8 @@ def _deterministic_clean_report(summary: dict[str, Any], review_mode: str) -> st
     informational: dict[str, int] = summary.get("informational_flags") or {}
     window = "30-day" if review_mode == "monthly" else "24-hour"
     if total == 0:
-        return (
-            f"# HIPAA Log Review\n\nNo audit activity in the {window} window.\n\n"
-            "Overall severity: NONE\n"
-        )
+        return f"No audit activity in the {window} window.\n\nOverall severity: NONE\n"
     return (
-        "# HIPAA Log Review\n\n"
         "## Summary\n"
         f"Reviewed {total} audit entries ({summary['distinct_users']} users, "
         f"{summary['distinct_patients']} patients) over the {window} window. "
@@ -533,12 +542,14 @@ def _load_review_payload(
     )
     from ..repositories.postgres.user import PostgresUserRepository  # noqa: PLC0415
     from ..services.audit_review_service import AuditReviewService  # noqa: PLC0415
+    from ..services.refill_turnaround import owner_and_zone  # noqa: PLC0415
     from ..settings import get_settings  # noqa: PLC0415
 
     settings = get_settings()
     session = create_standalone_session(practice_schema=practice_schema)
     try:
-        roster = _practice_roster(session, practice_schema)
+        roster = practice_roster(session, practice_schema)
+        practice = practice_record(session, practice_schema)
         service = AuditReviewService(
             audit_repo=PostgresAuditRepository(session),
             patient_repo=PostgresPatientRepository(session),
@@ -553,52 +564,15 @@ def _load_review_payload(
             review_mode=review_mode,
             internal_actor_email_pattern=settings.reserved_e2e_email_pattern,
             practice_member_ids=roster.members if roster else None,
+            practice_owner_email=practice["owner_email"],
+            display_timezone=owner_and_zone(session, practice_schema)[1],
         )
-        return payload.to_dict()
+        out = payload.to_dict()
+        out["practice"] = {k: v for k, v in practice.items() if k != "owner_email"}
+        out["people"] = payload.people
+        return out
     finally:
         session.close()
-
-
-class Roster(NamedTuple):
-    members: set[str]
-    admins: set[str]
-
-
-def _practice_roster(session: Any, practice_schema: str) -> Roster | None:
-    """The user_ids that legitimately act in ``practice_schema``: its members
-    (``platform.email_tenant_mappings`` plus the owner) and the platform
-    admins, kept apart because only members say how many clinicians it has.
-
-    ``None`` when the schema has no platform tenant_id: "foreign actor" is
-    then undefined and the check is skipped, not guessed. Emails match
-    case-insensitively.
-    """
-    from sqlalchemy import text  # noqa: PLC0415
-
-    tenant_id = session.execute(
-        text("SELECT tenant_id FROM platform.practices WHERE schema_name = :s"),
-        {"s": practice_schema},
-    ).scalar()
-    if not tenant_id:
-        return None
-
-    members = session.execute(
-        text(
-            "SELECT u.id FROM platform.users u "
-            "JOIN platform.email_tenant_mappings m "
-            "  ON lower(u.email) = lower(m.email) "
-            "WHERE m.tenant_id = :tid "
-            "UNION "
-            "SELECT u.id FROM platform.users u "
-            "JOIN platform.practices p ON lower(p.owner_email) = lower(u.email) "
-            "WHERE p.tenant_id = :tid"
-        ),
-        {"tid": tenant_id},
-    ).fetchall()
-    admins = session.execute(
-        text("SELECT id FROM platform.users WHERE is_platform_admin = TRUE")
-    ).fetchall()
-    return Roster(members={str(r[0]) for r in members}, admins={str(r[0]) for r in admins})
 
 
 def _ask_model(
@@ -614,7 +588,9 @@ def _ask_model(
     system_prompt = SYSTEM_PROMPT
     if review_mode == "monthly":
         system_prompt += (
-            "\n\nMONTHLY ROLLUP MODE: the window is 30 days, not 24 hours. "
+            "\n\nMONTHLY ROLLUP MODE: the window is 30 days, not 24 hours; state "
+            "its start and end dates from summary.review_window, and date each "
+            "anomaly, so a reader never takes it for the window's last day. "
             "Focus on slow-burn patterns that daily reviews would miss — e.g., a user "
             "steadily accumulating access to new patients over weeks, gradual shifts "
             "in hour-of-day distribution, sustained elevated export rates. Point-in-time "
@@ -627,11 +603,14 @@ def _ask_model(
     # Thinking models spend part of the output budget on reasoning before
     # emitting the report; size generously so the narrative isn't truncated.
     max_output_tokens = int(os.environ.get("HIPAA_REVIEW_MAX_OUTPUT_TOKENS", "8192"))
+    # Names stay out of the model's input; the report header adds them.
+    model_input = {k: v for k, v in payload.items() if k != "people"}
     monthly = review_mode == "monthly"
     default_timeout = MONTHLY_TIMEOUT_SECONDS if monthly else DEFAULT_VERTEX_TIMEOUT_SECONDS
     timeout_seconds = float(os.environ.get("HIPAA_REVIEW_TIMEOUT_SECONDS", default_timeout))
     user_content = (
-        f"Review the following audit log entries:\n\n```json\n{json.dumps(payload, indent=2)}\n```"
+        "Review the following audit log entries:\n\n"
+        f"```json\n{json.dumps(model_input, indent=2)}\n```"
     )
     # The gateway writes the per-call usage record (tokens, latency, tenant
     # from the request context); ``tenant_schema`` only names the report.
