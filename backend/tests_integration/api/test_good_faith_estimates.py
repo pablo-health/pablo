@@ -8,10 +8,10 @@ constraints and queries are the ones that ship.
 
 from __future__ import annotations
 
-import base64
 import itertools
 import os
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -26,6 +26,7 @@ from app.claims import good_faith_estimate_records as records
 from app.db import arm_current_user_id, set_tenant_schema
 from app.db.good_faith_estimate_models import GoodFaithEstimateRow
 from app.db.models import AppointmentTypeRow, PatientClinicianRow, PatientRow
+from app.db.platform_models import PlatformUserRow, PracticeRow
 from app.db.provisioning import create_practice_schema
 from app.models import User
 from app.models.audit import AuditAction
@@ -42,14 +43,15 @@ from app.routes.claims import get_billing_profile_loader
 from app.routes.superbills import get_billing_tax_id_loader
 from app.scheduling_engine.models.appointment import Appointment
 from app.services import AuditService, get_audit_service
-from app.settings import get_settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
+from tests.test_intake_blank_forms_api import _FakeStorage
 
-from tests_integration.api.test_enrollment_task_routes import (  # noqa: F401 — a fixture, used by name
+from tests_integration.api.test_enrollment_task_routes import (  # noqa: F401 — fixtures, used by name
     _SCHEMA,
+    _encryption_key,
     engine,
 )
 
@@ -64,6 +66,7 @@ pytestmark = pytest.mark.skipif(
 
 _TZ = ZoneInfo("America/New_York")
 _USER_ID = str(uuid.uuid4())
+_OTHER_ID = str(uuid.uuid4())
 _OTHER_SCHEMA = f"{_SCHEMA}_gfe_b"
 _TABLES = (
     "good_faith_estimates",
@@ -78,14 +81,6 @@ _MINUTES = itertools.count()  # one clinician's calendar refuses two bookings at
 
 def _ny(day: date, hour: int = 0, minute: int = 30) -> datetime:
     return datetime(day.year, day.month, day.day, hour, minute, tzinfo=_TZ).astimezone(UTC)
-
-
-@pytest.fixture(autouse=True)
-def _encryption_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setenv("GOOGLE_CALENDAR_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -126,12 +121,12 @@ def _patient(session: Session, *, pays: bool | None = True, rate: int | None = N
     return patient_id
 
 
-def _type(session: Session, fee: int | None = 15000, cpt: str = "90837") -> str:
+def _type(
+    session: Session, fee: int | None = 15000, cpt: str = "90837", name: str = "Therapy"
+) -> str:
     type_id = str(uuid.uuid4())
     session.add(
-        AppointmentTypeRow(
-            id=type_id, user_id=_USER_ID, name="Therapy", default_fee_cents=fee, cpt=cpt
-        )
+        AppointmentTypeRow(id=type_id, user_id=_USER_ID, name=name, default_fee_cents=fee, cpt=cpt)
     )
     session.flush()
     return type_id
@@ -145,6 +140,7 @@ def _book(
     *,
     weeks: int = 1,
     booked_at: datetime = _BOOKED_ON,
+    clinician: str = _USER_ID,
 ) -> None:
     series = str(uuid.uuid4()) if weeks > 1 else None
     slot = next(_MINUTES)
@@ -153,7 +149,7 @@ def _book(
         PostgresAppointmentRepository(session).create(
             Appointment(
                 id=series if (series and i == 0) else str(uuid.uuid4()),
-                user_id=_USER_ID,
+                user_id=clinician,
                 patient_id=patient_id,
                 title="Session",
                 start_at=start,
@@ -264,6 +260,33 @@ def test_an_issued_estimate_covers_later_bookings_until_the_fee_changes(session:
     assert draft.supersedes_id == first.id
 
 
+def test_a_new_service_carries_the_series_forward_so_superseding_loses_nothing(
+    session: Session,
+) -> None:
+    patient = _patient(session)
+    _book(session, patient, _type(session), date(2027, 3, 8), weeks=8)
+    _sweep(session, _ny(date(2027, 3, 2)))
+    [series] = _estimates(session, patient)
+    _issue(session, series, _ny(date(2027, 3, 2), 9))
+
+    family = _type(session, fee=20000, cpt="90847", name="Family")
+    _book(session, patient, family, date(2027, 4, 19), booked_at=_ny(date(2027, 4, 5), 10))
+    [draft_id] = _sweep(session, _ny(date(2027, 4, 8), 9))
+    draft = session.get(GoodFaithEstimateRow, draft_id)
+    assert draft is not None
+    assert [(ln["service_code"], ln["unit_cents"]) for ln in draft.line_items] == [
+        ("90847", 20000),
+        ("90837", 15000),
+    ]
+    assert draft.period_end - draft.period_start == timedelta(days=365)
+    _issue(session, draft, _ny(date(2027, 4, 8), 10))
+    session.refresh(series)
+    assert series.status == "superseded"
+    assert _sweep(session, _ny(date(2027, 4, 12), 9)) == []
+    [live] = [r for r in _estimates(session, patient) if r.status == "issued"]
+    assert {ln["service_code"] for ln in live.line_items} == {"90837", "90847"}
+
+
 def test_issue_refuses_an_unpriced_line(session: Session) -> None:
     patient = _patient(session)
     _book(session, patient, _type(session, fee=None), date(2027, 3, 8))
@@ -287,6 +310,7 @@ _USER = User(
     baa_accepted_at=_BOOKED_ON,
     baa_version="2024-01-01",
 )
+_OTHER = replace(_USER, id=_OTHER_ID, email="jo@example.com", name="Jo Okafor")
 _PROFILE = {
     "legal_name": "Riverbend Counseling LLC",
     "tax_id_type": "ein",
@@ -299,26 +323,13 @@ _PROFILE = {
 }
 
 
-class _Storage:
-    def __init__(self) -> None:
-        self.objects: dict[str, bytes] = {}
-
-    def upload_bytes(
-        self, *, bucket: str, object_name: str, data: bytes, content_type: str
-    ) -> None:
-        self.objects[object_name] = data
-
-    def download_bytes(self, *, bucket: str, object_name: str) -> bytes:
-        return self.objects[object_name]
-
-
 @pytest.fixture
 def api(session: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     app = FastAPI()
     register_exception_handlers(app)
     for router in (routes.router, routes.practice_router, routes.patient_router):
         app.include_router(router)
-    storage = _Storage()
+    storage = _FakeStorage()
     audit_repo = InMemoryAuditRepository()
     acting: dict[str, Any] = {"patient": None, "session": session}
     monkeypatch.setattr(routes, "get_db_session", lambda: acting["session"])
@@ -326,7 +337,8 @@ def api(session: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         require_baa_acceptance: lambda: _USER,
         get_patient_repository: lambda: PostgresPatientRepository(session),
         get_user_repository: lambda: SimpleNamespace(
-            get_preferences=lambda _uid: SimpleNamespace(timezone="America/New_York")
+            get_preferences=lambda _uid: SimpleNamespace(timezone="America/New_York"),
+            get={_USER_ID: _USER, _OTHER_ID: _OTHER}.get,
         ),
         get_clinician_profile_repository: lambda: SimpleNamespace(get=lambda _uid: None),
         get_billing_tax_id_loader: lambda: "84-4459714",
@@ -375,12 +387,11 @@ def test_clinician_drafts_on_request_edits_issues_and_voids(
     issued = client.post(f"{base}/{estimate}/issue")
     assert issued.status_code == 200, issued.text
     assert issued.headers["content-type"] == "application/pdf"
-    with pymupdf.open(stream=issued.content, filetype="pdf") as doc:
-        printed = " ".join(" ".join(p.get_text().split()) for p in doc)
+    printed = _printed(issued.content)
     for element in ("Avery Lane", "84-4459714", "1999999984", "F41.1", "not a contract"):
         assert element in printed, element
     [key] = api["storage"].objects
-    assert api["storage"].objects[key] == issued.content
+    assert api["storage"].objects[key][0] == issued.content
     assert client.post(f"{base}/{estimate}/issue").status_code == 409
     assert client.patch(f"{base}/{estimate}", json={"diagnosis_codes": []}).status_code == 409
     assert client.get(f"{base}/{estimate}/pdf").content == issued.content
@@ -401,6 +412,67 @@ def test_clinician_drafts_on_request_edits_issues_and_voids(
         assert str(action) in actions
     for entry in api["audit"].all():
         assert "Avery" not in str(entry.changes)
+
+
+def _printed(pdf: bytes) -> str:
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        return " ".join(" ".join(p.get_text().split()) for p in doc)
+
+
+def test_the_estimate_names_the_bookings_clinician_and_the_local_issue_date(
+    session: Session, api: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patient = _patient(session, rate=15000)
+    _book(session, patient, _type(session), date(2027, 3, 8), clinician=_OTHER_ID)
+    [draft_id] = _sweep(session, _ny(date(2027, 3, 2)))
+    monkeypatch.setattr(
+        routes, "utc_now", lambda: _ny(date(2027, 3, 2), 20)
+    )  # 01:00 UTC on the 3rd
+    issued = api["client"].post(f"/api/patients/{patient}/good-faith-estimates/{draft_id}/issue")
+    assert issued.status_code == 200, issued.text
+    printed = _printed(issued.content)
+    assert "Jo Okafor" in printed
+    assert "Sam Rivera" not in printed
+    assert "Issued 03/02/2027" in printed
+
+
+def test_without_a_booking_the_estimate_names_the_primary_clinician_or_refuses(
+    session: Session, api: dict[str, Any]
+) -> None:
+    patient = _patient(session)
+    draft = {"requested": True, "line_items": [{"description": "Therapy", "unit_cents": 15000}]}
+    base = f"/api/patients/{patient}/good-faith-estimates"
+    draft["period_start"] = draft["period_end"] = "2027-03-08"
+    first = api["client"].post(base, json=draft).json()["id"]
+    refused = api["client"].post(f"{base}/{first}/issue")
+    assert refused.status_code == 422
+    assert "provider.clinician" in refused.text
+
+    # The caller co-treats; the client's primary clinician is a colleague.
+    session.execute(
+        update(PatientClinicianRow)
+        .where(PatientClinicianRow.patient_id == patient)
+        .values(role="co_treating")
+    )
+    session.add(
+        PlatformUserRow(id=_OTHER_ID, email=_OTHER.email, name=_OTHER.name, created_at=_BOOKED_ON)
+    )
+    session.flush()
+    session.add(
+        PracticeRow(
+            id=str(uuid.uuid4()),
+            name="Riverbend",
+            schema_name=_SCHEMA,
+            owner_email=_OTHER.email,
+            owner_user_id=_OTHER_ID,
+            created_at=_BOOKED_ON,
+        )
+    )
+    session.add(PatientClinicianRow(patient_id=patient, user_id=_OTHER_ID, granted_by=_OTHER_ID))
+    session.flush()
+    issued = api["client"].post(f"{base}/{first}/issue")
+    assert issued.status_code == 200, issued.text
+    assert "Jo Okafor" in _printed(issued.content)
 
 
 def test_practice_drafts_list_flags_overdue(session: Session, api: dict[str, Any]) -> None:

@@ -43,6 +43,7 @@ from ..claims.good_faith_estimate_records import (
 from ..claims.superbill import ProviderBlock, provider_block
 from ..db import get_db_session
 from ..db.good_faith_estimate_models import GoodFaithEstimateRow  # noqa: TC001 — read at runtime
+from ..db.models import AppointmentRow
 from ..models.audit import AuditAction, ResourceType
 from ..models.good_faith_estimate import (
     CreateGoodFaithEstimateRequest,
@@ -51,6 +52,7 @@ from ..models.good_faith_estimate import (
     GoodFaithEstimateResponse,
     UpdateGoodFaithEstimateRequest,
 )
+from ..portal.clinicians import primary_clinician_id
 from ..repositories import (
     get_clinician_profile_repository,
     get_patient_repository,
@@ -59,7 +61,6 @@ from ..repositories import (
 from ..scheduling_engine.services.business_days import local_date
 from ..services import AuditService, get_audit_service
 from ..services.file_storage import FileStorageProvider, file_storage_from_settings
-from ..services.token_encryption import decrypt_tokens
 from ..settings import Settings, get_settings
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
@@ -68,6 +69,7 @@ from .superbills import get_billing_tax_id_loader
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from datetime import tzinfo
 
     from ..models import Patient, User
     from ..repositories.clinician_profile import ClinicianProfileRepository
@@ -309,6 +311,7 @@ def issue_estimate(
     request: Request,
     user: CurrentUser,
     patients: PatientsRepo,
+    users: UsersRepo,
     clinician_profiles: ClinicianProfilesRepo,
     tax_id: TaxId,
     billing_profile: BillingProfile,
@@ -320,15 +323,25 @@ def issue_estimate(
     """Issue a draft: the PDF is rendered, stored on the client record and returned."""
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
     row = _estimate(patient_id, estimate_id)
+    clinician = _rendering_clinician(row, str(tenant.practice_schema or ""), users)
+    if clinician is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            EstimateIncompleteResponse(
+                message="This client has no clinician to name on the estimate.",
+                missing=["provider.clinician"],
+            ).model_dump(),
+        )
     block = provider_block(
-        billing_snapshot(billing_profile, clinician_profiles.get(user.id), user),
+        billing_snapshot(billing_profile, clinician_profiles.get(clinician.id), clinician),
         tax_id,
         clinician_profiles.get,
     )
+    tz = _practice_timezone(users, user.id)
     now = utc_now()
 
     def store(frozen: GoodFaithEstimateRow) -> tuple[bytes, str]:
-        pdf = render_estimate_pdf(_document(frozen, patient, block))
+        pdf = render_estimate_pdf(_document(frozen, patient, block, tz))
         key = f"{tenant.practice_schema or 'default'}/{_CATEGORY}/{frozen.id}.pdf"
         storage.upload_bytes(
             bucket=bucket, object_name=key, data=pdf, content_type="application/pdf"
@@ -525,20 +538,22 @@ def provider_snapshot(block: ProviderBlock) -> dict[str, object]:
     return snapshot
 
 
+def _rendering_clinician(
+    row: GoodFaithEstimateRow, schema: str, users: UserRepository
+) -> User | None:
+    """Who gives the services: the booking's clinician, else the client's primary clinician."""
+    session = get_db_session()
+    booking = session.get(AppointmentRow, row.appointment_id) if row.appointment_id else None
+    if booking is not None:
+        clinician_id: str | None = booking.user_id
+    else:
+        clinician_id = primary_clinician_id(session, schema, row.patient_id) if schema else None
+    return users.get(clinician_id) if clinician_id else None
+
+
 def _document(
-    row: GoodFaithEstimateRow, patient: Patient, block: ProviderBlock | None = None
+    row: GoodFaithEstimateRow, patient: Patient, block: ProviderBlock, tz: tzinfo
 ) -> EstimateDocument:
-    if block is None:
-        stored = dict(row.provider or {})
-        tax_id = (
-            decrypt_tokens(row.tax_id_encrypted).get("tax_id") if row.tax_id_encrypted else None
-        )
-        block = ProviderBlock(
-            # Written by provider_snapshot from a ProviderBlock, so every value is str | None.
-            **{k: stored.get(k) for k in ProviderBlock.__dataclass_fields__ if k != "tax_id"},  # type: ignore[arg-type]
-            tax_id=tax_id,
-        )
-    issued = row.issued_at or utc_now()
     return EstimateDocument(
         provider=block,
         patient=client_snapshot(patient),
@@ -546,5 +561,5 @@ def _document(
         diagnosis_codes=tuple(row.diagnosis_codes),
         period_start=row.period_start,
         period_end=row.period_end,
-        issued_on=issued.date(),
+        issued_on=local_date(row.issued_at or utc_now(), tz),
     )

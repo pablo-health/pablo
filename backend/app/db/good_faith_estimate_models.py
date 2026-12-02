@@ -33,19 +33,19 @@ TRIGGERS = ("packet", "scheduled", "requested", "reissue")
 DELIVERIES = ("packet_signature", "clinician")
 
 
-def _in(column: str, values: tuple[str, ...]) -> str:
-    return f"{column} IN ({_sql_in_list(values)})"
-
-
 class GoodFaithEstimateRow(Base):
     """One estimate. ``draft_key`` makes the deadline job's draft once per service and fee."""
 
     __tablename__ = "good_faith_estimates"
     __table_args__ = (
-        CheckConstraint(_in("status", STATUSES), name="ck_good_faith_estimates_status"),
-        CheckConstraint(_in("trigger", TRIGGERS), name="ck_good_faith_estimates_trigger"),
         CheckConstraint(
-            f"delivered_via IS NULL OR {_in('delivered_via', DELIVERIES)}",
+            f"status IN ({_sql_in_list(STATUSES)})", name="ck_good_faith_estimates_status"
+        ),
+        CheckConstraint(
+            f"trigger IN ({_sql_in_list(TRIGGERS)})", name="ck_good_faith_estimates_trigger"
+        ),
+        CheckConstraint(
+            f"delivered_via IS NULL OR delivered_via IN ({_sql_in_list(DELIVERIES)})",
             name="ck_good_faith_estimates_delivered_via",
         ),
         CheckConstraint(

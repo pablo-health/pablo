@@ -264,17 +264,41 @@ def _booked_by_series(session: Session, patient_ids: Iterable[str], now: datetim
     return series
 
 
-def _covered(session: Session, patient_id: str, quoted: Quote) -> bool:
-    live = session.execute(
-        select(GoodFaithEstimateRow).where(
-            GoodFaithEstimateRow.patient_id == patient_id,
-            GoodFaithEstimateRow.status.in_(LIVE_STATUSES),
-        )
-    ).scalars()
-    return any(
-        covers(lines_of(row), row.period_start, row.period_end, quoted.period_start, quoted.line)
-        for row in live
+def _live_estimates(session: Session, patient_id: str) -> list[GoodFaithEstimateRow]:
+    return list(
+        session.execute(
+            select(GoodFaithEstimateRow).where(
+                GoodFaithEstimateRow.patient_id == patient_id,
+                GoodFaithEstimateRow.status.in_(LIVE_STATUSES),
+            )
+        ).scalars()
     )
+
+
+def _held_by(rows: Iterable[GoodFaithEstimateRow], quoted: Quote) -> list[GoodFaithEstimateRow]:
+    return [
+        row
+        for row in rows
+        if covers(lines_of(row), row.period_start, row.period_end, quoted.period_start, quoted.line)
+    ]
+
+
+def _carried(live: list[GoodFaithEstimateRow], quoted: Quote, others: list[Quote]) -> list[Quote]:
+    """The client's other bookings an issued estimate holds that issuing ``quoted`` supersedes.
+
+    ``issue`` supersedes every issued estimate overlapping the new period, so the new draft
+    quotes what they held again, from today's calendar and fees.
+    """
+    return [
+        other
+        for other in others
+        if any(
+            row.status == "issued"
+            and row.period_start <= quoted.period_end
+            and row.period_end >= quoted.period_start
+            for row in _held_by(live, other)
+        )
+    ]
 
 
 def _quote(
@@ -309,7 +333,8 @@ def draft_due_estimates(
 
     A priced booking is drafted from the start of its due-by day (the packet had until then);
     an unpriced one at once, so the clinician can set the fee. Bookings fewer than 3 business
-    days out are not drafted. Running twice drafts nothing new (``draft_key``).
+    days out are not drafted. Running twice drafts nothing new (``draft_key``). A draft also
+    quotes the client's other bookings that the estimates it will supersede hold.
     """
     patient_ids = self_pay_patient_ids(session)
     if not patient_ids:
@@ -321,40 +346,45 @@ def draft_due_estimates(
             select(PatientRow.id, PatientRow.rate_cents).where(PatientRow.id.in_(patient_ids))
         )
     }
-    created: list[str] = []
+    by_patient: dict[str, list[tuple[Appointment, Quote]]] = {}
     for booked in _booked_by_series(session, patient_ids, now).values():
         first = booked[0]
-        tz = tz_for(first.user_id)
-        quoted = _quote(types, booked, rates[first.patient_id], tz)
-        if quoted is None:
-            continue
-        scheduled_at = first.created_at or now
-        due_by = due_by_at_scheduling(local_date(scheduled_at, tz), quoted.period_start)
-        if due_by is None:
-            continue
-        if quoted.priced and local_date(now, tz) < due_by:
-            continue
-        if _covered(session, first.patient_id, quoted):
-            continue
-        estimate_id = create_draft(
-            session,
-            DraftFields(
-                patient_id=first.patient_id,
-                trigger="scheduled",
-                period_start=quoted.period_start,
-                period_end=quoted.period_end,
-                lines=[quoted.line],
-                due_by=due_by,
-                scheduled_at=scheduled_at,
-                appointment_id=quoted.appointment_id,
-                appointment_type_id=quoted.appointment_type_id,
-                draft_key=(
-                    f"scheduled:{quoted.series_id}:{quoted.line.service_code}:"
-                    f"{quoted.line.unit_cents}"
+        quoted = _quote(types, booked, rates[first.patient_id], tz_for(first.user_id))
+        if quoted is not None:
+            by_patient.setdefault(first.patient_id, []).append((first, quoted))
+    created: list[str] = []
+    for patient_id, quotes in by_patient.items():
+        for first, quoted in quotes:
+            tz = tz_for(first.user_id)
+            scheduled_at = first.created_at or now
+            due_by = due_by_at_scheduling(local_date(scheduled_at, tz), quoted.period_start)
+            if due_by is None or (quoted.priced and local_date(now, tz) < due_by):
+                continue
+            live = _live_estimates(session, patient_id)
+            if _held_by(live, quoted):
+                continue
+            carried = _carried(live, quoted, [q for _, q in quotes if q is not quoted])
+            start = min(q.period_start for q in [quoted, *carried])
+            end = min(max(q.period_end for q in [quoted, *carried]), twelve_months_from(start))
+            estimate_id = create_draft(
+                session,
+                DraftFields(
+                    patient_id=patient_id,
+                    trigger="scheduled",
+                    period_start=start,
+                    period_end=end,
+                    lines=[quoted.line, *(q.line for q in carried)],
+                    due_by=due_by,
+                    scheduled_at=scheduled_at,
+                    appointment_id=quoted.appointment_id,
+                    appointment_type_id=quoted.appointment_type_id,
+                    draft_key=(
+                        f"scheduled:{quoted.series_id}:{quoted.line.service_code}:"
+                        f"{quoted.line.unit_cents}"
+                    ),
                 ),
-            ),
-            now,
-        )
-        if estimate_id is not None:
-            created.append(estimate_id)
+                now,
+            )
+            if estimate_id is not None:
+                created.append(estimate_id)
     return created
