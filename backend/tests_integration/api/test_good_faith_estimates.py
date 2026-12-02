@@ -255,9 +255,7 @@ def test_an_issued_estimate_covers_later_bookings_until_the_fee_changes(session:
     assert _sweep(session, _ny(date(2027, 5, 10), 9)) == []
 
     # The client's fee changes: the next booking needs a new estimate, which supersedes.
-    session.execute(
-        update(PatientRow).where(PatientRow.id == patient).values(rate_cents=12000)
-    )
+    session.execute(update(PatientRow).where(PatientRow.id == patient).values(rate_cents=12000))
     assert len(_sweep(session, _ny(date(2027, 5, 10), 9))) == 1
     draft = next(r for r in _estimates(session, patient) if r.status == "draft")
     _issue(session, draft, _ny(date(2027, 5, 10), 10))
