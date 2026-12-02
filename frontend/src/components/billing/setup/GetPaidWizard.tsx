@@ -150,9 +150,11 @@ function GetPaidWizardBody({ onSettled }: GetPaidWizardProps) {
     [apply],
   )
 
+  // Saves the stored list, not the filtered one: while the claims answer is
+  // pending or false, a hidden "I bill insurance myself" is kept, not erased.
   const confirmChecklist = useCallback(
-    () => apply({ type: "answerChecklist", state: state ?? [] }),
-    [apply, state],
+    () => apply({ type: "answerChecklist", state: answers.state ?? [] }),
+    [apply, answers.state],
   )
 
   // Her real answer, not an absence of one. An empty list is what "not seeing

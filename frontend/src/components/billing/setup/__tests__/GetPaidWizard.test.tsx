@@ -271,6 +271,21 @@ describe.each([
       screen.queryByText("Claims for contracts you already have in your own name"),
     ).not.toBeInTheDocument()
   })
+
+  // Hidden is not deleted: a pending read must not erase an answer the
+  // practice will need once it turns out to file claims.
+  it("keeps an earlier answer it does not show when she continues", () => {
+    usePreferences.mockReturnValue({
+      data: prefs({ billing_setup_state: ["self_pay", "own_insurance"] }),
+    })
+    render(<GetPaidWizard />)
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }))
+
+    expect(updatePreferences).toHaveBeenCalledWith(
+      expect.objectContaining({ billing_setup_state: ["self_pay", "own_insurance"] }),
+    )
+  })
 })
 
 describe("a practice that files claims here", () => {
