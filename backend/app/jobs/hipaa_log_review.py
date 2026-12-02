@@ -522,7 +522,6 @@ def _informational_anomalies(informational: dict[str, int]) -> str:
 def _load_review_payload(
     practice_schema: str, window_hours: int, review_mode: str = "daily"
 ) -> dict[str, Any]:
-    from ..auth.service import E2E_EMAIL_PATTERN  # noqa: PLC0415
     from ..db import create_standalone_session  # noqa: PLC0415
     from ..repositories.postgres.appointment import (  # noqa: PLC0415
         PostgresAppointmentRepository,
@@ -537,13 +536,6 @@ def _load_review_payload(
     from ..settings import get_settings  # noqa: PLC0415
 
     settings = get_settings()
-    # Withheld in a production project, exactly as the reserved identity's
-    # own sign-in bypass is, so a real signup can never reach this set by
-    # choosing an address. Even outside production the pattern is anchored
-    # and names a domain the deployment owns, so matching it is not
-    # something an outside account can arrange for itself.
-    e2e_identity_pattern = None if settings.is_prod_project else E2E_EMAIL_PATTERN
-
     session = create_standalone_session(practice_schema=practice_schema)
     try:
         roster = _practice_roster(session, practice_schema)
@@ -559,7 +551,7 @@ def _load_review_payload(
             internal_actor_user_ids=settings.internal_actor_user_ids,
             authorized_user_ids=roster.members | roster.admins if roster else None,
             review_mode=review_mode,
-            internal_actor_email_pattern=e2e_identity_pattern,
+            internal_actor_email_pattern=settings.reserved_e2e_email_pattern,
             practice_member_ids=roster.members if roster else None,
         )
         return payload.to_dict()

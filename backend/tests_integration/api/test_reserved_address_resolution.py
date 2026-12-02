@@ -173,6 +173,14 @@ def _rows(engine: Engine, email: str) -> SimpleNamespace:
     )
 
 
+@pytest.fixture(autouse=True)
+def _reserved_identities_honoured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These are about a deployment that has asked for test identities."""
+    from app.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "allow_reserved_test_identities", True)
+
+
 @pytest.mark.parametrize("restrict_signups", [True, False])
 def test_an_unmapped_reserved_address_resolves_to_no_practice(
     fastapi_app: FastAPI,

@@ -8,6 +8,7 @@ assert the orchestration logic around it.
 
 import json
 import logging
+import re
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -589,6 +590,25 @@ class TestRunRecord:
             uri = hipaa_log_review._write_run_record({"mode": "daily"}, gcs_bucket=None)
         assert uri is None
         client_cls.assert_not_called()
+
+
+class TestReservedIdentityPattern:
+    """The review sets aside as internal only the address shape the settings
+    hand it: none where reserved identities are not honoured."""
+
+    @pytest.mark.parametrize("pattern", [re.compile("^e2etest-"), None])
+    def test_the_pattern_comes_from_settings(self, pattern: object) -> None:
+        with (
+            patch("app.settings.get_settings") as get_settings,
+            patch("app.db.create_standalone_session"),
+            patch.object(hipaa_log_review, "_practice_roster", return_value=None),
+            patch("app.services.audit_review_service.AuditReviewService") as service_cls,
+        ):
+            get_settings.return_value.reserved_e2e_email_pattern = pattern
+            hipaa_log_review._load_review_payload("practice_x", 24)
+
+        kwargs = service_cls.return_value.compute_payload.call_args.kwargs
+        assert kwargs["internal_actor_email_pattern"] is pattern
 
 
 class TestSingleClinicianInformational:
