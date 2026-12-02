@@ -30,7 +30,7 @@ from ..repositories import (
     get_identity_repository,
     get_user_repository,
 )
-from ..reserved_identities import is_reserved_address, reserved_identities_honoured
+from ..reserved_identities import E2E_EMAIL_PATTERN, PENTEST_EMAIL_PATTERN
 from ..settings import Settings, get_settings
 from ..utcnow import utc_now
 from ..version_check import check_client_version
@@ -669,11 +669,11 @@ def _is_reserved_test_email(email: str) -> bool:
 
     Firebase does not verify the address at sign-up, so anyone can mint a
     token for an arbitrary ``e2etest-<hex>@pablo.health`` address. The shapes
-    are honoured only where ``reserved_identities_honoured`` says so.
+    are honoured only where the deployment asks, and never in production.
     """
-    if not email or not reserved_identities_honoured(get_settings()):
+    if not email or not get_settings().reserved_test_identities_honoured:
         return False
-    return is_reserved_address(email)
+    return bool(PENTEST_EMAIL_PATTERN.match(email) or E2E_EMAIL_PATTERN.match(email))
 
 
 def _refuse_unverified_email(email: str, email_verified: bool, subject_id: str) -> None:

@@ -98,6 +98,38 @@ class TestAskModelEmptyResponse:
             hipaa_log_review._ask_model({"entries": [{"id": "x"}], "user_aggregates": []})
 
 
+class TestAskModelTimeout:
+    @pytest.mark.parametrize(
+        ("review_mode", "env_timeout", "timeout", "attempts"),
+        [
+            ("daily", None, 60.0, 4),
+            ("monthly", None, 240.0, 2),
+            ("daily", "123", 123.0, 4),
+            ("monthly", "123", 123.0, 2),
+        ],
+    )
+    def test_monthly_gets_longer_deadline_and_fewer_attempts(
+        self,
+        monkeypatch,  # type: ignore[no-untyped-def]
+        review_mode: str,
+        env_timeout: str | None,
+        timeout: float,
+        attempts: int,
+    ) -> None:
+        monkeypatch.setenv("HIPAA_REVIEW_MODEL", "gemini-test")
+        if env_timeout is None:
+            monkeypatch.delenv("HIPAA_REVIEW_TIMEOUT_SECONDS", raising=False)
+        else:
+            monkeypatch.setenv("HIPAA_REVIEW_TIMEOUT_SECONDS", env_timeout)
+        with patch(
+            "app.services.text_llm_gateway.generate_text", return_value="Overall severity: NONE"
+        ) as mock_generate:
+            hipaa_log_review._ask_model({"entries": []}, review_mode=review_mode)
+        kwargs = mock_generate.call_args.kwargs
+        assert kwargs["timeout_seconds"] == timeout
+        assert kwargs["policy"].max_attempts == attempts
+
+
 class TestWriteReport:
     def test_stdout_when_no_bucket(self, capsys) -> None:  # type: ignore[no-untyped-def]
         uri = hipaa_log_review._write_report("hello", gcs_bucket=None)
@@ -557,3 +589,25 @@ class TestRunRecord:
             uri = hipaa_log_review._write_run_record({"mode": "daily"}, gcs_bucket=None)
         assert uri is None
         client_cls.assert_not_called()
+
+
+class TestReservedIdentityPattern:
+    """An ``e2etest-`` account is set aside as internal only where the
+    deployment honours reserved identities; anywhere else it is reviewed
+    like any other account."""
+
+    @pytest.mark.parametrize("honoured", [True, False])
+    def test_the_pattern_follows_the_settings_guard(self, honoured: bool) -> None:
+        with (
+            patch("app.settings.get_settings") as get_settings,
+            patch("app.db.create_standalone_session"),
+            patch.object(hipaa_log_review, "_authorized_user_ids", return_value=None),
+            patch("app.services.audit_review_service.AuditReviewService") as service_cls,
+        ):
+            get_settings.return_value.reserved_test_identities_honoured = honoured
+            hipaa_log_review._load_review_payload("practice_x", 24)
+
+        pattern = service_cls.return_value.compute_payload.call_args.kwargs[
+            "internal_actor_email_pattern"
+        ]
+        assert pattern is (hipaa_log_review.E2E_EMAIL_PATTERN if honoured else None)

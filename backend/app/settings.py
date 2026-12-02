@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, PositiveInt, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
+
+from .settings_test_identities import TestIdentitySettings
 
 # Matches -prod, -production, -prod<N> at end of project id. The
 # leading `-` prevents substring traps (reproduction, approved).
@@ -26,7 +28,7 @@ _PROD_PROJECT_PATTERN = re.compile(r"-prod(?:uction)?\d*$")
 _DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
-class Settings(BaseSettings):
+class Settings(TestIdentitySettings):
     """
     Application configuration settings.
 
@@ -104,16 +106,6 @@ class Settings(BaseSettings):
             "Set to False only for local development."
         ),
     )
-    e2e_test_emails_raw: str = Field(
-        default="",
-        alias="E2E_TEST_EMAILS",
-        description=(
-            "Comma-separated emails that bypass MFA for E2E testing. "
-            "Only honored in non-production environments. "
-            "Example: E2E_TEST_EMAILS=test@pablo.health"
-        ),
-    )
-    allow_reserved_test_identities: bool = False  # see app.reserved_identities
 
     # Server-enforced session idle timeout. The frontend IdleTimeout
     # component handles the warning dialog and proactive logout for
@@ -181,13 +173,6 @@ class Settings(BaseSettings):
             "behaviour alone. Configure per-deployment."
         ),
     )
-
-    @property
-    def e2e_test_emails(self) -> set[str]:
-        """Parse comma-separated E2E_TEST_EMAILS into a set."""
-        if not self.e2e_test_emails_raw:
-            return set()
-        return {e.strip() for e in self.e2e_test_emails_raw.split(",") if e.strip()}
 
     @property
     def internal_actor_user_ids(self) -> set[str]:
@@ -2551,15 +2536,21 @@ class Settings(BaseSettings):
 
         Keys on the PROJECT id, not the environment string: a deployment may
         deliberately run non-prod projects with ENVIRONMENT=production so
-        every code path behaves exactly as it will in production, and the
-        only consumers are the reserved test-identity bypasses, which go by
-        which project holds real data. With no project id at all (self-hosted
-        off GCP) the environment string decides. The bypasses also need
-        ``allow_reserved_test_identities``: the name alone proves nothing.
+        every code path behaves exactly as it will in production, and this
+        property's only consumers are the reserved test-identity bypasses —
+        which must be scoped by which project holds real data, not by how
+        the environment is labeled. A deployment with no project id at all
+        (self-hosted off GCP) falls back to the environment string, so
+        "production" still means no test bypasses there.
         """
         if self.gcp_project_id:
             return bool(_PROD_PROJECT_PATTERN.search(self.gcp_project_id))
         return self.environment == "production"
+
+    @property
+    def reserved_test_identities_honoured(self) -> bool:
+        """The reserved addresses work only where asked for, and never in production."""
+        return self.allow_reserved_test_identities and not self.is_prod_project
 
     @property
     def effective_firebase_project_id(self) -> str:

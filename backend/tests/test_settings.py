@@ -73,6 +73,14 @@ def test_reserved_test_identities_are_off_unless_asked_for() -> None:
     settings = _make(environment="production", gcp_project_id="pablo-a1b2c3")
     assert not settings.is_prod_project
     assert not settings.allow_reserved_test_identities
+    assert not settings.reserved_test_identities_honoured
+
+
+def test_reserved_test_identities_need_the_setting_and_a_non_production_project() -> None:
+    asked = {"allow_reserved_test_identities": True}
+    assert _make(gcp_project_id="pablohealth-dev", **asked).reserved_test_identities_honoured
+    assert not _make(gcp_project_id="pablohealth-prod", **asked).reserved_test_identities_honoured
+    assert not _make(gcp_project_id="pablohealth-dev").reserved_test_identities_honoured
 
 
 def test_internal_actor_user_ids_default_is_empty() -> None:

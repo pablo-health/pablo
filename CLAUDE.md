@@ -166,6 +166,7 @@ bd close <id>         # Complete work
 - Use `bd` for ALL task tracking — do NOT use TodoWrite, TaskCreate, or markdown TODO lists
 - Run `bd prime` for detailed command reference and session close protocol
 - Use `bd remember` for persistent knowledge — do NOT use MEMORY.md files
+- `bd` writes go straight to the shared board — do NOT run `bd dolt push`; where `bd prime` says to, skip it
 
 ### Worktrees
 
@@ -183,7 +184,6 @@ After creating a git worktree, run `scripts/beads-worktree-sync.sh` from inside 
 4. **PUSH TO REMOTE** - This is MANDATORY:
    ```bash
    git pull --rebase
-   bd dolt push
    git push
    git status  # MUST show "up to date with origin"
    ```

@@ -661,6 +661,7 @@ class TestGetCurrentUser:
             mock_settings.return_value.require_mfa = False
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = True
+            mock_settings.return_value.reserved_test_identities_honoured = False
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(
                     _mock_request(),
@@ -700,6 +701,7 @@ class TestGetCurrentUser:
             mock_settings.return_value.require_mfa = False
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = False
+            mock_settings.return_value.reserved_test_identities_honoured = True
 
             decoded = mock_verify.return_value
             user = get_current_user(
@@ -743,6 +745,7 @@ class TestGetCurrentUser:
                 mock_settings.return_value.require_mfa = False
                 mock_settings.return_value.restrict_signups = True
                 mock_settings.return_value.is_prod_project = False
+                mock_settings.return_value.reserved_test_identities_honoured = True
 
                 with pytest.raises(HTTPException) as exc_info:
                     get_current_user(
@@ -779,6 +782,7 @@ class TestGetCurrentUser:
             mock_settings.return_value.require_mfa = False
             mock_settings.return_value.restrict_signups = restrict_signups
             mock_settings.return_value.is_prod_project = False
+            mock_settings.return_value.reserved_test_identities_honoured = True
 
             user = get_current_user(
                 _mock_request(),
@@ -808,6 +812,7 @@ class TestGetCurrentUser:
             mock_settings.return_value.require_mfa = False
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = False
+            mock_settings.return_value.reserved_test_identities_honoured = True
 
             user = get_current_user(
                 _mock_request(),
@@ -837,6 +842,7 @@ class TestGetCurrentUser:
             mock_settings.return_value.require_mfa = False
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = True
+            mock_settings.return_value.reserved_test_identities_honoured = False
 
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(
@@ -867,6 +873,7 @@ class TestGetCurrentUser:
             mock_settings.return_value.require_mfa = False
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = True
+            mock_settings.return_value.reserved_test_identities_honoured = False
 
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(
@@ -895,6 +902,7 @@ class TestGetCurrentUser:
         ):
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = True
+            mock_settings.return_value.reserved_test_identities_honoured = False
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(_mock_request(), decoded, user_repo, allowlist_repo, identity_repo)
 
@@ -920,6 +928,7 @@ class TestGetCurrentUser:
 
         with patch("app.auth.service.get_settings") as mock_settings:
             mock_settings.return_value.is_prod_project = True
+            mock_settings.return_value.reserved_test_identities_honoured = False
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(
                     _mock_request(),
@@ -937,6 +946,7 @@ class TestGetCurrentUser:
         with patch("app.auth.service.get_settings") as mock_settings:
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = True
+            mock_settings.return_value.reserved_test_identities_honoured = False
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(
                     _mock_request(),
@@ -956,7 +966,7 @@ class TestGetCurrentUser:
         with patch("app.auth.service.get_settings") as mock_settings:
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = False
-            mock_settings.return_value.allow_reserved_test_identities = False
+            mock_settings.return_value.reserved_test_identities_honoured = False
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(
                     _mock_request(),
@@ -983,7 +993,7 @@ class TestGetCurrentUser:
         ):
             mock_settings.return_value.restrict_signups = True
             mock_settings.return_value.is_prod_project = False
-            mock_settings.return_value.allow_reserved_test_identities = False
+            mock_settings.return_value.reserved_test_identities_honoured = False
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(
                     _mock_request(),
@@ -1008,6 +1018,7 @@ class TestGetCurrentUser:
         ):
             mock_settings.return_value.restrict_signups = False
             mock_settings.return_value.is_prod_project = True
+            mock_settings.return_value.reserved_test_identities_honoured = False
             mock_get_user.return_value = MagicMock(email="typed@example.com", email_verified=False)
             with pytest.raises(HTTPException) as exc_info:
                 get_current_user(
