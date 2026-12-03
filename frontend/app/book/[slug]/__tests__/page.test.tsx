@@ -23,6 +23,7 @@ const CARD = {
   title: "Intro call",
   description: "A get-to-know-you call.",
   duration_minutes: 30,
+  accepts_insurance: true,
 }
 
 const SLOTS = {
@@ -41,6 +42,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function mockFetch(opts: {
   captchaSiteKey?: string | null
+  acceptsInsurance?: boolean
   postStatus?: number
   postBody?: unknown
 }) {
@@ -64,7 +66,11 @@ function mockFetch(opts: {
       return jsonResponse(SLOTS)
     }
     if (url.includes("/booking-links/")) {
-      return jsonResponse({ ...CARD, captcha_site_key: opts.captchaSiteKey ?? null })
+      return jsonResponse({
+        ...CARD,
+        captcha_site_key: opts.captchaSiteKey ?? null,
+        accepts_insurance: opts.acceptsInsurance ?? CARD.accepts_insurance,
+      })
     }
     return jsonResponse({})
   })
@@ -176,6 +182,35 @@ describe("PublicBookingPage — availability errors", () => {
       ).toBeInTheDocument()
     })
     expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument()
+  })
+})
+
+describe("PublicBookingPage — insurance", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it("offers the insurance fields when the practice takes insurance", async () => {
+    vi.stubGlobal("fetch", mockFetch({ acceptsInsurance: true }).fetchMock)
+
+    renderPage()
+    await fillAndSelectSlot()
+    await userEvent.click(screen.getByLabelText(/use insurance/i))
+
+    expect(screen.getByLabelText(/insurance company/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/member id/i)).toBeInTheDocument()
+  })
+
+  it("hides the insurance checkbox and fields when the practice takes none", async () => {
+    vi.stubGlobal("fetch", mockFetch({ acceptsInsurance: false }).fetchMock)
+
+    renderPage()
+    await fillAndSelectSlot()
+
+    expect(screen.queryByLabelText(/use insurance/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/insurance company/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/member id/i)).not.toBeInTheDocument()
   })
 })
 

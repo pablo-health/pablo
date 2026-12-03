@@ -35,13 +35,18 @@ import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 
 import pytest
 from app.api_errors import NotFoundError
+from app.claims.eligibility import EligibilityAutoCheck
 from app.db import PLATFORM_SCHEMA, _request_session, arm_current_user_id, set_tenant_schema
 from app.db.platform_models import BookingLinkRow, PlatformUserRow, PracticeRow
 from app.db.provisioning import create_practice_schema
+from app.models.booking_link import CreatePublicBookingRequest
+from app.models.coverage import IntakeCoverage
 from app.models.patient import Patient
+from app.models.user import UserPreferences
 from app.repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -52,8 +57,17 @@ from app.repositories import (
 from app.repositories.postgres.appointment import PostgresAppointmentRepository
 from app.repositories.postgres.appointment_type import PostgresAppointmentTypeRepository
 from app.repositories.postgres.availability_rule import PostgresAvailabilityRuleRepository
+from app.repositories.postgres.coverage import (
+    PostgresPatientCoverageRepository,
+    PostgresPayerRepository,
+)
 from app.repositories.postgres.patient import PostgresPatientRepository
-from app.routes.public_booking import PublicBookingContext, get_public_booking_context
+from app.routes.public_booking import (
+    CoverageRepos,
+    PublicBookingContext,
+    _record_intake_coverage,
+    get_public_booking_context,
+)
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.scheduling_engine.models.availability import AvailabilityRule, EnforcementLevel, RuleType
 from app.scheduling_engine.services.availability import AvailabilityEngine
@@ -495,3 +509,76 @@ class TestBookingWritePlacement:
         assert _appointment_count(engine, SCHEMA_B, writer) == before_b_appts
         assert _patient_count(engine, SCHEMA_A, writer) == before_a_patients + 1
         assert _patient_count(engine, SCHEMA_B, writer) == before_b_patients
+
+
+class TestInsuranceOffer:
+    """The card's ``accepts_insurance`` comes from the owner's saved billing
+    answers, and a self-pay-only practice gets no coverage row from a booking.
+    Every write here is rolled back with ``pg_session``."""
+
+    @staticmethod
+    def _resolve_with_billing(state: list[str] | None) -> PublicBookingContext:
+        user_repo = get_user_repository()
+        user_repo.save_preferences(
+            _OWNER_A, UserPreferences.model_validate({"billing_setup_state": state})
+        )
+        return _resolve(_SLUG_A, get_booking_link_repository(), user_repo)
+
+    @staticmethod
+    def _submit_with_insurance(session: Session, ctx: PublicBookingContext) -> Patient:
+        email = f"booker-{uuid.uuid4().hex[:8]}@example.test"
+        patient = PostgresPatientRepository(session).create(
+            Patient(
+                id=str(uuid.uuid4()),
+                first_name="Booker",
+                last_name="Test",
+                email=email,
+                origin="public_booking",
+                created_at=_now(),
+                updated_at=_now(),
+            ),
+            _OWNER_A,
+        )
+        request = CreatePublicBookingRequest(
+            start_at=_now().isoformat(),
+            first_name="Booker",
+            last_name="Test",
+            email=email,
+            note=None,
+            insurance=IntakeCoverage(payer_name="Aetna", payer_id="60054", member_id="W1"),
+        )
+        repos = CoverageRepos(
+            payers=PostgresPayerRepository(session),
+            coverage=PostgresPatientCoverageRepository(session),
+            auto_check=EligibilityAutoCheck(enabled=False),
+        )
+        _record_intake_coverage(request, patient, ctx, repos, MagicMock(), MagicMock())
+        session.flush()
+        return patient
+
+    def test_self_pay_only_practice_takes_no_insurance(self, pg_session: Session) -> None:
+        ctx = self._resolve_with_billing(["self_pay"])
+        assert ctx.accepts_insurance is False
+
+        patient = self._submit_with_insurance(pg_session, ctx)
+
+        coverage = pg_session.execute(
+            text("SELECT count(*) FROM patient_coverage WHERE patient_id = :pid"),
+            {"pid": patient.id},
+        ).scalar_one()
+        assert coverage == 0
+
+    @pytest.mark.parametrize("state", [["self_pay", "own_insurance"], ["platform"], None])
+    def test_any_other_answer_keeps_todays_insurance_fields(
+        self, pg_session: Session, state: list[str] | None
+    ) -> None:
+        ctx = self._resolve_with_billing(state)
+        assert ctx.accepts_insurance is True
+
+        patient = self._submit_with_insurance(pg_session, ctx)
+
+        coverage = pg_session.execute(
+            text("SELECT count(*) FROM patient_coverage WHERE patient_id = :pid"),
+            {"pid": patient.id},
+        ).scalar_one()
+        assert coverage == 1

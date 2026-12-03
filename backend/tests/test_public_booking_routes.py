@@ -37,6 +37,7 @@ from app.models.booking_link import (
     UpdateBookingLinkRequest,
 )
 from app.models.coverage import IntakeCoverage
+from app.models.user import UserPreferences
 from app.rate_limit import (
     require_public_booking_rate_limit,
     require_public_booking_write_rate_limit,
@@ -207,11 +208,17 @@ def _owner() -> User:
 
 
 class _FakeUserRepo:
-    def __init__(self, users: dict[str, User]) -> None:
+    def __init__(
+        self, users: dict[str, User], preferences: dict[str, UserPreferences] | None = None
+    ) -> None:
         self._users = users
+        self._preferences = preferences or {}
 
     def get(self, user_id: str) -> User | None:
         return self._users.get(user_id)
+
+    def get_preferences(self, user_id: str) -> UserPreferences:
+        return self._preferences.get(user_id, UserPreferences())
 
 
 class _FakeAudit:
@@ -430,6 +437,7 @@ def test_public_link_card_returns_display_fields(
         "duration_minutes": 30,
         "captcha_site_key": None,
         "slot": None,
+        "accepts_insurance": True,
     }
 
 
@@ -2372,6 +2380,66 @@ def test_booking_without_insurance_creates_no_coverage(
     assert public_client.coverage_repos.coverage.get_active(patient.id) is None
     assert public_client.coverage_repos.payers.list() == []
     assert not any("patient_coverage" in str(c["action"]) for c in public_client.audit.calls)
+    assert public_client.queued_checks == []
+
+
+def _owner_billing(client: Any, state: list[str] | None) -> None:
+    prefs = UserPreferences.model_validate({"billing_setup_state": state})
+    client.app.dependency_overrides[get_user_repository] = lambda: _FakeUserRepo(
+        {OWNER_ID: _owner()}, {OWNER_ID: prefs}
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "accepts"),
+    [
+        (["self_pay"], False),
+        (["self_pay", "own_insurance"], True),
+        (["platform"], True),
+        ([], True),
+        (None, True),
+    ],
+)
+def test_card_says_whether_the_practice_takes_insurance(
+    public_client: Any,
+    link_repo: InMemoryBookingLinkRepository,
+    state: list[str] | None,
+    accepts: bool,
+) -> None:
+    link_repo.create(_link())
+    _owner_billing(public_client, state)
+
+    body = public_client.get("/api/public/booking-links/intro-call").json()
+
+    assert body["accepts_insurance"] is accepts
+    # Only the conclusion is public, never the owner's billing answers.
+    assert set(body) == {
+        "slug",
+        "host_name",
+        "title",
+        "description",
+        "duration_minutes",
+        "captcha_site_key",
+        "slot",
+        "accepts_insurance",
+    }
+
+
+def test_self_pay_practice_ignores_insurance_sent_with_a_booking(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link(require_email_confirmation=False))
+    date_str = _bookable_date()
+    public_client.rule_repo.create(_working_hours_rule(date_str))
+    _owner_billing(public_client, ["self_pay"])
+
+    resp = _book_with_insurance(public_client, "intro-call", f"{date_str}T09:30:00Z", _INSURANCE)
+    assert resp.status_code == 201
+
+    patient = public_client.patient_repo.find_by_email("jane@example.com", OWNER_ID)
+    assert patient is not None
+    assert public_client.coverage_repos.coverage.get_active(patient.id) is None
+    assert public_client.coverage_repos.payers.list() == []
     assert public_client.queued_checks == []
 
 

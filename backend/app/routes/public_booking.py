@@ -144,6 +144,7 @@ class PublicBookingContext:
     link: BookingLink
     owner: User
     appointment_type: AppointmentType
+    accepts_insurance: bool
 
 
 @dataclass
@@ -179,7 +180,9 @@ def _record_intake_coverage(
     and subscriber details are protected health information and stay off
     every log and audit payload.
     """
-    if request.insurance is None:
+    # A practice that takes no insurance never asked for it, so none lands
+    # on the chart even if a stale page or a hand-made request sends some.
+    if request.insurance is None or not ctx.accepts_insurance:
         return
     coverage = record_intake_coverage(patient.id, request.insurance, repos.payers, repos.coverage)
     audit.log_patient_action(
@@ -292,7 +295,12 @@ def get_public_booking_context(
     appointment_type = type_repo.get(link.appointment_type_id, link.user_id)
     if appointment_type is None or not assess_link(appointment_type, load_policy()).bookable:
         raise NotFoundError(_LINK_NOT_FOUND)
-    return PublicBookingContext(link=link, owner=owner, appointment_type=appointment_type)
+    return PublicBookingContext(
+        link=link,
+        owner=owner,
+        appointment_type=appointment_type,
+        accepts_insurance=user_repo.get_preferences(link.user_id).accepts_insurance(),
+    )
 
 
 def get_public_gcal_service(
@@ -508,6 +516,7 @@ def get_public_booking_link(
         duration_minutes=ctx.appointment_type.duration_minutes,
         captcha_site_key=verifier.site_key,
         slot=_slot_offer(ctx.link) if ctx.link.is_single_slot else None,
+        accepts_insurance=ctx.accepts_insurance,
     )
 
 
