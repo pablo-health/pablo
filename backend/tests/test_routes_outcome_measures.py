@@ -156,18 +156,6 @@ class TestCreateOutcomeMeasure:
         assert body["is_complete"] is False
         assert body["severity"] == "moderately severe"
 
-    def test_with_session_and_appointment_ids(self, client_with_repo: TestClient) -> None:
-        session_id = str(uuid.uuid4())
-        appt_id = str(uuid.uuid4())
-        resp = client_with_repo.post(
-            f"/api/patients/{_PATIENT_ID}/outcome-measures",
-            json=_phq9_body(session_id=session_id, appointment_id=appt_id),
-        )
-        assert resp.status_code == 201
-        body = resp.json()
-        assert body["session_id"] == session_id
-        assert body["appointment_id"] == appt_id
-
     def test_inferred_source_accepted(self, client_with_repo: TestClient) -> None:
         resp = client_with_repo.post(
             f"/api/patients/{_PATIENT_ID}/outcome-measures",

@@ -29,6 +29,9 @@ from ..repositories import (
     get_diagnostic_assessment_repository,
     get_diagnostic_definition_provider,
 )
+from ..routes._deps import require_linked_visit
+from ..routes.patients import get_therapy_session_repository
+from ..routes.scheduling import get_appointment_repository
 from .schemas import (
     CreateDiagnosticAssessmentRequest,
     DiagnosticAssessmentListResponse,
@@ -47,6 +50,8 @@ from .service import (
 if TYPE_CHECKING:
     from ..models import User
     from ..repositories.diagnostic_assessment import DiagnosticAssessmentRepository
+    from ..repositories.session import TherapySessionRepository
+    from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from .definition_provider import DefinitionProvider
 
 logger = logging.getLogger(__name__)
@@ -144,13 +149,18 @@ def delete_assessment(
     status_code=status.HTTP_201_CREATED,
     response_model=DiagnosticAssessmentResponse,
 )
-def create_assessment(
+def create_assessment(  # noqa: PLR0913 -- FastAPI Depends injection
     patient_id: str,
     request: CreateDiagnosticAssessmentRequest,
     user: User = Depends(require_baa_acceptance),
     service: DiagnosticService = Depends(get_diagnostic_service),
+    sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
+    appointments: AppointmentRepository = Depends(get_appointment_repository),
 ) -> DiagnosticAssessmentResponse:
     """Record a structured diagnostic determination for a patient."""
+    require_linked_visit(
+        sessions, appointments, request.session_id, request.appointment_id, patient_id, user.id
+    )
     try:
         return service.create(patient_id, request, user.id)
     except DiagnosticAssessmentNotFoundError as exc:

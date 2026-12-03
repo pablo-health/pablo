@@ -25,6 +25,9 @@ from fastapi import APIRouter, Depends, Query, status
 from ..api_errors import BadRequestError, NotFoundError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..repositories import get_outcome_measure_repository as _repo_factory
+from ..routes._deps import require_linked_visit
+from ..routes.patients import get_therapy_session_repository
+from ..routes.scheduling import get_appointment_repository
 from .instruments import InstrumentValidationError
 from .schemas import CreateOutcomeMeasureRequest, OutcomeMeasureListResponse, OutcomeMeasureResponse
 from .service import OutcomeMeasureNotFoundError, OutcomeMeasureService, UnknownInstrumentError
@@ -32,6 +35,8 @@ from .service import OutcomeMeasureNotFoundError, OutcomeMeasureService, Unknown
 if TYPE_CHECKING:
     from ..models import User
     from ..repositories.outcome_measure import OutcomeMeasureRepository
+    from ..repositories.session import TherapySessionRepository
+    from ..scheduling_engine.repositories.appointment import AppointmentRepository
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +120,8 @@ def create_outcome_measure(
     request: CreateOutcomeMeasureRequest,
     user: User = Depends(require_baa_acceptance),
     service: OutcomeMeasureService = Depends(get_outcome_measure_service),
+    sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
+    appointments: AppointmentRepository = Depends(get_appointment_repository),
 ) -> OutcomeMeasureResponse:
     """Record a scored clinical instrument result for a patient.
 
@@ -123,6 +130,9 @@ def create_outcome_measure(
     the severity label automatically.  Accepts an explicit ``total_score``
     when item-level detail is unavailable.
     """
+    require_linked_visit(
+        sessions, appointments, request.session_id, request.appointment_id, patient_id, user.id
+    )
     try:
         return service.create(patient_id, request, user.id)
     except OutcomeMeasureNotFoundError as exc:
