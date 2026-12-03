@@ -784,23 +784,21 @@ class AuditAction(StrEnum):
     CLAIMS_EXPORTED = "claims_exported"
     CLAIM_EXPORTED = "claim_exported"
 
-    # Superbills. The document hands the client their diagnoses, the
-    # services and the practice's identity to pass on to an insurer, so
-    # issuing one is a disclosure. The `changes` payload carries the period,
-    # the claim, line and charge ids the document was rendered from — or,
-    # when it was refused, the codes and field paths of what was missing.
+    # Superbills and Good Faith Estimates: issuing either is a disclosure. Payloads carry ids,
+    # periods and (for a refused superbill) the field paths missing; never an amount or a service.
     SUPERBILL_GENERATED = "superbill_generated"
     SUPERBILL_REFUSED = "superbill_refused"
+    GOOD_FAITH_ESTIMATE_VIEWED = "good_faith_estimate_viewed"
+    GOOD_FAITH_ESTIMATE_DRAFTED = "good_faith_estimate_drafted"
+    GOOD_FAITH_ESTIMATE_ISSUED = "good_faith_estimate_issued"
+    GOOD_FAITH_ESTIMATE_VOIDED = "good_faith_estimate_voided"
+    GOOD_FAITH_ESTIMATE_DOWNLOADED = "good_faith_estimate_downloaded"
 
-    # Statements. What a client owes, rendered as a document the practice
-    # hands them. A disclosure of one client's financial history, so the
-    # `changes` payload names the ledger rows it totalled and the balance it
-    # printed — never a service, a visit's date or anything clinical.
+    # Statements: one client's financial history as a document. The payload names the ledger
+    # rows totalled and the balance printed, never a service, a visit's date or anything clinical.
     STATEMENT_GENERATED = "statement_generated"
-    # Every client carrying a balance, in one read — the practice-wide
-    # collections view. One row naming the clients it listed and the count,
-    # the same granularity as the claims tracker's, rather than one row per
-    # client for a screen that discloses them together.
+    # The practice-wide collections view, in one read: one row naming the clients listed and
+    # the count, as the claims tracker does, not one row per client.
     BALANCES_LISTED = "balances_listed"
 
     # The practice's own records for a period: everything it billed, or

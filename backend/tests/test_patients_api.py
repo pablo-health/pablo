@@ -744,6 +744,37 @@ def test_superbill_diagnosis_is_off_until_turned_on_and_stays_set(
     assert off.json()["superbill_includes_diagnosis"] is False
 
 
+def test_pays_without_insurance_is_unanswered_until_set_and_each_edit_is_audited(
+    client: TestClient, sample_patient_data: dict[str, Any], mock_audit_service: AuditService
+) -> None:
+    """Null means nobody has answered; a clinician's edit sets or clears it, audited by name."""
+    created = client.post("/api/patients", json=sample_patient_data).json()
+    assert created["pays_without_insurance"] is None
+    url = f"/api/patients/{created['id']}"
+
+    assert (
+        client.patch(url, json={"pays_without_insurance": True}).json()["pays_without_insurance"]
+        is True
+    )
+    assert client.patch(url, json={"first_name": "Robin"}).json()["pays_without_insurance"] is True
+    assert (
+        client.patch(url, json={"pays_without_insurance": False}).json()["pays_without_insurance"]
+        is False
+    )
+    assert (
+        client.patch(url, json={"pays_without_insurance": None}).json()["pays_without_insurance"]
+        is None
+    )
+    edits = [
+        entry.changes
+        for entry in audited_entries(mock_audit_service)
+        if entry.action == AuditAction.PATIENT_UPDATED
+        and "pays_without_insurance" in (entry.changes or {}).get("changed_fields", [])
+    ]
+    assert len(edits) == 3
+    assert all("True" not in str(e) and "False" not in str(e) for e in edits)
+
+
 def test_update_patient_email_and_phone(
     client: TestClient, sample_patient_data: dict[str, Any]
 ) -> None:

@@ -81,6 +81,7 @@ from .routes import (
     domain_connect,
     ehr_routes,
     eligibility_refresh,
+    good_faith_estimates,
     homework,
     ical_sync,
     inbox,
@@ -401,6 +402,8 @@ app.include_router(claims.patient_claims_router)
 app.include_router(claim_webhooks.router)
 app.include_router(superbills.router)
 app.include_router(patient_statements.router)
+app.include_router(good_faith_estimates.router)
+app.include_router(good_faith_estimates.practice_router)
 app.include_router(billing_queue.router)
 app.include_router(practice_balances.router)
 app.include_router(billing_export.router)
@@ -504,6 +507,9 @@ app.include_router(migration.internal_jobs_router)
 # through, so gating it here would turn one module off from under another.
 # It answers nothing without a stepped-up patient principal.
 app.include_router(patient_documents.patient_router)
+# A client's copy of the Good Faith Estimates the practice issued them: a notice
+# federal law says they must be given, so no module setting hides it.
+app.include_router(good_faith_estimates.patient_router)
 # The practice's side of the same threads, and the clinician's chart view of
 # them. Unconditional: staff reading their own inbox is not a portal module.
 # The patient's half went up with the portal modules above.

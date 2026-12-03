@@ -1736,6 +1736,9 @@ PATIENT_READABLE_TABLES: dict[str, str] = {
     # card photographed yesterday has to still look attached today — and the
     # clinician side reaches the same rows through ``has_patient_access``.
     "patient_intake_artifacts": "patient_id",
+    # The Good Faith Estimates issued to a client, read back in the portal. The
+    # route shows issued ones only; the clinician side uses ``has_patient_access``.
+    "good_faith_estimates": "patient_id",
     # The plan a client is on. Registered because a patient may now type
     # their own insurance at intake, which is the same act the booking form
     # already allowed before any chart existed — the difference being only
