@@ -9,7 +9,6 @@ themselves, so a rule changes here and nowhere else.
 
 from __future__ import annotations
 
-import uuid
 from enum import StrEnum
 from functools import cached_property
 from types import MappingProxyType
@@ -26,6 +25,7 @@ from ..db.practice_owner import is_owner_or_admin
 from ..models.enums import ClinicianRole
 from ..notes.treatment_plan import TREATMENT_PLAN_DEFINITION
 from ..repositories.postgres._grants import grant_in_force
+from ..repositories.postgres.patient import _is_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -107,14 +107,6 @@ def roles_held(user_id: str, patient_ids: Iterable[str]) -> dict[str, ClinicianR
         )
     )
     return {str(pid): ClinicianRole(role) for pid, role in rows}
-
-
-def _is_uuid(value: str) -> bool:
-    try:
-        uuid.UUID(value)
-    except ValueError:
-        return False
-    return True
 
 
 def caller_is_owner_or_admin(user: User) -> bool:

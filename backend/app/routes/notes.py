@@ -63,7 +63,6 @@ from ..notes.chart_context import chart_context_for
 from ..notes.chart_fields import compose_from_chart, rendered_fields
 from ..notes.practice_types import validate_note_inputs
 from ..people_term_lookup import worker_people_term_lookup
-from ..permissions.clinician_roles import for_client
 from ..problems.dependencies import get_problem_service
 from ..repositories import (
     ChartHistoryRepository,
@@ -123,6 +122,7 @@ from ..services.session_dictation_service import awaiting_addendum
 from ..services.session_generation_worker import resolve_tenant_schema_for_user
 from ..settings import get_settings
 from ..utcnow import utc_now
+from ._deps import writable_note
 from .patients import get_therapy_session_repository
 
 if TYPE_CHECKING:
@@ -224,29 +224,15 @@ def get_registry() -> NoteTypeRegistry:
 
 
 def _restricted_change(note: Note) -> dict[str, bool]:
-    """The audit ``changes`` entry a restricted note carries, or nothing.
-
-    Same audit actions as every other note; the flag is what lets a review
-    of the log tell an author-only read from an ordinary one.
-    """
+    """The audit flag that tells an author-only read of a restricted note from an ordinary one."""
     return {"restricted": True} if note.restricted else {}
-
-
-def writable_note(note_id: str, user: User, note_service: NoteService) -> Note:
-    """The note, once the caller's role on its client lets them write it (403 if not)."""
-    try:
-        note = note_service.get_note(note_id, user.id)
-    except NoteNotFoundError as exc:
-        raise NotFoundError("Note not found", {"note_id": note_id}) from exc
-    for_client(user, note.patient_id).require_note_write(note)
-    return note
 
 
 def _refuse_imported(
     note_id: str, user: User, note_service: NoteService, sessions: TherapySessionRepository
 ) -> None:
-    """409 for an imported note: it is never signed, unlocked or added to here."""
-    refuse_imported_note(note_service.get_note(note_id, user.id), sessions, user.id)
+    """403 when the caller's role may not write the note; 409 for an imported note."""
+    refuse_imported_note(writable_note(note_id, user, note_service), sessions, user.id)
 
 
 def get_worker_note_service() -> NoteService:
@@ -384,7 +370,6 @@ def finalize_note(
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
 ) -> NoteResponse:
     """Finalize a note — record quality rating + finalized_at."""
-    writable_note(note_id, user, note_service)
     try:
         _refuse_imported(note_id, user, note_service, sessions)
         note = note_service.finalize_note(
@@ -467,7 +452,6 @@ def sign_note(
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
 ) -> NoteResponse:
     """Sign and lock a note with the name and credentials entered."""
-    writable_note(note_id, user, note_service)
     _refuse_imported(note_id, user, note_service, sessions)
     note, signature = note_service.sign_note(
         note_id,
@@ -514,7 +498,6 @@ def unlock_note(
     The audit row names the superseded version; the reason itself is kept
     on that version, not in the log.
     """
-    writable_note(note_id, user, note_service)
     _refuse_imported(note_id, user, note_service, sessions)
     note, superseded = note_service.unlock_note(note_id, reason=request.reason, user_id=user.id)
     audit.log_note_action(
@@ -549,7 +532,6 @@ def add_note_addendum(
     ``dictation_id`` names the dictation the addendum was drafted from; the
     dictation then stops offering its draft.
     """
-    writable_note(note_id, user, note_service)
     _refuse_imported(note_id, user, note_service, sessions)
     dictation_repo = get_session_dictation_repository() if request.dictation_id else None
     if dictation_repo is not None and request.dictation_id is not None:
