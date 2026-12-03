@@ -27,6 +27,7 @@
  */
 
 import { expect, test } from "../fixtures/auth"
+import type { ApiClient } from "../fixtures/api"
 
 const SETUP_PATH = "/dashboard/billing/setup"
 const BILLING_PROFILE = "/api/practice/billing-profile"
@@ -56,14 +57,19 @@ const OWN_INSURANCE = "I bill insurance myself"
  * unanswered checklist finds the previous test's ticks and Continue already
  * enabled, which is how the first run of this spec failed.
  */
-test.beforeEach(async ({ api }) => {
+async function clearSetup(api: ApiClient): Promise<void> {
   await api.request("PUT", "/api/users/me/preferences", {
     billing_setup_state: null,
     billing_setup_wants_credentialing: false,
     billing_setup_step: "route",
     billing_setup_complete: false,
   })
-})
+}
+
+test.beforeEach(async ({ api }) => clearSetup(api))
+// Cleared after as well: a self-pay-only answer left behind hides the claims
+// pages in Settings from the specs that run next.
+test.afterEach(async ({ api }) => clearSetup(api))
 
 test("she can say she is on a platform AND takes clients directly", async ({
   signedInPage: page,

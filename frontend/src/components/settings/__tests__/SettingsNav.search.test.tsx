@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard/settings/prof
 vi.mock("@/lib/featureGates", () => ({ useFeaturePredicate: () => () => true }))
 vi.mock("@/hooks/usePeopleTerm", () => ({ usePeopleTerm: () => peopleWords("clients") }))
 vi.mock("@/components/billing/billingSlots.extensions", () => ({ useFilesClaims: () => true }))
+vi.mock("@/hooks/usePreferences", () => ({ usePreferences: () => ({ data: { billing_setup_state: null } }) }))
 
 import { SettingsNav } from "../SettingsNav"
 

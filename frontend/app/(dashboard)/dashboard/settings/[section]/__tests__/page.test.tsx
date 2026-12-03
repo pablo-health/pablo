@@ -19,6 +19,7 @@ const redirect = vi.hoisted(() =>
 )
 const search = vi.hoisted(() => ({ current: new URLSearchParams() }))
 const claims = vi.hoisted(() => ({ answer: true as boolean | undefined }))
+const setup = vi.hoisted(() => ({ prefs: { billing_setup_state: null } as object | undefined }))
 
 vi.mock("next/navigation", () => ({
   notFound,
@@ -36,6 +37,8 @@ vi.mock("@/lib/featureGates", () => ({
 vi.mock("@/components/billing/billingSlots.extensions", () => ({
   useFilesClaims: () => claims.answer,
 }))
+
+vi.mock("@/hooks/usePreferences", () => ({ usePreferences: () => ({ data: setup.prefs }) }))
 
 vi.mock("@/components/settings/registry", async (importOriginal) => {
   const { findSettingsItem: realItem } =
@@ -75,6 +78,7 @@ describe("SettingsSectionPage", () => {
     routeParams.section = "appearance"
     gate.allow = true
     claims.answer = true
+    setup.prefs = { billing_setup_state: null }
     search.current = new URLSearchParams()
     notFound.mockClear()
     redirect.mockClear()
@@ -158,6 +162,33 @@ describe("SettingsSectionPage", () => {
       expect(container).toBeEmptyDOMElement()
     }
     expect(notFound).not.toHaveBeenCalled()
+  })
+
+  it("404s a claims-only item for a practice that answered self-pay only", () => {
+    routeParams.section = "insurance"
+    setup.prefs = { billing_setup_state: ["self_pay"] }
+
+    expect(() => render(<SettingsSectionPage />)).toThrow("NEXT_NOT_FOUND")
+  })
+
+  it("renders a claims-only item for a self-pay-only practice that asked for credentialing", () => {
+    routeParams.section = "credentialing"
+    setup.prefs = { billing_setup_state: ["self_pay"], billing_setup_wants_credentialing: true }
+
+    render(<SettingsSectionPage />)
+
+    expect(screen.getByTestId("credentialing-page")).toBeInTheDocument()
+    expect(notFound).not.toHaveBeenCalled()
+  })
+
+  it("renders nothing for a claims-only item while preferences load", () => {
+    routeParams.section = "insurance"
+    setup.prefs = undefined
+
+    const { container } = render(<SettingsSectionPage />)
+
+    expect(notFound).not.toHaveBeenCalled()
+    expect(container).toBeEmptyDOMElement()
   })
 
   it("sends a section that moved on to its new address, query and all", () => {
