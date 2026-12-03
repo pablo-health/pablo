@@ -112,8 +112,8 @@ export function PlanStep({
               I want {people.many} to be able to pay by card
             </span>
             <span className="mt-1 block text-sm text-muted-foreground">
-              Connect a payment processor and every invoice carries a payment link. You can set
-              this up now or later.
+              Connect a payment processor to keep a card on file for each {people.one} and
+              charge it after a session.
             </span>
           </span>
         </label>
