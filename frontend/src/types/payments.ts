@@ -143,6 +143,8 @@ export interface RecordPaymentRequest {
   /** Required for `other`, optional otherwise. */
   reference?: string
   note?: string
+  /** The visit this pays for in full; the amount must be its rate. */
+  appointment_id?: string
 }
 
 /** A practice-initiated write-off: money it has decided not to collect. */

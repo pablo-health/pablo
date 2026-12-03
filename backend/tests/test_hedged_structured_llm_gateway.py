@@ -29,6 +29,7 @@ from app.services.hedged_structured_llm_gateway import (
     classify_structured_failure,
 )
 from app.services.llm_telemetry import llm_feature_var
+from app.services.structured_failure_log import log_structured_failure
 from app.services.structured_llm_gateway import (
     FakeStructuredLLMGateway,
     StructuredCompletion,
@@ -347,9 +348,38 @@ class TestInteractiveHandover:
             pytest.raises(RuntimeError, match="again"),
         ):
             _complete(hedged)
-        (line,) = [r.getMessage() for r in caplog.records]
+        (record,) = caplog.records
+        assert record.levelno == logging.ERROR
+        line = record.getMessage()
         assert line.startswith("Structured call failed: attempts=2")
         assert "flash:ReadTimeout,flash:ReadTimeout" in line
+
+    def test_a_legs_own_failure_line_is_a_warning(
+        self, executor: ThreadPoolExecutor, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The hedge marks its legs, on the leg's own thread, so a provider
+        gateway logs a leg's failure as a warning and leaves the ERROR to the
+        hedge."""
+        leg_logger = logging.getLogger("test.leg")
+        fake = FakeStructuredLLMGateway(responses=[_transient(), _OK])
+
+        class LoggingLeg(FakeStructuredLLMGateway):
+            def complete_structured(self, **kwargs: Any) -> StructuredCompletion:
+                try:
+                    return fake.complete_structured(**kwargs)
+                except RuntimeError as exc:
+                    log_structured_failure(leg_logger, "Gemini", exc)
+                    raise
+
+        leg = LoggingLeg()
+        hedged = HedgedStructuredLLMGateway(resolve=lambda _model: leg, executor=executor)
+        with caplog.at_level(logging.WARNING, logger="test.leg"):
+            _complete(hedged)
+        (record,) = [r for r in caplog.records if r.name == "test.leg"]
+        assert record.levelno == logging.WARNING
+        assert record.getMessage() == (
+            "Gemini structured completion failed as a hedged leg: RuntimeError"
+        )
 
 
 def _configure(monkeypatch: pytest.MonkeyPatch, **overrides: Any) -> Settings:

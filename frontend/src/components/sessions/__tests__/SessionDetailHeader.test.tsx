@@ -28,6 +28,15 @@ describe("SessionDetailHeader", () => {
   }
 
   describe("Rendering", () => {
+    it("links back to the notes to sign", () => {
+      render(<SessionDetailHeader {...defaultProps} />)
+
+      expect(screen.getByRole("link", { name: "Back to notes to sign" })).toHaveAttribute(
+        "href",
+        "/dashboard/sessions",
+      )
+    })
+
     it("renders patient name", () => {
       render(<SessionDetailHeader {...defaultProps} />)
 

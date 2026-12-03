@@ -41,6 +41,7 @@ describe("settings registry merge", () => {
 
     const practice = settingsGroups.find((group) => group.id === "practice")
     expect(practice?.items.map((item) => item.id)).toEqual([
+      "team",
       "availability",
       "scheduling",
       "waitlist",

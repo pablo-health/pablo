@@ -34,7 +34,7 @@ import type { ReactNode } from "react"
 export const HAS_PAYMENTS_SETUP = false
 
 /**
- * Connecting a processor so clients can pay an invoice by card.
+ * Connecting a processor so a card on file can be charged after a session.
  *
  * Deliberately not named for any one vendor. Which processor a deployment uses
  * — or whether it hands this to something outside Pablo entirely — is a

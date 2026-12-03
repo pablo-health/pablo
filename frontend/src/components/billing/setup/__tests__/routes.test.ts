@@ -208,3 +208,15 @@ describe("taking card payments", () => {
     expect(withBoth.filter((id) => id !== "payments")).toEqual(withoutCard)
   })
 })
+
+describe("the card payments step caption", () => {
+  it.each([
+    ["clients", "Charge a client's card after the session."],
+    ["patients", "Charge a patient's card after the session."],
+  ] as const)("speaks of a card on file with the word %s", (term, caption) => {
+    const step = stepsForState(peopleWords(term), ["self_pay"], false, true).find(
+      (s) => s.id === "payments",
+    )
+    expect(step?.caption).toBe(caption)
+  })
+})

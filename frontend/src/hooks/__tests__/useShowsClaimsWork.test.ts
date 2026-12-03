@@ -4,9 +4,14 @@ import { renderHook } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { BillingSetupState } from "@/lib/api/users"
 
+type Prefs = {
+  billing_setup_state?: BillingSetupState[] | null
+  billing_setup_wants_credentialing?: boolean
+}
+
 const claims = vi.hoisted(() => ({ answer: true as boolean | undefined }))
 const prefs = vi.hoisted(() => ({
-  data: undefined as { billing_setup_state?: BillingSetupState[] | null } | undefined,
+  data: undefined as Prefs | undefined,
 }))
 
 vi.mock("@/components/billing/billingSlots.extensions", () => ({
@@ -24,10 +29,13 @@ describe("useShowsClaimsWork", () => {
     prefs.data = { billing_setup_state: null }
   })
 
-  it("is false for a practice that answered self-pay only", () => {
-    prefs.data = { billing_setup_state: ["self_pay"] }
-    expect(shows()).toBe(false)
-  })
+  it.each([undefined, false])(
+    "is false for a practice that answered self-pay only (wants credentialing: %s)",
+    (wants) => {
+      prefs.data = { billing_setup_state: ["self_pay"], billing_setup_wants_credentialing: wants }
+      expect(shows()).toBe(false)
+    },
+  )
 
   it.each([
     ["self-pay and own insurance", { billing_setup_state: ["self_pay", "own_insurance"] }],
@@ -35,7 +43,11 @@ describe("useShowsClaimsWork", () => {
     ["nothing yet", { billing_setup_state: null }],
     ["an empty answer", { billing_setup_state: [] }],
     ["no answer field at all", {}],
-  ] satisfies [string, { billing_setup_state?: BillingSetupState[] | null }][])(
+    [
+      "self-pay only but asked for credentialing",
+      { billing_setup_state: ["self_pay"], billing_setup_wants_credentialing: true },
+    ],
+  ] satisfies [string, Prefs][])(
     "follows useFilesClaims for %s",
     (_label, data) => {
       prefs.data = data

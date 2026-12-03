@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Review Worklist Page
+ * Notes to sign
  *
  * Cross-patient queue of sessions that still need clinician attention before
  * they are finalized (in-flight SOAP generation, pending review, or failed).
@@ -26,16 +26,16 @@ const REVIEW_STATUSES: ReadonlySet<SessionStatus> = new Set([
   "failed",
 ])
 
-export default function ReviewPage() {
+export default function NotesToSignPage() {
   const people = usePeopleTerm()
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-display font-bold text-neutral-900">
-          Review
+          Notes to sign
         </h1>
         <p className="text-neutral-600 mt-2">
-          Sessions waiting for your review before they&apos;re finalized.
+          Notes waiting for your signature.
         </p>
       </div>
 
@@ -46,7 +46,7 @@ export default function ReviewPage() {
             <CheckCircle2 className="h-10 w-10 text-secondary-500" />
             <p className="text-neutral-700 font-medium">You&apos;re all caught up.</p>
             <p className="text-sm text-neutral-500">
-              No sessions are waiting for review. New notes start from a
+              No notes are waiting for your signature. New notes start from a
               {people.one}&apos;s chart.
             </p>
           </div>

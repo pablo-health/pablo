@@ -220,7 +220,7 @@ export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProp
     medications?.data.filter((m) => m.status === "active").length ?? 0
   const chargeCount = charges?.length ?? 0
   // Hidden only for a claims-filing build whose practice answered self-pay
-  // only; a practice that files no claims keeps the section, as before.
+  // only; a practice that files no claims keeps the section.
   const showsClaims = useShowsClaimsWork()
   const filesClaims = useFilesClaims()
   const showsInsurance = showsClaims !== false || filesClaims === false

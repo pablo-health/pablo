@@ -63,6 +63,7 @@ interface BookingLinkCard {
   duration_minutes: number
   captcha_site_key: string | null
   slot: SlotOffer | null
+  accepts_insurance: boolean
 }
 
 interface SlotsResponse {
@@ -480,12 +481,14 @@ export default function PublicBookingPage({
                 rows={3}
               />
             </div>
-            <IntakeInsuranceFields
-              enabled={useInsurance}
-              onEnabledChange={setUseInsurance}
-              value={insurance}
-              onChange={setInsurance}
-            />
+            {linkQuery.data?.accepts_insurance === true && (
+              <IntakeInsuranceFields
+                enabled={useInsurance}
+                onEnabledChange={setUseInsurance}
+                value={insurance}
+                onChange={setInsurance}
+              />
+            )}
             {captchaSiteKey && <div ref={captchaContainerRef} className="mb-4" />}
             {submitError && <p className="mb-3 text-sm text-red-600">{submitError}</p>}
             <Button

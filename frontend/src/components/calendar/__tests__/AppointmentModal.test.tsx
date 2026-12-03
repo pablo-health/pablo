@@ -339,6 +339,20 @@ describe("AppointmentModal", () => {
     )
   })
 
+  it("says to book each member separately only while Group is chosen", async () => {
+    const user = userEvent.setup()
+    render(<AppointmentModal open onClose={vi.fn()} />, { wrapper: createWrapper() })
+    const hint = "Book each member as their own appointment at this time."
+    const group = screen.getByRole("radiogroup", { name: /session type/i })
+    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+
+    await user.click(within(group).getByRole("radio", { name: "Group" }))
+    expect(screen.getByText(hint)).toBeInTheDocument()
+
+    await user.click(within(group).getByRole("radio", { name: "Individual" }))
+    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+  })
+
   it("tucks note type and notes behind More options", async () => {
     const user = userEvent.setup()
     render(<AppointmentModal open onClose={vi.fn()} />, { wrapper: createWrapper() })
@@ -1138,6 +1152,79 @@ describe("AppointmentModal", () => {
     })
   })
 
+  describe("Cancelling asks first", () => {
+    it("opens a dialog naming the client and day, and cancels nothing until confirmed", async () => {
+      const user = userEvent.setup()
+      const onClose = vi.fn()
+      render(
+        <AppointmentModal
+          open
+          onClose={onClose}
+          appointment={{ ...baseAppointment, patient_name: "Sample Client" }}
+        />,
+        { wrapper: createWrapper() },
+      )
+
+      await user.click(screen.getByRole("button", { name: /cancel appointment/i }))
+      const confirm = await screen.findByRole("dialog", {
+        name: /^Cancel Sample Client's appointment on .*Mar 20\?$/,
+      })
+      expect(
+        within(confirm).getByText(
+          "Sample Client won't get a message from Pablo about this, so let them know.",
+        ),
+      ).toBeInTheDocument()
+      expect(mockCancel).not.toHaveBeenCalled()
+      expect(mockCancelSeries).not.toHaveBeenCalled()
+
+      await user.click(within(confirm).getByRole("button", { name: "Cancel appointment" }))
+      expect(mockCancel).toHaveBeenCalledTimes(1)
+      expect(mockCancel).toHaveBeenCalledWith("a1", expect.anything())
+    })
+
+    it("'Keep it' closes the dialog, leaves the sheet open and cancels nothing", async () => {
+      const user = userEvent.setup()
+      const onClose = vi.fn()
+      render(<AppointmentModal open onClose={onClose} appointment={baseAppointment} />, {
+        wrapper: createWrapper(),
+      })
+
+      await user.click(screen.getByRole("button", { name: /cancel appointment/i }))
+      const confirm = await screen.findByRole("dialog", { name: /appointment on/i })
+      await user.click(within(confirm).getByRole("button", { name: "Keep it" }))
+
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: /appointment on/i })).not.toBeInTheDocument(),
+      )
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument()
+      expect(onClose).not.toHaveBeenCalled()
+      expect(mockCancel).not.toHaveBeenCalled()
+      expect(mockCancelSeries).not.toHaveBeenCalled()
+    })
+
+    it("names the series and the first date it cancels from", async () => {
+      const user = userEvent.setup()
+      render(
+        <AppointmentModal
+          open
+          onClose={vi.fn()}
+          appointment={{ ...recurringAppointment, patient_name: "Sample Client" }}
+        />,
+        { wrapper: createWrapper() },
+      )
+
+      const group = screen.getByRole("radiogroup", { name: /applies to/i })
+      await user.click(within(group).getByRole("radio", { name: /this and future sessions/i }))
+      await user.click(screen.getByRole("button", { name: /cancel appointment/i }))
+      const confirm = await screen.findByRole("dialog", {
+        name: "Cancel this and every later session in the series?",
+      })
+      expect(
+        within(confirm).getByText(/^Sample Client's sessions from .*Mar 20 on will be cancelled\./),
+      ).toBeInTheDocument()
+    })
+  })
+
   describe("Recurring series scope (edit mode only)", () => {
     it("does not render a scope chooser for a non-recurring appointment", async () => {
       const user = userEvent.setup()
@@ -1152,6 +1239,8 @@ describe("AppointmentModal", () => {
       expect(mockEditSeries).not.toHaveBeenCalled()
 
       await user.click(screen.getByRole("button", { name: /cancel appointment/i }))
+      const confirm = await screen.findByRole("dialog", { name: /appointment on/i })
+      await user.click(within(confirm).getByRole("button", { name: "Cancel appointment" }))
       expect(mockCancel).toHaveBeenCalledTimes(1)
       expect(mockCancelSeries).not.toHaveBeenCalled()
     })
@@ -1200,6 +1289,11 @@ describe("AppointmentModal", () => {
       const group = screen.getByRole("radiogroup", { name: /applies to/i })
       await user.click(within(group).getByRole("radio", { name: /this and future sessions/i }))
       await user.click(screen.getByRole("button", { name: /cancel appointment/i }))
+      const confirm = await screen.findByRole("dialog", {
+        name: "Cancel this and every later session in the series?",
+      })
+      expect(mockCancelSeries).not.toHaveBeenCalled()
+      await user.click(within(confirm).getByRole("button", { name: "Cancel series" }))
 
       expect(mockCancelSeries).toHaveBeenCalledTimes(1)
       expect(mockCancelSeries).toHaveBeenCalledWith("a2", expect.anything())

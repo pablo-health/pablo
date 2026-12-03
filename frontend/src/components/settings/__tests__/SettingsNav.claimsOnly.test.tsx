@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { peopleWords } from "@/lib/peopleTerm"
 
 const claims = vi.hoisted(() => ({ answer: true as boolean | undefined }))
-const setup = vi.hoisted(() => ({ state: null as string[] | null }))
+const setup = vi.hoisted(() => ({ state: null as string[] | null, wants: false }))
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard/settings/appearance" }))
 vi.mock("@/lib/featureGates", () => ({ useFeaturePredicate: () => () => true }))
@@ -15,7 +15,9 @@ vi.mock("@/components/billing/billingSlots.extensions", () => ({
   useFilesClaims: () => claims.answer,
 }))
 vi.mock("@/hooks/usePreferences", () => ({
-  usePreferences: () => ({ data: { billing_setup_state: setup.state } }),
+  usePreferences: () => ({
+    data: { billing_setup_state: setup.state, billing_setup_wants_credentialing: setup.wants },
+  }),
 }))
 vi.mock("../registry", async (importOriginal) => {
   const { findSettingsItem } = await importOriginal<typeof import("../registry")>()
@@ -50,6 +52,7 @@ describe("a claims-only settings item in the nav", () => {
   beforeEach(() => {
     claims.answer = true
     setup.state = null
+    setup.wants = false
   })
 
   it("is listed for a practice that files claims", () => {
@@ -68,6 +71,15 @@ describe("a claims-only settings item in the nav", () => {
     expect(screen.queryByRole("link", { name: "Insurance payers" })).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: "Billing contact" })).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Practice identity" })).toBeInTheDocument()
+  })
+
+  it("is listed for a self-pay-only practice that asked for credentialing", () => {
+    setup.state = ["self_pay"]
+    setup.wants = true
+    render(<SettingsNav />)
+
+    expect(screen.getByRole("link", { name: "Credentialing" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Insurance payers" })).toBeInTheDocument()
   })
 
   it.each([

@@ -28,7 +28,7 @@ const SESSION_BADGES: Partial<Record<SessionStatus, AppointmentBadge>> = {
   queued: DRAFTING,
   transcribing: DRAFTING,
   processing: DRAFTING,
-  pending_review: { label: "To review", cls: "bg-amber-50 text-amber-700" },
+  pending_review: { label: "Ready to sign", cls: "bg-amber-50 text-amber-700" },
   finalized: { label: "Signed", cls: "bg-neutral-100 text-neutral-600" },
   failed: { label: "Draft failed", cls: "bg-red-50 text-red-700" },
 }

@@ -169,7 +169,7 @@ test.describe("What is in a client's chart", () => {
     for (const row of await rows.all()) {
       await expect(row).toContainText("SOAP")
       await expect(row).toContainText(/[A-Z][a-z]{2} \d{1,2}, \d{4}/)
-      await expect(row).toContainText("Finalized")
+      await expect(row).toContainText("Signed")
     }
     await expect(notes.getByRole("link", { name: "View all notes" })).toBeVisible()
     await expect(notes.getByRole("button", { name: /new note/i })).toBeVisible()

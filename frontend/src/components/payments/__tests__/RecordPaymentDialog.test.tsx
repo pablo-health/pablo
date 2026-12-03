@@ -6,7 +6,8 @@
  * The behaviours worth pinning are the ones that encode a decision rather
  * than a layout: card is not offerable, `other` has to say what it was, the
  * amount is not capped at the balance, and a client already in credit does
- * not get a negative figure pre-filled.
+ * not get a negative figure pre-filled. "For" picks the visit being paid,
+ * and only that visit's rate can settle it.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
@@ -17,9 +18,45 @@ import { RecordPaymentDialog } from "../RecordPaymentDialog"
 
 const mockRecordPayment = vi.fn()
 
+let mockUnbilled: Array<Record<string, unknown>> = []
+let mockSearch = new URLSearchParams()
+
 vi.mock("@/hooks/usePayments", () => ({
   useRecordPayment: () => ({ mutate: mockRecordPayment, isPending: false }),
 }))
+
+vi.mock("@/hooks/useBilling", () => ({
+  useUnbilledQueue: () => ({ data: { items: mockUnbilled } }),
+}))
+
+vi.mock("@/hooks/usePreferences", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/usePreferences")>()),
+  useUserTimeZone: () => "UTC",
+}))
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => mockSearch,
+}))
+
+function unbilled(
+  appointmentId: string,
+  sessionDate: string,
+  amountCents: number,
+  patientId = "patient-1",
+) {
+  return {
+    session_id: `session-${appointmentId}`,
+    patient_id: patientId,
+    patient_name: "Client",
+    session_date: sessionDate,
+    amount_cents: amountCents,
+    currency: "usd",
+    appointment_id: appointmentId,
+    has_coverage: false,
+    copay_cents: null,
+    claim: null,
+  }
+}
 
 function renderDialog(balanceCents = 15_000) {
   return render(
@@ -40,6 +77,8 @@ async function chooseMethod(user: ReturnType<typeof userEvent.setup>, label: str
 describe("RecordPaymentDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUnbilled = []
+    mockSearch = new URLSearchParams()
   })
 
   it("records a cheque with its number", async () => {
@@ -112,5 +151,94 @@ describe("RecordPaymentDialog", () => {
 
     expect(await screen.findByRole("alert")).toBeInTheDocument()
     expect(mockRecordPayment).not.toHaveBeenCalled()
+  })
+
+  describe("for a visit", () => {
+    beforeEach(() => {
+      mockUnbilled = [
+        unbilled("appt-new", "2026-06-01T15:00:00Z", 15_000),
+        unbilled("appt-old", "2026-05-01T15:00:00Z", 12_000),
+        unbilled("appt-other", "2026-04-01T15:00:00Z", 9_000, "patient-2"),
+      ]
+    })
+
+    it("preselects the visit in ?visit= and fills its rate", async () => {
+      mockSearch = new URLSearchParams("tab=billing&visit=appt-new")
+      const user = userEvent.setup()
+      renderDialog(27_000)
+
+      expect(screen.getByRole("combobox", { name: "For" })).toHaveTextContent(
+        "Jun 1, 2026 · $150.00",
+      )
+      expect(screen.getByLabelText(/amount/i)).toHaveValue("150.00")
+
+      await chooseMethod(user, "Check")
+      await user.click(screen.getByRole("button", { name: /record payment/i }))
+
+      await waitFor(() => expect(mockRecordPayment).toHaveBeenCalled())
+      expect(mockRecordPayment.mock.calls[0][0].data).toMatchObject({
+        amount_cents: 15_000,
+        method: "check",
+        appointment_id: "appt-new",
+      })
+    })
+
+    it("defaults to the oldest unbilled visit, and lists only this client's", async () => {
+      const user = userEvent.setup()
+      renderDialog(27_000)
+
+      expect(screen.getByLabelText(/amount/i)).toHaveValue("120.00")
+      await user.click(screen.getByRole("combobox", { name: "For" }))
+      const options = (await screen.findAllByRole("option")).map((o) => o.textContent)
+      expect(options).toEqual([
+        "May 1, 2026 · $120.00",
+        "Jun 1, 2026 · $150.00",
+        "No specific visit",
+      ])
+    })
+
+    it("switches to 'No specific visit' when the amount is edited", async () => {
+      mockSearch = new URLSearchParams("visit=appt-new")
+      const user = userEvent.setup()
+      renderDialog(27_000)
+
+      const amount = screen.getByLabelText(/amount/i)
+      await user.clear(amount)
+      await user.type(amount, "100.00")
+      await user.tab()
+
+      expect(screen.getByRole("combobox", { name: "For" })).toHaveTextContent("No specific visit")
+
+      await chooseMethod(user, "Cash")
+      await user.click(screen.getByRole("button", { name: /record payment/i }))
+
+      await waitFor(() => expect(mockRecordPayment).toHaveBeenCalled())
+      const data = mockRecordPayment.mock.calls[0][0].data
+      expect(data.amount_cents).toBe(10_000)
+      expect(data.appointment_id).toBeUndefined()
+    })
+
+    it("keeps 'No specific visit' when the list arrives after the amount is typed", async () => {
+      const visitsLater = mockUnbilled
+      mockUnbilled = []
+      const user = userEvent.setup()
+      const { rerender } = renderDialog(27_000)
+
+      const amount = screen.getByLabelText(/amount/i)
+      await user.clear(amount)
+      await user.type(amount, "40.00")
+      mockUnbilled = visitsLater
+      rerender(
+        <RecordPaymentDialog
+          patientId="patient-1"
+          balanceCents={27_000}
+          open
+          onOpenChange={() => {}}
+        />,
+      )
+
+      expect(screen.getByRole("combobox", { name: "For" })).toHaveTextContent("No specific visit")
+      expect(amount).toHaveValue("40.00")
+    })
   })
 })
