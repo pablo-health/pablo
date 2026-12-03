@@ -54,12 +54,9 @@ import {
 } from "./VisitPlaceField"
 import { AvailabilitySlotPicker } from "./AvailabilitySlotPicker"
 import { RuleOverrideDialog } from "./RuleOverrideDialog"
+import { SESSION_TYPE_LABELS, SessionTypeField } from "./SessionTypeField"
 import type { ConflictResponse } from "@/types/availability"
-import type {
-  AppointmentResponse,
-  RecurrenceFrequency,
-  SessionType,
-} from "@/types/scheduling"
+import type { AppointmentResponse, RecurrenceFrequency } from "@/types/scheduling"
 import type { PatientResponse } from "@/types/patients"
 import type { UserPreferences } from "@/lib/api/users"
 import { DEFAULT_NOTE_TYPE } from "@/types/noteTypes"
@@ -71,19 +68,6 @@ import { browserTimeZone, formatTime } from "@/lib/dates"
 import type { EditorialTheme } from "./editorial/EditorialSidebar"
 import "./editorial/editorial.css"
 
-const SESSION_TYPES: { value: SessionType; label: string }[] = [
-  { value: "individual", label: "Individual" },
-  { value: "couples", label: "Couples" },
-  { value: "group", label: "Group" },
-]
-const SESSION_TYPE_LABELS: Record<string, string> = Object.fromEntries(
-  SESSION_TYPES.map((s) => [s.value, s.label]),
-)
-// One appointment holds one person today, so a shared session is booked per person.
-const SESSION_TYPE_HINTS: Record<string, string> = {
-  couples: "Book the second person as their own appointment at this time.",
-  group: "Book each member as their own appointment at this time.",
-}
 const QUICK_LENGTHS = [45, 50, 30, 60, 90]
 
 // Monthly is supported by the backend but deliberately not exposed yet.
@@ -1077,40 +1061,7 @@ function AppointmentForm({
         {/* Session type — segmented control */}
         <div>
           <FieldLabel>Session type</FieldLabel>
-          <div
-            className="inline-flex gap-0.5 rounded-[10px] border p-[3px]"
-            role="radiogroup"
-            aria-label="Session type"
-            style={{
-              borderColor: "var(--ed-field-border)",
-              backgroundColor: "var(--ed-field-bg)",
-            }}
-          >
-            {SESSION_TYPES.map((s) => {
-              const active = sessionType === s.value
-              return (
-                <button
-                  key={s.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setSessionType(s.value)}
-                  className="cursor-pointer rounded-[7px] border-none px-4 py-[7px] text-[13.5px] font-semibold"
-                  style={{
-                    backgroundColor: active ? "var(--ed-cta-bg)" : "transparent",
-                    color: active ? "var(--ed-cta-fg)" : "var(--ed-ink-muted)",
-                  }}
-                >
-                  {s.label}
-                </button>
-              )
-            })}
-          </div>
-          {SESSION_TYPE_HINTS[sessionType] && (
-            <p className="mt-1.5 text-[12px]" style={{ color: "var(--ed-ink-soft)" }}>
-              {SESSION_TYPE_HINTS[sessionType]}
-            </p>
-          )}
+          <SessionTypeField sessionType={sessionType} onChange={setSessionType} />
         </div>
 
         {/* Scope chooser — recurring appointments in edit mode only */}
