@@ -13,15 +13,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { usePatientList } from "@/hooks/usePatients"
@@ -54,6 +45,7 @@ import {
 } from "./VisitPlaceField"
 import { AvailabilitySlotPicker } from "./AvailabilitySlotPicker"
 import { RuleOverrideDialog } from "./RuleOverrideDialog"
+import { CancelAppointmentDialog } from "./CancelAppointmentDialog"
 import { SESSION_TYPE_LABELS, SessionTypeField } from "./SessionTypeField"
 import type { ConflictResponse } from "@/types/availability"
 import type { AppointmentResponse, RecurrenceFrequency } from "@/types/scheduling"
@@ -214,53 +206,6 @@ function fromInputs(dateStr: string, timeStr: string): Date {
 
 function formatDay(d: Date): string {
   return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
-}
-
-function CancelAppointmentDialog({
-  open,
-  appointment,
-  wholeSeries,
-  pending,
-  onKeep,
-  onConfirm,
-}: {
-  open: boolean
-  appointment: AppointmentResponse
-  wholeSeries: boolean
-  pending: boolean
-  onKeep: () => void
-  onConfirm: () => void
-}) {
-  const people = usePeopleTerm()
-  const who = appointment.patient_name ?? `your ${people.one}`
-  const Who = appointment.patient_name ?? `Your ${people.one}`
-  const day = formatDay(new Date(appointment.start_at))
-  return (
-    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !pending && onKeep()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>
-            {wholeSeries
-              ? "Cancel this and every later session in the series?"
-              : `Cancel ${who}'s appointment on ${day}?`}
-          </DialogTitle>
-          <DialogDescription>
-            {wholeSeries && `${Who}'s sessions from ${day} on will be cancelled. `}
-            {/* The clinician cancel routes send the client nothing; change this if they ever do. */}
-            {Who} won&apos;t get a message from Pablo about this, so let them know.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" onClick={onKeep} disabled={pending}>
-            Keep it
-          </Button>
-          <Button variant="destructive" onClick={onConfirm} disabled={pending}>
-            {pending ? "Cancelling…" : wholeSeries ? "Cancel series" : "Cancel appointment"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
 }
 
 type Layout = "dialog" | "sheet"
@@ -815,6 +760,7 @@ function AppointmentForm({
         <CancelAppointmentDialog
           open={confirmingCancel}
           appointment={appointment}
+          day={formatDay(new Date(appointment.start_at))}
           wholeSeries={cancelsSeries}
           pending={cancelMutation.isPending || cancelSeriesMutation.isPending}
           onKeep={() => setConfirmingCancel(false)}
