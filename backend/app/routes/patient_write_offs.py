@@ -54,6 +54,7 @@ from ..payments.balance import outcome_is_known, patient_balance
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
+    get_claim_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
@@ -69,6 +70,7 @@ from .patient_payments import _effective_rate_cents, _to_charge_response
 if TYPE_CHECKING:
     from ..models import Patient, User
     from ..models.payments import PatientCharge
+    from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
@@ -86,6 +88,7 @@ AppointmentsRepo = Annotated["AppointmentRepository", Depends(get_appointment_re
 AppointmentTypesRepo = Annotated[
     "AppointmentTypeRepository", Depends(get_appointment_type_repository)
 ]
+ClaimsRepo = Annotated["ClaimRepository", Depends(get_claim_repository)]
 
 
 class WriteOffPolicy(BaseModel):
@@ -234,6 +237,7 @@ def record_payment(
     patients: PatientsRepo,
     appointments: AppointmentsRepo,
     appointment_types: AppointmentTypesRepo,
+    claims: ClaimsRepo,
     audit: AuditService = Depends(get_audit_service),
 ) -> ChargeResponse:
     """Record money the practice took outside this system.
@@ -283,7 +287,9 @@ def record_payment(
         )
 
     if payload.appointment_id is not None:
-        _check_visit_payment(payload, patient, user.id, appointments, appointment_types, payments)
+        _check_visit_payment(
+            payload, patient, user.id, appointments, appointment_types, payments, claims
+        )
 
     # Against a visit the row is a ``session``: the bill and its payment in
     # one row, which nets to zero (``payments/balance.py``) and settles the visit.
@@ -321,6 +327,7 @@ def _check_visit_payment(
     appointments: AppointmentRepository,
     appointment_types: AppointmentTypeRepository,
     payments: PatientPaymentRepository,
+    claims: ClaimRepository,
 ) -> None:
     """Refuse a payment that cannot settle the visit it names.
 
@@ -331,9 +338,10 @@ def _check_visit_payment(
     appointment = appointments.get(appointment_id, user_id) if appointment_id else None
     if appointment is None or appointment.patient_id != patient.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit not found.")
-    if payments.succeeded_charge_kinds([appointment.id]).get(appointment.id, set()) & (
-        _SETTLING_CHARGE_KINDS
-    ):
+    # Settled the way the Unbilled queue reads it: a settling charge or a paid claim.
+    charged = payments.succeeded_charge_kinds([appointment.id]).get(appointment.id, set())
+    claim = claims.latest_by_appointment([appointment.id]).get(appointment.id)
+    if charged & _SETTLING_CHARGE_KINDS or (claim is not None and claim.state == "paid"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="This visit has already been paid."
         )

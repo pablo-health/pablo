@@ -168,6 +168,12 @@ function RecordPaymentForm({
     setTypedAmount(value === NO_VISIT ? amount : null)
   }
 
+  function typeAmount(value: string) {
+    // Pin the visit shown now, so a list that arrives later can't switch it.
+    setChosenVisit(visitId)
+    setTypedAmount(value)
+  }
+
   function leaveAmount() {
     if (visit && dollarsToCents(amount) !== visit.rateCents) setChosenVisit(NO_VISIT)
   }
@@ -251,7 +257,7 @@ function RecordPaymentForm({
             <Input
               id="record-payment-amount"
               value={amount}
-              onChange={(event) => setTypedAmount(event.target.value)}
+              onChange={(event) => typeAmount(event.target.value)}
               onBlur={leaveAmount}
               inputMode="decimal"
             />

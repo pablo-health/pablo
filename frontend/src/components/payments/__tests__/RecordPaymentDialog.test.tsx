@@ -217,5 +217,28 @@ describe("RecordPaymentDialog", () => {
       expect(data.amount_cents).toBe(10_000)
       expect(data.appointment_id).toBeUndefined()
     })
+
+    it("keeps 'No specific visit' when the list arrives after the amount is typed", async () => {
+      const visitsLater = mockUnbilled
+      mockUnbilled = []
+      const user = userEvent.setup()
+      const { rerender } = renderDialog(27_000)
+
+      const amount = screen.getByLabelText(/amount/i)
+      await user.clear(amount)
+      await user.type(amount, "40.00")
+      mockUnbilled = visitsLater
+      rerender(
+        <RecordPaymentDialog
+          patientId="patient-1"
+          balanceCents={27_000}
+          open
+          onOpenChange={() => {}}
+        />,
+      )
+
+      expect(screen.getByRole("combobox", { name: "For" })).toHaveTextContent("No specific visit")
+      expect(amount).toHaveValue("40.00")
+    })
   })
 })

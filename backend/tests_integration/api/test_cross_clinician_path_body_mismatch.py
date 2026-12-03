@@ -298,16 +298,18 @@ class _World:
         )
         return new
 
-    def appointment_type(self, who: str) -> str:
+    def appointment_type(self, who: str, fee_cents: int | None = None) -> str:
         new = str(uuid.uuid4())
         _insert(
             self.engine,
             self.schema,
             who,
-            "INSERT INTO appointment_types (id, user_id, name, duration_minutes, created_at) "
-            "VALUES (CAST(:id AS uuid), CAST(:u AS uuid), :name, 50, :now)",
+            "INSERT INTO appointment_types (id, user_id, name, duration_minutes, "
+            "default_fee_cents, created_at) "
+            "VALUES (CAST(:id AS uuid), CAST(:u AS uuid), :name, 50, :fee, :now)",
             id=new,
             name=f"Type {new[:8]}",
+            fee=fee_cents,
         )
         return new
 
@@ -950,6 +952,24 @@ def _charge_appointment(w: _World) -> _Built:
     )
 
 
+def _record_payment_appointment(w: _World) -> _Built:
+    a, b = w.seed.avery, w.seed.blake
+    priced = w.appointment_type(_AVERY, fee_cents=15000)
+    control_appt = w.appointment(_AVERY, priced)
+    target = w.appointment(_AVERY, priced)
+
+    def body(appt: str) -> dict[str, Any]:
+        return {"amount_cents": 15000, "method": "check", "appointment_id": appt}
+
+    ctl = _Request("POST", f"/api/patients/{a.patient}/payments", body(control_appt))
+    return (
+        ctl,
+        lambda foreign: _Request("POST", f"/api/patients/{b.patient}/payments", body(foreign)),
+        target,
+        [],
+    )
+
+
 def _payment_method_setup_intent(w: _World) -> _Built:
     a, b = w.seed.avery, w.seed.blake
     intent = f"seti_{uuid.uuid4().hex[:12]}"
@@ -1131,6 +1151,11 @@ _CASES = (
         "POST /api/patients/{patient_id}/charges",
         _charge_appointment,
         xfail=_STORED_UNCHECKED,
+    ),
+    _Case(
+        "record_payment_appointment",
+        "POST /api/patients/{patient_id}/payments",
+        _record_payment_appointment,
     ),
     _Case(
         "payment_method_setup_intent",

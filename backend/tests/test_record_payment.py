@@ -32,6 +32,7 @@ from app.repositories.audit import InMemoryAuditRepository
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.services import AuditService
 
+from tests.test_billing_queue import _claims_on
 from tests.test_patient_payments import (
     _APPOINTMENT_ID,
     _OTHER_PATIENT_ID,
@@ -49,6 +50,7 @@ from tests.test_patient_write_offs import (
 )
 
 if TYPE_CHECKING:
+    from app.repositories.claims import InMemoryClaimRepository
     from fastapi.testclient import TestClient
 
 _PAYMENTS_URL = f"/api/patients/{_PATIENT_ID}/payments"
@@ -250,7 +252,10 @@ def test_unseen_client_is_404() -> None:
 
 
 def _visit_client(
-    payments: _FakePayments, *, appointment_patient_id: str = _PATIENT_ID
+    payments: _FakePayments,
+    *,
+    appointment_patient_id: str = _PATIENT_ID,
+    claims: InMemoryClaimRepository | None = None,
 ) -> tuple[TestClient, AuditService]:
     """A client with one $150 visit on the calendar, priced by its type."""
     appointment = _appointment()
@@ -265,6 +270,7 @@ def _visit_client(
                 id=_TYPE_ID, user_id=_USER_ID, name="Standard", default_fee_cents=15_000
             )
         ),
+        claims=claims,
     )
 
 
@@ -349,6 +355,21 @@ def test_a_visit_already_paid_is_409() -> None:
 
     assert response.status_code == 409
     assert len(payments.charges) == 1
+
+
+def test_a_visit_whose_claim_was_paid_is_409() -> None:
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, claims=_claims_on(_APPOINTMENT_ID, state="paid"))
+
+    assert _pay_visit(client).status_code == 409
+    assert payments.charges == []
+
+
+def test_a_visit_whose_claim_is_in_flight_can_still_be_paid() -> None:
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, claims=_claims_on(_APPOINTMENT_ID, state="submitted"))
+
+    assert _pay_visit(client).status_code == 200
 
 
 def test_card_against_a_visit_is_still_refused() -> None:

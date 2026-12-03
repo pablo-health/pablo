@@ -32,12 +32,14 @@ from app.payments.balance import patient_balance
 from app.repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
+    get_claim_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
     get_payer_repository,
 )
 from app.repositories.audit import InMemoryAuditRepository
+from app.repositories.claims import InMemoryClaimRepository
 from app.repositories.patient_payment import WriteOffExceedsBalanceError
 from app.routes import patient_write_offs
 from app.routes.patient_write_offs import WriteOffPolicy, get_write_off_policy
@@ -206,6 +208,7 @@ def _client(
     payers: _FakePayers | None = None,
     appointments: _FakeAppointments | None = None,
     appointment_types: _FakeAppointmentTypes | None = None,
+    claims: InMemoryClaimRepository | None = None,
 ) -> tuple[TestClient, AuditService]:
     app = FastAPI()
     app.include_router(patient_write_offs.router)
@@ -221,6 +224,7 @@ def _client(
     app.dependency_overrides[get_appointment_type_repository] = lambda: (
         appointment_types or _FakeAppointmentTypes()
     )
+    app.dependency_overrides[get_claim_repository] = lambda: claims or InMemoryClaimRepository()
     audit_service = audit or AuditService(InMemoryAuditRepository())
     app.dependency_overrides[get_audit_service] = lambda: audit_service
     return TestClient(app, raise_server_exceptions=False), audit_service
