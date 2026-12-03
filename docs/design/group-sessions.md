@@ -1,6 +1,6 @@
 # Group sessions: design notes
 
-Written 2026-12-02. The design canvas has 13 artboards in 8 flow rows; all names and numbers on it are invented. Code read at `main` `26c94e26`.
+Written 2026-12-02. The screens were drawn as a design canvas that is kept outside this repository; this document carries everything a build needs from it. Names in examples are invented. Code read at `main` `26c94e26`.
 
 ## The first version
 
@@ -20,7 +20,7 @@ A **group** is set up once (name, kind, leaders, weekly time, place, size, fee, 
 | # | Click | Screen |
 |---|---|---|
 | 1 | **Start session** on the group's row | Dashboard, Today (or the calendar block) |
-| 2 | **Start session** (starts the one recording) | Session |
+| 2 | **Start session** (moves the session to in progress) | Session |
 | 3 | **Everyone is here** (marks every unmarked member present) | Session |
 | +1 each | Tap Late / Absent / Excused for the exceptions | Session |
 | 4 | **End session** | Session |
@@ -41,22 +41,20 @@ For comparison, today the only route is one appointment per member, each started
 6. **Attendance is four pills per member, always visible, one tap.** No dropdowns, no dialog. "Everyone is here" fills in whoever is unmarked and never overwrites a mark already made. If the leader ends the session with someone unmarked, the screen asks for those marks, because who came decides whose notes are drafted.
 7. **One primary button per screen, and it changes with the state:** Start session, then End session, then Review notes.
 8. **Review and sign is one screen, read top to bottom.** The shared summary is read once. Each member's own part is three short labelled lines (Took part, Response, Plan) shown in full, so signing six notes at once is a real review, not a rubber stamp. The count on the button is the number that will be signed. A note is held back by unticking it.
-9. **Anything Pablo is unsure of stays out of the batch until the leader answers.** The example on the canvas: "Pablo wasn't sure who said this", answered with one tap. This is how a room recording goes wrong (who said what), so the question is asked rather than guessed.
-10. **Absent and excused members get an absence entry, not a note.** It is one fixed sentence built from the attendance mark. It is filed when the notes are signed.
+9. **Anything Pablo is unsure of stays out of the batch until the leader answers.** For example: "Pablo wasn't sure who said this", answered with one tap. This is how a room recording goes wrong (who said what), so the question is asked rather than guessed.
+10. **Absent and excused members get no note.** In the first version their attendance row is the absence record, and it is locked when the notes are signed. The member's chart shows it on the Groups card (Decision 13). A fixed absence sentence filed into the chart is a later step, not built now.
 11. **Privacy is built into where text can go, and shown rather than explained.** The shared summary carries a checked "No member is named" chip. Each note row says whose chart it goes to. If the leader types another member's name into a note, the name is highlighted with two choices: replace it with "a group member", or say it is a different person with that name. The chart and the portal simply have no roster on them.
 12. **Money gets one review screen.** Each row says exactly what will happen: which card and how much, or a package credit and how many remain. The practice's missed-session rule is quoted in the practice's terms, the fee is ticked by default and one tap waives it. The button carries the count and the total. A declined card is stated plainly with the next step beside it; the result line reports what was collected, not what was attempted.
 13. **The member's chart gets one small Groups card** (which group, since when, attendance) and the group notes sit in the normal Notes list beside individual notes.
 14. **The portal adds no new section.** The group lives under Appointments: the next sessions, "I can't make it", and the member's own attendance. Leaders are named; other members and the group's size are not.
 
-Copy follows `pablo/docs/reference/copy-style.md`: clients not patients, no gendered pronouns (notes use the name or "they"), "Sign and lock" as the app already says, no sentence that recites what will not happen, and no "ready" or "done" claim that is not a count of real rows.
+Copy follows `docs/reference/copy-style.md`: clients not patients, no gendered pronouns (notes use the name or "they"), "Sign and lock" as the app already says, no sentence that recites what will not happen, and no "ready" or "done" claim that is not a count of real rows.
 
-## Where the canvas departs from the live app, on purpose
+## Visual requirements beyond the current app
 
-- **Buttons and pills are at least 44px tall** (the canvas format requires it); the app's buttons are 36px. Worth adopting for the attendance pills at least, since that screen is used on a tablet in a room.
-- **The "Pablo" wordmark and active menu item use `#8E6220`** (primary-800) instead of primary-600/700, which fail 4.5:1 contrast on white. All other colors, radii and fonts are the app's (`frontend/app/globals.css`, Warm Paper; calendar colors from `calendar/editorial/editorial.css`).
-- **The calendar artboard is 1440 wide** so a week column can hold "8 of 8 members" on one line. At 1280 the count needs a shorter form ("8 of 8").
-- **"Open note" on every row of Review opens the same example artboard** (Dana's note). In the product each opens its own.
-- **Edit group, Add to waitlist (group home), Try again and Send a pay link are drawn, not wired.**
+- **Attendance pills, and the buttons on the session and review screens, are at least 44px tall.** The app's buttons are 36px today; the session screen is used on a tablet in a room.
+- **The "Pablo" wordmark and the active menu item use `#8E6220`** (primary-800) instead of primary-600/700, which fail 4.5:1 contrast on white. All other colors, radii and fonts are the app's (`frontend/app/globals.css`, Warm Paper; calendar colors from `calendar/editorial/editorial.css`).
+- **A week column on the calendar fits "8 of 8 members" on one line at 1440px wide.** Narrower, the block uses the short form ("8 of 8").
 
 ## What the backend needs
 
@@ -121,7 +119,7 @@ scheduling_policy (existing)
 
 ### Suggested order of build
 
-- **Step 1, no AI:** groups, members, waitlist, one calendar block, attendance, a typed shared summary, a typed line per member, batch sign, absence entries, chart and portal views.
+- **Step 1, no AI:** groups, members, waitlist, one calendar block, attendance, a typed shared summary, a typed line per member, batch sign, attendance locked at signing as the absence record, chart and portal views.
 - **Step 2:** batch charges and the missed-session rule.
 - **Step 3:** one room recording to drafted summary and member notes, with the speaker question. This is the part with real technical risk (one microphone, many voices).
 
@@ -167,14 +165,6 @@ Paths are relative to the repository root.
 11. **Video groups.** Members see each other's names on the video service itself. Do we tell leaders to set first-name-only display, or is that outside Pablo?
 12. **Group size in the portal.** Hidden as drawn. Some practices like to say "small group of 8". Leave to the practice's own words?
 13. **Superbills.** Each member's superbill needs the group line (90853 for therapy groups). Education and skills groups may not be billable to a plan at all; should the superbill offer them?
-
-## How the canvas was checked
-
-- Every artboard was rendered in headless Chromium at its board width with a small stand-in for the canvas runtime (it handles `sc-if`, `sc-for`, `{{ }}` lookups, `onClick`, `setState`). Heights in `canvas.json` are measured from those renders. Fonts loaded from Google Fonts.
-- Interactive states were clicked through: attendance marks and end of session, answering the speaker question and signing, the name replacement, removing a member and filling the place, filling a new group into its waitlist, waiving the fee and charging, the portal's "I can't make it".
-- Checked by script: every element closed, every attribute quoted, no button inside a link, no images, iframes or data URIs, every `{{ }}` is a plain dotted lookup, no lookup inside a `style`, every artboard link points at a file on the canvas, no sideways scroll at 390px.
-- **Not checked:** the real canvas runtime. Nothing was published. If an artboard misbehaves after publishing, the likeliest causes are the `sc-for` lists in `GroupNew` (the only artboard that uses them, one of them inside an `sc-if`) and three-level lookups such as `{{ st.dana.isPresent }}`.
-- The generator that wrote the artboards is kept beside the canvas in `generator/` (`python3 build.py` rewrites `canvas/project/`; `measure.sh` re-measures heights; `validate.py` runs the checks). The `.dc.html` files stand alone without it, and `generator/` is not part of what gets published.
 
 ## Build pieces (first version)
 
