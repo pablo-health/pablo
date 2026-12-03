@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from fastapi import HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 
@@ -32,6 +33,7 @@ from ..db import (
     get_engine,
 )
 from ..db.platform_models import PracticeRow, ProcessedPaymentEventRow
+from .stripe_api import stripe_request
 
 if TYPE_CHECKING:
     from ..settings import Settings
@@ -66,7 +68,7 @@ _ALLOWED_PRIOR_STATUS: dict[str, tuple[str, ...]] = {
 #: by the cardholder's bank, never by a call this application makes, so Stripe
 #: never copies our metadata onto it the way it does for a Charge — see
 #: :func:`event_metadata`.
-_DISPUTE_EVENTS = frozenset({"charge.dispute.created", "charge.dispute.closed"})
+DISPUTE_EVENTS = frozenset({"charge.dispute.created", "charge.dispute.closed"})
 
 
 # ---------------------------------------------------------------------------
@@ -212,24 +214,41 @@ def extract_charge_fields(event_type: str, obj: dict[str, Any]) -> tuple[str, st
 
 
 def event_metadata(event_type: str, obj: dict[str, Any]) -> dict[str, Any]:
-    """Where an event's ``metadata`` actually lives.
+    """Our metadata as the event carries it, or ``{}``.
 
-    ``payment_intent.*`` and ``charge.refunded`` carry it directly on
-    ``data.object`` — Stripe copies a PaymentIntent's metadata onto every
-    Charge it creates. A Dispute does not: it is raised by the cardholder's
-    bank rather than by a call this application makes, so Stripe never
-    populates a Dispute's own ``metadata``. The one place ours still reaches a
-    dispute event is the charge it disputes, when the webhook endpoint is
-    configured to expand ``data.object.charge`` — then ``obj["charge"]`` is the
-    Charge object itself, carrying the same metadata a ``charge.refunded``
-    event would. Unexpanded, a dispute has no discoverable owner and is
-    treated exactly like any other charge that carries no metadata: not ours.
+    ``payment_intent.*`` and ``charge.refunded`` carry it on ``data.object``:
+    Stripe copies a PaymentIntent's metadata onto every Charge it creates. A
+    Dispute never has ours, and events deliver objects unexpanded, so its
+    ``charge`` is a bare id; see :func:`fetch_payment_intent_metadata`.
     """
-    if event_type in _DISPUTE_EVENTS:
-        charge = obj.get("charge")
-        metadata = charge.get("metadata") if isinstance(charge, dict) else None
-        return metadata if isinstance(metadata, dict) else {}
+    if event_type in DISPUTE_EVENTS:
+        return {}
     metadata = obj.get("metadata")
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def fetch_payment_intent_metadata(
+    payment_intent_id: str, account_id: str | None, settings: Settings
+) -> dict[str, Any]:
+    """Read our metadata off the PaymentIntent itself, for a dispute event.
+
+    ``account_id`` is the event's ``account``, present when the charge was made
+    on a connected account. Raises ``HTTPException(503)`` when the processor
+    cannot answer, so the event stays unrecorded and is redelivered.
+    """
+    try:
+        intent = stripe_request(
+            "GET",
+            f"/v1/payment_intents/{payment_intent_id}",
+            secret_key=settings.stripe_secret_key.get_secret_value(),
+            account_id=account_id,
+        )
+    except HTTPException:
+        logger.warning("payment_intent_lookup_failed payment_intent=%s", payment_intent_id)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "could not look up the charge; please retry"
+        ) from None
+    metadata = intent.get("metadata")
     return metadata if isinstance(metadata, dict) else {}
 
 
