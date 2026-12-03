@@ -288,6 +288,7 @@ const baseGroups: SettingsGroup[] = [
         icon: ShieldPlus,
         page: InsurancePage,
         desc: "Who you file claims with, and the filing deadlines each payer holds you to.",
+        claimsOnly: true,
       },
       {
         id: "refresh-eligibility",

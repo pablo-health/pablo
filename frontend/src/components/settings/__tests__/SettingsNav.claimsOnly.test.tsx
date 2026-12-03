@@ -13,25 +13,30 @@ vi.mock("@/hooks/usePeopleTerm", () => ({ usePeopleTerm: () => peopleWords("clie
 vi.mock("@/components/billing/billingSlots.extensions", () => ({
   useFilesClaims: () => claims.answer,
 }))
-vi.mock("../registry", () => ({
-  settingsGroups: [
-    {
-      id: "practice",
-      label: "Practice",
-      items: [
-        { id: "appearance", label: "Appearance", icon: Palette, desc: "", page: () => null },
-        {
-          id: "credentialing",
-          label: "Credentialing",
-          icon: ClipboardCheck,
-          desc: "",
-          page: () => null,
-          claimsOnly: true,
-        },
-      ],
-    },
-  ],
-}))
+vi.mock("../registry", async (importOriginal) => {
+  const { findSettingsItem } = await importOriginal<typeof import("../registry")>()
+  return {
+    settingsGroups: [
+      {
+        id: "practice",
+        label: "Practice",
+        items: [
+          { id: "appearance", label: "Appearance", icon: Palette, desc: "", page: () => null },
+          {
+            id: "credentialing",
+            label: "Credentialing",
+            icon: ClipboardCheck,
+            desc: "",
+            page: () => null,
+            claimsOnly: true,
+          },
+          // The real item, so a lost claimsOnly flag fails here.
+          findSettingsItem("insurance"),
+        ],
+      },
+    ],
+  }
+})
 
 import { SettingsNav } from "../SettingsNav"
 
@@ -44,6 +49,7 @@ describe("a claims-only settings item in the nav", () => {
     render(<SettingsNav />)
 
     expect(screen.getByRole("link", { name: "Credentialing" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Insurance payers" })).toBeInTheDocument()
   })
 
   it.each([
@@ -54,6 +60,7 @@ describe("a claims-only settings item in the nav", () => {
     render(<SettingsNav />)
 
     expect(screen.queryByRole("link", { name: "Credentialing" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Insurance payers" })).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Appearance" })).toBeInTheDocument()
   })
 })
