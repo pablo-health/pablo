@@ -140,10 +140,10 @@ describe("SettingsSectionPage", () => {
   })
 
   it.each([
-    ["files claims", true, "renders"],
-    ["does not file claims", false, "404s"],
-    ["has no answer yet", undefined, "renders nothing"],
-  ])("Insurance payers for a practice that %s: %s", (_label, answer, outcome) => {
+    ["files claims", "renders", true],
+    ["does not file claims", "404s", false],
+    ["has no answer yet", "renders nothing", undefined],
+  ])("Insurance payers for a practice that %s: %s", (_label, outcome, answer) => {
     routeParams.section = "insurance"
     claims.answer = answer
 
