@@ -629,20 +629,20 @@ class AuditAction(StrEnum):
     REFILL_REQUEST_QUEUE_VIEWED = "refill_request_queue_viewed"
     REFILL_REQUEST_DECIDED = "refill_request_decided"
 
-    # Coverage of an away period (``app.away.coverage``). ACCEPTED and
-    # DECLINED are the colleague's answer, one row on the period.
-    # ACCESS_GRANTED is one row per client the colleague gains a covering
-    # grant on, naming the window; ACCESS_ENDED is one per client whose grant
-    # was cut short (the period ended early, its dates or colleague changed,
-    # or the colleague withdrew). A grant that simply reaches its return time
-    # writes nothing: its end was recorded when it was granted.
-    # ACTIVITY_VIEWED is the returning clinician reading what the colleague
-    # did, one row naming the period and the count. Ids and times only.
+    # Coverage of an away period (``app.away.coverage``): ACCEPTED/DECLINED is
+    # the colleague's answer, on the period; ACCESS_GRANTED and ACCESS_ENDED
+    # (only when cut short) are per client, naming the window; ACTIVITY_VIEWED
+    # is the returning clinician reading what the colleague did. Ids only.
     COVERAGE_ACCEPTED = "coverage_accepted"
     COVERAGE_DECLINED = "coverage_declined"
     COVERAGE_ACCESS_GRANTED = "coverage_access_granted"
     COVERAGE_ACCESS_ENDED = "coverage_access_ended"
     COVERAGE_ACTIVITY_VIEWED = "coverage_activity_viewed"
+    # Who treats a client (``app.routes.patient_clinicians``); ids and roles only.
+    PATIENT_CLINICIANS_VIEWED = "patient_clinicians_viewed"
+    PATIENT_CLINICIAN_ADDED = "patient_clinician_added"
+    PATIENT_CLINICIAN_REMOVED = "patient_clinician_removed"
+    PATIENT_TRANSFERRED = "patient_transferred"
 
     # Homework. VIEWED is a clinician opening a client's homework; ADDED is
     # one the clinician wrote by hand; WITHDRAWN is one taken back;

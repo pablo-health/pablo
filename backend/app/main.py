@@ -107,6 +107,7 @@ from .routes import (
     patient_chart_history,
     patient_chart_proposals,
     patient_chat,
+    patient_clinicians,
     patient_documents,
     patient_import_origin,
     patient_intake,
@@ -380,6 +381,7 @@ app.include_router(patient_chart_history.router)
 app.include_router(practice_billing.router)
 app.include_router(practice_domains.router)
 app.include_router(practice_admins.router)
+app.include_router(patient_clinicians.router)
 app.include_router(practice_invites.router)
 app.include_router(practice_invites.invitee_router)
 # The single-VM install's update notice; answers 404 unless SELF_UPDATE_ENABLED.

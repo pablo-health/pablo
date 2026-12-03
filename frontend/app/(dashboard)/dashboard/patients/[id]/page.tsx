@@ -5,6 +5,7 @@
 import { use } from "react"
 import { ArrowLeft } from "lucide-react"
 import Link from "next/link"
+import { ChartClinicians } from "@/components/patients/ChartClinicians"
 import { ClientTasks } from "@/components/patients/ClientTasks"
 import { ClientPreferences } from "@/components/patients/preferences/ClientPreferences"
 import { EditPatientButton } from "@/components/patients/EditPatientButton"
@@ -115,6 +116,8 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
       />
 
       <ClientTasks patientId={patient.id} patientName={`${patient.first_name} ${patient.last_name}`} />
+
+      <ChartClinicians patientId={patient.id} />
 
       <PatientChartTabs patientId={patient.id} initialTab={tab} />
 

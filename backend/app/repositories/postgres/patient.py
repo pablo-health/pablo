@@ -29,6 +29,7 @@ from ...models.patient_facing import PATIENT_SELF_WRITABLE_COLUMNS, PatientFacin
 from ...utcnow import utc_now
 from ..patient import PatientRepository, PracticeClient
 from ._grants import grant_in_force, live_grant
+from .patient_clinicians import grant
 from .patient_problem import seed_problem_from_free_text
 
 if TYPE_CHECKING:
@@ -344,8 +345,8 @@ class PostgresPatientRepository(PatientRepository):
         """Create the patient and the primary-clinician grant atomically.
 
         ``user_id`` becomes the ``role='primary'`` clinician — the
-        creator owns the chart. Co-treating / supervisor / coverage
-        grants are inserted later via the (forthcoming) admin endpoints.
+        creator owns the chart. Other grants are written later through
+        the same writer (:mod:`.patient_clinicians`).
 
         The two rows are added and flushed *separately* — not because
         we want two transactions (we don't; both flushes run inside
@@ -364,14 +365,7 @@ class PostgresPatientRepository(PatientRepository):
         self._session.add(row)
         self._session.flush([row])
 
-        grant = PatientClinicianRow(
-            patient_id=patient.id,
-            user_id=user_id,
-            role=ClinicianRole.PRIMARY.value,
-            granted_by=user_id,
-        )
-        self._session.add(grant)
-        self._session.flush([grant])
+        grant(self._session, user_id, [patient.id], ClinicianRole.PRIMARY, user_id, utc_now())
 
         # A client added while a colleague's coverage of this clinician is
         # booked or under way is covered like the rest.
@@ -383,7 +377,6 @@ class PostgresPatientRepository(PatientRepository):
         # the diagnosis line is then whatever the list derives.
         seed_problem_from_free_text(self._session, patient.id, patient.diagnosis, user_id)
         patient.diagnosis = row.diagnosis
-        return patient
         return patient
 
     def update(self, patient: Patient) -> Patient:

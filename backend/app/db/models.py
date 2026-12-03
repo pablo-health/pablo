@@ -526,16 +526,9 @@ class SessionDictationRow(Base):
 
 
 class PatientClinicianRow(Base):
-    """Explicit per-(patient, clinician) access grants.
+    """Per-(patient, clinician) access grants: who may read and write a chart.
 
-    Replaces ``patients.user_id`` as the source of truth for "which
-    clinician(s) can read/write this patient's chart". v1 ships with
-    one row per patient (``role = 'primary'``, backfilled from
-    ``patients.user_id``); co-treating, supervision, and coverage
-    rows are inserted as the corresponding workflows land. ``covering``
-    rows are written by :mod:`app.away.coverage` when a colleague accepts
-    to cover an away period.
-
+    Written only through :mod:`app.repositories.postgres.patient_clinicians`.
     The CHECK on ``role`` mirrors :class:`ClinicianRole` — the
     module-level assertion below fails the import if they drift.
     """
@@ -577,6 +570,13 @@ class PatientClinicianRow(Base):
         CheckConstraint(
             "role IN ('primary', 'co_treating', 'supervisor', 'covering')",
             name="ck_patient_clinicians_role",
+        ),
+        # One live primary per client; a transfer ends or demotes the old row first.
+        Index(
+            "uq_patient_clinicians_one_live_primary",
+            "patient_id",
+            unique=True,
+            postgresql_where=text("role = 'primary' AND expires_at IS NULL"),
         ),
     )
 

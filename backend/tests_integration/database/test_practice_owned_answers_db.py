@@ -192,13 +192,14 @@ def _chart(engine: Engine, schema: str, first: str, last: str, *clinicians: str)
             ),
             {"pid": patient_id, "first": first, "last": last},
         )
-        for clinician in clinicians:
+        # One live primary per client; everyone after the first co-treats.
+        for i, clinician in enumerate(clinicians):
             conn.execute(
                 text(
-                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by) "
-                    "VALUES (:pid, :u, :u)"
+                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                    "VALUES (:pid, :u, :u, :role)"
                 ),
-                {"pid": patient_id, "u": clinician},
+                {"pid": patient_id, "u": clinician, "role": "co_treating" if i else "primary"},
             )
         for table in ("patients", "patient_clinicians"):
             _set_rls(conn, schema, table, on=True)

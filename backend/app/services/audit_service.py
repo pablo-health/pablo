@@ -362,13 +362,12 @@ class AuditService:
         changes: dict[str, Any] | None = None,
         actor_type: str = ACTOR_TYPE_CLINICIAN,
         actor_component: str | None = None,
+        patient_id: str | None = None,
     ) -> AuditLogEntry:
-        """Log an audit event.
+        """Log an audit event. ``patient_id`` stands in for ``patient`` with no chart to pass.
 
-        ``request`` is optional so off-request paths (service-to-service
-        completion callbacks, Cloud Tasks workers) can audit without a live
-        HTTP request; ``extract_request_context`` treats ``None`` as
-        no-ip/no-user-agent.
+        ``request`` is ``None`` on off-request paths (completion callbacks,
+        Cloud Tasks workers): the row then has no ip or user agent.
 
         ``user`` is the principal the row is SCOPED to — the identity the
         write runs under, which for every authenticated path is also who
@@ -384,7 +383,7 @@ class AuditService:
             action=_action_value(action),
             resource_type=resource_type.value,
             resource_id=resource_id,
-            patient_id=patient.id if patient else None,
+            patient_id=patient.id if patient else patient_id,
             session_id=session.id if session else None,
             ip_address=ip_address,
             user_agent=user_agent,

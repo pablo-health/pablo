@@ -27,10 +27,10 @@ clinician while accepted coverage is ahead or under way gets the same grant
 **Written as the colleague.** A ``patient_clinicians`` row is visible to, and
 writable by, only the clinician it names, so the away clinician's clients are
 read as the away clinician (:func:`app.db.read_once_as`) and the colleague's
-grants are written as the colleague (:func:`_as_clinician`). Who may cause
-each write is decided here and in the routes: the colleague accepts, and only
-the period's own clinician (or the colleague withdrawing) ends it. Nothing
-else uses either.
+grants are written as the colleague, through the one grant writer
+(:mod:`app.repositories.postgres.patient_clinicians`). Who may cause each
+write is decided here and in the routes: the colleague accepts, and only the
+period's own clinician (or the colleague withdrawing) ends it.
 
 **One coverage per colleague per clinician at a time.** A grant is one row
 per client per clinician, so a colleague cannot hold two windows on the same
@@ -51,14 +51,14 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from typing import TYPE_CHECKING
 
-from sqlalchemy import or_, select, text, update
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import or_, select, update
 
 from ..db import read_once_as
 from ..db.models import AuditLogRow, PatientClinicianRow, PatientRow
 from ..models.enums import ClinicianRole
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.audit import COVERAGE_PERIOD_KEY
+from ..repositories.postgres.patient_clinicians import as_clinician, grant
 from .repository import (
     COVERAGE_ACCEPTED,
     COVERAGE_DECLINED,
@@ -68,7 +68,6 @@ from .repository import (
 from .service import clinician_today, clinician_zone
 
 if TYPE_CHECKING:
-    from sqlalchemy import Executable
     from sqlalchemy.orm import Session
 
 #: How many rows of a colleague's activity one read returns, newest first.
@@ -153,7 +152,7 @@ def end_coverage(session: Session, period: AwayPeriod, now: datetime) -> list[st
         .values(expires_at=now)
         .returning(PatientClinicianRow.patient_id)
     )
-    return [str(row[0]) for row in _as_clinician(session, period.covering_user_id, statement)]
+    return [str(row[0]) for row in as_clinician(session, period.covering_user_id, statement)]
 
 
 def extend_coverage_to_new_client(
@@ -272,64 +271,18 @@ def _grant(
     not granted here. A covering row left from an earlier, finished coverage
     is reused for this one.
     """
-    if not patient_ids:
-        return []
-    cover = _cover(period)
     window = coverage_window(session, period)
-    values = [
-        {
-            "patient_id": patient_id,
-            "user_id": cover,
-            "role": ClinicianRole.COVERING.value,
-            "granted_at": now,
-            "granted_by": period.user_id,
-            "starts_at": window.starts_at,
-            "expires_at": window.expires_at,
-            "away_period_id": period.id,
-        }
-        for patient_id in patient_ids
-    ]
-    proposed = insert(PatientClinicianRow).values(values)
     existing = PatientClinicianRow.__table__.c
-    statement = proposed.on_conflict_do_update(
-        index_elements=["patient_id", "user_id"],
-        set_={
-            "granted_at": proposed.excluded.granted_at,
-            "granted_by": proposed.excluded.granted_by,
-            "starts_at": proposed.excluded.starts_at,
-            "expires_at": proposed.excluded.expires_at,
-            "away_period_id": proposed.excluded.away_period_id,
-        },
-        where=(existing.role == ClinicianRole.COVERING.value)
+    return grant(
+        session,
+        _cover(period),
+        patient_ids,
+        ClinicianRole.COVERING,
+        granted_by=period.user_id,
+        now=now,
+        starts_at=window.starts_at,
+        expires_at=window.expires_at,
+        away_period_id=period.id,
+        only_over=(existing.role == ClinicianRole.COVERING.value)
         & ((existing.away_period_id == period.id) | (existing.expires_at <= now)),
-    ).returning(PatientClinicianRow.patient_id)
-    return [str(row[0]) for row in _as_clinician(session, cover, statement)]
-
-
-def _as_clinician(session: Session, user_id: str, statement: Executable) -> list[tuple[str]]:
-    """Run one write as *user_id*, then put the caller's identity back.
-
-    The setting is transaction-local and made inside a savepoint: if the
-    statement fails, rolling the savepoint back reverts it; if it succeeds,
-    the caller's value is restored before the savepoint is released.
-    Nothing touches ``session.info`` or a ContextVar, so no listener re-arms
-    the borrowed identity later.
-    """
-    savepoint = session.begin_nested()
-    try:
-        previous = session.execute(
-            text("SELECT current_setting('app.current_user_id', true)")
-        ).scalar()
-        session.execute(
-            text("SELECT set_config('app.current_user_id', :value, true)"), {"value": user_id}
-        )
-        rows = [(row[0],) for row in session.execute(statement).all()]
-        session.execute(
-            text("SELECT set_config('app.current_user_id', :value, true)"),
-            {"value": previous or ""},
-        )
-    except BaseException:
-        savepoint.rollback()
-        raise
-    savepoint.commit()
-    return rows
+    )
