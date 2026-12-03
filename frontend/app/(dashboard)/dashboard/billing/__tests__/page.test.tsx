@@ -110,6 +110,7 @@ describe("a practice that files no claims", () => {
         expect(screen.queryByTestId(id), id).not.toBeInTheDocument()
       }
       expect(screen.queryByText(/claims filed/)).not.toBeInTheDocument()
+      expect(screen.getByText("Sessions that happened and haven’t been charged yet.")).toBeInTheDocument()
     } finally {
       filesClaims.value = true
     }

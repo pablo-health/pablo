@@ -73,7 +73,7 @@ export function SessionDetailHeader({
         className="inline-flex items-center gap-1.5 text-sm font-medium text-neutral-600 transition-colors hover:text-neutral-900"
       >
         <ArrowLeft className="h-4 w-4" />
-        Back to Review
+        Back to notes to sign
       </Link>
       <div className="flex items-start justify-between">
         <div className="space-y-1">

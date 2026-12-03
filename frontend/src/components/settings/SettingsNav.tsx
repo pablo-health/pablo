@@ -19,7 +19,7 @@ const BASE = "/dashboard/settings"
  * The settings nav: every group this build ships, minus whatever this account's
  * gates hide, filtered live by a search field.
  *
- * Search matches label, description and group name, because people look for
+ * Search matches label, description, keywords and group name, because people look for
  * "recording" and "timezone", not for "Sessions" and "Profile".
  */
 export function SettingsNav() {
@@ -46,7 +46,7 @@ export function SettingsNav() {
             if (!isOn(item.feature) || item.inNav === false) return false
             if (item.claimsOnly && !showsClaims) return false
             if (!needle) return true
-            return `${item.label} ${item.desc} ${group.label}`.toLowerCase().includes(needle)
+            return `${item.label} ${item.desc} ${item.keywords ?? ""} ${group.label}`.toLowerCase().includes(needle)
           }),
       }))
       .filter((group) => group.items.length > 0)

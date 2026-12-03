@@ -189,6 +189,10 @@ def test_the_owner_invites_by_email_and_the_response_never_carries_the_token(
     assert email.kind == invites.INVITE_EMAIL_KIND
     assert "Harbor Counseling" in email.text
     assert "Olive Owner" in email.text
+    assert (
+        "To accept, open this link and create your account, or sign in if you have one:\n"
+        in email.text
+    )
     assert "/invite/" not in email.text, "the token is never a path segment"
     token = email.text.split("/invite#", 1)[1].split()[0]
     assert invites.hash_token(token) == stored.token_hash, "only the hash is stored"

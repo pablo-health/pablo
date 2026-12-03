@@ -192,7 +192,7 @@ test("an imported note is a reference copy: never to sign, with its details and 
     // No way to sign it.
     await expect(page.getByTestId("session-note")).toBeVisible()
     await expect(page.getByRole("button", { name: /Sign and lock/ })).toHaveCount(0)
-    await expect(page.getByRole("heading", { name: "Review Session" })).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "Sign this note" })).toHaveCount(0)
 
     // The place of service the document states, read-only.
     const details = page.getByRole("region", { name: "Note details" })

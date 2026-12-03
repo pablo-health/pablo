@@ -50,11 +50,8 @@ from .claude_models import (
 from .llm_provider import LLMProvider, strip_provider_prefix
 from .llm_telemetry import LLMSpanRequest, llm_span, usage_detail_tokens, usage_tokens
 from .model_standin import model_standin_base_url
-from .vertex_client import (
-    anthropic_vertex_client,
-    seconds_to_genai_timeout_ms,
-    vertex_genai_client,
-)
+from .structured_failure_log import log_structured_failure
+from .vertex_client import anthropic_vertex_client, seconds_to_genai_timeout_ms, vertex_genai_client
 
 logger = logging.getLogger(__name__)
 
@@ -389,7 +386,7 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
             try:
                 response = call_with_retry(attempt, policy=policy, idempotency=Idempotency.SAFE)
             except Exception as exc:
-                logger.exception("Gemini structured completion failed")
+                log_structured_failure(logger, "Gemini", exc)
                 raise RuntimeError(f"Structured LLM call failed: {exc}") from exc
             usage_metadata = getattr(response, "usage_metadata", None)
             prompt_tokens, output_tokens, total_tokens = usage_tokens(usage_metadata)
@@ -553,7 +550,7 @@ class AnthropicStructuredLLMGateway(StructuredLLMGateway):
                     idempotency=Idempotency.SAFE,
                 )
             except Exception as exc:
-                logger.exception("Anthropic structured completion failed")
+                log_structured_failure(logger, "Anthropic", exc)
                 raise RuntimeError(f"Structured LLM call failed: {exc}") from exc
 
             usage = getattr(response, "usage", None)
@@ -782,7 +779,7 @@ class MistralStructuredLLMGateway(StructuredLLMGateway):
                     idempotency=Idempotency.SAFE,
                 )
             except Exception as exc:
-                logger.exception("Mistral structured completion failed")
+                log_structured_failure(logger, "Mistral", exc)
                 raise RuntimeError(f"Structured LLM call failed: {exc}") from exc
             usage = data.get("usage") or {}
             prompt_tokens = usage.get("prompt_tokens")

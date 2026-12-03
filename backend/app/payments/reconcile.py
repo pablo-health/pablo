@@ -157,22 +157,14 @@ def verify_signature(
 
 
 def _dispute_payment_intent_id(obj: dict[str, Any]) -> str:
-    """The PaymentIntent a Dispute event points at.
+    """The PaymentIntent a Dispute event points at, or ``""`` if it has none.
 
-    ``payment_intent`` is a direct field on the Dispute itself, present
-    whenever the disputed charge went through one — which is every charge this
-    application creates. It falls back to the expanded charge's own field only
-    because that expansion, when configured, is a strictly richer payload.
+    Events always deliver the Dispute unexpanded, and ``payment_intent`` is set
+    on it whenever the disputed charge went through one, as every charge this
+    application creates does.
     """
     payment_intent = obj.get("payment_intent")
-    if isinstance(payment_intent, str) and payment_intent:
-        return payment_intent
-    charge = obj.get("charge")
-    if isinstance(charge, dict):
-        nested = charge.get("payment_intent")
-        if isinstance(nested, str):
-            return nested
-    return ""
+    return payment_intent if isinstance(payment_intent, str) else ""
 
 
 def extract_charge_fields(event_type: str, obj: dict[str, Any]) -> tuple[str, str | None, str]:

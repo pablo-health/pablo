@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Tests for Review Worklist Page
+ * Tests for the Notes to sign page
  */
 
 import { describe, it, expect, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 
-import ReviewPage from "../page"
+import NotesToSignPage from "../page"
 import type { SessionResponse } from "@/types/sessions"
 
 // Capture the props the page hands to SessionsTable so we can assert on the
@@ -25,26 +25,26 @@ function sessionWithStatus(status: SessionResponse["status"]): SessionResponse {
   return { status } as SessionResponse
 }
 
-describe("ReviewPage", () => {
+describe("NotesToSignPage", () => {
   describe("Page Structure", () => {
-    it("renders the Review heading", () => {
-      render(<ReviewPage />)
+    it("renders the Notes to sign heading", () => {
+      render(<NotesToSignPage />)
 
-      const heading = screen.getByRole("heading", { name: "Review" })
+      const heading = screen.getByRole("heading", { name: "Notes to sign" })
       expect(heading).toBeInTheDocument()
       expect(heading.tagName).toBe("H1")
     })
 
     it("describes the worklist purpose", () => {
-      render(<ReviewPage />)
+      render(<NotesToSignPage />)
 
       expect(
-        screen.getByText(/waiting for your review before they're finalized/i),
+        screen.getByText("Notes waiting for your signature."),
       ).toBeInTheDocument()
     })
 
     it("renders SessionsTable", () => {
-      render(<ReviewPage />)
+      render(<NotesToSignPage />)
 
       expect(screen.getByTestId("sessions-table")).toBeInTheDocument()
     })
@@ -52,7 +52,7 @@ describe("ReviewPage", () => {
 
   describe("Review filter", () => {
     it("keeps sessions that still need attention", () => {
-      render(<ReviewPage />)
+      render(<NotesToSignPage />)
 
       expect(capturedFilter).toBeDefined()
       expect(capturedFilter!(sessionWithStatus("pending_review"))).toBe(true)
@@ -62,7 +62,7 @@ describe("ReviewPage", () => {
     })
 
     it("excludes terminal and not-yet-recorded sessions", () => {
-      render(<ReviewPage />)
+      render(<NotesToSignPage />)
 
       expect(capturedFilter!(sessionWithStatus("finalized"))).toBe(false)
       expect(capturedFilter!(sessionWithStatus("cancelled"))).toBe(false)

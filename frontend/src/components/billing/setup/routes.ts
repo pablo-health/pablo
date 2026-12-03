@@ -132,7 +132,7 @@ const DONE_STEP: SetupStep = {
 }
 
 /**
- * Connecting a processor, so an invoice can actually be paid.
+ * Connecting a processor, so a card on file can be charged after a session.
  *
  * Sits after the practice steps deliberately: she has just said what a session
  * is worth, and how she collects it is the sentence that follows. Asking before
@@ -143,7 +143,7 @@ function paymentsStep(people: PeopleWords): SetupStep {
   return {
     id: "payments",
     label: "Card payments",
-    caption: `${people.Many} pay an invoice by card.`,
+    caption: `Charge a ${people.one}'s card after the session.`,
   }
 }
 

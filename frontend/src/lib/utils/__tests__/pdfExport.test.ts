@@ -370,16 +370,16 @@ describe("exportSOAPToPDF", () => {
       expect(printed()).not.toContain("Addendum")
     })
 
-    it("prints Finalized and no signature line for a note finalized before signatures", () => {
+    it("prints Locked and no signature line for a note locked with no signature", () => {
       exportSOAPToPDF(
         {
           ...mockSession,
-          signature: { lines: ["Finalized Jan 15, 2024"], amendments: [], addenda: [] },
+          signature: { lines: ["Locked Jan 15, 2024"], amendments: [], addenda: [] },
         },
         mockSOAPNote,
         peopleWords("patients"),
       )
-      expect(printed()).toContain("Finalized Jan 15, 2024")
+      expect(printed()).toContain("Locked Jan 15, 2024")
       expect(printed().some((t) => t.startsWith("Electronically signed"))).toBe(false)
     })
   })
