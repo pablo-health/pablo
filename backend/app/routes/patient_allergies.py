@@ -41,8 +41,12 @@ def update_allergies(
     patient = repo.get(patient_id, user.id)
     if patient is None:
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
+    # An id already stored came from an earlier save or an accepted proposal; its note
+    # may since be gone, and the dialog sends every stored entry back on each save.
+    stored = {entry.get("source_note_id") for entry in patient.allergies}
     for note_id in dict.fromkeys(entry.source_note_id for entry in body.allergies):
-        require_source_note(notes, note_id, patient.id, user.id)
+        if note_id not in stored:
+            require_source_note(notes, note_id, patient.id, user.id)
 
     patient.allergy_status = body.status
     patient.allergies = [entry.model_dump(exclude_none=True) for entry in body.allergies]

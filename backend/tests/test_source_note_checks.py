@@ -97,3 +97,21 @@ def test_a_note_on_another_client_or_out_of_reach_is_not_found(
     assert send(unreachable.id) == 404
     assert send(str(uuid.uuid4())) == 404
     assert 200 <= send(own.id) < 300
+
+
+def test_a_stored_allergy_whose_note_is_gone_still_saves(
+    client: TestClient, mock_repo: InMemoryPatientRepository, mock_user_id: str
+) -> None:
+    patient = seed_patient(mock_repo, mock_user_id)
+    notes = InMemoryNotesRepository()
+    notes.grant_access(patient.id, mock_user_id)
+    note = seed_note(notes, patient.id, mock_user_id)
+    app.dependency_overrides[get_patients_notes_repository] = lambda: notes
+    url = f"/api/patients/{patient.id}/allergies"
+    assert client.put(url, json=_allergies(note.id)[2]).status_code == 200
+    notes.delete(note.id, mock_user_id)
+
+    stored = client.get(f"/api/patients/{patient.id}").json()["allergies"]
+    body = {"status": "recorded", "allergies": [*stored, {"substance": "Sulfa"}]}
+    assert client.put(url, json=body).status_code == 200
+    assert client.put(url, json=_allergies(str(uuid.uuid4()))[2]).status_code == 404
