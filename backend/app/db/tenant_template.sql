@@ -2970,11 +2970,27 @@ CREATE INDEX ix_payers_payer_id ON __TENANT_SCHEMA__.payers USING btree (payer_i
 
 
 
+CREATE INDEX ix_portal_known_browsers_patient ON __TENANT_SCHEMA__.portal_known_browsers USING btree (patient_id);
+
+
+
+CREATE INDEX ix_portal_passkey_challenges_expires_at ON __TENANT_SCHEMA__.portal_passkey_challenges USING btree (expires_at);
+
+
+
+CREATE INDEX ix_portal_passkey_challenges_patient ON __TENANT_SCHEMA__.portal_passkey_challenges USING btree (patient_id);
+
+
+
 CREATE INDEX ix_portal_passkey_credentials_patient ON __TENANT_SCHEMA__.portal_passkey_credentials USING btree (patient_id);
 
 
 
 CREATE INDEX ix_portal_passkey_credentials_user_handle ON __TENANT_SCHEMA__.portal_passkey_credentials USING btree (user_handle);
+
+
+
+CREATE INDEX ix_portal_sign_in_approvals_credential ON __TENANT_SCHEMA__.portal_sign_in_approvals USING btree (credential_id);
 
 
 
@@ -3214,7 +3230,7 @@ CREATE UNIQUE INDEX ux_patient_payment_methods_patient_id ON __TENANT_SCHEMA__.p
 
 
 
-CREATE UNIQUE INDEX ux_portal_known_browsers_token ON __TENANT_SCHEMA__.portal_known_browsers USING btree (patient_id, token_hash);
+CREATE UNIQUE INDEX ux_portal_known_browsers_token ON __TENANT_SCHEMA__.portal_known_browsers USING btree (patient_id, token_hash) WHERE (revoked_at IS NULL);
 
 
 

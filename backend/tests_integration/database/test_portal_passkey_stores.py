@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from app.db.migrate_tenants import upgrade_tenant_schema
-from app.portal import db_store, store
-from app.portal.store import (
+from app.db.portal_passkey_models import PortalClientProtectionRow
+from app.portal import db_store, passkey_db_store, passkey_store, store
+from app.portal.passkey_store import (
     ClientProtection,
     KnownBrowser,
     PasskeyChallenge,
@@ -45,6 +46,7 @@ from tests_integration.database.test_practice_owned_answers_db import _downgrade
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from app.portal.passkey_store import ApprovalStatus, StepUpPurpose
     from sqlalchemy.engine import Engine
 
 _DB_URL = os.environ.get("DATABASE_URL", "")
@@ -90,24 +92,24 @@ def tenant_schema(engine: Engine) -> Iterator[str]:
 def stores(request: pytest.FixtureRequest) -> Iterator[_Stores]:
     if request.param == "memory":
         yield _Stores(
-            store.InMemoryPasskeyCredentialStore(),
-            store.InMemoryPasskeyChallengeStore(),
-            store.InMemoryKnownBrowserStore(),
-            store.InMemorySignInApprovalStore(),
-            store.InMemoryClientProtectionStore(),
-            store.InMemoryStepUpTextLedger(),
+            passkey_store.InMemoryPasskeyCredentialStore(),
+            passkey_store.InMemoryPasskeyChallengeStore(),
+            passkey_store.InMemoryKnownBrowserStore(),
+            passkey_store.InMemorySignInApprovalStore(),
+            passkey_store.InMemoryClientProtectionStore(),
+            passkey_store.InMemoryStepUpTextLedger(),
         )
         return
     engine = request.getfixturevalue("engine")
     schema = request.getfixturevalue("tenant_schema")
     with _scoped(engine, schema) as session:
         yield _Stores(
-            db_store.DbPasskeyCredentialStore(session),
-            db_store.DbPasskeyChallengeStore(session),
-            db_store.DbKnownBrowserStore(session),
-            db_store.DbSignInApprovalStore(session),
-            db_store.DbClientProtectionStore(session),
-            db_store.DbStepUpTextLedger(session),
+            passkey_db_store.DbPasskeyCredentialStore(session),
+            passkey_db_store.DbPasskeyChallengeStore(session),
+            passkey_db_store.DbKnownBrowserStore(session),
+            passkey_db_store.DbSignInApprovalStore(session),
+            passkey_db_store.DbClientProtectionStore(session),
+            passkey_db_store.DbStepUpTextLedger(session),
         )
         session.rollback()
 
@@ -243,6 +245,23 @@ def test_one_client_cannot_revoke_another_clients_browser(stores: _Stores) -> No
     assert stores.browsers.list_active(_PATIENT_B) == [theirs]
 
 
+def test_a_revoked_browser_can_be_added_again_with_the_token_it_kept(stores: _Stores) -> None:
+    first = _browser(_hash("t1"))
+    stores.browsers.add(first)
+    stores.browsers.revoke(_PATIENT_A, first.browser_key, at=T0 + 1, by="clinician")
+
+    again = _browser(_hash("t1"))
+    stores.browsers.add(again)
+
+    assert stores.browsers.find_active(_PATIENT_A, _hash("t1")) == again
+    assert stores.browsers.list_active(_PATIENT_A) == [again]
+
+
+def test_a_key_that_is_not_a_uuid_names_nothing(stores: _Stores) -> None:
+    assert stores.browsers.revoke(_PATIENT_A, "not-a-uuid", at=T0, by="patient") is False
+    assert stores.approvals.get("not-a-uuid") is None
+
+
 def test_a_challenge_hash_is_issued_once(stores: _Stores) -> None:
     challenge = PasskeyChallenge(_hash("c3"), "register", _PATIENT_A, expires_at=T0 + 300)
     stores.challenges.put(challenge)
@@ -260,30 +279,33 @@ def test_a_sign_in_approval_id_is_issued_once(stores: _Stores) -> None:
         stores.approvals.add(replace(approval, status="denied"))
 
 
-def test_pending_sign_ins_expire_for_one_client_only(stores: _Stores) -> None:
+def test_unfinished_sign_ins_expire_for_one_client_only(stores: _Stores) -> None:
     stores.credentials.add(_credential("cred-1"))
     stores.credentials.add(_credential("cred-b", patient_id=_PATIENT_B))
 
-    def approval(patient_id: str, credential_id: str, status: str) -> SignInApproval:
+    def approval(patient_id: str, credential_id: str, status: ApprovalStatus) -> SignInApproval:
         return SignInApproval(
             approval_id=str(uuid.uuid4()),
             patient_id=patient_id,
             credential_id=credential_id,
             browser_family="Chrome on Windows",
-            status=status,  # type: ignore[arg-type]
+            status=status,
             created_at=T0,
             expires_at=T0 + 600,
         )
 
     pending = approval(_PATIENT_A, "cred-1", "pending")
+    # Approved from a known browser, not yet collected by the new one.
+    approved = approval(_PATIENT_A, "cred-1", "approved")
     done = replace(approval(_PATIENT_A, "cred-1", "completed"), completed_via="text")
     other = approval(_PATIENT_B, "cred-b", "pending")
-    for each in (pending, done, other):
+    for each in (pending, approved, done, other):
         stores.approvals.add(each)
 
     assert stores.approvals.get(pending.approval_id) == pending
-    assert stores.approvals.expire_pending(_PATIENT_A) == 1
+    assert stores.approvals.expire_unfinished(_PATIENT_A) == 2
     assert stores.approvals.get(pending.approval_id).status == "expired"
+    assert stores.approvals.get(approved.approval_id).status == "expired"
     assert stores.approvals.get(done.approval_id) == done
     assert stores.approvals.get(other.approval_id).status == "pending"
     assert stores.approvals.get(str(uuid.uuid4())) is None
@@ -303,8 +325,8 @@ def test_protection_is_set_and_replaced(stores: _Stores) -> None:
 
 
 def test_the_text_ledger_counts_inside_a_window(stores: _Stores) -> None:
-    def sent(patient_id: str, purpose: str, at: int) -> StepUpText:
-        return StepUpText(str(uuid.uuid4()), patient_id, purpose, at)  # type: ignore[arg-type]
+    def sent(patient_id: str, purpose: StepUpPurpose, at: int) -> StepUpText:
+        return StepUpText(str(uuid.uuid4()), patient_id, purpose, at)
 
     for each in (
         sent(_PATIENT_A, "enrollment", T0 - 100),
@@ -370,6 +392,24 @@ def test_the_revision_steps_down_and_back_up_cleanly(engine: Engine) -> None:
         assert {table: _shape(engine, schema, table) for table in affected} == fresh
     finally:
         _drop_schema(engine, schema)
+
+
+def test_protection_reads_the_row_not_a_copy_the_session_still_holds(
+    engine: Engine, tenant_schema: str
+) -> None:
+    on = ClientProtection(_PATIENT_A, protected=True, set_by=_CLINICIAN, set_at=T0)
+    with _scoped(engine, tenant_schema) as session:
+        protection = passkey_db_store.DbClientProtectionStore(session)
+        protection.set(on)
+        # Held so the session's identity map keeps the row loaded across the upsert.
+        held = session.get(PortalClientProtectionRow, _PATIENT_A)
+        assert held is not None
+
+        off = replace(on, protected=False, set_at=T0 + 60)
+        protection.set(off)
+
+        assert protection.get(_PATIENT_A) == off
+        session.rollback()
 
 
 def test_a_session_from_before_minted_via_still_refreshes(

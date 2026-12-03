@@ -29,6 +29,8 @@ Layout, roughly inner to outer:
   core. No settings, no SQLAlchemy, no HTTP; a unit test imports these
   alone.
 * ``db_store`` — the two per-tenant tables behind ``store``'s protocols.
+* ``passkey_store`` / ``passkey_db_store`` — the same split for client
+  passkeys: pure shapes and in-memory stores, then their six tables.
 * ``delivery`` / ``adapters`` — the ports the two channels are reached
   through, and the adapters the engine ships for them.
 * ``factory`` / ``tenant_gateway`` — wiring: settings into a service, and a

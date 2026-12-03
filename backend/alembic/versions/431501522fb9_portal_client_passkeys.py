@@ -94,6 +94,18 @@ def upgrade() -> None:
         ),
         if_not_exists=True,
     )
+    op.create_index(
+        "ix_portal_passkey_challenges_patient",
+        "portal_passkey_challenges",
+        ["patient_id"],
+        if_not_exists=True,
+    )
+    op.create_index(
+        "ix_portal_passkey_challenges_expires_at",
+        "portal_passkey_challenges",
+        ["expires_at"],
+        if_not_exists=True,
+    )
     op.create_table(
         "portal_known_browsers",
         sa.Column("browser_key", _UUID, primary_key=True),
@@ -117,6 +129,13 @@ def upgrade() -> None:
         "portal_known_browsers",
         ["patient_id", "token_hash"],
         unique=True,
+        postgresql_where=sa.text("revoked_at IS NULL"),
+        if_not_exists=True,
+    )
+    op.create_index(
+        "ix_portal_known_browsers_patient",
+        "portal_known_browsers",
+        ["patient_id"],
         if_not_exists=True,
     )
     op.create_table(
@@ -148,6 +167,12 @@ def upgrade() -> None:
         "ix_portal_sign_in_approvals_patient",
         "portal_sign_in_approvals",
         ["patient_id"],
+        if_not_exists=True,
+    )
+    op.create_index(
+        "ix_portal_sign_in_approvals_credential",
+        "portal_sign_in_approvals",
+        ["credential_id"],
         if_not_exists=True,
     )
     op.create_table(

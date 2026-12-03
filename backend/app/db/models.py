@@ -1745,8 +1745,7 @@ class PortalInviteChallengeRow(Base):
         # state the access-state route reads, both go by patient.
         Index("ix_companion_auth_challenges_patient", "patient_id"),
         CheckConstraint(
-            f"code_source IN ({_sql_in_list(CODE_SOURCES)})",
-            name="ck_companion_auth_challenges_code_source",
+            _sql_in("code_source", CODE_SOURCES), name="ck_companion_auth_challenges_code_source"
         ),
     )
 
@@ -1784,9 +1783,7 @@ class PortalSessionRow(Base):
         # Revoke-all-for-this-patient is the clinician kill switch; it is
         # the only query here that is not a primary-key lookup.
         Index("ix_companion_sessions_patient", "patient_id"),
-        CheckConstraint(
-            f"minted_via IN ({_sql_in_list(MINTED_VIA)})", name="ck_companion_sessions_minted_via"
-        ),
+        CheckConstraint(_sql_in("minted_via", MINTED_VIA), name="ck_companion_sessions_minted_via"),
     )
 
     jti: Mapped[str] = mapped_column(String(36), primary_key=True)

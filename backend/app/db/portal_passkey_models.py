@@ -23,11 +23,12 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Uuid,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ..portal.store import (
+from ..portal.passkey_store import (
     APPROVAL_STATUSES,
     BROWSER_ADDED_VIA,
     CEREMONIES,
@@ -83,6 +84,9 @@ class PortalPasskeyChallengeRow(Base):
         CheckConstraint(
             _sql_in("ceremony", CEREMONIES), name="ck_portal_passkey_challenges_ceremony"
         ),
+        # The patient cascade and the sweep of expired challenges go by these.
+        Index("ix_portal_passkey_challenges_patient", "patient_id"),
+        Index("ix_portal_passkey_challenges_expires_at", "expires_at"),
     )
 
     challenge_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -97,7 +101,8 @@ class PortalKnownBrowserRow(Base):
     """One browser a client has signed in on, by the SHA-256 of its cookie.
 
     One browser can be known for two clients, so the token hash is unique per
-    client rather than across the table.
+    client rather than across the table. Only a live row holds it: a revoked
+    browser that signs in again with the cookie it kept gets a new row.
     """
 
     __tablename__ = "portal_known_browsers"
@@ -108,7 +113,15 @@ class PortalKnownBrowserRow(Base):
         CheckConstraint(
             _sql_in("revoked_by", REVOKED_BY), name="ck_portal_known_browsers_revoked_by"
         ),
-        Index("ux_portal_known_browsers_token", "patient_id", "token_hash", unique=True),
+        Index(
+            "ux_portal_known_browsers_token",
+            "patient_id",
+            "token_hash",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        # Not unique, so the patient cascade and the devices list use this one.
+        Index("ix_portal_known_browsers_patient", "patient_id"),
     )
 
     browser_key: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
@@ -134,6 +147,8 @@ class PortalSignInApprovalRow(Base):
             _sql_in("completed_via", SECOND_STEPS), name="ck_portal_sign_in_approvals_completed_via"
         ),
         Index("ix_portal_sign_in_approvals_patient", "patient_id"),
+        # The credential cascade goes by this.
+        Index("ix_portal_sign_in_approvals_credential", "credential_id"),
     )
 
     approval_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)

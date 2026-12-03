@@ -329,7 +329,10 @@ matches `companion_sessions` and is proven by a provisioning test.
 
 These tables have no row security, so the store is what ties a row to a
 client. A write keyed by a value from the request (a credential id, a browser
-key, an approval id) also filters on the client it acts for. Spent and expired
+key, an approval id) also filters on the client it acts for. A known-browser
+token is unique per client among live rows only, so a revoked browser that
+signs in again is a new row. Cancelling a client's pending sign-ins also
+closes one that was approved and not yet collected. Spent and expired
 challenges and finished approvals are deleted by a sweep: slice 2 adds the
 challenge sweep, slice 3 the approval sweep.
 
