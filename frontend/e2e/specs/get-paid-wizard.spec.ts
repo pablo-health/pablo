@@ -255,7 +255,7 @@ test("finishing setup puts the billing page's invitation away", async ({
   // Asserted visible FIRST, or "hidden at the end" passes for a card that was
   // never going to show.
   await page.goto("/dashboard/billing")
-  await expect(page.getByText("Finish setting up how you get paid")).toBeVisible()
+  await expect(page.getByText("Set up how you get paid.")).toBeVisible()
 
   await page.goto(SETUP_PATH)
   await page.getByLabel(SELF_PAY).check()
@@ -288,7 +288,7 @@ test("finishing setup puts the billing page's invitation away", async ({
   await decided
   await page.waitForTimeout(1000)
 
-  await expect(page.getByText("Finish setting up how you get paid")).toBeHidden()
+  await expect(page.getByText("Set up how you get paid.")).toBeHidden()
 })
 
 test("not seeing clients yet is an answer, not a dead end", async ({ signedInPage: page }) => {

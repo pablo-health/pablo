@@ -64,7 +64,7 @@ describe("CredentialingPrompt", () => {
   it("offers setup when the record has nothing on file", () => {
     render(<CredentialingPrompt />)
 
-    expect(screen.getByText("Finish setting up how you get paid")).toBeInTheDocument()
+    expect(screen.getByText("Set up how you get paid.")).toBeInTheDocument()
   })
 
   it("says nothing once the record answers it", () => {
@@ -109,10 +109,13 @@ describe("CredentialingPrompt", () => {
     expect(screen.getAllByRole("link")).toHaveLength(1)
   })
 
-  it("says why it matters, in terms of what she gets paid", () => {
+  it("says what setup asks, in words that fit a practice filing no claims", () => {
     render(<CredentialingPrompt />)
 
-    expect(screen.getByText(/bills as a claim or a superbill/i)).toBeInTheDocument()
+    expect(
+      screen.getByText("A few questions about your practice and your rates."),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/claim|superbill|insur/i)).not.toBeInTheDocument()
   })
 
   it("does not put a gender on the client", () => {
@@ -132,7 +135,7 @@ describe("CredentialingPrompt", () => {
     fireEvent.click(screen.getByRole("button", { name: /dismiss/i }))
 
     expect(
-      screen.queryByText("Finish setting up how you get paid"),
+      screen.queryByText("Set up how you get paid."),
     ).not.toBeInTheDocument()
   })
 })

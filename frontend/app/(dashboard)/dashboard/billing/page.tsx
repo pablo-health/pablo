@@ -5,6 +5,7 @@
 import { BalancesView } from "@/components/billing/BalancesView"
 import { BillerExport } from "@/components/billing/BillerExport"
 import { BillingSetupGate } from "@/components/billing/BillingSetupGate"
+import Link from "next/link"
 import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
 import { ClaimsSetupChecklist } from "@/components/billing/ClaimsSetupChecklist"
 import { CredentialingPrompt } from "@/components/billing/CredentialingPrompt"
@@ -13,6 +14,7 @@ import { ClaimReminders } from "@/components/billing/claims/ClaimReminders"
 import { RemittanceHolds } from "@/components/billing/claims/RemittanceHolds"
 import { ReportsView } from "@/components/billing/ReportsView"
 import { UnbilledQueue } from "@/components/billing/UnbilledQueue"
+import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 
@@ -23,15 +25,22 @@ export default function BillingPage() {
   const showsClaims = useShowsClaimsWork() === true
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-display font-semibold text-neutral-900">Billing</h1>
-        <p className="text-sm text-neutral-600 mt-1">
-          {showsClaims
-            ? "Sessions that happened and haven’t been charged yet, and the claims filed for them."
-            : filesClaims
-              ? "Sessions that happened and haven’t been paid yet."
-              : "Sessions that happened and haven’t been charged yet."}
-        </p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-display font-semibold text-neutral-900">Billing</h1>
+          <p className="text-sm text-neutral-600 mt-1">
+            {showsClaims
+              ? "Sessions that happened and haven’t been charged yet, and the claims filed for them."
+              : filesClaims
+                ? "Sessions that happened and haven’t been paid yet."
+                : "Sessions that happened and haven’t been charged yet."}
+          </p>
+        </div>
+        {/* Always here: the setup card goes away once setup is marked done,
+            and its answers say they can be changed later. */}
+        <Button asChild variant="outline" size="sm">
+          <Link href="/dashboard/billing/setup">Billing setup</Link>
+        </Button>
       </div>
 
       {/* The gate wraps the tabs rather than sitting above them: a build whose
@@ -48,10 +57,9 @@ export default function BillingPage() {
             dashboard beside a licence renewal; they are claims work and belong
             with it. Renders nothing when no claim needs anything. */}
         {filesClaims && <ClaimReminders />}
-        {/* Whether she is on any payer's panel decides whether these sessions
-            bill as claims or as superbills, and we may have never been told.
-            Renders nothing once the record answers it. */}
-        {filesClaims && <CredentialingPrompt />}
+        {/* Every practice has setup to do, claims or not; card payments and
+            rates are set up there too. Renders nothing once setup is done. */}
+        <CredentialingPrompt />
         <Tabs defaultValue="unbilled">
           <TabsList>
             <TabsTrigger value="unbilled" data-testid="billing-tab-unbilled">
