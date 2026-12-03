@@ -290,7 +290,9 @@ test.describe("Patient Management", () => {
 
       await expect(page.getByRole("dialog")).toBeVisible()
       await expect(page.getByRole("heading", { name: /delete client/i })).toBeVisible()
-      await expect(page.getByText(/are you sure you want to delete.*Delete-/i)).toBeVisible()
+      await expect(
+        page.getByRole("dialog").getByText(/Delete Delete-.*Recently deleted for 30 days/i),
+      ).toBeVisible()
     })
 
     test("cancels deletion", async ({ signedInPage: page }) => {
