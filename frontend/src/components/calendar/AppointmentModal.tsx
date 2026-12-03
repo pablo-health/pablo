@@ -70,6 +70,11 @@ const SESSION_TYPES: { value: SessionType; label: string }[] = [
 const SESSION_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   SESSION_TYPES.map((s) => [s.value, s.label]),
 )
+// One appointment holds one person today, so a shared session is booked per person.
+const SESSION_TYPE_HINTS: Record<string, string> = {
+  couples: "Book the second person as their own appointment at this time.",
+  group: "Book each member as their own appointment at this time.",
+}
 const QUICK_LENGTHS = [45, 50, 30, 60, 90]
 
 // Monthly is supported by the backend but deliberately not exposed yet.
@@ -1032,6 +1037,11 @@ function AppointmentForm({
               )
             })}
           </div>
+          {SESSION_TYPE_HINTS[sessionType] && (
+            <p className="mt-1.5 text-[12px]" style={{ color: "var(--ed-ink-soft)" }}>
+              {SESSION_TYPE_HINTS[sessionType]}
+            </p>
+          )}
         </div>
 
         {/* Scope chooser — recurring appointments in edit mode only */}

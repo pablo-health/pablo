@@ -339,6 +339,20 @@ describe("AppointmentModal", () => {
     )
   })
 
+  it("says to book each member separately only while Group is chosen", async () => {
+    const user = userEvent.setup()
+    render(<AppointmentModal open onClose={vi.fn()} />, { wrapper: createWrapper() })
+    const hint = "Book each member as their own appointment at this time."
+    const group = screen.getByRole("radiogroup", { name: /session type/i })
+    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+
+    await user.click(within(group).getByRole("radio", { name: "Group" }))
+    expect(screen.getByText(hint)).toBeInTheDocument()
+
+    await user.click(within(group).getByRole("radio", { name: "Individual" }))
+    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+  })
+
   it("tucks note type and notes behind More options", async () => {
     const user = userEvent.setup()
     render(<AppointmentModal open onClose={vi.fn()} />, { wrapper: createWrapper() })
