@@ -8,8 +8,9 @@ import { usePreferences } from "@/hooks/usePreferences"
 /**
  * Whether Settings lists the claims-only pages: the practice files claims here
  * and did not tell Get Paid setup it takes self-pay clients only. Asking for
- * credentialing outranks a self-pay-only answer. Undefined until both are in. Settings only: Get Paid must keep offering
- * own-insurance billing so a self-pay practice can change its answer.
+ * credentialing outranks a self-pay-only answer. Undefined until both are in.
+ * Settings only: Get Paid must keep offering own-insurance billing so a
+ * self-pay practice can change its answer.
  */
 export function useShowsClaimsSettings(): boolean | undefined {
   const filesClaims = useFilesClaims()
