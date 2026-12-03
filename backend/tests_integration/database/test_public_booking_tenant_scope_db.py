@@ -526,7 +526,7 @@ class TestInsuranceOffer:
 
     @staticmethod
     def _submit_with_insurance(session: Session, ctx: PublicBookingContext) -> Patient:
-        email = f"booker-{uuid.uuid4().hex[:8]}@example.test"
+        email = f"booker-{uuid.uuid4().hex[:8]}@example.com"
         patient = PostgresPatientRepository(session).create(
             Patient(
                 id=str(uuid.uuid4()),

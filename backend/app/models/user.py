@@ -228,10 +228,7 @@ class UserPreferences(BaseModel):
         return self.book_sessions_named_in_title
 
     def accepts_insurance(self) -> bool:
-        """False only when the answer is self-pay alone; unanswered keeps insurance.
-
-        Twin of the frontend's ``useShowsClaimsSettings`` hook: change both together.
-        """
+        """False only when the answer is self-pay alone; unanswered keeps insurance."""
         return self.billing_setup_state != ["self_pay"]
 
     @model_validator(mode="after")

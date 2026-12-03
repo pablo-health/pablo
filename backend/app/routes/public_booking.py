@@ -175,13 +175,11 @@ def _record_intake_coverage(
 ) -> None:
     """Put the insurance the booker typed on file for the chart just created.
 
-    Optional on the form, so a booking without it creates nothing here. The
-    audit row names the coverage and payer rows by id only — the member id
-    and subscriber details are protected health information and stay off
-    every log and audit payload.
+    Nothing is recorded without it, or for a practice that takes no insurance
+    (a stale page or a hand-made request can still send some). The audit row
+    names the coverage and payer rows by id only — the member id and
+    subscriber details are PHI and stay off every log and audit payload.
     """
-    # A practice that takes no insurance never asked for it, so none lands
-    # on the chart even if a stale page or a hand-made request sends some.
     if request.insurance is None or not ctx.accepts_insurance:
         return
     coverage = record_intake_coverage(patient.id, request.insurance, repos.payers, repos.coverage)
@@ -268,16 +266,12 @@ def get_public_booking_context(
         # to scope; multi-tenancy and RLS only exist on the Postgres path.
         session = None
     if session is not None:
-        # ``booking_links`` is platform-scoped — a public slug has to resolve
-        # before any tenant schema can be selected — so the link carries the
-        # schema it belongs to. A link without one resolves to no practice and
-        # 404s rather than falling back to the template, which is the only
-        # fail-closed answer for an unauthenticated caller.
+        # ``booking_links`` is platform-scoped, so the link carries its schema.
+        # Without one it 404s, never falls back to the template: fail closed.
         if link.practice_schema is None:
             raise NotFoundError(_LINK_NOT_FOUND)
-        # Before entering the schema, not after: a practice that is not
-        # ready may have no schema at all, and the first query in one would
-        # fail with "relation does not exist" rather than answer 404.
+        # Before entering the schema: a practice not yet ready may have none,
+        # and the first query would fail "relation does not exist", not 404.
         if link.practice_is_active is False:
             raise NotFoundError(_LINK_NOT_FOUND)
         set_tenant_schema(session, link.practice_schema)
@@ -295,12 +289,8 @@ def get_public_booking_context(
     appointment_type = type_repo.get(link.appointment_type_id, link.user_id)
     if appointment_type is None or not assess_link(appointment_type, load_policy()).bookable:
         raise NotFoundError(_LINK_NOT_FOUND)
-    return PublicBookingContext(
-        link=link,
-        owner=owner,
-        appointment_type=appointment_type,
-        accepts_insurance=user_repo.get_preferences(link.user_id).accepts_insurance(),
-    )
+    accepts_insurance = user_repo.get_preferences(link.user_id).accepts_insurance()
+    return PublicBookingContext(link, owner, appointment_type, accepts_insurance)
 
 
 def get_public_gcal_service(
