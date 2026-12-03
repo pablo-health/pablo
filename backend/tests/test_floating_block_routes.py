@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
 # Far enough ahead that "a past date can't be changed" never trips.
+pytestmark = pytest.mark.usefixtures("scheduling_patients")
+
 WEDNESDAY = "2030-04-17"
 LUNCH: dict[str, Any] = {
     "duration_minutes": 60,

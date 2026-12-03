@@ -30,7 +30,8 @@ from app.models.scheduling import (
     CreateAppointmentTypeRequest,
     UpdateAppointmentTypeRequest,
 )
-from app.routes.scheduling import _apply_appointment_type, _ensure_default_appointment_types
+from app.routes._appointment_type import apply_appointment_type
+from app.routes.scheduling import _ensure_default_appointment_types
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.scheduling_engine.repositories.appointment_type import (
@@ -239,7 +240,7 @@ class TestBookingAgainstAType:
     def test_the_type_overrides_whatever_label_the_caller_sent(self) -> None:
         data: dict[str, object] = {"appointment_type_id": "t1", "session_type": "individual"}
 
-        _apply_appointment_type(data, user_id="u1", type_repo=self._repo())
+        apply_appointment_type(data, user_id="u1", type_repo=self._repo())
 
         assert data["session_type"] == "Intake"
 
@@ -247,7 +248,7 @@ class TestBookingAgainstAType:
         # Booking without naming a type stays legal; it just goes unlinked.
         data: dict[str, object] = {"appointment_type_id": None, "session_type": "individual"}
 
-        _apply_appointment_type(data, user_id="u1", type_repo=self._repo())
+        apply_appointment_type(data, user_id="u1", type_repo=self._repo())
 
         assert data["session_type"] == "individual"
 
@@ -257,20 +258,20 @@ class TestBookingAgainstAType:
         data: dict[str, object] = {"appointment_type_id": "t2", "session_type": "individual"}
 
         with pytest.raises(NotFoundError):
-            _apply_appointment_type(data, user_id="u1", type_repo=self._repo())
+            apply_appointment_type(data, user_id="u1", type_repo=self._repo())
 
     def test_an_unknown_type_is_refused_here_rather_than_at_the_foreign_key(self) -> None:
         data: dict[str, object] = {"appointment_type_id": "nope", "session_type": "individual"}
 
         with pytest.raises(NotFoundError):
-            _apply_appointment_type(data, user_id="u1", type_repo=self._repo())
+            apply_appointment_type(data, user_id="u1", type_repo=self._repo())
 
     def test_the_duration_is_not_inferred_from_the_type(self) -> None:
         # A clinician may book a longer-than-usual session of a type, so the
         # caller's duration stands. Only the label is taken from the type.
         data: dict[str, object] = {"appointment_type_id": "t1", "duration_minutes": 90}
 
-        _apply_appointment_type(data, user_id="u1", type_repo=self._repo())
+        apply_appointment_type(data, user_id="u1", type_repo=self._repo())
 
         assert data["duration_minutes"] == 90
 

@@ -53,6 +53,9 @@ if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
 
+pytestmark = pytest.mark.usefixtures("scheduling_patients")
+
+
 def _create_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "patient_id": "patient-1",

@@ -19,6 +19,7 @@ from app.models.session import TherapySession, Transcript
 from app.notes import get_note_type_authorizer
 from app.problems.schemas import AddProblemRequest
 from app.problems.service import ProblemService
+from app.repositories import InMemoryPatientRepository
 from app.repositories.external_calendar_event import (
     ExternalCalendarEvent,
     InMemoryExternalCalendarEventRepository,
@@ -39,6 +40,7 @@ from app.routes.scheduling import (
     get_session_repository as get_scheduling_session_repository,
 )
 from app.scheduling_engine.models.appointment import Appointment
+from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.scheduling_engine.models.availability import AvailabilityRule, RuleType
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.scheduling_engine.repositories.appointment_type import (
@@ -61,6 +63,9 @@ if TYPE_CHECKING:
 
     from app.repositories import InMemoryPatientProblemRepository, InMemoryUserRepository
     from fastapi.testclient import TestClient
+
+
+pytestmark = pytest.mark.usefixtures("scheduling_patients")
 
 
 def _appointment(appt_id: str = "appt-1") -> Any:
@@ -153,6 +158,7 @@ def write_client(
     client: TestClient,
     appt_repo: InMemoryAppointmentRepository,
     rule_repo: InMemoryAvailabilityRuleRepository,
+    mock_user_id: str,
 ) -> TestClient:
     """A ``client`` wired to the real SchedulingService over in-memory repos,
     rather than a MagicMock. The tests using this fixture exercise the
@@ -162,6 +168,11 @@ def write_client(
     engine = AvailabilityEngine(rule_repo, appt_repo)
     app.dependency_overrides[get_scheduling_service] = lambda: SchedulingService(appt_repo, engine)
     app.dependency_overrides[get_availability_rule_repository] = lambda: rule_repo
+    types = InMemoryAppointmentTypeRepository()
+    for type_id in ("type-intake", "type-follow-up"):
+        types.create(AppointmentType(id=type_id, user_id=mock_user_id, name=type_id))
+    types.create(AppointmentType(id="their-type", user_id="their-clinician", name="Theirs"))
+    app.dependency_overrides[get_appointment_type_repository] = lambda: types
     return client
 
 
@@ -396,6 +407,8 @@ def test_list_appointments_name_null_without_grant(client: TestClient) -> None:
     scheduling_svc.list_appointments.return_value = [_real_appointment()]
     app.dependency_overrides[get_scheduling_service] = lambda: scheduling_svc
     # Repo deliberately NOT seeded with the patient — no live grant.
+    unseeded = InMemoryPatientRepository()
+    app.dependency_overrides[get_scheduling_patient_repository] = lambda: unseeded
 
     response = client.get(
         "/api/appointments",
@@ -2601,3 +2614,100 @@ def test_confirmed_booking_carries_no_hold_expiry(write_client: TestClient) -> N
     assert created.status_code == 201, created.text
     assert created.json()["pending_expires_at"] is None
     assert created.json()["skipped"] is False
+
+
+# A body naming a client or type resolves through the caller's own repositories: a
+# colleague's gets the same 404 as a made-up id, and nothing is stored.
+
+
+def _not_found(response: Any, message: str) -> None:
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["message"].startswith(message)
+
+
+def test_create_appointment_refuses_a_client_off_the_callers_list(
+    write_client: TestClient, appt_repo: InMemoryAppointmentRepository, mock_user_id: str
+) -> None:
+    response = write_client.post("/api/appointments", json=_create_payload(patient_id="theirs"))
+
+    _not_found(response, "Patient not found")
+    assert appt_repo.list_by_range(mock_user_id, "2026-01-01", "2027-01-01") == []
+
+
+def test_create_series_refuses_a_client_off_the_callers_list(
+    write_client: TestClient, appt_repo: InMemoryAppointmentRepository, mock_user_id: str
+) -> None:
+    response = write_client.post(
+        "/api/appointments/recurring", json=_weekly_series_payload(patient_id="theirs")
+    )
+
+    _not_found(response, "Patient not found")
+    assert appt_repo.list_by_range(mock_user_id, "2026-01-01", "2027-01-01") == []
+
+
+def test_update_appointment_refuses_moving_to_a_client_off_the_callers_list(
+    write_client: TestClient,
+) -> None:
+    appt_id = write_client.post("/api/appointments", json=_create_payload()).json()["id"]
+
+    response = write_client.patch(f"/api/appointments/{appt_id}", json={"patient_id": "theirs"})
+
+    _not_found(response, "Patient not found")
+    assert write_client.get(f"/api/appointments/{appt_id}").json()["patient_id"] == "patient-1"
+
+
+def test_update_appointment_resending_its_client_saves_after_a_transfer(
+    write_client: TestClient,
+) -> None:
+    """The edit dialog sends patient_id on every save; the client already on it passes."""
+    appt_id = write_client.post("/api/appointments", json=_create_payload()).json()["id"]
+    unseeded = InMemoryPatientRepository()
+    app.dependency_overrides[get_scheduling_patient_repository] = lambda: unseeded
+
+    response = write_client.patch(
+        f"/api/appointments/{appt_id}", json={"patient_id": "patient-1", "title": "Moved"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["title"] == "Moved"
+
+
+def test_update_appointment_refuses_another_clinicians_type(
+    write_client: TestClient, appt_repo: InMemoryAppointmentRepository, mock_user_id: str
+) -> None:
+    appt_id = write_client.post("/api/appointments", json=_create_payload()).json()["id"]
+
+    response = write_client.patch(
+        f"/api/appointments/{appt_id}", json={"appointment_type_id": "their-type"}
+    )
+
+    _not_found(response, "Appointment type not found")
+    stored = appt_repo.get(appt_id, mock_user_id)
+    assert stored is not None
+    assert stored.appointment_type_id is None
+
+
+def test_create_rule_refuses_another_clinicians_type(
+    write_client: TestClient, rule_repo: InMemoryAvailabilityRuleRepository, mock_user_id: str
+) -> None:
+    response = write_client.post("/api/availability/rules", json=_wednesday_claim("their-type"))
+
+    _not_found(response, "Appointment type not found")
+    assert rule_repo.list_by_user(mock_user_id) == []
+
+
+def test_update_rule_refuses_another_clinicians_type(
+    write_client: TestClient, rule_repo: InMemoryAvailabilityRuleRepository, mock_user_id: str
+) -> None:
+    rule_id = write_client.post(
+        "/api/availability/rules", json=_wednesday_claim("type-intake")
+    ).json()["id"]
+
+    response = write_client.patch(
+        f"/api/availability/rules/{rule_id}", json={"appointment_type_id": "their-type"}
+    )
+
+    _not_found(response, "Appointment type not found")
+    stored = rule_repo.get(rule_id, mock_user_id)
+    assert stored is not None
+    assert stored.appointment_type_id == "type-intake"

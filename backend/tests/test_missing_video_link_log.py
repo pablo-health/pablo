@@ -61,6 +61,8 @@ from .test_telehealth_on_the_write_path import (
     write_client,  # noqa: F401  (a fixture, used by name)
 )
 
+pytestmark = pytest.mark.usefixtures("scheduling_patients")
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
