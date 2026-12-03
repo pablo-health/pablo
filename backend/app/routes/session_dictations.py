@@ -81,6 +81,7 @@ from ..services.session_dictation_service import (
 from ..services.session_generation_worker import resolve_tenant_schema_for_user
 from ..settings import get_settings
 from ..uploads import read_bounded
+from ._deps import require_session_note_write
 from .notes import get_note_generation_service, get_worker_proposal_step
 from .sessions import (
     _ALLOWED_AUDIO_TYPES,
@@ -201,6 +202,7 @@ async def add_session_dictation(
     the deployment has nothing to transcribe with.
     """
     get_audio_upload_limiter().check(user.id)
+    require_session_note_write(session_id, user, dictation_service.note_service)
     content_type = (audio.content_type or "application/octet-stream").split(";", 1)[0].strip()
     if content_type not in _ALLOWED_AUDIO_TYPES:
         raise HTTPException(

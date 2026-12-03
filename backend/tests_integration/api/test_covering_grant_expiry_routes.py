@@ -32,7 +32,8 @@ check is tested as that.
 
 The document delete case uses a chart document Blake uploaded on Xavier
 while covering: deleting is the uploader's, so a document Avery uploaded was
-never Blake's to delete, expired grant or not.
+never Blake's to delete, expired grant or not. The note edit case is the same:
+a covering clinician writes only their own notes, so it edits Blake's draft.
 
 Run: ``make test-integration``.
 """
@@ -88,6 +89,7 @@ class _Chart:
     """Xavier's objects for one test, written fresh so no test sees another's edits."""
 
     note: str = field(default_factory=lambda: str(uuid.uuid4()))
+    blakes_note: str = field(default_factory=lambda: str(uuid.uuid4()))
     doc: str = field(default_factory=lambda: str(uuid.uuid4()))
     blakes_doc: str = field(default_factory=lambda: str(uuid.uuid4()))
     blakes_other_doc: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -207,23 +209,27 @@ def chart(engine: Engine, tenant_schema: str, clients: _Clients) -> Iterator[_Ch
     at = datetime.now(UTC).replace(microsecond=0) - timedelta(days=3)
     with engine.begin() as conn:
         _scoped(conn, tenant_schema, _AVERY)
-        conn.execute(
-            text(
-                "INSERT INTO notes (id, patient_id, session_id, note_type, content, "
-                "status, author_user_id, restricted, created_at, updated_at) "
-                "VALUES (CAST(:id AS uuid), CAST(:pid AS uuid), NULL, 'soap', "
-                "CAST(:c AS jsonb), 'draft', CAST(:u AS uuid), false, :at, :at)"
-            ),
-            {
-                "id": c.note,
-                "pid": clients.xavier,
-                "u": _AVERY,
-                "c": json.dumps(
-                    {"subjective": "Avery's draft", "objective": "", "assessment": "", "plan": ""}
+        for note_id, author, draft in (
+            (c.note, _AVERY, "Avery's draft"),
+            (c.blakes_note, _BLAKE, "Blake's covering draft"),
+        ):
+            conn.execute(
+                text(
+                    "INSERT INTO notes (id, patient_id, session_id, note_type, content, "
+                    "status, author_user_id, restricted, created_at, updated_at) "
+                    "VALUES (CAST(:id AS uuid), CAST(:pid AS uuid), NULL, 'soap', "
+                    "CAST(:c AS jsonb), 'draft', CAST(:u AS uuid), false, :at, :at)"
                 ),
-                "at": at,
-            },
-        )
+                {
+                    "id": note_id,
+                    "pid": clients.xavier,
+                    "u": author,
+                    "c": json.dumps(
+                        {"subjective": draft, "objective": "", "assessment": "", "plan": ""}
+                    ),
+                    "at": at,
+                },
+            )
         # Chart documents follow the patient grant. Blake's two stand for files
         # Blake uploaded on Xavier while covering.
         for doc_id, uploader, name in (
@@ -441,7 +447,7 @@ _ROUTES: dict[str, _Route] = {
     "note-read": _Route("GET", lambda c, _p: f"/api/notes/{c.note}"),
     "note-edit": _Route(
         "PATCH",
-        lambda c, _p: f"/api/notes/{c.note}",
+        lambda c, _p: f"/api/notes/{c.blakes_note}",
         body={
             "content_edited": {
                 "subjective": "Blake's covering edit",

@@ -50,7 +50,8 @@ from ..services import (
 from ..services.note_redraft import NoteRedraftService, RedraftNotPendingError
 from ..services.session_generation_worker import resolve_tenant_schema_for_user
 from ..settings import get_settings
-from .notes import get_note_generation_service, get_worker_proposal_step
+from ._deps import require_session_note_write
+from .notes import get_note_generation_service, get_note_service, get_worker_proposal_step
 from .session_dictations import get_dictation_repository
 from .sessions import (
     get_notes_repository,
@@ -136,6 +137,7 @@ def redraft_session_note(
     user: User = Depends(require_baa_acceptance),
     redraft_service: NoteRedraftService = Depends(get_note_redraft_service),
     note_generation_service: NoteGenerationService = Depends(get_note_generation_service),
+    note_service: NoteService = Depends(get_note_service),
     audit: AuditService = Depends(get_audit_service),
 ) -> NoteResponse:
     """Draft the session's note again, optionally with new inputs.
@@ -144,6 +146,7 @@ def redraft_session_note(
     ``409 NOTE_LOCKED`` when it is signed; ``409 NOTE_REDRAFT_IN_PROGRESS``
     while a redraft runs.
     """
+    require_session_note_write(session_id, user, note_service)
     note, keep_edits = redraft_service.start(
         session_id, user.id, note_inputs=request.note_inputs, edits=request.edits
     )

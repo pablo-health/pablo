@@ -19,8 +19,10 @@ from unittest.mock import MagicMock
 import pytest
 from app.main import app
 from app.models import Patient, SessionStatus, TherapySession, Transcript
+from app.models.enums import ClinicianRole
 from app.models.notes import RedraftEdits
 from app.notes import NoteTypeDefinition, NoteTypeRegistry, register_builtin_note_types
+from app.permissions import clinician_roles
 from app.repositories.session_dictation import InMemorySessionDictationRepository
 from app.routes import notes as notes_routes
 from app.routes import session_dictations as dictation_routes
@@ -479,6 +481,28 @@ class TestRoutes:
             files={"audio": ("clip.txt", b"hello", "text/plain")},
         )
         assert response.status_code == 415
+
+    @pytest.mark.parametrize("role", [ClinicianRole.SUPERVISOR, ClinicianRole.CO_TREATING])
+    def test_only_the_notes_author_dictates_into_it(
+        self,
+        client: TestClient,
+        route_world: World,
+        monkeypatch: pytest.MonkeyPatch,
+        role: ClinicianRole,
+    ) -> None:
+        note = route_world.note()
+        note.author_user_id = "the-primary-clinician"
+        route_world.notes.update(note, USER)
+        monkeypatch.setattr(clinician_roles, "roles_held", lambda _u, ids: dict.fromkeys(ids, role))
+
+        response = client.post(
+            f"/api/sessions/{route_world.session.id}/dictations",
+            files={"audio": ("clip.webm", WEBM, "audio/webm")},
+        )
+
+        assert response.status_code == 403, response.text
+        assert route_world.dictations.list_for_session(route_world.session.id) == []
+        assert route_world.note().status == "complete"
 
     def test_without_a_transcriber_dictation_is_unavailable(
         self, client: TestClient, route_world: World, monkeypatch: pytest.MonkeyPatch

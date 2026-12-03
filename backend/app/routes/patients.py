@@ -8,7 +8,7 @@ Implements CRUD operations for patient management with multi-tenant isolation.
 
 import logging
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -33,6 +33,13 @@ from ..models import (
 )
 from ..models.audit import ResourceType
 from ..models.export import Practitioner
+from ..permissions.clinician_roles import (
+    RATE_FIELDS,
+    ClientPermissions,
+    ClinicianAction,
+    for_client,
+    for_clients,
+)
 from ..repositories import (
     NotesRepository,
     PatientRepository,
@@ -95,6 +102,22 @@ _PATCHABLE_FIELDS: tuple[str, ...] = (
 _CLEARABLE_FIELDS: frozenset[str] = frozenset(
     {"rate_cents", "sliding_scale_note", "pays_without_insurance"}
 )
+
+
+def _as_seen_by(
+    patient: Patient,
+    permissions: ClientPermissions,
+    *,
+    deleted_at: datetime | None = None,
+    restore_deadline: datetime | None = None,
+) -> PatientResponse:
+    """The patient as the caller's role shows it: no rate fields without VIEW_RATES."""
+    response = PatientResponse.from_patient(
+        patient, deleted_at=deleted_at, restore_deadline=restore_deadline
+    )
+    if not permissions.may(ClinicianAction.VIEW_RATES):
+        response = response.model_copy(update=dict.fromkeys(RATE_FIELDS))
+    return response
 
 
 def get_patient_repository(
@@ -372,9 +395,11 @@ def list_patients(
         # re-implementing the search path against tombstoned rows.
         # The hard-purge cron (THERAPY-cgy) caps the upper bound.
         deleted_pairs = repo.list_recently_deleted(user.id, window_days=UNDO_WINDOW_DAYS)
+        shown = for_clients(user, [p.id for p, _stamp in deleted_pairs])
         responses = [
-            PatientResponse.from_patient(
+            _as_seen_by(
                 p,
+                shown[p.id],
                 deleted_at=stamp,
                 restore_deadline=stamp + timedelta(days=UNDO_WINDOW_DAYS),
             )
@@ -396,7 +421,8 @@ def list_patients(
 
     patients, total = repo.list_by_user(user.id, search=search, page=page, page_size=page_size)
 
-    responses = [PatientResponse.from_patient(p) for p in patients]
+    shown = for_clients(user, [p.id for p in patients])
+    responses = [_as_seen_by(p, shown[p.id]) for p in patients]
     # The list payload carries clinical PHI (diagnosis) plus identifiers
     # (DOB, email, phone) for every patient returned, so reading it is a
     # per-record content read on par with the GET /api/patients/{id} detail
@@ -440,7 +466,10 @@ def get_patient(
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
 
     audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, patient)
-    return PatientResponse.from_patient(patient)
+    permissions = for_client(user, patient.id)
+    response = _as_seen_by(patient, permissions)
+    response.abilities = [a.value for a in permissions.abilities()]
+    return response
 
 
 @router.patch("/{patient_id}")
@@ -494,6 +523,9 @@ def update_patient(
             changed_fields.append(field)
             setattr(patient, field, value)
 
+    permissions = for_client(user, patient.id)
+    if set(changed_fields) & set(RATE_FIELDS):
+        permissions.require(ClinicianAction.EDIT_RATES)
     patient = repo.update(patient)
     audit.log_patient_action(
         AuditAction.PATIENT_UPDATED,
@@ -502,7 +534,7 @@ def update_patient(
         patient,
         changes={"changed_fields": changed_fields},
     )
-    return PatientResponse.from_patient(patient)
+    return _as_seen_by(patient, permissions)
 
 
 @router.delete("/{patient_id}")
@@ -605,7 +637,16 @@ def restore_patient(
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
 
     audit.log_patient_action(AuditAction.PATIENT_RESTORED, user, request, restored)
-    return PatientResponse.from_patient(restored)
+    return _as_seen_by(restored, for_client(user, restored.id))
+
+
+def _discharging(repo: PatientRepository, patient_id: str, user: User) -> ClientPermissions:
+    """404 for a client the caller can't see, 403 when their role may not close or reopen it."""
+    if repo.get(patient_id, user.id) is None:
+        raise NotFoundError("Patient not found", {"patient_id": patient_id})
+    permissions = for_client(user, patient_id)
+    permissions.require(ClinicianAction.DISCHARGE)
+    return permissions
 
 
 @router.post("/{patient_id}/close-chart")
@@ -630,6 +671,7 @@ def close_chart(
       the patient row but never copied into audit logs (free text could
       be PHI-adjacent).
     """
+    permissions = _discharging(repo, patient_id, user)
     patient = repo.close_chart(patient_id, user.id, body.closure_reason)
     if patient is None:
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
@@ -643,7 +685,7 @@ def close_chart(
         patient,
         changes={"closure_reason_provided": body.closure_reason is not None},
     )
-    return PatientResponse.from_patient(patient)
+    return _as_seen_by(patient, permissions)
 
 
 @router.post("/{patient_id}/reopen-chart")
@@ -660,6 +702,7 @@ def reopen_chart(
     Clears ``chart_closed_at`` and ``chart_closure_reason``. Audit-only
     record of the transition.
     """
+    permissions = _discharging(repo, patient_id, user)
     patient = repo.reopen_chart(patient_id, user.id)
     if patient is None:
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
@@ -670,7 +713,7 @@ def reopen_chart(
         http_request,
         patient,
     )
-    return PatientResponse.from_patient(patient)
+    return _as_seen_by(patient, permissions)
 
 
 @router.get("/{patient_id}/export")

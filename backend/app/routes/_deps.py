@@ -16,6 +16,8 @@ from fastapi import HTTPException, status
 
 from ..api_errors import BadRequestError, ConflictError, NotFoundError
 from ..auth.service import _resolve_practice
+from ..permissions.clinician_roles import for_client
+from ..services.note_service import NoteNotFoundError
 from ..settings import get_settings
 from .users import _resolve_practice_id_for
 
@@ -24,10 +26,11 @@ if TYPE_CHECKING:
 
     from fastapi import UploadFile
 
-    from ..models import User
+    from ..models import Note, User
     from ..models.patient import Patient
     from ..repositories.note import NotesRepository
     from ..repositories.patient import PatientRepository
+    from ..services.note_service import NoteService
 
 
 def practice_id_or_409(user: User) -> str:
@@ -88,6 +91,23 @@ def require_source_note(
     note = notes.get(note_id, user_id)
     if note is None or note.patient_id != patient_id:
         raise NotFoundError("Source note not found", {"source_note_id": note_id})
+
+
+def writable_note(note_id: str, user: User, note_service: NoteService) -> Note:
+    """The note, 404 if the caller can't see it, 403 if their role may not write it."""
+    try:
+        note = note_service.get_note(note_id, user.id)
+    except NoteNotFoundError as exc:
+        raise NotFoundError("Note not found", {"note_id": note_id}) from exc
+    for_client(user, note.patient_id).require_note_write(note)
+    return note
+
+
+def require_session_note_write(session_id: str, user: User, note_service: NoteService) -> None:
+    """403 when the caller's role may not write the session's note; no note, no check."""
+    note = note_service.get_note_by_session_id(session_id, user.id)
+    if note is not None:
+        for_client(user, note.patient_id).require_note_write(note)
 
 
 async def read_capped_upload(file: UploadFile, allowed_suffixes: frozenset[str]) -> bytes:

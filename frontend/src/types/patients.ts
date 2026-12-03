@@ -58,6 +58,8 @@ export interface PatientResponse {
   rate_cents?: number | null
   /** The sliding-scale arrangement, in the clinician's words. */
   sliding_scale_note?: string | null
+  /** What the caller's role on this client lets them do; on the detail read only. */
+  abilities?: PatientAbility[]
 }
 
 /**
@@ -156,3 +158,14 @@ export interface PatientListParams {
   page_size?: number
   include_deleted?: "recent"
 }
+
+/** An action a clinician's role on a client may allow (the server's permission table). */
+export type PatientAbility =
+  | "edit_own_note"
+  | "change_diagnosis"
+  | "change_treatment_plan"
+  | "view_rates"
+  | "edit_rates"
+  | "discharge"
+  | "transfer"
+  | "grant_access"

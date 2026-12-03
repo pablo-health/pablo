@@ -17,7 +17,8 @@ import { formatDateOrRaw } from "@/lib/dates"
 
 interface DiagnosisListProps {
   assessments: DiagnosticAssessment[]
-  onDelete: (assessment: DiagnosticAssessment) => void
+  /** Left out when the caller's role may not change the diagnosis: no delete button. */
+  onDelete?: (assessment: DiagnosticAssessment) => void
   deletingId?: string | null
 }
 
@@ -67,15 +68,17 @@ export function DiagnosisList({
                 {a.meets_criteria ? "Criteria met" : "Impression"}
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => onDelete(a)}
-              disabled={deletingId === a.id}
-              aria-label="Delete diagnosis"
-              className="text-neutral-400 transition-colors hover:text-red-500 disabled:opacity-40"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(a)}
+                disabled={deletingId === a.id}
+                aria-label="Delete diagnosis"
+                className="text-neutral-400 transition-colors hover:text-red-500 disabled:opacity-40"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </li>
       ))}
