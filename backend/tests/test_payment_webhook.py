@@ -27,9 +27,8 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pytest
 from app.payments import reconcile
 from app.routes import payment_webhooks
 from app.services.payment_dispute_hooks import (
@@ -38,29 +37,22 @@ from app.services.payment_dispute_hooks import (
 )
 from pydantic import SecretStr
 
-from tests.payment_webhook_fakes import (
+from tests.payment_webhook_fakes import (  # noqa: F401 — the *_fixture names are fixtures
     CHARGE_ID,
     OLD_SECRET,
     OUR_METADATA,
     PRACTICE_ID,
     SCHEMA,
     USER_ID,
-    capture_dispute_events,
-    make_harness,
+    dispute_events_fixture,
+    harness_fixture,
     post,
     sign,
     update_call,
 )
 
-
-@pytest.fixture
-def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    return make_harness(monkeypatch)
-
-
-@pytest.fixture
-def dispute_events() -> Any:
-    yield from capture_dispute_events()
+if TYPE_CHECKING:
+    import pytest
 
 
 def _event(event_type: str, obj: dict[str, Any], *, event_id: str = "evt_1") -> dict[str, Any]:

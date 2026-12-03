@@ -14,12 +14,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pytest
-
-from tests.payment_webhook_fakes import (
+from tests.payment_webhook_fakes import (  # noqa: F401 — the *_fixture names are fixtures
     CHARGE_ID,
-    capture_dispute_events,
-    make_harness,
+    dispute_events_fixture,
+    harness_fixture,
     post,
     update_call,
 )
@@ -33,16 +31,6 @@ _CAPTURED = Path(__file__).parent / "fixtures" / "stripe_disputes"
 def _captured(name: str) -> dict[str, Any]:
     event: dict[str, Any] = json.loads((_CAPTURED / name).read_text())
     return event
-
-
-@pytest.fixture
-def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    return make_harness(monkeypatch)
-
-
-@pytest.fixture
-def dispute_events() -> Any:
-    yield from capture_dispute_events()
 
 
 class TestCapturedDisputeLifecycle:

@@ -11,8 +11,8 @@ from app.payments import fee_refund
 from fastapi import HTTPException, status
 from pydantic import SecretStr
 
-from .payment_webhook_fakes import post
-from .test_payment_webhook import _event, _ours, harness  # noqa: F401 — fixture
+from .payment_webhook_fakes import harness_fixture, post  # noqa: F401 — fixture
+from .test_payment_webhook import _event, _ours
 
 if TYPE_CHECKING:
     from app.settings import Settings
@@ -117,7 +117,7 @@ def test_a_charge_with_no_fee_never_calls_stripe(stripe: _Stripe) -> None:
 
 
 def test_the_webhook_refunds_the_fee_on_our_refunded_charge(
-    harness: dict[str, Any],  # noqa: F811 — the imported fixture
+    harness: dict[str, Any],
     stripe: _Stripe,
 ) -> None:
     harness["settings"].stripe_secret_key = SecretStr("sk_platform")
@@ -130,7 +130,7 @@ def test_the_webhook_refunds_the_fee_on_our_refunded_charge(
 
 
 def test_a_fee_refund_that_fails_asks_for_a_redelivery(
-    harness: dict[str, Any],  # noqa: F811 — the imported fixture
+    harness: dict[str, Any],
     stripe: _Stripe,
 ) -> None:
     harness["settings"].stripe_secret_key = SecretStr("sk_platform")

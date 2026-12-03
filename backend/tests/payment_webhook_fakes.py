@@ -15,6 +15,7 @@ import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from app.db.platform_models import ProcessedPaymentEventRow
 from app.payments import reconcile
 from app.routes import payment_webhooks
@@ -30,8 +31,6 @@ from sqlalchemy.dialects import postgresql
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-
-    import pytest
 
 
 # Deliberately not shaped like a real signing secret: these are only ever fed
@@ -190,7 +189,8 @@ class FakeProcessor:
         return {"id": intent_id, "metadata": OUR_METADATA if intent_id in self.ours else {}}
 
 
-def make_harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+@pytest.fixture(name="harness")
+def harness_fixture(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Wire the handler onto fakes and hand back the pieces to assert on.
 
     An event built WITHOUT ``_ours(...)`` carries no metadata of ours, which is
@@ -238,7 +238,8 @@ def update_call(conn: FakeConn) -> tuple[str, dict[str, Any]]:
     raise AssertionError(f"no ledger UPDATE issued; saw {[s for s, _ in conn.statements]}")
 
 
-def capture_dispute_events() -> Iterator[list[PaymentDisputeEvent]]:
+@pytest.fixture(name="dispute_events")
+def dispute_events_fixture() -> Iterator[list[PaymentDisputeEvent]]:
     """Register a hook that collects every dispute event; clear hooks after."""
     received: list[PaymentDisputeEvent] = []
     clear_payment_dispute_hooks()
