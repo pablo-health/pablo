@@ -50,7 +50,7 @@ export interface PDFNote {
 
 /** A signature block, already worded (see `lib/utils/signatureBlock`). */
 export interface PDFSignatureBlock {
-  /** "Electronically signed by …" and its date, or "Finalized <date>". */
+  /** "Electronically signed by …" and its date, or "Signed <date>". */
   lines: string[]
   /** "Amended <date>: <reason>", one per time the note was unlocked. */
   amendments: string[]

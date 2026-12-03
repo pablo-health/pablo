@@ -209,7 +209,7 @@ describe("SessionsTable", () => {
       render(<SessionsTable />, { wrapper: createWrapper() })
 
       await waitFor(() => {
-        expect(screen.getByText("Pending Review")).toBeInTheDocument()
+        expect(screen.getByText("Ready to sign")).toBeInTheDocument()
       })
     })
 

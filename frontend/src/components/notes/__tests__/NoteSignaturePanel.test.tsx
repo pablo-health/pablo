@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * The signature panel under a note: what a signed, a legacy-finalized, an
+ * The signature panel under a note: what a signed, a locked-unsigned, an
  * unsigned and an unlocked-then-re-signed note each show, and which actions
  * each allows.
  */
@@ -221,13 +221,13 @@ describe("a signed note", () => {
   })
 })
 
-describe("a note finalized before signatures", () => {
-  it("shows Finalized and no signature line, and can be signed", () => {
+describe("a note locked with no signature", () => {
+  it("shows Locked, never Signed, and can be signed", () => {
     given({ finalized_at: "2024-01-15T14:30:00Z" })
     render(<NoteSignaturePanel note={createMockNote({ finalized_at: "2024-01-15T14:30:00Z" })} />)
 
-    expect(screen.getByTestId("signature-block")).toHaveTextContent("Finalized Jan 15, 2024")
-    expect(screen.queryByText(/Electronically signed/)).not.toBeInTheDocument()
+    expect(screen.getByTestId("signature-block")).toHaveTextContent("Locked Jan 15, 2024")
+    expect(screen.queryByText(/Signed/i)).not.toBeInTheDocument()
     expect(buttonNames()).toEqual(["Add addendum", "Sign note"])
   })
 })
