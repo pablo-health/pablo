@@ -13,6 +13,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { usePatientList } from "@/hooks/usePatients"
@@ -221,6 +230,53 @@ function fromInputs(dateStr: string, timeStr: string): Date {
 
 function formatDay(d: Date): string {
   return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+}
+
+function CancelAppointmentDialog({
+  open,
+  appointment,
+  wholeSeries,
+  pending,
+  onKeep,
+  onConfirm,
+}: {
+  open: boolean
+  appointment: AppointmentResponse
+  wholeSeries: boolean
+  pending: boolean
+  onKeep: () => void
+  onConfirm: () => void
+}) {
+  const people = usePeopleTerm()
+  const who = appointment.patient_name ?? `your ${people.one}`
+  const Who = appointment.patient_name ?? `Your ${people.one}`
+  const day = formatDay(new Date(appointment.start_at))
+  return (
+    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !pending && onKeep()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            {wholeSeries
+              ? "Cancel this and every later session in the series?"
+              : `Cancel ${who}'s appointment on ${day}?`}
+          </DialogTitle>
+          <DialogDescription>
+            {wholeSeries && `${Who}'s sessions from ${day} on will be cancelled. `}
+            {/* The clinician cancel routes send the client nothing; change this if they ever do. */}
+            {Who} won&apos;t get a message from Pablo about this, so let them know.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={onKeep} disabled={pending}>
+            Keep it
+          </Button>
+          <Button variant="destructive" onClick={onConfirm} disabled={pending}>
+            {pending ? "Cancelling…" : wholeSeries ? "Cancel series" : "Cancel appointment"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 type Layout = "dialog" | "sheet"
@@ -745,9 +801,12 @@ function AppointmentForm({
     setPendingConflicts(conflicts)
   }
 
+  const [confirmingCancel, setConfirmingCancel] = useState(false)
+  const cancelsSeries = isRecurring && scope === "series"
+
   const handleCancelAppt = () => {
     if (!appointment) return
-    if (isRecurring && scope === "series") {
+    if (cancelsSeries) {
       cancelSeriesMutation.mutate(appointment.id, { onSuccess: onClose })
       return
     }
@@ -768,6 +827,16 @@ function AppointmentForm({
         }}
         onCancel={() => setPendingConflicts([])}
       />
+      {appointment && (
+        <CancelAppointmentDialog
+          open={confirmingCancel}
+          appointment={appointment}
+          wholeSeries={cancelsSeries}
+          pending={cancelMutation.isPending || cancelSeriesMutation.isPending}
+          onKeep={() => setConfirmingCancel(false)}
+          onConfirm={handleCancelAppt}
+        />
+      )}
       {/* Header */}
       <div
         className="flex items-center justify-between px-[22px] pb-3.5 pt-[18px]"
@@ -1269,7 +1338,7 @@ function AppointmentForm({
         {isEditing && appointment.status !== "cancelled" && (
           <button
             type="button"
-            onClick={handleCancelAppt}
+            onClick={() => setConfirmingCancel(true)}
             disabled={cancelMutation.isPending || cancelSeriesMutation.isPending}
             className="mr-auto cursor-pointer rounded-full border bg-transparent px-4 py-[9px] text-[13px] font-semibold disabled:opacity-50"
             style={{
