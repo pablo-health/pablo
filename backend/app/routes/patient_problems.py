@@ -44,12 +44,13 @@ from ..repositories import (
     get_diagnostic_assessment_repository as _diagnostic_repo_factory,
 )
 from ..services import AuditService, get_audit_service
-from ._deps import patient_not_found, visible_patient
-from .patients import get_patient_repository
+from ._deps import patient_not_found, require_source_note, visible_patient
+from .patients import get_notes_repository, get_patient_repository
 
 if TYPE_CHECKING:
     from ..problems.models import Problem
     from ..repositories.diagnostic_assessment import DiagnosticAssessmentRepository
+    from ..repositories.note import NotesRepository
 
 router = APIRouter(prefix="/api/patients", tags=["problems"])
 
@@ -108,9 +109,11 @@ def add_problem(
     patients: PatientRepository = Depends(get_patient_repository),
     service: ProblemService = Depends(get_problem_service),
     assessments: DiagnosticAssessmentRepository = Depends(get_problem_diagnostic_repository),
+    notes: NotesRepository = Depends(get_notes_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> ProblemResponse:
     patient = visible_patient(patients, patient_id, user.id, patient_not_found)
+    require_source_note(notes, body.source_note_id, patient.id, user.id)
 
     assessment: dict[str, object] | None = None
     if body.diagnostic_assessment_id is not None:

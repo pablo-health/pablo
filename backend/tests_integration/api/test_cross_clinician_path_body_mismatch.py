@@ -1071,7 +1071,6 @@ _CASES = (
         "problem_source_note",
         "POST /api/patients/{patient_id}/problems",
         _problem_source_note,
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "problem_diagnostic_assessment",
@@ -1090,13 +1089,11 @@ _CASES = (
         "chart_history_source_note",
         "PUT /api/patients/{patient_id}/chart-history/{key}",
         _chart_history_source_note,
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "allergies_source_note",
         "PUT /api/patients/{patient_id}/allergies",
         _allergies_source_note,
-        xfail=_STORED_UNCHECKED,
     ),
     _Case("note_appointment", "POST /api/patients/{patient_id}/notes", _note_appointment),
     _Case("addendum_dictation", "POST /api/notes/{note_id}/addenda", _addendum_dictation),

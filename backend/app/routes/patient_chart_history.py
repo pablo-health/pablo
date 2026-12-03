@@ -33,9 +33,10 @@ from ..chart_history.service import (
 )
 from ..models import AuditAction, User
 from ..repositories import PatientRepository  # noqa: TC001 — FastAPI resolves at runtime
+from ..repositories.note import NotesRepository  # noqa: TC001 — FastAPI resolves at runtime
 from ..services import AuditService, get_audit_service
-from ._deps import patient_not_found, visible_patient
-from .patients import get_patient_repository
+from ._deps import patient_not_found, require_source_note, visible_patient
+from .patients import get_notes_repository, get_patient_repository
 
 router = APIRouter(prefix="/api/patients", tags=["chart-history"])
 
@@ -74,9 +75,11 @@ def set_chart_history_field(
     user: User = Depends(require_baa_acceptance),
     patients: PatientRepository = Depends(get_patient_repository),
     service: ChartHistoryService = Depends(get_chart_history_service),
+    notes: NotesRepository = Depends(get_notes_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> HistoryFieldResponse:
     patient = visible_patient(patients, patient_id, user.id, patient_not_found)
+    require_source_note(notes, body.source_note_id, patient.id, user.id)
     try:
         service.set(patient.id, key, user.id, body.text, body.source_note_id)
     except UnknownHistoryFieldError as exc:
