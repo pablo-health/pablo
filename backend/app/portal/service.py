@@ -37,6 +37,7 @@ from .errors import (
 from .otp import generate_otp, hash_otp, verify_otp
 from .store import (
     InviteChallenge,
+    MintedVia,
     PortalAuthStore,
     PortalSessionRecord,
     PortalSessionStore,
@@ -95,6 +96,8 @@ class PatientSession:
     #: handle a revoke or a rotation acts on.
     jti: str
     expires_at: int
+    #: How this session's chain was minted; ``None`` for a chain from before it was recorded.
+    minted_via: MintedVia | None = None
 
 
 class PortalAuthService:
@@ -142,7 +145,13 @@ class PortalAuthService:
         return self._sessions
 
     def _mint_session(
-        self, *, patient_id: str, tenant: str, now: int, chain_started_at: int
+        self,
+        *,
+        patient_id: str,
+        tenant: str,
+        now: int,
+        chain_started_at: int,
+        minted_via: MintedVia | None,
     ) -> PatientSession:
         """Mint a session token AND record the row that keeps it valid.
 
@@ -162,6 +171,7 @@ class PortalAuthService:
                     issued_at=now,
                     expires_at=expires_at,
                     chain_started_at=chain_started_at,
+                    minted_via=minted_via,
                 )
             )
         session_token = tokens.mint_session_token(
@@ -175,6 +185,7 @@ class PortalAuthService:
             tenant=tenant,
             jti=jti,
             expires_at=expires_at,
+            minted_via=minted_via,
         )
 
     def issue_invite(
@@ -295,6 +306,7 @@ class PortalAuthService:
             tenant=claims.tenant,
             now=now,
             chain_started_at=now,
+            minted_via="sms",
         )
 
     def refresh(self, *, token: str) -> PatientSession:
@@ -335,6 +347,7 @@ class PortalAuthService:
             tenant=claims.tenant,
             now=now,
             chain_started_at=current.chain_started_at,
+            minted_via=current.minted_via,
         )
 
     def revoke_patient(self, *, patient_id: str) -> int:

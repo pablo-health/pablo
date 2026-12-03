@@ -511,7 +511,9 @@ CREATE TABLE __TENANT_SCHEMA__.companion_auth_challenges (
     expires_at timestamp with time zone NOT NULL,
     attempts smallint DEFAULT 0 NOT NULL,
     consumed boolean DEFAULT false NOT NULL,
-    code_expires_at timestamp with time zone
+    code_expires_at timestamp with time zone,
+    code_source character varying(16),
+    CONSTRAINT ck_companion_auth_challenges_code_source CHECK (((code_source)::text = ANY ((ARRAY['sms'::character varying, 'in_session'::character varying])::text[])))
 );
 
 
@@ -522,7 +524,9 @@ CREATE TABLE __TENANT_SCHEMA__.companion_sessions (
     issued_at timestamp with time zone NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     chain_started_at timestamp with time zone NOT NULL,
-    revoked_at timestamp with time zone
+    revoked_at timestamp with time zone,
+    minted_via character varying(20),
+    CONSTRAINT ck_companion_sessions_minted_via CHECK (((minted_via)::text = ANY ((ARRAY['sms'::character varying, 'in_session'::character varying, 'passkey_known'::character varying, 'passkey_approval'::character varying, 'passkey_text'::character varying, 'passkey_email'::character varying])::text[])))
 );
 
 
@@ -1501,6 +1505,89 @@ CREATE TABLE __TENANT_SCHEMA__.payers (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.portal_client_protection (
+    patient_id uuid NOT NULL,
+    protected boolean NOT NULL,
+    set_by uuid NOT NULL,
+    set_at timestamp with time zone NOT NULL
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.portal_known_browsers (
+    browser_key uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    token_hash character varying(64) NOT NULL,
+    browser_family character varying(80) NOT NULL,
+    added_via character varying(16) NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    last_seen_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    revoked_by character varying(16),
+    CONSTRAINT ck_portal_known_browsers_added CHECK (((added_via)::text = ANY ((ARRAY['enrollment'::character varying, 'approval'::character varying, 'text'::character varying, 'email'::character varying, 'in_session'::character varying])::text[]))),
+    CONSTRAINT ck_portal_known_browsers_revoked_by CHECK (((revoked_by)::text = ANY ((ARRAY['patient'::character varying, 'clinician'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.portal_passkey_challenges (
+    challenge_hash character varying(64) NOT NULL,
+    ceremony character varying(16) NOT NULL,
+    patient_id uuid,
+    expires_at timestamp with time zone NOT NULL,
+    consumed_at timestamp with time zone,
+    CONSTRAINT ck_portal_passkey_challenges_ceremony CHECK (((ceremony)::text = ANY ((ARRAY['register'::character varying, 'authenticate'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.portal_passkey_credentials (
+    credential_id character varying(255) NOT NULL,
+    patient_id uuid NOT NULL,
+    user_handle character varying(64) NOT NULL,
+    rp_id character varying(255) NOT NULL,
+    public_key bytea NOT NULL,
+    sign_count bigint NOT NULL,
+    transports jsonb,
+    aaguid character varying(36),
+    backup_eligible boolean NOT NULL,
+    backup_state boolean NOT NULL,
+    enrolled_via character varying(16) NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    last_used_at timestamp with time zone,
+    revoked_at timestamp with time zone,
+    revoked_by character varying(16),
+    CONSTRAINT ck_portal_passkey_credentials_enrolled_via CHECK (((enrolled_via)::text = ANY ((ARRAY['sms'::character varying, 'in_session'::character varying, 'passkey'::character varying])::text[]))),
+    CONSTRAINT ck_portal_passkey_credentials_revoked_by CHECK (((revoked_by)::text = ANY ((ARRAY['patient'::character varying, 'clinician'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.portal_sign_in_approvals (
+    approval_id uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    credential_id character varying(255) NOT NULL,
+    browser_family character varying(80) NOT NULL,
+    status character varying(16) NOT NULL,
+    completed_via character varying(16),
+    created_at timestamp with time zone NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_portal_sign_in_approvals_completed_via CHECK (((completed_via)::text = ANY ((ARRAY['approval'::character varying, 'text'::character varying, 'email'::character varying])::text[]))),
+    CONSTRAINT ck_portal_sign_in_approvals_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'approved'::character varying, 'denied'::character varying, 'expired'::character varying, 'completed'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.portal_step_up_texts (
+    text_id uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    purpose character varying(16) NOT NULL,
+    sent_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_portal_step_up_texts_purpose CHECK (((purpose)::text = ANY ((ARRAY['enrollment'::character varying, 'new_browser'::character varying, 'fallback'::character varying])::text[])))
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.practice_admins (
     user_id uuid NOT NULL,
     granted_by uuid NOT NULL,
@@ -2273,6 +2360,36 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.payer_enrollments
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_client_protection
+    ADD CONSTRAINT portal_client_protection_pkey PRIMARY KEY (patient_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_known_browsers
+    ADD CONSTRAINT portal_known_browsers_pkey PRIMARY KEY (browser_key);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_passkey_challenges
+    ADD CONSTRAINT portal_passkey_challenges_pkey PRIMARY KEY (challenge_hash);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_passkey_credentials
+    ADD CONSTRAINT portal_passkey_credentials_pkey PRIMARY KEY (credential_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_sign_in_approvals
+    ADD CONSTRAINT portal_sign_in_approvals_pkey PRIMARY KEY (approval_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_step_up_texts
+    ADD CONSTRAINT portal_step_up_texts_pkey PRIMARY KEY (text_id);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.practice_admins
     ADD CONSTRAINT practice_admins_pkey PRIMARY KEY (user_id);
 
@@ -2898,6 +3015,42 @@ CREATE INDEX ix_payers_payer_id ON __TENANT_SCHEMA__.payers USING btree (payer_i
 
 
 
+CREATE INDEX ix_portal_known_browsers_patient ON __TENANT_SCHEMA__.portal_known_browsers USING btree (patient_id);
+
+
+
+CREATE INDEX ix_portal_passkey_challenges_expires_at ON __TENANT_SCHEMA__.portal_passkey_challenges USING btree (expires_at);
+
+
+
+CREATE INDEX ix_portal_passkey_challenges_patient ON __TENANT_SCHEMA__.portal_passkey_challenges USING btree (patient_id);
+
+
+
+CREATE INDEX ix_portal_passkey_credentials_patient ON __TENANT_SCHEMA__.portal_passkey_credentials USING btree (patient_id);
+
+
+
+CREATE INDEX ix_portal_passkey_credentials_user_handle ON __TENANT_SCHEMA__.portal_passkey_credentials USING btree (user_handle);
+
+
+
+CREATE INDEX ix_portal_sign_in_approvals_credential ON __TENANT_SCHEMA__.portal_sign_in_approvals USING btree (credential_id);
+
+
+
+CREATE INDEX ix_portal_sign_in_approvals_patient ON __TENANT_SCHEMA__.portal_sign_in_approvals USING btree (patient_id);
+
+
+
+CREATE INDEX ix_portal_step_up_texts_patient ON __TENANT_SCHEMA__.portal_step_up_texts USING btree (patient_id, sent_at);
+
+
+
+CREATE INDEX ix_portal_step_up_texts_sent_at ON __TENANT_SCHEMA__.portal_step_up_texts USING btree (sent_at);
+
+
+
 CREATE INDEX ix_prescribing_checklist_items_encounter_id ON __TENANT_SCHEMA__.prescribing_checklist_items USING btree (encounter_id);
 
 
@@ -3123,6 +3276,10 @@ CREATE UNIQUE INDEX ux_patient_coverage_active_primary ON __TENANT_SCHEMA__.pati
 
 
 CREATE UNIQUE INDEX ux_patient_payment_methods_patient_id ON __TENANT_SCHEMA__.patient_payment_methods USING btree (patient_id);
+
+
+
+CREATE UNIQUE INDEX ux_portal_known_browsers_token ON __TENANT_SCHEMA__.portal_known_browsers USING btree (patient_id, token_hash) WHERE (revoked_at IS NULL);
 
 
 
@@ -3605,6 +3762,41 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.patient_problems
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.patient_source_mappings
     ADD CONSTRAINT patient_source_mappings_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_client_protection
+    ADD CONSTRAINT portal_client_protection_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_known_browsers
+    ADD CONSTRAINT portal_known_browsers_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_passkey_challenges
+    ADD CONSTRAINT portal_passkey_challenges_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_passkey_credentials
+    ADD CONSTRAINT portal_passkey_credentials_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_sign_in_approvals
+    ADD CONSTRAINT portal_sign_in_approvals_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES __TENANT_SCHEMA__.portal_passkey_credentials(credential_id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_sign_in_approvals
+    ADD CONSTRAINT portal_sign_in_approvals_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.portal_step_up_texts
+    ADD CONSTRAINT portal_step_up_texts_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
 
 
 

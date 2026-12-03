@@ -793,11 +793,8 @@ class TestOverlayNotRowScopedRegistry:
     def test_registered_table_is_treated_as_not_row_scoped(
         self, engine: Engine, bare_schema: str
     ) -> None:
-        from app.db import (
-            _OVERLAY_NOT_ROW_SCOPED,
-            infer_rls_on_schema,
-            register_overlay_not_row_scoped,
-        )
+        from app.db import infer_rls_on_schema, register_overlay_not_row_scoped
+        from app.db.not_row_scoped import _OVERLAY_NOT_ROW_SCOPED
 
         register_overlay_not_row_scoped("overlay_only_table")
         try:

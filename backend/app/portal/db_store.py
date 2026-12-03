@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
     from sqlalchemy.orm import Session
 
+    from .store import MintedVia
+
 
 def _to_epoch(moment: datetime) -> int:
     """TIMESTAMPTZ to the unix seconds the pure core speaks in."""
@@ -41,6 +43,19 @@ def _to_epoch(moment: datetime) -> int:
 def _from_epoch(seconds: int) -> datetime:
     """Unix seconds to an aware UTC datetime for the TIMESTAMPTZ column."""
     return datetime.fromtimestamp(seconds, tz=UTC)
+
+
+def _rowcount(result: Any) -> int:
+    # cast: Session.execute is typed Result[Any]; an UPDATE returns a
+    # CursorResult, which is what carries rowcount (as repositories/postgres/appointment.py).
+    return cast("CursorResult[Any]", result).rowcount or 0
+
+
+class _SessionBound:
+    """A store over one already-tenant-scoped ``Session``; flushes, never commits."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
 
 
 class DbPortalAuthStore:
@@ -138,22 +153,16 @@ class DbPortalAuthStore:
         an invitation is in flight has to stop that invitation too, or the
         patient redeems it a minute later and is back in.
         """
-        # cast: Session.execute is typed Result[Any]; an UPDATE returns a
-        # CursorResult, which is what carries rowcount (same as
-        # repositories/postgres/appointment.py).
-        result = cast(
-            "CursorResult[Any]",
-            self._session.execute(
-                update(PortalInviteChallengeRow)
-                .where(
-                    PortalInviteChallengeRow.patient_id == patient_id,
-                    PortalInviteChallengeRow.consumed.is_(False),
-                )
-                .values(consumed=True)
-            ),
+        result = self._session.execute(
+            update(PortalInviteChallengeRow)
+            .where(
+                PortalInviteChallengeRow.patient_id == patient_id,
+                PortalInviteChallengeRow.consumed.is_(False),
+            )
+            .values(consumed=True)
         )
         self._session.flush()
-        return result.rowcount or 0
+        return _rowcount(result)
 
     def has_outstanding(self, patient_id: str) -> bool:
         """Is there a live, unconsumed, unexpired invitation for this patient?"""
@@ -202,6 +211,7 @@ class DbPortalSessionStore:
                 expires_at=_from_epoch(session.expires_at),
                 chain_started_at=_from_epoch(session.chain_started_at),
                 revoked_at=None if session.revoked_at is None else _from_epoch(session.revoked_at),
+                minted_via=session.minted_via,
             )
         )
         self._session.flush()
@@ -217,6 +227,8 @@ class DbPortalSessionStore:
             expires_at=_to_epoch(row.expires_at),
             chain_started_at=_to_epoch(row.chain_started_at),
             revoked_at=None if row.revoked_at is None else _to_epoch(row.revoked_at),
+            # cast: the column's CHECK constraint holds it to MintedVia's values.
+            minted_via=cast("MintedVia | None", row.minted_via),
         )
 
     def revoke(self, jti: str, *, at: int) -> None:
@@ -243,20 +255,16 @@ class DbPortalSessionStore:
         link must not grant access" hold after the step-up gate has already
         been cleared.
         """
-        # cast: see ``DbPortalAuthStore.consume_outstanding``.
-        result = cast(
-            "CursorResult[Any]",
-            self._session.execute(
-                update(PortalSessionRow)
-                .where(
-                    PortalSessionRow.patient_id == patient_id,
-                    PortalSessionRow.revoked_at.is_(None),
-                )
-                .values(revoked_at=_from_epoch(at))
-            ),
+        result = self._session.execute(
+            update(PortalSessionRow)
+            .where(
+                PortalSessionRow.patient_id == patient_id,
+                PortalSessionRow.revoked_at.is_(None),
+            )
+            .values(revoked_at=_from_epoch(at))
         )
         self._session.flush()
-        return result.rowcount or 0
+        return _rowcount(result)
 
     def live_count_for_patient(self, patient_id: str, *, now: int) -> int:
         """How many sessions for this patient would authenticate right now."""

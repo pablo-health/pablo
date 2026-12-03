@@ -35,6 +35,7 @@ from app.portal.store import (
     InMemoryPortalAuthStore,
     InMemoryPortalSessionStore,
     InviteChallenge,
+    MintedVia,
 )
 
 KEY = "test-signing-key-not-a-real-secret"
@@ -797,3 +798,31 @@ def test_a_service_without_a_session_store_refuses_to_pretend() -> None:
         svc.revoke_patient(patient_id="pat-1")
     with pytest.raises(ValueError, match="session store"):
         svc.refresh(token=_NOT_A_TOKEN)
+
+
+def test_a_redeemed_session_was_minted_by_sms() -> None:
+    sms, store, sessions, clock = _parts()
+    svc = _full_service(sms, store, sessions, clock)
+    _token, jti = _redeemed(svc, sms)
+
+    record = sessions.get(jti)
+    assert record is not None
+    assert record.minted_via == "sms"
+
+
+@pytest.mark.parametrize("minted_via", ["in_session", None])
+def test_refresh_copies_how_the_chain_was_minted(minted_via: MintedVia | None) -> None:
+    """``None`` is a session from before the column: it still refreshes, and stays ``None``."""
+    sms, store, sessions, clock = _parts()
+    svc = _full_service(sms, store, sessions, clock)
+    first_token, first_jti = _redeemed(svc, sms)
+    original = sessions.get(first_jti)
+    assert original is not None
+    sessions.record(replace(original, minted_via=minted_via, chain_started_at=T0 - 500))
+
+    rotated = svc.refresh(token=first_token)
+
+    record = sessions.get(rotated.jti)
+    assert record is not None
+    assert (record.minted_via, record.chain_started_at) == (minted_via, T0 - 500)
+    assert rotated.minted_via == minted_via

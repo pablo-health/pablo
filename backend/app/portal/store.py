@@ -10,6 +10,8 @@ live in a stateless token, and each one is state:
 * REVOCATION: a minted session token is otherwise valid until it expires, no
   matter what the clinician does — :class:`PortalSessionRecord`.
 
+Client passkeys add six more, in :mod:`app.portal.passkey_store`.
+
 This module is deliberately pure — protocols, frozen dataclasses and
 dict-backed implementations — so the service and its unit tests import no
 settings, no SQLAlchemy and no database. The Postgres implementations of
@@ -20,7 +22,18 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import Literal, Protocol, get_args
+
+#: How a session chain was minted (``docs/design/portal-client-passkeys.md``).
+MintedVia = Literal[
+    "sms", "in_session", "passkey_known", "passkey_approval", "passkey_text", "passkey_email"
+]
+#: Which code proved the phone factor on a redeemed invitation.
+CodeSource = Literal["sms", "in_session"]
+
+# The same values as tuples, for the tables' CHECK constraints.
+MINTED_VIA: tuple[str, ...] = get_args(MintedVia)
+CODE_SOURCES: tuple[str, ...] = get_args(CodeSource)
 
 
 @dataclass(frozen=True)
@@ -142,6 +155,9 @@ class PortalSessionRecord:
     expires_at: int
     chain_started_at: int
     revoked_at: int | None = None
+    #: Set when a sign-in mints the chain and copied forward by every refresh.
+    #: ``None`` on sessions from before it was recorded.
+    minted_via: MintedVia | None = None
 
     def is_live(self, *, now: int) -> bool:
         """Would this session authenticate right now?

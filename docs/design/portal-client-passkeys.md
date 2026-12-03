@@ -320,12 +320,21 @@ matches `companion_sessions` and is proven by a provisioning test.
 
 | Table | Columns |
 |---|---|
-| `portal_passkey_credentials` | `credential_id` PK, `patient_id`, `user_handle` (unique), `rp_id`, `public_key`, `sign_count`, `transports`, `aaguid`, `backup_eligible`, `backup_state`, `enrolled_via` (`sms`, `in_session`, `passkey`), `created_at`, `last_used_at`, `revoked_at`, `revoked_by` |
+| `portal_passkey_credentials` | `credential_id` PK, `patient_id`, `user_handle` (one per client, shared by their passkeys: indexed, not unique), `rp_id`, `public_key`, `sign_count`, `transports`, `aaguid`, `backup_eligible`, `backup_state`, `enrolled_via` (`sms`, `in_session`, `passkey`), `created_at`, `last_used_at`, `revoked_at`, `revoked_by` |
 | `portal_passkey_challenges` | `challenge_hash` PK, `ceremony`, `patient_id` nullable, `expires_at` (300 s), `consumed_at` |
 | `portal_known_browsers` | `browser_key` uuid PK, `patient_id`, `token_hash` (SHA-256), `browser_family`, `added_via` (`enrollment`, `approval`, `text`, `email`, `in_session`), `created_at`, `last_seen_at`, `revoked_at`, `revoked_by` |
 | `portal_sign_in_approvals` | `approval_id` uuid PK, `patient_id`, `credential_id`, `browser_family`, `status` (`pending`, `approved`, `denied`, `expired`, `completed`), `completed_via`, `created_at`, `expires_at` (10 min) |
 | `portal_client_protection` | `patient_id` PK, `protected` boolean, `set_by`, `set_at` |
 | `portal_step_up_texts` | `text_id` uuid PK, `patient_id`, `purpose` (`enrollment`, `new_browser`, `fallback`), `sent_at`. No number, no code, no message |
+
+These tables have no row security, so the store is what ties a row to a
+client. A write keyed by a value from the request (a credential id, a browser
+key, an approval id) also filters on the client it acts for. A known-browser
+token is unique per client among live rows only, so a revoked browser that
+signs in again is a new row. Cancelling a client's pending sign-ins also
+closes one that was approved and not yet collected. Spent and expired
+challenges and finished approvals are deleted by a sweep: slice 2 adds the
+challenge sweep, slice 3 the approval sweep.
 
 Two new columns on existing tables:
 

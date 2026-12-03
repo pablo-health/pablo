@@ -57,7 +57,17 @@ from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from ..models.enums import ClinicianRole, OutcomeMeasureSource
+from ..portal.store import CODE_SOURCES, MINTED_VIA
 from ..rules.enforcement import FlagBehavior, ItemStatus, RequirementLevel
+
+
+def _sql_in_list(values: tuple[str, ...]) -> str:
+    """Render a tuple of tokens as a SQL ``IN (...)`` list literal."""
+    return ", ".join(f"'{value}'" for value in values)
+
+
+def _sql_in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({_sql_in_list(values)})"
 
 
 class Base(DeclarativeBase):
@@ -1737,6 +1747,9 @@ class PortalInviteChallengeRow(Base):
         # The clinician's revoke-all sweep, and the outstanding-invitation
         # state the access-state route reads, both go by patient.
         Index("ix_companion_auth_challenges_patient", "patient_id"),
+        CheckConstraint(
+            _sql_in("code_source", CODE_SOURCES), name="ck_companion_auth_challenges_code_source"
+        ),
     )
 
     jti: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -1747,6 +1760,8 @@ class PortalInviteChallengeRow(Base):
     code_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     consumed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Which code proved the phone factor; null on rows from before it was recorded.
+    code_source: Mapped[str | None] = mapped_column(String(16))
 
 
 class PortalSessionRow(Base):
@@ -1771,6 +1786,7 @@ class PortalSessionRow(Base):
         # Revoke-all-for-this-patient is the clinician kill switch; it is
         # the only query here that is not a primary-key lookup.
         Index("ix_companion_sessions_patient", "patient_id"),
+        CheckConstraint(_sql_in("minted_via", MINTED_VIA), name="ck_companion_sessions_minted_via"),
     )
 
     jti: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -1781,6 +1797,8 @@ class PortalSessionRow(Base):
     # forward unchanged by every refresh. Bounds sliding renewal.
     chain_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How the chain was minted; refresh copies it forward. Null before it was recorded.
+    minted_via: Mapped[str | None] = mapped_column(String(20))
 
 
 class ClientAiConsentEventRow(Base):
@@ -3912,12 +3930,6 @@ ENCOUNTER_MODALITIES: tuple[str, ...] = (
 ENCOUNTER_STATUSES: tuple[str, ...] = ("open", "finalized", "voided")
 
 
-def _sql_in_list(values: tuple[str, ...]) -> str:
-    """Render a tuple of tokens as a SQL ``IN (...)`` list literal."""
-
-    return ", ".join(f"'{value}'" for value in values)
-
-
 class PrescribingEncounterRow(Base):
     """A controlled-substance prescribing encounter — the rules-engine input.
 
@@ -5373,4 +5385,8 @@ class ImportRecordRow(Base):
 
 
 # Tables kept in their own module, imported here so they are on ``Base``.
-from . import eligibility_refresh_models, good_faith_estimate_models  # noqa: E402, F401
+from . import (  # noqa: E402, F401
+    eligibility_refresh_models,
+    good_faith_estimate_models,
+    portal_passkey_models,
+)
