@@ -37,20 +37,31 @@ vi.mock("@/components/billing/billingSlots.extensions", () => ({
   useFilesClaims: () => claims.answer,
 }))
 
-vi.mock("@/components/settings/registry", () => ({
-  findSettingsItem: (id: string) =>
-    ({
-      appearance: { id: "appearance", page: () => <div data-testid="appearance-page" /> },
-      portal: { id: "portal", feature: "patient_portal", page: () => <div data-testid="portal-page" /> },
-      credentialing: {
-        id: "credentialing",
-        claimsOnly: true,
-        page: () => <div data-testid="credentialing-page" />,
-      },
-    })[id],
-  movedSettingsHref: (section: string, params: URLSearchParams) =>
-    section === "compliance" ? `/dashboard/settings/tasks?${params.toString()}` : null,
-}))
+vi.mock("@/components/settings/registry", async (importOriginal) => {
+  const { findSettingsItem: realItem } =
+    await importOriginal<typeof import("@/components/settings/registry")>()
+  // The real Insurance payers flags, so this file fails if the item loses claimsOnly.
+  const insurance = { ...realItem("insurance")!, page: () => <div data-testid="insurance-page" /> }
+  return {
+    findSettingsItem: (id: string) =>
+      ({
+        insurance,
+        appearance: { id: "appearance", page: () => <div data-testid="appearance-page" /> },
+        portal: {
+          id: "portal",
+          feature: "patient_portal",
+          page: () => <div data-testid="portal-page" />,
+        },
+        credentialing: {
+          id: "credentialing",
+          claimsOnly: true,
+          page: () => <div data-testid="credentialing-page" />,
+        },
+      })[id],
+    movedSettingsHref: (section: string, params: URLSearchParams) =>
+      section === "compliance" ? `/dashboard/settings/tasks?${params.toString()}` : null,
+  }
+})
 
 import SettingsSectionPage from "../page"
 
@@ -126,6 +137,27 @@ describe("SettingsSectionPage", () => {
 
     expect(notFound).not.toHaveBeenCalled()
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it.each([
+    ["files claims", true, "renders"],
+    ["does not file claims", false, "404s"],
+    ["has no answer yet", undefined, "renders nothing"],
+  ])("Insurance payers for a practice that %s: %s", (_label, answer, outcome) => {
+    routeParams.section = "insurance"
+    claims.answer = answer
+
+    if (outcome === "404s") {
+      expect(() => render(<SettingsSectionPage />)).toThrow("NEXT_NOT_FOUND")
+      return
+    }
+    const { container } = render(<SettingsSectionPage />)
+    if (outcome === "renders") {
+      expect(screen.getByTestId("insurance-page")).toBeInTheDocument()
+    } else {
+      expect(container).toBeEmptyDOMElement()
+    }
+    expect(notFound).not.toHaveBeenCalled()
   })
 
   it("sends a section that moved on to its new address, query and all", () => {
