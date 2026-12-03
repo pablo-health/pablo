@@ -19,6 +19,11 @@ vi.mock("@/components/billing/billingSlots.extensions", () => ({
   useFilesClaims: () => filesClaims.value,
 }))
 
+const setup = vi.hoisted(() => ({ state: null as string[] | null }))
+vi.mock("@/hooks/usePreferences", () => ({
+  usePreferences: () => ({ data: { billing_setup_state: setup.state } }),
+}))
+
 vi.mock("@/components/billing/UnbilledQueue", () => ({
   UnbilledQueue: () => <div data-testid="unbilled-queue" />,
 }))
@@ -105,8 +110,47 @@ describe("a practice that files no claims", () => {
         expect(screen.queryByTestId(id), id).not.toBeInTheDocument()
       }
       expect(screen.queryByText(/claims filed/)).not.toBeInTheDocument()
+      expect(screen.getByText("Sessions that happened and haven’t been charged yet.")).toBeInTheDocument()
     } finally {
       filesClaims.value = true
     }
   })
+})
+
+describe("a practice that answered self-pay only", () => {
+  it("sees no claims, remittances or biller export, and the page says what is left", () => {
+    setup.state = ["self_pay"]
+    try {
+      render(<BillingPage />)
+
+      expect(screen.getByTestId("unbilled-queue")).toBeInTheDocument()
+      expect(screen.getByTestId("billing-tab-balances")).toBeInTheDocument()
+      expect(screen.getByTestId("billing-tab-reports")).toBeInTheDocument()
+      for (const id of ["billing-tab-claims", "billing-tab-remittances", "biller-export"]) {
+        expect(screen.queryByTestId(id), id).not.toBeInTheDocument()
+      }
+      expect(
+        screen.getByText("Sessions that happened and haven’t been paid yet."),
+      ).toBeInTheDocument()
+    } finally {
+      setup.state = null
+    }
+  })
+
+  it.each([[["self_pay", "own_insurance"]], [["platform"]], [null], [[]]])(
+    "keeps claims work for the answer %j",
+    (state) => {
+      setup.state = state
+      try {
+        render(<BillingPage />)
+
+        expect(screen.getByTestId("billing-tab-claims")).toBeInTheDocument()
+        expect(screen.getByTestId("billing-tab-remittances")).toBeInTheDocument()
+        expect(screen.getByTestId("biller-export")).toBeInTheDocument()
+        expect(screen.getByText(/and the claims filed for them/)).toBeInTheDocument()
+      } finally {
+        setup.state = null
+      }
+    },
+  )
 })

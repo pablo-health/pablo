@@ -11,7 +11,7 @@ import { useFeaturePredicate } from "@/lib/featureGates"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { sayPeople } from "@/lib/peopleTerm"
 import { settingsGroups } from "./registry"
-import { useShowsClaimsSettings } from "./useShowsClaimsSettings"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 
 const BASE = "/dashboard/settings"
 
@@ -25,7 +25,7 @@ const BASE = "/dashboard/settings"
 export function SettingsNav() {
   const pathname = usePathname()
   const isOn = useFeaturePredicate()
-  const showsClaims = useShowsClaimsSettings() === true
+  const showsClaims = useShowsClaimsWork() === true
   const [query, setQuery] = useState("")
   const people = usePeopleTerm()
 

@@ -37,6 +37,8 @@ import { RecentlyDeletedSessions } from "@/components/sessions/RecentlyDeletedSe
 import { usePatientNotes } from "@/hooks/useNotes"
 import { useNoteTypeLabel } from "@/hooks/useNoteTypes"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
+import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
 import { usePatientDocuments } from "@/hooks/usePatientDocuments"
 import { usePatientOutcomeMeasures } from "@/hooks/useOutcomeMeasures"
 import { usePatientDiagnoses } from "@/hooks/useDiagnoses"
@@ -217,6 +219,11 @@ export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProp
   const medicationCount =
     medications?.data.filter((m) => m.status === "active").length ?? 0
   const chargeCount = charges?.length ?? 0
+  // Hidden only for a claims-filing build whose practice answered self-pay
+  // only; a practice that files no claims keeps the section.
+  const showsClaims = useShowsClaimsWork()
+  const filesClaims = useFilesClaims()
+  const showsInsurance = showsClaims !== false || filesClaims === false
 
   useEffect(() => {
     if (!openSection) return
@@ -321,9 +328,11 @@ export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProp
           <BillingSection section="payments" title="Payments">
             <PaymentsTab patientId={patientId} />
           </BillingSection>
-          <BillingSection section="insurance" title="Insurance">
-            <InsuranceCard patientId={patientId} />
-          </BillingSection>
+          {showsInsurance && (
+            <BillingSection section="insurance" title="Insurance">
+              <InsuranceCard patientId={patientId} />
+            </BillingSection>
+          )}
         </TabsContent>
       </Tabs>
     </div>
