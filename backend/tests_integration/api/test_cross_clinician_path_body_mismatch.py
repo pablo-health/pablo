@@ -1121,19 +1121,16 @@ _CASES = (
         "appointment_patient",
         "PATCH /api/appointments/{appointment_id}",
         _appointment_patient,
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "appointment_type",
         "PATCH /api/appointments/{appointment_id}",
         _appointment_type,
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "availability_rule_type",
         "PATCH /api/availability/rules/{rule_id}",
         _rule_type,
-        xfail=_STORED_UNCHECKED,
     ),
     # The body's patient_id is ignored: the session is filed under the path's
     # client. Blake's upload goes through, onto Yolanda, and nothing of it

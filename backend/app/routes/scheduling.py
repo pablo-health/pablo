@@ -209,6 +209,8 @@ from ..services.telehealth import (
 from ..services.video_default import default_to_meet_on_calendar_connect
 from ..settings import get_settings
 from ..utcnow import utc_now
+from ._appointment_type import apply_appointment_type, own_appointment_type
+from ._deps import patient_not_found, visible_patient
 from .users import require_practice_admin
 
 #: Where an authorization code may be delivered. Shared with every other
@@ -269,43 +271,6 @@ def get_appointment_type_repository(
 ) -> AppointmentTypeRepository:
     """Get appointment type repository scoped to the tenant's database."""
     return _appt_type_repo_factory()
-
-
-def _apply_appointment_type(
-    data: dict[str, object],
-    *,
-    user_id: str,
-    type_repo: AppointmentTypeRepository,
-    requested_provider: str | None = None,
-) -> None:
-    """Let a chosen appointment type speak for the appointment's label.
-
-    When the caller names a type, that type is authoritative: ``session_type``
-    is overwritten with its name so the id and the label cannot drift apart.
-    The caller still sends its own duration, because a clinician may
-    legitimately book a longer-than-usual session of a type.
-
-    Where the visit happens is the one other thing a type supplies, and only
-    when the booking says nothing about it: no place of service, no video
-    service asked for, no link. Then the exact place of service the type was
-    last booked with is used (11, 02 or 10, the clinician's own code, never
-    translated), so a type last booked by video books by video again. A type
-    never booked with one leaves it unset.
-
-    Mutates ``data`` in place. Raises ``NotFoundError`` for a type that is not
-    this clinician's, which also stops one clinician booking against another's
-    type inside a shared practice.
-    """
-    appointment_type_id = data.get("appointment_type_id")
-    if not appointment_type_id:
-        return
-    appointment_type = type_repo.get(str(appointment_type_id), user_id)
-    if appointment_type is None:
-        raise NotFoundError(f"Appointment type not found: {appointment_type_id}")
-    data["session_type"] = appointment_type.name
-    says_where = data.get("place_of_service") or data.get("video_link") or requested_provider
-    if not says_where and appointment_type.last_place_of_service is not None:
-        data["place_of_service"] = appointment_type.last_place_of_service
 
 
 def _owner_timezone(user_repo: UserRepository, user_id: str) -> tzinfo:
@@ -1075,13 +1040,14 @@ def create_appointment(
     notifier: ClientVideoLinkNotifier = Depends(get_client_video_link_notifier),
 ) -> AppointmentResponse:
     """Create a new appointment."""
+    visible_patient(patient_repo, request.patient_id, user.id, patient_not_found)
     data = request.model_dump()
     rule_override = bool(data.pop("rule_override", False))
     data["note_inputs"] = _checked_note_inputs(data.get("note_type"), data.get("note_inputs"))
     # Which video service to ask is a request, not a column: the row records
     # who actually made the room, which is decided below.
     requested_provider = data.pop("provider", None)
-    _apply_appointment_type(
+    apply_appointment_type(
         data, user_id=user.id, type_repo=type_repo, requested_provider=requested_provider
     )
     try:
@@ -1245,6 +1211,30 @@ def _refuse_moving_a_followed_session(
         raise ConflictError("This session's time follows the calendar it came from")
 
 
+def _require_reachable_ids(
+    request: UpdateAppointmentRequest,
+    appointment_id: str,
+    user_id: str,
+    service: SchedulingService,
+    patient_repo: PatientRepository,
+    type_repo: AppointmentTypeRepository,
+) -> None:
+    """404 unless a new client is one the caller can see and a type is the caller's own.
+
+    The client already on the appointment passes, so an edit that resends it saves after a transfer.
+    """
+    if request.appointment_type_id:
+        own_appointment_type(type_repo, request.appointment_type_id, user_id)
+    if request.patient_id is None:
+        return
+    try:
+        current = service.get_appointment(appointment_id, user_id).patient_id
+    except AppointmentNotFoundError as e:
+        raise NotFoundError(str(e)) from e
+    if request.patient_id != current:
+        visible_patient(patient_repo, request.patient_id, user_id, patient_not_found)
+
+
 @router.patch("/api/appointments/{appointment_id}", response_model=AppointmentResponse)
 def update_appointment(
     appointment_id: str,
@@ -1265,6 +1255,7 @@ def update_appointment(
     notifier: ClientVideoLinkNotifier = Depends(get_client_video_link_notifier),
 ) -> AppointmentResponse:
     """Update an appointment."""
+    _require_reachable_ids(request, appointment_id, user.id, service, patient_repo, type_repo)
     payload = request.model_dump()
     rule_override = bool(payload.pop("rule_override", False))
     # As on create, a service asked for is a request, not a column: the row
@@ -1668,6 +1659,7 @@ def create_recurring_appointment(
     tz: tzinfo = Depends(get_owner_timezone),
 ) -> AppointmentListResponse:
     """Create a recurring appointment series."""
+    visible_patient(patient_repo, request.patient_id, user.id, patient_not_found)
     try:
         appointments = service.create_recurring(
             user.id,
@@ -1977,6 +1969,7 @@ def create_availability_rule(
     request: CreateAvailabilityRuleRequest,
     ctx: TenantContext = Depends(get_tenant_context),
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
+    type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
     engine: AvailabilityEngine = Depends(get_availability_engine),
 ) -> AvailabilityRuleResponse:
     """Create a new availability rule.
@@ -1989,6 +1982,8 @@ def create_availability_rule(
     ``request`` is the tagged union, so params that don't match the rule
     type never reach here — FastAPI has already answered 422.
     """
+    if request.appointment_type_id:
+        own_appointment_type(type_repo, request.appointment_type_id, ctx.user_id)
     now = utc_now()
     rule = AvailabilityRule(
         id=str(uuid.uuid4()),
@@ -2014,6 +2009,7 @@ def update_availability_rule(
     request: UpdateAvailabilityRuleRequest,
     ctx: TenantContext = Depends(get_tenant_context),
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
+    type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
     engine: AvailabilityEngine = Depends(get_availability_engine),
 ) -> AvailabilityRuleResponse:
     """Update an existing availability rule.
@@ -2047,6 +2043,7 @@ def update_availability_rule(
     # validated form, and writing the raw request over it would put back
     # exactly what validation just rejected.
     if request.appointment_type_id is not None:
+        own_appointment_type(type_repo, request.appointment_type_id, ctx.user_id)
         rule.appointment_type_id = request.appointment_type_id
 
     if request.allow_other_types is not None:

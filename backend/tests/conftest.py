@@ -37,7 +37,7 @@ os.environ["ENABLE_PATIENT_PORTAL"] = "true"
 # a real Cloud Logging stream. Tests that specifically exercise the
 # dual-write re-enable the flag per-test (see TestCloudLoggingDualWrite).
 os.environ["AUDIT_DUAL_WRITE_ENABLED"] = "false"
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -78,7 +78,7 @@ from app.auth.service import (  # noqa: E402
 from app.away.service import NoAwayAcknowledgment, get_away_acknowledger  # noqa: E402
 from app.calendar_providers import pkce_store  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import User  # noqa: E402
+from app.models import Patient, User  # noqa: E402
 from app.models.audit import AuditLogEntry  # noqa: E402
 from app.portal import module_gate as portal_module_gate  # noqa: E402
 from app.portal import practice_hosts as portal_practice_hosts  # noqa: E402
@@ -150,6 +150,9 @@ from app.routes.patients import (  # noqa: E402
 from app.routes.scheduling import (  # noqa: E402
     get_google_calendar_service,
     get_outside_session_repository,
+)
+from app.routes.scheduling import (  # noqa: E402
+    get_patient_repository as get_scheduling_patient_repository,
 )
 from app.routes.session_dictations import get_dictation_repository  # noqa: E402
 from app.routes.sessions import (  # noqa: E402
@@ -553,6 +556,27 @@ def client(
 
     # Cleanup
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def scheduling_patients(
+    client: TestClient, mock_repo: InMemoryPatientRepository, mock_user_id: str
+) -> None:
+    """``patient-1`` and ``patient-2`` on the caller's list, for tests that book them."""
+    for patient_id in ("patient-1", "patient-2"):
+        now = datetime(2026, 1, 1, tzinfo=UTC)
+        mock_repo.create(
+            Patient(
+                id=patient_id,
+                first_name="Test",
+                last_name="Client",
+                created_at=now,
+                updated_at=now,
+                session_count=0,
+            ),
+            mock_user_id,
+        )
+    app.dependency_overrides[get_scheduling_patient_repository] = lambda: mock_repo
 
 
 @pytest.fixture

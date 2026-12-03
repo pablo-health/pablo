@@ -33,8 +33,8 @@ from unittest.mock import MagicMock
 import pytest
 from app.main import app
 from app.routes import scheduling
+from app.routes._appointment_type import apply_appointment_type
 from app.routes.scheduling import (
-    _apply_appointment_type,
     get_appointment_type_repository,
     get_availability_rule_repository,
     get_meeting_registry,
@@ -62,6 +62,8 @@ from app.services.telehealth import (
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
+
+pytestmark = pytest.mark.usefixtures("scheduling_patients")
 
 USER = "test-user-123"
 OTHER = "another-clinician"
@@ -413,7 +415,7 @@ class TestTheRule:
         )
         data: dict[str, object] = {"appointment_type_id": "t", "place_of_service": None}
 
-        _apply_appointment_type(data, user_id=USER, type_repo=repo)
+        apply_appointment_type(data, user_id=USER, type_repo=repo)
 
         assert data["place_of_service"] == place
 
