@@ -1147,7 +1147,6 @@ _CASES = (
         "charge_appointment",
         "POST /api/patients/{patient_id}/charges",
         _charge_appointment,
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "record_payment_appointment",
