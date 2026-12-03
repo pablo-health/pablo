@@ -347,7 +347,9 @@ class TestInteractiveHandover:
             pytest.raises(RuntimeError, match="again"),
         ):
             _complete(hedged)
-        (line,) = [r.getMessage() for r in caplog.records]
+        (record,) = caplog.records
+        assert record.levelno == logging.ERROR
+        line = record.getMessage()
         assert line.startswith("Structured call failed: attempts=2")
         assert "flash:ReadTimeout,flash:ReadTimeout" in line
 
