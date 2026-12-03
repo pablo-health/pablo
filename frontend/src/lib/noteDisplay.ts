@@ -18,14 +18,14 @@ export interface NoteStatus {
 }
 
 /**
- * Draft-vs-finalized badge, keyed off `finalized_at`. An imported note was
- * signed where it was written, so it is never a draft here.
+ * Ready-to-sign vs signed badge, keyed off `finalized_at`. An imported note was
+ * signed where it was written, so it is never awaiting a signature here.
  */
 export function noteStatus(note: Note): NoteStatus {
   if (note.imported) return { label: "Imported", className: "bg-neutral-100 text-neutral-700" }
   return note.finalized_at
-    ? { label: "Finalized", className: "bg-secondary-100 text-secondary-700" }
-    : { label: "Draft", className: "bg-yellow-100 text-yellow-800" }
+    ? { label: "Signed", className: "bg-secondary-100 text-secondary-700" }
+    : { label: "Ready to sign", className: "bg-yellow-100 text-yellow-800" }
 }
 
 /** How a records system is named on screen, from the importer's key for it. */

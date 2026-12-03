@@ -78,7 +78,7 @@ test("a started visit's badge follows its session through review and signing", a
     })
     .toBe("pending_review")
   row = await badgeOnToday(page, title)
-  await expect(row).toContainText("To review")
+  await expect(row).toContainText("Ready to sign")
 
   await api.patch(`/api/sessions/${session.id}/finalize`, {})
   row = await badgeOnToday(page, title)

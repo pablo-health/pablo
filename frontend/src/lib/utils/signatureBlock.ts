@@ -45,7 +45,7 @@ export function amendmentLine(unlockedAt: string, reason: string, timeZone: stri
 /**
  * The block as the PDF prints it, or undefined when there is nothing to print
  * (an unsigned note with no history). A note finalized before signatures
- * existed prints "Finalized <date>" and no signature line.
+ * existed prints "Signed <date>" and no signature line.
  */
 export function pdfSignatureBlock(
   record: NoteSigningRecord | undefined,
@@ -59,7 +59,7 @@ export function pdfSignatureBlock(
         formatSignedAt(signature.signed_at, timeZone),
       ]
     : finalized_at
-      ? [`Finalized ${formatDay(finalized_at, timeZone)}`]
+      ? [`Signed ${formatDay(finalized_at, timeZone)}`]
       : []
   const amendments = versions
     .filter((v) => v.unlocked_at && v.unlock_reason)

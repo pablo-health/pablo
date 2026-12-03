@@ -77,9 +77,9 @@ describe("pdfSignatureBlock", () => {
     })
   })
 
-  it("is Finalized with no signature line for a note finalized before signatures", () => {
+  it("is Signed with no signature line for a note finalized before signatures", () => {
     const block = pdfSignatureBlock(record({ finalized_at: "2024-01-15T14:30:00Z" }), tz)
-    expect(block?.lines).toEqual(["Finalized Jan 15, 2024"])
+    expect(block?.lines).toEqual(["Signed Jan 15, 2024"])
   })
 
   it("adds an amendment line per unlock and each addendum's own signature", () => {

@@ -96,11 +96,11 @@ describe("FinalizeButton", () => {
       expect(screen.getByRole("button", { name: /sign and lock/i })).toBeDisabled()
     })
 
-    it("renders a disabled Finalized badge once finalized", () => {
+    it("renders a disabled Signed badge once finalized", () => {
       render(<FinalizeButton {...defaultProps} status="finalized" />, {
         wrapper: createWrapper(),
       })
-      expect(screen.getByRole("button", { name: /finalized/i })).toBeDisabled()
+      expect(screen.getByRole("button", { name: "Signed" })).toBeDisabled()
     })
   })
 
@@ -210,12 +210,12 @@ describe("FinalizeButton", () => {
       expect(screen.queryByRole("button", { name: /sign and lock/i })).not.toBeInTheDocument()
     })
 
-    it("still shows the disabled Finalized status badge", () => {
+    it("still shows the disabled Signed status badge", () => {
       vi.stubEnv("NEXT_PUBLIC_READ_ONLY", "true")
       render(<FinalizeButton {...defaultProps} status="finalized" />, {
         wrapper: createWrapper(),
       })
-      expect(screen.getByRole("button", { name: /finalized/i })).toBeDisabled()
+      expect(screen.getByRole("button", { name: "Signed" })).toBeDisabled()
     })
   })
 })

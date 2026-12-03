@@ -164,8 +164,8 @@ describe("PatientNotesListPage Integration", () => {
     expect(rows).toHaveLength(2)
     expect(screen.getByText("Session")).toBeInTheDocument()
     expect(screen.getByText("Standalone")).toBeInTheDocument()
-    expect(screen.getByText("Finalized")).toBeInTheDocument()
-    expect(screen.getByText("Draft")).toBeInTheDocument()
+    expect(screen.getByText("Signed")).toBeInTheDocument()
+    expect(screen.getByText("Ready to sign")).toBeInTheDocument()
     expect(screen.getByText("soap").closest("a")).toHaveAttribute(
       "href",
       "/dashboard/sessions/session-1",

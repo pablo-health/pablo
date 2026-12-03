@@ -222,11 +222,11 @@ describe("a signed note", () => {
 })
 
 describe("a note finalized before signatures", () => {
-  it("shows Finalized and no signature line, and can be signed", () => {
+  it("shows Signed and no signature line, and can be signed", () => {
     given({ finalized_at: "2024-01-15T14:30:00Z" })
     render(<NoteSignaturePanel note={createMockNote({ finalized_at: "2024-01-15T14:30:00Z" })} />)
 
-    expect(screen.getByTestId("signature-block")).toHaveTextContent("Finalized Jan 15, 2024")
+    expect(screen.getByTestId("signature-block")).toHaveTextContent("Signed Jan 15, 2024")
     expect(screen.queryByText(/Electronically signed/)).not.toBeInTheDocument()
     expect(buttonNames()).toEqual(["Add addendum", "Sign note"])
   })

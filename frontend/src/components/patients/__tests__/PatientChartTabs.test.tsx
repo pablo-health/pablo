@@ -170,8 +170,8 @@ describe("PatientChartTabs", () => {
       expect(screen.getByText("soap")).toBeInTheDocument()
     })
     expect(screen.getByText("narrative")).toBeInTheDocument()
-    expect(screen.getByText("Finalized")).toBeInTheDocument()
-    expect(screen.getByText("Draft")).toBeInTheDocument()
+    expect(screen.getByText("Signed")).toBeInTheDocument()
+    expect(screen.getByText("Ready to sign")).toBeInTheDocument()
     expect(
       screen.getByRole("link", { name: /view all notes/i }),
     ).toHaveAttribute("href", "/dashboard/patients/p1/notes")
