@@ -1253,6 +1253,7 @@ _NOT_A_CLINICIANS_OBJECT = {
     # assigned. The id is a person, not an object of theirs.
     "POST /api/message-threads/{thread_id}/assign": "user_id: the colleague assigned",
     "PATCH /api/away-periods/{period_id}": "covering_user_id: the colleague covering",
+    "POST /api/patients/{patient_id}/transfer": "to_user_id: the colleague receiving the client",
     "POST /api/patients/{patient_id}/payment-method": "covered by payment_method_setup_intent",
     # A practice intake form version, shared by every clinician.
     "POST /api/patients/{patient_id}/intake-assignments": "version_id: practice form",

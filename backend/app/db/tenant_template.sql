@@ -3211,6 +3211,10 @@ CREATE UNIQUE INDEX uq_note_chart_proposals_intake_field ON __TENANT_SCHEMA__.no
 
 
 
+CREATE UNIQUE INDEX uq_patient_clinicians_one_live_primary ON __TENANT_SCHEMA__.patient_clinicians USING btree (patient_id) WHERE (((role)::text = 'primary'::text) AND (expires_at IS NULL));
+
+
+
 CREATE UNIQUE INDEX uq_patient_intake_artifacts_side ON __TENANT_SCHEMA__.patient_intake_artifacts USING btree (assignment_id, item_id, side) WHERE (side IS NOT NULL);
 
 

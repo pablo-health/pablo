@@ -216,6 +216,16 @@ FRESH_COVERAGE = SeededPractice(
     name="Fresh Practice Coverage",
     colleagues=("e2e-fresh-coverage-colleague@example.com",),
 )
+# A practice with two clinicians, for the spec about transferring a client:
+# the owner hands a client to the colleague, who opens it, and the owner no
+# longer can. Its own, because the transfer changes who sees that client.
+FRESH_TRANSFER = SeededPractice(
+    id="e2e-fresh-transfer",
+    schema="practice_e2e_fresh_transfer",
+    email="e2e-fresh-transfer@example.com",
+    name="Fresh Practice Transfer",
+    colleagues=("e2e-fresh-transfer-colleague@example.com",),
+)
 # A practice with two clinicians, for the spec about portal self-booking: a
 # client of the colleague books into the colleague's diary, not the owner's.
 # Its own, because it needs a clinician who is not the practice's owner.
@@ -272,6 +282,7 @@ SEEDED = (
     FRESH_RETENTION,
     FRESH_ADMINS,
     FRESH_COVERAGE,
+    FRESH_TRANSFER,
     FRESH_SELF_BOOKING,
     FRESH_MEMBERSHIP_ONE,
     FRESH_MEMBERSHIP_TWO,

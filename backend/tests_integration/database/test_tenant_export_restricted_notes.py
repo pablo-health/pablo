@@ -97,10 +97,15 @@ def notes(engine: Engine, tenant_schema: str) -> dict[str, str]:
             _arm(conn, user_id)
             conn.execute(
                 text(
-                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by) "
-                    "VALUES (CAST(:pid AS uuid), :u, :granted_by)"
+                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                    "VALUES (CAST(:pid AS uuid), :u, :granted_by, :role)"
                 ),
-                {"pid": patient_id, "u": user_id, "granted_by": _ADMIN_A},
+                {
+                    "pid": patient_id,
+                    "u": user_id,
+                    "granted_by": _ADMIN_A,
+                    "role": "primary" if user_id == _ADMIN_A else "co_treating",
+                },
             )
 
     ids: dict[str, str] = {}

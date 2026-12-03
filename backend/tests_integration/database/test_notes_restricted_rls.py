@@ -108,10 +108,15 @@ def patient(engine: Engine, tenant_schema: str) -> str:
             )
             conn.execute(
                 text(
-                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by) "
-                    "VALUES (CAST(:pid AS uuid), :u, :granted_by)"
+                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                    "VALUES (CAST(:pid AS uuid), :u, :granted_by, :role)"
                 ),
-                {"pid": patient_id, "u": user_id, "granted_by": _AUTHOR},
+                {
+                    "pid": patient_id,
+                    "u": user_id,
+                    "granted_by": _AUTHOR,
+                    "role": "primary" if user_id == _AUTHOR else "co_treating",
+                },
             )
     return patient_id
 

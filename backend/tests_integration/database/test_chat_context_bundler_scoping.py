@@ -129,10 +129,14 @@ def _seed_patient(engine: Engine, tenant_schema: str, *, grantees: list[str]) ->
             )
             conn.execute(
                 text(
-                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by) "
-                    "VALUES (CAST(:pid AS uuid), :u, :u)"
+                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                    "VALUES (CAST(:pid AS uuid), :u, :u, :role)"
                 ),
-                {"pid": patient_id, "u": grantee},
+                {
+                    "pid": patient_id,
+                    "u": grantee,
+                    "role": "primary" if grantee == grantees[0] else "co_treating",
+                },
             )
     return patient_id
 

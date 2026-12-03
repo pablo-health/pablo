@@ -39,6 +39,7 @@ export type FreshPracticeName =
   | "admins"
   | "away"
   | "coverage"
+  | "transfer"
   | "self-booking"
   | "membership-one"
   | "membership-two"

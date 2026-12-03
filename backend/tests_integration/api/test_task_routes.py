@@ -166,18 +166,18 @@ def _client_of(session: Session, clinician: str, first_name: str = "Omar") -> st
         ),
         {"pid": client_id, "first": first_name},
     )
-    _grant(session, clinician, client_id)
+    _grant(session, clinician, client_id, "primary")
     return client_id
 
 
-def _grant(session: Session, clinician: str, client_id: str) -> None:
+def _grant(session: Session, clinician: str, client_id: str, role: str = "co_treating") -> None:
     arm_current_user_id(session, clinician)
     session.execute(
         text(
-            "INSERT INTO patient_clinicians (patient_id, user_id, granted_by)"
-            " VALUES (CAST(:pid AS uuid), :u, :u)"
+            "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role)"
+            " VALUES (CAST(:pid AS uuid), :u, :u, :role)"
         ),
-        {"pid": client_id, "u": clinician},
+        {"pid": client_id, "u": clinician, "role": role},
     )
 
 

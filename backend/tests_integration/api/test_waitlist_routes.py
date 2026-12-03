@@ -429,10 +429,16 @@ def test_the_grant_check_decides_by_its_own_predicate(engine: Engine, tenant_sch
             conn.execute(
                 text(
                     "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, "
-                    "starts_at, expires_at) "
-                    "VALUES (CAST(:pid AS uuid), :u, :u, :starts, :expires)"
+                    "starts_at, expires_at, role) "
+                    "VALUES (CAST(:pid AS uuid), :u, :u, :starts, :expires, :role)"
                 ),
-                {"pid": pid, "u": user, "starts": starts, "expires": expires},
+                {
+                    "pid": pid,
+                    "u": user,
+                    "starts": starts,
+                    "expires": expires,
+                    "role": "primary" if user == _CLINICIAN else "co_treating",
+                },
             )
 
     def _scoped(session: OrmSession, user: str, patient: str = "") -> WaitlistRepository:

@@ -118,6 +118,9 @@ const baseQueryKeys = {
   // writes an audit row, so invalidating a patient must not refetch it.
   recordActivity: (patientId: string) => ["record-activity", patientId] as const,
 
+  // Who treats a client. Outside `patients` for the same reason: reading it is audited.
+  patientClinicians: (patientId: string) => ["patient-clinicians", patientId] as const,
+
   // Session query keys
   sessions: {
     all: ["sessions"] as const,

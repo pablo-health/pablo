@@ -159,15 +159,17 @@ def cast(engine: Engine) -> Iterator[_Cast]:
         # Each grant is written as its grantee: a clinician writes only their
         # own rows in patient_clinicians.
         grants = ((client_a, _OWNER), (client_a, _COLLEAGUE), (client_b, _COLLEAGUE))
+        held: set[str] = set()
         for pid, user_id in grants:
             _arm(conn, schema, user_id=user_id)
             conn.execute(
                 text(
-                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by) "
-                    "VALUES (CAST(:pid AS uuid), :u, :u)"
+                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                    "VALUES (CAST(:pid AS uuid), :u, :u, :role)"
                 ),
-                {"pid": pid, "u": user_id},
+                {"pid": pid, "u": user_id, "role": "co_treating" if pid in held else "primary"},
             )
+            held.add(pid)
 
         rows = {
             "colleague_on_a": _write_row(

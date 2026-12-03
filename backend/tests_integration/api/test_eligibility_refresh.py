@@ -644,7 +644,12 @@ def test_a_reader_sees_only_the_clients_they_have_access_to(session: Session) ->
     colleague = str(uuid.uuid4())
     arm_current_user_id(session, colleague)  # a grant row is written as its holder
     session.add(
-        PatientClinicianRow(patient_id=patients["ACTIVE"], user_id=colleague, granted_by=_USER_ID)
+        PatientClinicianRow(
+            patient_id=patients["ACTIVE"],
+            user_id=colleague,
+            granted_by=_USER_ID,
+            role="co_treating",
+        )
     )
     session.flush()
     report = report_view(session, run_id)
