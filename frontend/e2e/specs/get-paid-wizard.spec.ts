@@ -231,7 +231,7 @@ test("what she types on a step is saved by pressing Continue", async ({
   await expect(page.getByText("What we found")).toBeVisible()
   await page.getByRole("button", { name: "Continue" }).click()
 
-  await expect(page.getByText("How insurers identify your practice")).toBeVisible()
+  await expect(page.getByText("Your practice’s legal details")).toBeVisible()
   await page.getByLabel("Legal business name").fill(legalName)
 
   // Continue, NOT the card's own Save. That is the whole point: the primary

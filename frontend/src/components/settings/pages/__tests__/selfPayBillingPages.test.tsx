@@ -68,7 +68,7 @@ describe("a practice that bills self-pay only", () => {
 
       expect(
         screen.getByText(
-          "Your practice's legal name and tax ID, as they appear on superbills and statements.",
+          "Your practice's legal name and tax ID, as they appear on superbills.",
         ),
       ).toBeInTheDocument()
       expect(screen.queryByText(/insur/i)).not.toBeInTheDocument()

@@ -70,10 +70,12 @@ describe("a practice that answered self-pay only", () => {
     render(<Identity {...props(["self_pay"])} />)
 
     expect(screen.getByText("Your practice’s legal details")).toBeInTheDocument()
-    expect(screen.getByText("These appear on superbills and statements.")).toBeInTheDocument()
+    expect(
+      screen.getByText("These appear on superbills. Your legal name also heads your statements."),
+    ).toBeInTheDocument()
     expect(
       screen.getByText(
-        "Your practice's legal name and tax ID, as they appear on superbills and statements.",
+        "Your practice's legal name and tax ID, as they appear on superbills.",
       ),
     ).toBeInTheDocument()
     expect(screen.getByText(/^Your practice's NPI\. For a group/)).toBeInTheDocument()

@@ -127,8 +127,9 @@ test("a practice with nothing on file sets itself up through the wizard", async 
     await page.getByRole("button", { name: "Continue" }).click()
 
     // Practice identity, every field empty and typed for the first time.
+    // Self-pay only, so the steps speak of superbills, not insurers.
     await expect(
-      page.getByRole("heading", { name: "How insurers identify your practice" }),
+      page.getByRole("heading", { name: "Your practice’s legal details" }),
     ).toBeVisible()
     await expect(page.getByLabel("Legal business name")).toHaveValue("")
     await page.getByLabel("Legal business name").fill("New Practice LLC")
@@ -147,7 +148,8 @@ test("a practice with nothing on file sets itself up through the wizard", async 
     await page.getByRole("button", { name: "Continue" }).click()
 
     // Billing contact, saved on its own.
-    await expect(page.getByRole("heading", { name: "Where should insurers reach you?" })).toBeVisible()
+    // "Billing contact" titles both the step and the card, so assert the lede.
+    await expect(page.getByText(/^The address and phone printed on what you give /)).toBeVisible()
     await page.getByLabel("Billing address").fill("2 New St")
     await page.getByLabel("City").fill("Savannah")
     await page.getByLabel("State").fill("GA")

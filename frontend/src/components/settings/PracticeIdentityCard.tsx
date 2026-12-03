@@ -135,7 +135,7 @@ export function PracticeIdentityCard({
       title="Practice identity"
       description={
         selfPayOnly
-          ? "Your practice's legal name and tax ID, as they appear on superbills and statements."
+          ? "Your practice's legal name and tax ID, as they appear on superbills."
           : "The details insurers use to identify your practice. They match these against what they hold for your tax ID."
       }
     >

@@ -33,7 +33,7 @@ export function PracticeIdentityStep({ selfPayOnly }: { selfPayOnly: boolean }) 
         <SetupStepHead
           eyebrow="Practice identity"
           title="Your practice’s legal details"
-          lede="These appear on superbills and statements."
+          lede="These appear on superbills. Your legal name also heads your statements."
         />
       ) : (
         <SetupStepHead
