@@ -321,7 +321,8 @@ class TestCoTreating:
         assert _roles(api, acting, _C, x) == {_A: "primary", _C: "co_treating"}
 
         acting["id"] = _A
-        assert api.delete(f"/api/patients/{x}/clinicians/{_A}").status_code == 409
+        removing_the_primary = api.delete(f"/api/patients/{x}/clinicians/{_A}")
+        assert removing_the_primary.status_code == 409
         removed = api.delete(f"/api/patients/{x}/clinicians/{_C}")
         assert removed.status_code == 200, removed.text
         assert not _opens(api, acting, _C, x)
@@ -364,7 +365,8 @@ class TestNoSay:
                 ).status_code
                 == 404
             )
-            assert api.delete(f"/api/patients/{pid}/clinicians/{_A}").status_code == 404
+            removed = api.delete(f"/api/patients/{pid}/clinicians/{_A}")
+            assert removed.status_code == 404
             assert (
                 api.post(
                     f"/api/patients/{pid}/transfer", json={"to_user_id": _OUTSIDER}
@@ -372,6 +374,39 @@ class TestNoSay:
                 == 404
             )
         assert not _opens(api, acting, _OUTSIDER, x)
+
+    def test_a_blank_owner_email_makes_nobody_but_the_recorded_owner_an_owner(
+        self, api: TestClient, acting: dict[str, str], blank_owner_email: None, x: str
+    ) -> None:
+        acting["id"] = _OUTSIDER
+        assert api.get(f"/api/patients/{x}/clinicians").status_code == 404
+        taken = api.post(f"/api/patients/{x}/transfer", json={"to_user_id": _OUTSIDER})
+        assert taken.status_code == 404
+        assert not _opens(api, acting, _OUTSIDER, x)
+        assert _opens(api, acting, _A, x)
+
+        acting["id"] = _OWNER
+        listed = api.get(f"/api/patients/{x}/clinicians")
+        assert listed.status_code == 200
+        assert listed.json()["can_manage"] is True
+
+
+@pytest.fixture
+def blank_owner_email(engine: Engine, tenant_schema: str) -> Iterator[None]:
+    """The practice as the deployment's own is made: no owner email, the owner recorded by id."""
+    from app.db.platform_models import PracticeRow
+    from sqlalchemy.orm import Session as OrmSession
+
+    def set_owner_email(value: str) -> None:
+        with OrmSession(engine) as session:
+            session.query(PracticeRow).filter_by(schema_name=tenant_schema).update(
+                {"owner_email": value}
+            )
+            session.commit()
+
+    set_owner_email("")
+    yield
+    set_owner_email(_CLINICIANS[_OWNER][0])
 
 
 class TestTheDatabase:

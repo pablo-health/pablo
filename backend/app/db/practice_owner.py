@@ -55,6 +55,7 @@ from . import PLATFORM_SCHEMA
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
+    from ..models import User
     from .platform_models import PracticeRow
 
 logger = logging.getLogger(__name__)
@@ -179,3 +180,17 @@ def is_recorded_owner(practice: PracticeRow | None, user_id: str) -> bool:
         and practice.owner_user_id is not None
         and str(practice.owner_user_id) == user_id
     )
+
+
+def is_owner_or_admin(practice: PracticeRow, user: User) -> bool:
+    """Whether ``user`` is ``practice``'s owner or one of its practice admins.
+
+    A blank ``owner_email`` names nobody, unlike the settings gate, so only the
+    recorded owner counts then. Reads ``practice_admins`` in the request's schema.
+    """
+    from ..repositories import get_practice_admin_repository
+
+    owner_email = practice.owner_email.strip().lower()
+    if is_recorded_owner(practice, user.id) or (owner_email and owner_email == user.email.lower()):
+        return True
+    return get_practice_admin_repository().is_admin(user.id)

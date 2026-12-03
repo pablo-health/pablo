@@ -29,6 +29,7 @@ from ..api_errors import ConflictError, NotFoundError, UnprocessableEntityError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..db import get_db_session
 from ..db.platform_models import PracticeRow
+from ..db.practice_owner import is_owner_or_admin
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
 from ..models.enums import ClinicianRole
@@ -36,7 +37,7 @@ from ..portal.clinicians import clinician_name, practice_clinicians
 from ..repositories.postgres.patient_clinicians import expire, grant, live_grants
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
-from .users import _is_practice_admin, _resolve_practice_id_for
+from .users import _resolve_practice_id_for
 
 router = APIRouter(prefix="/api/patients", tags=["patients"])
 
@@ -120,7 +121,7 @@ class _Client:
 def _is_owner_or_admin(user: User) -> bool:
     practice_id = _resolve_practice_id_for(user)
     practice = get_db_session().get(PracticeRow, practice_id) if practice_id else None
-    return practice is not None and _is_practice_admin(practice, user)
+    return practice is not None and is_owner_or_admin(practice, user)
 
 
 def _schema(tenant_ctx: TenantContext) -> str:

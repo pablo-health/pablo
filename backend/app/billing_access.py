@@ -19,10 +19,9 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
-from . import repositories
 from .credentialing.participation import DEFAULT_STATUS
 from .db.practice_directory import CLAIM_SOURCE_FUNCTION, ENROLLMENT_FUNCTION
-from .db.practice_owner import is_recorded_owner
+from .db.practice_owner import is_owner_or_admin
 
 if TYPE_CHECKING:
     from datetime import date, datetime
@@ -37,13 +36,9 @@ if TYPE_CHECKING:
 def can_bill(practice: PracticeRow, user: User) -> bool:
     """Whether ``user`` may build, correct or void a claim for any session in ``practice``.
 
-    Today: the practice owner or a practice admin. A blank ``owner_email``
-    names nobody here, unlike the settings gate, so only the recorded owner counts.
+    Today: the practice owner or a practice admin.
     """
-    owner_email = practice.owner_email.strip().lower()
-    if is_recorded_owner(practice, user.id) or (owner_email and owner_email == user.email.lower()):
-        return True
-    return repositories.get_practice_admin_repository().is_admin(user.id)
+    return is_owner_or_admin(practice, user)
 
 
 @dataclass(frozen=True)
