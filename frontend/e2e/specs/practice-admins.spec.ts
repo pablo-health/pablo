@@ -65,7 +65,7 @@ test.describe("Practice admins", () => {
 
       expect(await renameStatus(colleague, "Renamed By Colleague")).toBe(403)
 
-      await owner.page.goto("/dashboard/settings/profile")
+      await owner.page.goto("/dashboard/settings/team")
       const toggle = owner.page.getByRole("switch", { name: label })
       await expect(toggle).toHaveAttribute("aria-checked", "false")
       await toggle.click()
