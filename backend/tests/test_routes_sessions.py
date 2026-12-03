@@ -17,11 +17,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from app.auth.service import get_current_user_id, require_baa_acceptance
 from app.main import app
 from app.models import Patient, SessionSource, SessionStatus, TherapySession, Transcript, User
 from app.models.audit import AuditAction
+from app.models.enums import ClinicianRole
+from app.models.note import Note
 from app.notes import NoteTypeAuthorizer, get_note_type_authorizer
+from app.permissions import clinician_roles
 from app.repositories import (  # noqa: TC002 — runtime fixture types
     InMemoryNotesRepository,
     InMemoryPatientRepository,
@@ -102,6 +106,51 @@ class TestSessionRouteAccessControl:
         session = _seed_session(mock_session_repo, owner=_OTHER_CLINICIAN)
         resp = client.patch(f"/api/sessions/{session.id}/finalize", json={})
         assert resp.status_code == 404
+
+    @pytest.mark.parametrize("role", [ClinicianRole.SUPERVISOR, ClinicianRole.CO_TREATING])
+    def test_finalize_refuses_a_role_that_may_not_write_the_note(
+        self,
+        client: TestClient,
+        mock_session_repo: InMemoryTherapySessionRepository,
+        mock_notes_repo: InMemoryNotesRepository,
+        mock_user_id: str,
+        monkeypatch: pytest.MonkeyPatch,
+        role: ClinicianRole,
+    ) -> None:
+        session = _seed_session(mock_session_repo, owner=mock_user_id)
+        now = datetime.now(UTC)
+        note = mock_notes_repo.add(
+            Note(
+                id=str(uuid.uuid4()),
+                patient_id=session.patient_id,
+                session_id=session.id,
+                note_type="soap",
+                content={"subjective": "S", "objective": "O", "assessment": "A", "plan": "P"},
+                author_user_id=_OTHER_CLINICIAN,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        monkeypatch.setattr(clinician_roles, "roles_held", lambda _u, ids: dict.fromkeys(ids, role))
+
+        resp = client.patch(
+            f"/api/sessions/{session.id}/finalize",
+            json={
+                "soap_note_edited": {
+                    "subjective": "x",
+                    "objective": "x",
+                    "assessment": "x",
+                    "plan": "x",
+                },
+                "signature": {"signer_name": "Someone Else"},
+            },
+        )
+
+        assert resp.status_code == 403, resp.text
+        kept = mock_notes_repo.get(note.id, mock_user_id)
+        assert kept is not None
+        assert kept.finalized_at is None
+        assert kept.content_edited is None
 
     def test_list_excludes_other_users_sessions(
         self,

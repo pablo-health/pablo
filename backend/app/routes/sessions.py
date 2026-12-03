@@ -155,6 +155,7 @@ from ..settings import get_settings
 from ..undo_window import UNDO_WINDOW_DAYS, IncludeDeletedMode
 from ..uploads import read_bounded
 from ..utcnow import utc_now
+from ._deps import require_session_note_write
 from .notes import get_audio_on_signing, get_note_generation_service, get_registry
 from .patient_documents import get_patient_documents_service
 
@@ -1101,17 +1102,11 @@ def finalize_session(
     audit: AuditService = Depends(get_audit_service),
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
 ) -> SessionResponse:
-    """
-    Finalize a session after therapist review.
+    """Finalize a session after review: apply any note edits, sign if signed, mark it finalized.
 
-    - **session_id**: The session's unique identifier
-    - **quality_rating**: Quality rating 1-5 (optional)
-    - **quality_rating_reason**: Textual explanation for the rating (optional)
-    - **quality_rating_sections**: SOAP sections needing improvement (optional)
-    - **soap_note_edited**: Edited SOAP note if therapist made changes (optional)
-
-    Sets status to "finalized" and records finalized_at timestamp.
+    The note write is gated like ``PATCH /api/notes/{id}``: 403 unless the caller may write it.
     """
+    require_session_note_write(session_id, user, session_service.note_service)
     try:
         session, patient, note = session_service.finalize_session(session_id, user.id, request)
     except SessionNotFoundError as e:

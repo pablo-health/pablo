@@ -235,8 +235,8 @@ def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
     """The caller is primary on every client and owns no practice.
 
     The suite's one clinician owns every in-memory client, and the mock session
-    holds no grants. The role table is proven against Postgres in
-    ``tests_integration/api/test_clinician_role_permissions.py``.
+    holds no grants. The other roles are tested against Postgres in
+    ``TestWhatEachRoleMayDo`` (``tests_integration/api/test_patient_clinicians_routes.py``).
     """
     from app.models.enums import ClinicianRole
     from app.permissions import clinician_roles

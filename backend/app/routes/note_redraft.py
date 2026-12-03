@@ -24,7 +24,6 @@ from ..db.tenant_session import tenant_db_session
 from ..jobs.task_queue import enqueue
 from ..models import AuditAction, NoteResponse, User
 from ..models.notes import RedraftNoteRequest  # noqa: TC001 — runtime annotation
-from ..permissions.clinician_roles import for_client
 from ..repositories import (
     NotesRepository,
     PatientRepository,
@@ -51,6 +50,7 @@ from ..services import (
 from ..services.note_redraft import NoteRedraftService, RedraftNotPendingError
 from ..services.session_generation_worker import resolve_tenant_schema_for_user
 from ..settings import get_settings
+from ._deps import require_session_note_write
 from .notes import get_note_generation_service, get_note_service, get_worker_proposal_step
 from .session_dictations import get_dictation_repository
 from .sessions import (
@@ -146,9 +146,7 @@ def redraft_session_note(
     ``409 NOTE_LOCKED`` when it is signed; ``409 NOTE_REDRAFT_IN_PROGRESS``
     while a redraft runs.
     """
-    existing = note_service.get_note_by_session_id(session_id, user.id)
-    if existing is not None:
-        for_client(user, existing.patient_id).require_note_write(existing)
+    require_session_note_write(session_id, user, note_service)
     note, keep_edits = redraft_service.start(
         session_id, user.id, note_inputs=request.note_inputs, edits=request.edits
     )

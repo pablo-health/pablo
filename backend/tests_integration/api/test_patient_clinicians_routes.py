@@ -462,9 +462,6 @@ def _note(engine: Engine, schema: str, author: str, pid: str, *, finalized: bool
     return note_id
 
 
-_ROLES = {_A: "primary", _B: "co_treating", _C: "supervisor", _OUTSIDER: "covering"}
-
-
 class TestWhatEachRoleMayDo:
     """The permission table (``app.permissions.clinician_roles``) on the real routes."""
 

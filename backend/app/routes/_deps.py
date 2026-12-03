@@ -103,6 +103,13 @@ def writable_note(note_id: str, user: User, note_service: NoteService) -> Note:
     return note
 
 
+def require_session_note_write(session_id: str, user: User, note_service: NoteService) -> None:
+    """403 when the caller's role may not write the session's note; no note, no check."""
+    note = note_service.get_note_by_session_id(session_id, user.id)
+    if note is not None:
+        for_client(user, note.patient_id).require_note_write(note)
+
+
 async def read_capped_upload(file: UploadFile, allowed_suffixes: frozenset[str]) -> bytes:
     """The uploaded file's bytes: 400 for a missing file or a wrong type, 413 past the cap.
 
