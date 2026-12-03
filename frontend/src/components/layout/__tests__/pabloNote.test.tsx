@@ -46,7 +46,7 @@ vi.mock("@/hooks/usePeopleTerm", () => ({
 const PRODUCT_NOUNS = [
   "Settings",
   "appointment",
-  "Review",
+  "Notes to sign",
   "SimplePractice",
   "Start session",
   "PHQ-9",
