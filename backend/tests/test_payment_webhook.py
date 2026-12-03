@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -35,7 +36,12 @@ import pytest
 from app.db.platform_models import ProcessedPaymentEventRow
 from app.payments import reconcile
 from app.routes import payment_webhooks
-from fastapi import FastAPI
+from app.services.payment_dispute_hooks import (
+    PaymentDisputeEvent,
+    clear_payment_dispute_hooks,
+    register_payment_dispute_hook,
+)
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy.dialects import postgresql
@@ -57,6 +63,7 @@ class _Settings:
     def __init__(self, current: str = _SECRET, previous: str = "") -> None:
         self.stripe_patient_billing_webhook_secret = SecretStr(current)
         self.stripe_patient_billing_webhook_secret_previous = SecretStr(previous)
+        self.stripe_secret_key = SecretStr("processor-key-for-tests")
 
 
 class _FakeConn:
@@ -197,27 +204,35 @@ def _ours(obj: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _ours_dispute(obj: dict[str, Any], *, payment_intent: str = "pi_ours") -> dict[str, Any]:
-    """Stamp a Dispute object so it resolves to our charge.
+_OUR_METADATA = {
+    "pablo_charge_id": _CHARGE_ID,
+    "pablo_user_id": _USER_ID,
+    "pablo_practice_id": _PRACTICE_ID,
+}
 
-    Real Stripe never copies a PaymentIntent's metadata onto a Dispute — it is
-    raised by the cardholder's bank, not by a call this application makes — so
-    the discriminator lives one level down, on the charge the webhook endpoint
-    is configured to expand.
+
+def _ours_dispute(obj: dict[str, Any], *, payment_intent: str = "pi_ours") -> dict[str, Any]:
+    """A Dispute on one of our charges, as an event delivers it: unexpanded.
+
+    It carries none of our metadata; the harness's processor answers for
+    ``pi_ours`` with it, the way the PaymentIntent the charge route made does.
     """
-    return {
-        **obj,
-        "payment_intent": payment_intent,
-        "charge": {
-            "id": "ch_1",
-            "payment_intent": payment_intent,
-            "metadata": {
-                "pablo_charge_id": _CHARGE_ID,
-                "pablo_user_id": _USER_ID,
-                "pablo_practice_id": _PRACTICE_ID,
-            },
-        },
-    }
+    return {**obj, "charge": "ch_1", "payment_intent": payment_intent, "metadata": {}}
+
+
+class _FakeProcessor:
+    """``stripe_request`` for PaymentIntent reads: ``pi_ours`` is ours, others are not."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str | None]] = []
+        self.down = False
+
+    def __call__(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append((path, kwargs.get("account_id")))
+        if self.down:
+            raise HTTPException(502, "Could not reach the card processor.")
+        intent_id = path.rsplit("/", 1)[-1]
+        return {"id": intent_id, "metadata": _OUR_METADATA if intent_id == "pi_ours" else {}}
 
 
 @pytest.fixture
@@ -235,6 +250,8 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     # parameter from the route. Patching a name it does not import would fail.
     monkeypatch.setattr(reconcile, "get_engine", lambda: _FakeEngine(conn))
     monkeypatch.setattr(reconcile, "create_standalone_session", lambda: session)
+    processor = _FakeProcessor()
+    monkeypatch.setattr(reconcile, "stripe_request", processor)
 
     app = FastAPI()
     app.include_router(payment_webhooks.router)
@@ -243,6 +260,7 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         "conn": conn,
         "session": session,
         "settings": settings,
+        "processor": processor,
     }
 
 
@@ -756,3 +774,151 @@ class TestFees:
         _, params = _update_call(harness["conn"])
         assert params["fee_cents"] is None
         assert params["net_cents"] is None
+
+
+# ---------------------------------------------------------------------------
+# Dispute ownership and the dispute hook
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def dispute_events() -> Any:
+    received: list[PaymentDisputeEvent] = []
+    clear_payment_dispute_hooks()
+    register_payment_dispute_hook(received.append)
+    yield received
+    clear_payment_dispute_hooks()
+
+
+def _dispute(payment_intent: str = "pi_ours", **fields: Any) -> dict[str, Any]:
+    return _ours_dispute(
+        {
+            "id": "dp_1",
+            "object": "dispute",
+            "amount": 15000,
+            "currency": "usd",
+            "reason": "fraudulent",
+            "status": "needs_response",
+            "evidence_details": {"due_by": 1_761_000_000, "has_evidence": False},
+            **fields,
+        },
+        payment_intent=payment_intent,
+    )
+
+
+class TestDisputeOwnership:
+    def test_ownership_is_read_off_the_payment_intent_on_the_events_account(
+        self, harness: dict[str, Any]
+    ) -> None:
+        harness["conn"].current_status = "succeeded"
+        event = {**_event("charge.dispute.created", _dispute()), "account": "acct_practice"}
+
+        response = _post(harness, event)
+
+        assert response.status_code == 200
+        assert harness["processor"].calls == [("/v1/payment_intents/pi_ours", "acct_practice")]
+        _, params = _update_call(harness["conn"])
+        assert params["new_status"] == "disputed"
+
+    def test_a_processor_that_cannot_answer_leaves_the_event_for_redelivery(
+        self, harness: dict[str, Any], dispute_events: list[PaymentDisputeEvent]
+    ) -> None:
+        harness["processor"].down = True
+
+        response = _post(harness, _event("charge.dispute.created", _dispute()))
+
+        assert response.status_code == 503
+        assert harness["session"].added == []
+        assert harness["conn"].statements == []
+        assert dispute_events == []
+
+
+class TestDisputeHook:
+    def test_an_opened_dispute_reaches_the_hook_once(
+        self, harness: dict[str, Any], dispute_events: list[PaymentDisputeEvent]
+    ) -> None:
+        harness["conn"].current_status = "succeeded"
+
+        response = _post(harness, _event("charge.dispute.created", _dispute()))
+
+        assert response.status_code == 200
+        assert dispute_events == [
+            PaymentDisputeEvent(
+                kind="opened",
+                practice_id=_PRACTICE_ID,
+                practice_schema=_SCHEMA,
+                charge_id=_CHARGE_ID,
+                dispute_id="dp_1",
+                payment_intent_id="pi_ours",
+                amount_cents=15000,
+                currency="usd",
+                reason="fraudulent",
+                evidence_due_by=datetime.fromtimestamp(1_761_000_000, tz=UTC),
+                outcome=None,
+            )
+        ]
+
+    def test_a_closed_dispute_carries_its_outcome(
+        self, harness: dict[str, Any], dispute_events: list[PaymentDisputeEvent]
+    ) -> None:
+        harness["conn"].current_status = "disputed"
+
+        _post(harness, _event("charge.dispute.closed", _dispute(status="lost")))
+
+        [event] = dispute_events
+        assert (event.kind, event.outcome) == ("closed", "lost")
+
+    def test_a_redelivered_event_fires_nothing(
+        self, harness: dict[str, Any], dispute_events: list[PaymentDisputeEvent]
+    ) -> None:
+        harness["conn"].current_status = "succeeded"
+        event = _event("charge.dispute.created", _dispute())
+
+        _post(harness, event)
+        _post(harness, event)
+
+        assert len(dispute_events) == 1
+
+    def test_a_stale_event_fires_nothing(
+        self, harness: dict[str, Any], dispute_events: list[PaymentDisputeEvent]
+    ) -> None:
+        harness["conn"].current_status = "refunded"
+
+        response = _post(harness, _event("charge.dispute.created", _dispute()))
+
+        assert response.status_code == 200
+        assert dispute_events == []
+
+    def test_a_dispute_on_a_charge_we_did_not_make_fires_nothing(
+        self, harness: dict[str, Any], dispute_events: list[PaymentDisputeEvent]
+    ) -> None:
+        event = _event("charge.dispute.created", _dispute(payment_intent="pi_theirs"))
+
+        response = _post(harness, event)
+
+        assert response.status_code == 200
+        assert harness["conn"].statements == []
+        assert dispute_events == []
+
+    def test_a_raising_hook_changes_neither_the_answer_nor_the_ledger(
+        self,
+        harness: dict[str, Any],
+        dispute_events: list[PaymentDisputeEvent],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def _explode(event: PaymentDisputeEvent) -> None:
+            raise RuntimeError(f"mail is down: {event.amount_cents} {event.currency}")
+
+        register_payment_dispute_hook(_explode)
+        harness["conn"].current_status = "succeeded"
+
+        with caplog.at_level(logging.WARNING):
+            response = _post(harness, _event("charge.dispute.created", _dispute()))
+
+        assert response.status_code == 200
+        _, params = _update_call(harness["conn"])
+        assert params["new_status"] == "disputed"
+        assert len(dispute_events) == 1
+        assert f"charge_id={_CHARGE_ID}" in caplog.text
+        assert "15000" not in caplog.text
+        assert "mail is down" not in caplog.text
