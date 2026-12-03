@@ -11,6 +11,7 @@ exceptions, falls back to ``default_response``, and records calls.
 from __future__ import annotations
 
 import json
+import logging
 import random
 import time
 from typing import TYPE_CHECKING, Any
@@ -18,9 +19,10 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
-from backend.app.reliability import LLM_JOB, LLM_LONG_REQUEST, LLM_REQUEST
+from backend.app.reliability import LLM_JOB, LLM_LONG_REQUEST, LLM_REQUEST, SINGLE_ATTEMPT
 from backend.app.services import structured_llm_gateway as structured_module
 from backend.app.services.claude_models import FORCED_TOOL_DESCRIPTION, REQUESTED_TOOL_DESCRIPTION
+from backend.app.services.structured_failure_log import hedged_legs
 from backend.app.services.structured_llm_gateway import (
     AnthropicStructuredLLMGateway,
     FakeStructuredLLMGateway,
@@ -561,6 +563,53 @@ class TestGeminiAttemptTimeout:
         with pytest.raises(RuntimeError, match="Structured LLM call failed"):
             self._complete(gw, timeout_seconds=10.0)
         assert len(models.configs) == 2
+
+    def test_a_failure_outside_a_hedge_is_logged_as_an_error(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        gw, _models = self._gateway(stalls=2)
+        with (
+            caplog.at_level(logging.WARNING, logger=structured_module.logger.name),
+            pytest.raises(RuntimeError),
+        ):
+            self._complete(gw, timeout_seconds=10.0)
+        (record,) = caplog.records
+        assert record.levelno == logging.ERROR
+        assert record.exc_info is not None
+
+    def test_a_hedged_legs_failure_is_only_a_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The hedge may still answer through its next leg, and logs the call's
+        own outcome; a rescued leg must not log an error of its own."""
+        gw, models = self._gateway(stalls=1)
+        with (
+            caplog.at_level(logging.WARNING, logger=structured_module.logger.name),
+            pytest.raises(RuntimeError),
+            hedged_legs(),
+        ):
+            self._complete(gw, timeout_seconds=10.0, retry_policy=SINGLE_ATTEMPT)
+        assert len(models.configs) == 1
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        assert record.exc_info is None
+        assert record.getMessage() == (
+            "Gemini structured completion failed as a hedged leg: RetryExhaustedError"
+        )
+
+    def test_a_single_attempt_call_outside_a_hedge_is_still_an_error(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The policy does not make a call a leg: only the hedge does."""
+        gw, _models = self._gateway(stalls=1)
+        with (
+            caplog.at_level(logging.WARNING, logger=structured_module.logger.name),
+            pytest.raises(RuntimeError),
+        ):
+            self._complete(gw, timeout_seconds=10.0, retry_policy=SINGLE_ATTEMPT)
+        (record,) = caplog.records
+        assert record.levelno == logging.ERROR
+        assert record.exc_info is not None
 
 
 assert LLM_REQUEST.deadline is not None
