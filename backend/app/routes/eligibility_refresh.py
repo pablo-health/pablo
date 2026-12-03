@@ -4,13 +4,16 @@
 
 * ``POST /api/eligibility/refresh-runs`` — start a run over every active client
   with active coverage. 409 while another run is open.
+* ``GET /api/eligibility/refresh-runs/latest`` — the newest run, or ``null``.
 * ``GET /api/eligibility/refresh-runs/{run_id}`` — the run and its passes.
+* ``GET /api/eligibility/refresh-runs/{run_id}/report`` — who to contact, once
+  the run has settled (409 before); only clients the reader may see.
 * ``POST /api/eligibility/refresh-runs/{run_id}/recheck`` — re-run the items
   that failed for a fixable reason, as a new pass.
 * ``POST /api/internal/jobs/collect-eligibility-refresh`` — the Cloud Tasks
   worker that polls the open pass and starts the next.
 
-All three practice routes are a practice admin's (403 for anyone else). Every
+All the practice routes are a practice admin's (403 for anyone else). Every
 check sent discloses a client to a payer, so each is audited when it goes out.
 """
 
@@ -48,15 +51,17 @@ from ..claims.eligibility_refresh import (
     RefreshRunOpenError,
     collect,
     fail_run,
+    latest_run_id,
     next_collect,
     recheck,
     run_view,
     start_run,
 )
+from ..claims.eligibility_refresh_report import report_view
 from ..claims.enrollment import clearinghouse_client_for_practice
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
 from ..models.audit import AuditAction, ResourceType
-from ..models.eligibility_refresh import RefreshRunResponse
+from ..models.eligibility_refresh import RefreshReportResponse, RefreshRunResponse
 from ..repositories import (
     get_patient_coverage_repository,
     get_patient_repository,
@@ -102,6 +107,7 @@ DbSession = Annotated["Session", Depends(get_db_session)]
 
 _RUN_NOT_FOUND = "No such eligibility refresh."
 _RUN_OPEN = "An eligibility refresh is already running. Wait for it to finish."
+_STILL_RUNNING = "This eligibility refresh is still running."
 _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix could change."
 
 
@@ -178,6 +184,13 @@ def start_refresh_run(
     return view
 
 
+@router.get("/latest", response_model=RefreshRunResponse | None)
+def get_latest_refresh_run(session: DbSession) -> RefreshRunResponse | None:
+    """The newest run, so the page finds one started earlier; ``null`` before the first."""
+    run_id = latest_run_id(session)
+    return run_view(session, run_id) if run_id else None
+
+
 @router.get("/{run_id}", response_model=RefreshRunResponse)
 def get_refresh_run(run_id: str, session: DbSession) -> RefreshRunResponse:
     """The run and each pass, with check counts."""
@@ -185,6 +198,40 @@ def get_refresh_run(run_id: str, session: DbSession) -> RefreshRunResponse:
     if view is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND)
     return view
+
+
+@router.get("/{run_id}/report", response_model=RefreshReportResponse)
+def get_refresh_report(
+    run_id: str,
+    request: Request,
+    user: CurrentUser,
+    session: DbSession,
+    audit: AuditService = Depends(get_audit_service),
+) -> RefreshReportResponse:
+    """Each client the reader may see, grouped by what to do next. 409 while the run is open."""
+    try:
+        report = report_view(session, run_id)
+    except RefreshRunOpenError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_STILL_RUNNING) from exc
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND)
+    with audit.batched():
+        for row in report.rows:
+            audit.log(
+                AuditAction.PATIENT_COVERAGE_VIEWED,
+                user,
+                request,
+                resource_type=ResourceType.PATIENT,
+                resource_id=row.patient_id,
+                changes={"run_id": run_id, "report_group": row.group},
+            )
+    logger.info(
+        "eligibility_refresh_report run_id=%s clients=%d needs_action=%d",
+        run_id,
+        report.clients_checked,
+        report.needs_action,
+    )
+    return report
 
 
 @router.post("/{run_id}/recheck", response_model=RefreshRunResponse)

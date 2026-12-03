@@ -50,7 +50,7 @@ class RefillDueClock(Protocol):
         """When a request arriving at *submitted_at* is due, for this practice."""
 
 
-def _owner_and_zone(session: Session, practice_schema: str) -> tuple[str | None, tzinfo]:
+def owner_and_zone(session: Session, practice_schema: str) -> tuple[str | None, tzinfo]:
     """The practice owner and their time zone; UTC when either is unknown."""
     owner = (
         session.query(PracticeRow.owner_user_id)
@@ -75,7 +75,7 @@ def practice_calendar(practice_schema: str) -> tuple[WorkingCalendar, tzinfo]:
     """
     session = create_standalone_session()
     try:
-        owner, tz = _owner_and_zone(session, practice_schema)
+        owner, tz = owner_and_zone(session, practice_schema)
         if owner is None:
             return WorkingCalendar(), UTC
         set_tenant_schema(session, practice_schema)
@@ -110,7 +110,7 @@ def practice_today(practice_schema: str, moment: datetime) -> date:
     """
     session = create_standalone_session()
     try:
-        _owner, tz = _owner_and_zone(session, practice_schema)
+        _owner, tz = owner_and_zone(session, practice_schema)
     finally:
         session.close()
     return moment.astimezone(tz).date()

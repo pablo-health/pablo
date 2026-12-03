@@ -51,6 +51,13 @@ def _rowcount(result: Any) -> int:
     return cast("CursorResult[Any]", result).rowcount or 0
 
 
+class _SessionBound:
+    """A store over one already-tenant-scoped ``Session``; flushes, never commits."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+
 class DbPortalAuthStore:
     """:class:`~app.portal.store.PortalAuthStore` over the challenge table.
 

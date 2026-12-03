@@ -180,6 +180,9 @@ class PatientRow(Base):
     superbill_includes_diagnosis: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    # Whether this person pays the practice themselves rather than having it bill
+    # their plan. NULL = not answered; only True makes them self-pay.
+    pays_without_insurance: Mapped[bool | None] = mapped_column(Boolean)
     # Flags a row for human merge review. NULL = created by staff in the normal
     # chart flow (most rows, and not suspicious). Non-NULL means an
     # unauthenticated intake surface that cannot verify the caller's claimed
@@ -5382,4 +5385,8 @@ class ImportRecordRow(Base):
 
 
 # Tables kept in their own module, imported here so they are on ``Base``.
-from . import eligibility_refresh_models, portal_passkey_models  # noqa: E402, F401
+from . import (  # noqa: E402, F401
+    eligibility_refresh_models,
+    good_faith_estimate_models,
+    portal_passkey_models,
+)

@@ -3,11 +3,11 @@
 """portal client passkeys: six tables, minted_via and code_source
 
 Additive only, and a no-op over a schema built from the template. The six
-tables are not row-scoped (``app.db._CORE_NOT_ROW_SCOPED``), like
+tables are not row-scoped (``app.db.not_row_scoped``), like
 ``companion_sessions``. Every ``patient_id`` cascades from ``patients``.
 
 Revision ID: 431501522fb9
-Revises: 9fe8c12bc497
+Revises: b7d41e9c2a65
 Create Date: 2026-12-02
 """
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "431501522fb9"
-down_revision: str | Sequence[str] | None = "9fe8c12bc497"
+down_revision: str | Sequence[str] | None = "b7d41e9c2a65"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

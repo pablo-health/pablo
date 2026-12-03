@@ -82,6 +82,7 @@ _PATCHABLE_FIELDS: tuple[str, ...] = (
     "rate_cents",
     "sliding_scale_note",
     "superbill_includes_diagnosis",
+    "pays_without_insurance",
     "address_line1",
     "address_line2",
     "city",
@@ -91,7 +92,9 @@ _PATCHABLE_FIELDS: tuple[str, ...] = (
 )
 
 #: Patchable fields an explicit ``null`` clears; for the rest ``null`` means unchanged.
-_CLEARABLE_FIELDS: frozenset[str] = frozenset({"rate_cents", "sliding_scale_note"})
+_CLEARABLE_FIELDS: frozenset[str] = frozenset(
+    {"rate_cents", "sliding_scale_note", "pays_without_insurance"}
+)
 
 
 def get_patient_repository(
@@ -310,6 +313,7 @@ def create_patient(
         rate_cents=request.rate_cents,
         sliding_scale_note=request.sliding_scale_note,
         superbill_includes_diagnosis=bool(request.superbill_includes_diagnosis),
+        pays_without_insurance=request.pays_without_insurance,
         address_line1=request.address_line1,
         address_line2=request.address_line2,
         city=request.city,

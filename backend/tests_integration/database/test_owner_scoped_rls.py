@@ -30,7 +30,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 from app import db as app_db
-from app.db import OwnerScope, infer_rls_on_schema, register_overlay_owner_scoped
+from app.db import (
+    OwnerScope,
+    infer_rls_on_schema,
+    not_row_scoped,
+    register_overlay_owner_scoped,
+)
 from app.db.rls_state import read_live_rls
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
@@ -313,7 +318,7 @@ class TestOwnerScoped:
     def test_registered_both_ways_raises(
         self, engine: Engine, schema: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(app_db, "_OVERLAY_NOT_ROW_SCOPED", {_TABLE})
+        monkeypatch.setattr(not_row_scoped, "_OVERLAY_NOT_ROW_SCOPED", {_TABLE})
         register_overlay_owner_scoped(_TABLE, "owner_user_id")
 
         with pytest.raises(RuntimeError, match="both owner-scoped and not-row-scoped"):
@@ -339,7 +344,7 @@ class TestOwnerScoped:
         assert _policies(engine, schema) == [("rls_owner_isolation", ["public"])], "control"
 
         registry.clear()
-        monkeypatch.setattr(app_db, "_OVERLAY_NOT_ROW_SCOPED", {_TABLE})
+        monkeypatch.setattr(not_row_scoped, "_OVERLAY_NOT_ROW_SCOPED", {_TABLE})
         _reconcile(engine, schema)
 
         # RLS off is the not-row-scoped state; DISABLE leaves the FORCE bit as

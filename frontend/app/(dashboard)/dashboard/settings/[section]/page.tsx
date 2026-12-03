@@ -4,6 +4,7 @@
 
 import { notFound, redirect, useParams, useSearchParams } from "next/navigation"
 import { useSettledFeature } from "@/lib/featureGates"
+import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
 import { findSettingsItem, movedSettingsHref } from "@/components/settings/registry"
 
 /**
@@ -25,16 +26,17 @@ export default function SettingsSectionPage() {
   const section = typeof params?.section === "string" ? params.section : ""
   const item = findSettingsItem(section)
   const enabled = useSettledFeature(item?.feature)
+  const filesClaims = useFilesClaims()
 
   if (!item) {
     const moved = movedSettingsHref(section, search)
     if (moved) redirect(moved)
   }
 
-  if (!item || enabled === false) {
+  if (!item || enabled === false || (item.claimsOnly && filesClaims === false)) {
     notFound()
   }
-  if (enabled === null) return null
+  if (enabled === null || (item.claimsOnly && filesClaims === undefined)) return null
 
   const Page = item.page
   return <Page />

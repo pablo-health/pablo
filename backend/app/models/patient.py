@@ -63,6 +63,7 @@ class CreatePatientRequest(BaseModel):
     rate_cents: int | None = Field(None, ge=0)
     sliding_scale_note: str | None = Field(None, max_length=2000)
     superbill_includes_diagnosis: bool | None = None
+    pays_without_insurance: bool | None = None
     address_line1: str | None = Field(None, max_length=255)
     address_line2: str | None = Field(None, max_length=255)
     city: str | None = Field(None, max_length=100)
@@ -110,6 +111,7 @@ class UpdatePatientRequest(BaseModel):
     rate_cents: int | None = Field(None, ge=0)
     sliding_scale_note: str | None = Field(None, max_length=2000)
     superbill_includes_diagnosis: bool | None = None
+    pays_without_insurance: bool | None = None
     address_line1: str | None = Field(None, max_length=255)
     address_line2: str | None = Field(None, max_length=255)
     city: str | None = Field(None, max_length=100)
@@ -168,6 +170,7 @@ class PatientResponse(BaseModel):
     rate_cents: int | None = None
     sliding_scale_note: str | None = None
     superbill_includes_diagnosis: bool = False
+    pays_without_insurance: bool | None = None
     session_count: int
     last_session_date: datetime | None = None
     next_session_date: datetime | None = None
@@ -220,6 +223,7 @@ class PatientResponse(BaseModel):
             rate_cents=patient.rate_cents,
             sliding_scale_note=patient.sliding_scale_note,
             superbill_includes_diagnosis=patient.superbill_includes_diagnosis,
+            pays_without_insurance=patient.pays_without_insurance,
             session_count=patient.session_count,
             last_session_date=patient.last_session_date,
             next_session_date=patient.next_session_date,
@@ -324,6 +328,7 @@ class Patient:
     rate_cents: int | None = None
     sliding_scale_note: str | None = None
     superbill_includes_diagnosis: bool = False
+    pays_without_insurance: bool | None = None
     origin: str | None = None
     address_line1: str | None = None
     address_line2: str | None = None
@@ -394,6 +399,7 @@ class Patient:
             rate_cents=data.get("rate_cents"),
             sliding_scale_note=data.get("sliding_scale_note"),
             superbill_includes_diagnosis=bool(data.get("superbill_includes_diagnosis", False)),
+            pays_without_insurance=data.get("pays_without_insurance"),
             address_line1=data.get("address_line1"),
             address_line2=data.get("address_line2"),
             city=data.get("city"),

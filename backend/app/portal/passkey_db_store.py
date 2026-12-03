@@ -26,7 +26,7 @@ from ..db.portal_passkey_models import (
     PortalStepUpTextRow,
 )
 from ..repositories.postgres.patient import _is_uuid
-from .db_store import _from_epoch, _rowcount, _to_epoch
+from .db_store import _from_epoch, _rowcount, _SessionBound, _to_epoch
 from .passkey_store import (
     UNFINISHED_APPROVAL_STATUSES,
     ClientProtection,
@@ -39,8 +39,6 @@ from .passkey_store import (
 
 if TYPE_CHECKING:
     from datetime import datetime
-
-    from sqlalchemy.orm import Session
 
     from .passkey_store import (
         ApprovalStatus,
@@ -59,13 +57,6 @@ def _from_epoch_or_none(seconds: int | None) -> datetime | None:
 
 def _to_epoch_or_none(moment: datetime | None) -> int | None:
     return None if moment is None else _to_epoch(moment)
-
-
-class _SessionBound:
-    """A store over one already-tenant-scoped ``Session``; flushes, never commits."""
-
-    def __init__(self, session: Session) -> None:
-        self._session = session
 
 
 class DbPasskeyCredentialStore(_SessionBound):

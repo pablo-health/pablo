@@ -19,6 +19,7 @@ import {
   Plane,
   ListChecks,
   Receipt,
+  RefreshCw,
   ScrollText,
   ShieldCheck,
   ShieldPlus,
@@ -44,6 +45,7 @@ import { NoteTypesPage } from "./pages/NoteTypesPage"
 import { PatientPortalPage } from "./pages/PatientPortalPage"
 import { PracticeExportPage } from "./pages/PracticeExportPage"
 import { ProfilePage } from "./pages/ProfilePage"
+import { RefreshEligibilityPage } from "./pages/RefreshEligibilityPage"
 import { SchedulingPage } from "./pages/SchedulingPage"
 import { SecurityPage } from "./pages/SecurityPage"
 import { SessionsPage } from "./pages/SessionsPage"
@@ -97,6 +99,11 @@ export interface SettingsItem {
    * absent from the nav *and* its route 404s — a hidden nav link is not a gate.
    */
   feature?: string
+  /**
+   * Only for a practice that files claims here (`useFilesClaims`). Like
+   * `feature`, a false answer hides the nav item and 404s the route.
+   */
+  claimsOnly?: boolean
   /**
    * False for a page reached from another page rather than from the nav: a
    * step that belongs to one card should be found on that card. Its route
@@ -281,6 +288,15 @@ const baseGroups: SettingsGroup[] = [
         icon: ShieldPlus,
         page: InsurancePage,
         desc: "Who you file claims with, and the filing deadlines each payer holds you to.",
+        claimsOnly: true,
+      },
+      {
+        id: "refresh-eligibility",
+        label: "Refresh eligibility",
+        icon: RefreshCw,
+        page: RefreshEligibilityPage,
+        desc: "Check every active {person}'s plan at once and see who to contact.",
+        claimsOnly: true,
       },
       {
         id: CREDENTIALING_SETTINGS_ID,
@@ -289,6 +305,7 @@ const baseGroups: SettingsGroup[] = [
         page: CredentialingStartPage,
         desc: "Start with your NPI. We look up what the registry already knows, so an application asks you for less.",
         feature: CREDENTIALING_FEATURE,
+        claimsOnly: true,
       },
       {
         // Hidden behind a feature no deployment turns on (see
@@ -300,6 +317,7 @@ const baseGroups: SettingsGroup[] = [
         page: CredentialingPage,
         desc: "The older full checklist. Being replaced by the screens above; still here because nothing else reaches the later tiers yet.",
         feature: CREDENTIALING_LEGACY_FEATURE,
+        claimsOnly: true,
       },
     ],
   },

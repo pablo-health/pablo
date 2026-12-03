@@ -3,10 +3,9 @@
 "use client"
 
 import { SetupStepHead } from "@/components/setup"
-import { CREDENTIALING_FEATURE } from "@/components/settings/paths"
+import { useCredentialingOffered } from "@/components/settings/useCredentialingOffered"
 import { Button } from "@/components/ui/button"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
-import { useFeature } from "@/lib/featureGates"
 import type { PeopleWords } from "@/lib/peopleTerm"
 import type { CurrentStateId } from "./routes"
 import { HAS_PAYMENTS_SETUP } from "./setupSlots.extensions"
@@ -58,7 +57,7 @@ export function PlanStep({
 }) {
   const people = usePeopleTerm()
   const planLine = planLines(people)
-  const credentialingOffered = useFeature(CREDENTIALING_FEATURE)
+  const credentialingOffered = useCredentialingOffered()
   const onPlatform = selected.includes("platform")
 
   return (

@@ -66,7 +66,7 @@ _TABLES = (
     "portal_client_protection",
     "portal_step_up_texts",
 )
-_REVISION_PARENT = "9fe8c12bc497"
+_REVISION_PARENT = "b7d41e9c2a65"
 _CLINICIAN = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 T0 = int(time.time())
 

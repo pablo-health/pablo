@@ -769,4 +769,5 @@ class TestRegistry:
             "intake_review",
             "note_to_sign",
             "calendar_change",
+            "good_faith_estimate",
         }

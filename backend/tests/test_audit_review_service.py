@@ -2,11 +2,14 @@
 
 """Tests for AuditReviewService — composes signals on top of the audit repo."""
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import app.services.audit_review_service as audit_review_service_mod
 import pytest
+from app.jobs.log_review_practice import report_header
 from app.models import Patient, User
 from app.models.audit import AuditAction, AuditLogEntry, ResourceType
 from app.repositories.audit import InMemoryAuditRepository
@@ -20,6 +23,7 @@ from app.services.audit_review_service import (
     MIN_APPOINTMENTS_FOR_CARETEAM_CHECK,
     AuditReviewService,
     _extract_surname,
+    _parse_iso,
     _percentile,
 )
 
@@ -1113,3 +1117,150 @@ class TestSingleClinicianRelationshipFlags:
         )
         assert payload.summary["needs_model_review"] is True
         assert payload.summary["model_review_reason"] == "anomaly"
+
+
+class TestActorsAndWindow:
+    """The payload names the workforce behind each user_id, never a client."""
+
+    def _seed(self, audit_repo, patient_repo, user_repo) -> None:  # type: ignore[no-untyped-def]
+        user_repo.update(
+            User(id="u1", email="Jane@Example.com", name="Jane Smith", created_at=datetime.now(UTC))
+        )
+        patient_repo.create(
+            Patient(
+                id="p1",
+                first_name="Zebulon",
+                last_name="Smith",
+                created_at=datetime.now(UTC),
+                updated_at=datetime.now(UTC),
+            ),
+            "u1",
+        )
+        for hour in (14, 15):
+            audit_repo.append(
+                AuditLogEntry(
+                    user_id="u1",
+                    action=AuditAction.PATIENT_VIEWED.value,
+                    resource_type=ResourceType.PATIENT.value,
+                    resource_id="p1",
+                    patient_id="p1",
+                    timestamp=_recent(hour),
+                )
+            )
+        # A user since deleted: their rows remain, their account does not.
+        audit_repo.append(
+            AuditLogEntry(
+                user_id="gone",
+                action=AuditAction.PATIENT_VIEWED.value,
+                resource_type=ResourceType.PATIENT.value,
+                resource_id="p1",
+                patient_id="p1",
+                timestamp=_recent(16),
+            )
+        )
+
+    def test_actor_carries_name_email_role_owner_and_spans(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo
+    ) -> None:
+        self._seed(audit_repo, patient_repo, user_repo)
+        payload = service.compute_payload(
+            window_hours=_FEW_DAYS,
+            authorized_user_ids={"u1", "u2"},
+            practice_member_ids={"u1", "u2"},
+            practice_owner_email="jane@example.com",
+            display_timezone=ZoneInfo("America/New_York"),
+        )
+        jane = payload.actors["u1"]
+        assert payload.people["u1"] == {"name": "Jane Smith", "email": "Jane@Example.com"}
+        assert "name" not in jane
+        assert jane["role"] == "practice member"
+        assert jane["is_practice_owner"] is True
+        start, end = (_parse_iso(_recent(h)) for h in (14, 15))
+        ny = ZoneInfo("America/New_York")
+        f = "%Y-%m-%d %H:%M"
+        assert jane["flagged_span"] == (
+            f"{start:{f}} → {end:{f}} UTC "
+            f"({start.astimezone(ny):{f}} → {end.astimezone(ny):{f}} America/New_York)"
+        )
+        assert jane["activity_span"] == jane["flagged_span"]
+
+    def test_informational_rows_do_not_flag_a_solo_clinician(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo
+    ) -> None:
+        self._seed(audit_repo, patient_repo, user_repo)
+        payload = service.compute_payload(
+            window_hours=_FEW_DAYS, authorized_user_ids={"u1"}, practice_member_ids={"u1"}
+        )
+        assert payload.summary["informational_flags"] == {"is_same_last_name": 2}
+        assert payload.actors["u1"]["flagged_span"] is None
+        assert payload.actors["u1"]["activity_span"] is not None
+        assert payload.actors["gone"]["flagged_span"] is not None
+
+    def test_deleted_account_is_named_as_such(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo
+    ) -> None:
+        self._seed(audit_repo, patient_repo, user_repo)
+        payload = service.compute_payload(
+            window_hours=_FEW_DAYS, authorized_user_ids={"u1"}, practice_member_ids={"u1"}
+        )
+        gone = payload.actors["gone"]
+        assert payload.people["gone"] == {"name": None, "email": None}
+        assert gone["role"] == "deleted or unknown account"
+        assert gone["is_practice_owner"] is False
+        # Off the roster, so flagged (foreign actor); shown in UTC only by default.
+        assert gone["flagged_span"].endswith("UTC")
+
+    def test_role_without_a_roster_says_so(
+        self, service, audit_repo, patient_repo, user_repo
+    ) -> None:  # type: ignore[no-untyped-def]
+        self._seed(audit_repo, patient_repo, user_repo)
+        payload = service.compute_payload(window_hours=_FEW_DAYS)
+        assert payload.actors["u1"]["role"] == "roster unavailable"
+
+    def test_monthly_window_states_thirty_days_of_dates(self, service) -> None:  # type: ignore[no-untyped-def]
+        payload = service.compute_payload(window_hours=720, review_mode="monthly")
+        window = payload.summary["review_window"]
+        now = datetime.now(UTC)
+        assert window["hours"] == 720
+        assert window["span"].startswith(f"{(now - timedelta(hours=720)):%Y-%m-%d}")
+        assert f"→ {now:%Y-%m-%d}" in window["span"]
+
+    def test_no_name_in_the_payload_and_no_client_name_in_the_report(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo
+    ) -> None:
+        self._seed(audit_repo, patient_repo, user_repo)
+        result = service.compute_payload(
+            window_hours=_FEW_DAYS,
+            authorized_user_ids={"u1", "u2"},
+            practice_member_ids={"u1", "u2"},
+        )
+        payload = result.to_dict()
+        # The model's input carries no person's name: with is_same_last_name,
+        # the user's surname would be the client's.
+        assert "Zebulon" not in json.dumps(payload)
+        assert "Jane" not in json.dumps(payload)
+        header = report_header({**payload, "people": result.people})
+        assert "Jane Smith <Jane@Example.com>" in header
+        assert "Zebulon" not in header
+
+    @pytest.mark.parametrize(
+        ("internal", "admin", "role"),
+        [
+            ({"u1"}, False, "internal actor"),
+            (set(), True, "platform admin"),
+            (set(), False, "not on this practice's roster"),
+        ],
+    )
+    def test_role_for_users_who_are_not_members(  # type: ignore[no-untyped-def]
+        self, service, audit_repo, patient_repo, user_repo, internal, admin, role
+    ) -> None:
+        self._seed(audit_repo, patient_repo, user_repo)
+        user = user_repo.get("u1")
+        user.is_platform_admin = admin
+        user_repo.update(user)
+        payload = service.compute_payload(
+            window_hours=_FEW_DAYS,
+            internal_actor_user_ids=internal,
+            practice_member_ids={"someone-else"},
+        )
+        assert payload.actors["u1"]["role"] == role
