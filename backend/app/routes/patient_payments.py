@@ -104,6 +104,7 @@ if TYPE_CHECKING:
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
+    from ..scheduling_engine.models.appointment import Appointment
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
 
@@ -233,6 +234,16 @@ def _effective_rate_cents(
         if appointment is not None and appointment.appointment_type_id is not None:
             appointment_type = appointment_types.get(appointment.appointment_type_id, user_id)
     return resolve_rate_cents(patient.rate_cents, appointment_type)
+
+
+def _visit_on_client(
+    appointment_id: str, patient: Patient, user_id: str, appointments: AppointmentRepository
+) -> Appointment:
+    """The caller's visit ``appointment_id`` on ``patient``, else 404 as for an unknown id."""
+    appointment = appointments.get(appointment_id, user_id)
+    if appointment is None or appointment.patient_id != patient.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit not found.")
+    return appointment
 
 
 def _resolve_amount_cents(
@@ -582,6 +593,8 @@ def create_charge(
     """
     credentials = _require_credentials(tenant.practice_id)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    if payload.appointment_id is not None:
+        _visit_on_client(payload.appointment_id, patient, user.id, appointments)
 
     card = payments.get_card_on_file(patient_id)
     if card is None or not card.chargeable:

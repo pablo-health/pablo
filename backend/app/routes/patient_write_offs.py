@@ -65,7 +65,7 @@ from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ._deps import client_not_found, visible_patient
 from .billing_queue import _SETTLING_CHARGE_KINDS
-from .patient_payments import _effective_rate_cents, _to_charge_response
+from .patient_payments import _effective_rate_cents, _to_charge_response, _visit_on_client
 
 if TYPE_CHECKING:
     from ..models import Patient, User
@@ -334,10 +334,9 @@ def _check_visit_payment(
     404 for a visit that is not this client's or not the caller's to see, 409
     for one already settled, 422 for any amount but the visit's full rate.
     """
-    appointment_id = payload.appointment_id
-    appointment = appointments.get(appointment_id, user_id) if appointment_id else None
-    if appointment is None or appointment.patient_id != patient.id:
+    if payload.appointment_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit not found.")
+    appointment = _visit_on_client(payload.appointment_id, patient, user_id, appointments)
     # Settled the way the Unbilled queue reads it: a settling charge or a paid claim.
     charged = payments.succeeded_charge_kinds([appointment.id]).get(appointment.id, set())
     claim = claims.latest_by_appointment([appointment.id]).get(appointment.id)

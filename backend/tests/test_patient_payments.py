@@ -950,6 +950,31 @@ class TestCharge:
             assert response.status_code == 422, amount
         assert payments.charges == []
 
+    def test_a_visit_on_another_client_is_refused_like_an_unknown_one(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A visit the caller can see, but for a different client than the path's.
+        elsewhere = _appointment()
+        elsewhere.patient_id = _OTHER_PATIENT_ID
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        for appointments, visit_id in (
+            (_FakeAppointments(elsewhere), _APPOINTMENT_ID),
+            (_FakeAppointments(), "55555555-5555-4555-8555-555555555555"),
+        ):
+            payments = _FakePayments(_stored_card())
+            client = _client(payments, _FakePatients(), appointments=appointments)
+
+            response = client.post(
+                f"/api/patients/{_PATIENT_ID}/charges",
+                json={"amount_cents": 15000, "appointment_id": visit_id},
+            )
+
+            assert response.status_code == 404, visit_id
+            assert response.json()["detail"] == "Visit not found."
+            assert payments.charges == []
+        assert seen == []
+
 
 # ---------------------------------------------------------------------------
 # Where the amount comes from
@@ -1016,6 +1041,7 @@ class TestCopay:
         client = _client(
             payments,
             _FakePatients(rate_cents=15000),
+            appointments=_FakeAppointments(_appointment()),
             coverage=_FakeCoverage(_coverage(copay_override_cents=3000)),
         )
         _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
@@ -1091,6 +1117,7 @@ class TestCopay:
         client = _client(
             payments,
             _FakePatients(rate_cents=15000),
+            appointments=_FakeAppointments(_appointment()),
             coverage=_FakeCoverage(_coverage(copay_override_cents=3000)),
             claims=_FakeClaims(filed),
         )
@@ -1111,6 +1138,7 @@ class TestCopay:
         client = _client(
             _FakePayments(_stored_card()),
             _FakePatients(rate_cents=15000),
+            appointments=_FakeAppointments(_appointment()),
             coverage=_FakeCoverage(_coverage(copay_override_cents=3000)),
         )
         _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
@@ -1127,7 +1155,10 @@ class TestCopay:
     ) -> None:
         claims = _FakeClaims(claim_fixture(lines=[line_fixture(appointment_id=_APPOINTMENT_ID)]))
         client = _client(
-            _FakePayments(_stored_card()), _FakePatients(rate_cents=15000), claims=claims
+            _FakePayments(_stored_card()),
+            _FakePatients(rate_cents=15000),
+            appointments=_FakeAppointments(_appointment()),
+            claims=claims,
         )
         _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
 
