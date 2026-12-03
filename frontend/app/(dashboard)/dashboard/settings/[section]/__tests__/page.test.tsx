@@ -171,6 +171,16 @@ describe("SettingsSectionPage", () => {
     expect(() => render(<SettingsSectionPage />)).toThrow("NEXT_NOT_FOUND")
   })
 
+  it("renders a claims-only item for a self-pay-only practice that asked for credentialing", () => {
+    routeParams.section = "credentialing"
+    setup.prefs = { billing_setup_state: ["self_pay"], billing_setup_wants_credentialing: true }
+
+    render(<SettingsSectionPage />)
+
+    expect(screen.getByTestId("credentialing-page")).toBeInTheDocument()
+    expect(notFound).not.toHaveBeenCalled()
+  })
+
   it("renders nothing for a claims-only item while preferences load", () => {
     routeParams.section = "insurance"
     setup.prefs = undefined

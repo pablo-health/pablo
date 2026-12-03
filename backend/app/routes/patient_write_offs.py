@@ -10,7 +10,8 @@ contacts Stripe, and every row it writes is final the moment it is written.
 already has — a cheque, cash, a transfer. Without it a practice that does not
 put clients' cards on file cannot record being paid at all: the balance never
 clears, and the statement that reads the same ledger tells the client they
-have paid nothing.
+have paid nothing. Named against a visit, the payment settles that visit the
+way a card charge would, so it leaves the unbilled queue.
 
 Write-offs: money a practice decides not to collect.
 
@@ -51,6 +52,9 @@ from ..models.audit import AuditAction, ResourceType
 from ..models.payments import ChargeResponse, CreateWriteOffRequest, RecordPaymentRequest
 from ..payments.balance import outcome_is_known, patient_balance
 from ..repositories import (
+    get_appointment_repository,
+    get_appointment_type_repository,
+    get_claim_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
@@ -60,14 +64,18 @@ from ..repositories.patient_payment import WriteOffExceedsBalanceError
 from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ._deps import client_not_found, visible_patient
-from .patient_payments import _to_charge_response
+from .billing_queue import _SETTLING_CHARGE_KINDS
+from .patient_payments import _effective_rate_cents, _to_charge_response
 
 if TYPE_CHECKING:
-    from ..models import User
+    from ..models import Patient, User
     from ..models.payments import PatientCharge
+    from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
+    from ..scheduling_engine.repositories.appointment import AppointmentRepository
+    from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
 
 router = APIRouter(prefix="/api/patients", tags=["patient-payments"])
 
@@ -76,6 +84,11 @@ PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
 CoverageRepo = Annotated["PatientCoverageRepository", Depends(get_patient_coverage_repository)]
 PayersRepo = Annotated["PayerRepository", Depends(get_payer_repository)]
 CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
+AppointmentsRepo = Annotated["AppointmentRepository", Depends(get_appointment_repository)]
+AppointmentTypesRepo = Annotated[
+    "AppointmentTypeRepository", Depends(get_appointment_type_repository)
+]
+ClaimsRepo = Annotated["ClaimRepository", Depends(get_claim_repository)]
 
 
 class WriteOffPolicy(BaseModel):
@@ -222,6 +235,9 @@ def record_payment(
     user: CurrentUser,
     payments: PaymentsRepo,
     patients: PatientsRepo,
+    appointments: AppointmentsRepo,
+    appointment_types: AppointmentTypesRepo,
+    claims: ClaimsRepo,
     audit: AuditService = Depends(get_audit_service),
 ) -> ChargeResponse:
     """Record money the practice took outside this system.
@@ -241,9 +257,10 @@ def record_payment(
 
     404 for a client the caller cannot see, matching every other route in this
     family. 422 for a method outside the fixed set, for ``card``, and for
-    ``other`` with no reference.
+    ``other`` with no reference. With ``appointment_id``, see
+    :func:`_check_visit_payment`.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    patient = visible_patient(patients, patient_id, user.id, client_not_found)
 
     if payload.method not in PAYMENT_METHODS:
         raise HTTPException(
@@ -269,9 +286,17 @@ def record_payment(
             detail="Say what this payment was — one recorded as 'other' needs a reference.",
         )
 
+    if payload.appointment_id is not None:
+        _check_visit_payment(
+            payload, patient, user.id, appointments, appointment_types, payments, claims
+        )
+
+    # Against a visit the row is a ``session``: the bill and its payment in
+    # one row, which nets to zero (``payments/balance.py``) and settles the visit.
     charge = payments.add_ledger_row(
         patient_id=patient_id,
-        kind="payment",
+        kind="payment" if payload.appointment_id is None else "session",
+        appointment_id=payload.appointment_id,
         amount_cents=payload.amount_cents,
         currency=DEFAULT_CHARGE_CURRENCY,
         user_id=user.id,
@@ -289,6 +314,44 @@ def record_payment(
             "charge_id": charge.id,
             "method": payload.method,
             "amount_cents": payload.amount_cents,
+            "appointment_id": payload.appointment_id,
         },
     )
     return _to_charge_response(charge)
+
+
+def _check_visit_payment(
+    payload: RecordPaymentRequest,
+    patient: Patient,
+    user_id: str,
+    appointments: AppointmentRepository,
+    appointment_types: AppointmentTypeRepository,
+    payments: PatientPaymentRepository,
+    claims: ClaimRepository,
+) -> None:
+    """Refuse a payment that cannot settle the visit it names.
+
+    404 for a visit that is not this client's or not the caller's to see, 409
+    for one already settled, 422 for any amount but the visit's full rate.
+    """
+    appointment_id = payload.appointment_id
+    appointment = appointments.get(appointment_id, user_id) if appointment_id else None
+    if appointment is None or appointment.patient_id != patient.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit not found.")
+    # Settled the way the Unbilled queue reads it: a settling charge or a paid claim.
+    charged = payments.succeeded_charge_kinds([appointment.id]).get(appointment.id, set())
+    claim = claims.latest_by_appointment([appointment.id]).get(appointment.id)
+    if charged & _SETTLING_CHARGE_KINDS or (claim is not None and claim.state == "paid"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="This visit has already been paid."
+        )
+    # A part or over-payment against a visit would net it to a balance while
+    # dropping it from Unbilled, so those keep the visit-less path.
+    rate_cents = _effective_rate_cents(
+        patient, appointment.id, user_id, appointments, appointment_types
+    )
+    if payload.amount_cents != rate_cents:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Record a different amount without picking a visit.",
+        )

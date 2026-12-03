@@ -30,10 +30,10 @@ describe("noteStatus", () => {
     )
   })
 
-  it("keeps draft and finalized for every other note", () => {
-    expect(noteStatus(createMockNote({ finalized_at: null })).label).toBe("Draft")
+  it("is Ready to sign or Signed for every other note", () => {
+    expect(noteStatus(createMockNote({ finalized_at: null })).label).toBe("Ready to sign")
     expect(noteStatus(createMockNote({ finalized_at: "2026-08-19T15:00:00Z" })).label).toBe(
-      "Finalized",
+      "Signed",
     )
   })
 })

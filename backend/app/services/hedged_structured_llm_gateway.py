@@ -77,6 +77,7 @@ from ..reliability.hedge_sync import run_hedged_sync
 from ..settings import get_settings
 from .ai_features import AIFeature
 from .llm_telemetry import llm_feature
+from .structured_failure_log import hedged_legs
 from .structured_llm_gateway import (
     _STRUCTURED_LLM_TIMEOUT_SECONDS,
     StructuredCompletion,
@@ -241,7 +242,7 @@ class HedgedStructuredLLMGateway(StructuredLLMGateway):
         run: HedgeRun[StructuredCompletion] = HedgeRun(self.policy_for(model, timeout_seconds))
         started = time.monotonic()
         try:
-            with llm_feature(self._feature):
+            with llm_feature(self._feature), hedged_legs():
                 completion = run_hedged_sync(
                     run,
                     call,
@@ -249,12 +250,15 @@ class HedgedStructuredLLMGateway(StructuredLLMGateway):
                     executor=self._executor or _leg_executor(),
                 )
         except Exception as exc:
-            logger.warning(
+            # The call's one ERROR: each leg logged its own failure only as a
+            # WARNING, since the hedge could still have answered it.
+            logger.error(
                 "Structured call failed: attempts=%d latency_ms=%d failures=%s error=%s",
                 run.started,
                 int((time.monotonic() - started) * 1000),
                 _failures(run),
                 type(exc).__name__,
+                exc_info=exc,
             )
             if isinstance(exc, LegTimeoutError):
                 # Callers already handle a failed call as a RuntimeError.

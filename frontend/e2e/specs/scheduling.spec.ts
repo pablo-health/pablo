@@ -167,6 +167,10 @@ test("a clinician books and cancels an appointment", async ({ signedInPage: page
     await page.getByText(`${patient.first_name} ${patient.last_name}`, { exact: true }).click()
     await page.getByRole("button", { name: "Edit", exact: true }).click()
     await page.getByRole("button", { name: "Cancel appointment", exact: true }).click()
+    await page
+      .getByRole("dialog", { name: /appointment on/ })
+      .getByRole("button", { name: "Cancel appointment", exact: true })
+      .click()
     await expect(
       page.getByText(`${patient.first_name} ${patient.last_name}`, { exact: true }),
     ).toBeHidden()

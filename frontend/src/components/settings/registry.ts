@@ -51,6 +51,7 @@ import { SecurityPage } from "./pages/SecurityPage"
 import { SessionsPage } from "./pages/SessionsPage"
 import { SuperbillsPage } from "./pages/SuperbillsPage"
 import { TasksPage } from "./pages/TasksPage"
+import { TeamPage } from "./pages/TeamPage"
 import { WaitlistPage } from "./pages/WaitlistPage"
 import { WebsitePage } from "./pages/WebsitePage"
 import {
@@ -92,7 +93,7 @@ export interface SettingsItem {
    * `label`, it may hold `{people}`-style placeholders (see `sayPeople`).
    */
   desc: string
-  /** Words the nav search matches that the label and desc do not say. */
+  /** Extra words the nav filter matches, for what people call the page but its desc does not say. */
   keywords?: string
   /** What renders at `/dashboard/settings/<id>`. */
   page: ComponentType
@@ -102,7 +103,7 @@ export interface SettingsItem {
    */
   feature?: string
   /**
-   * Only for a practice that files claims here (`useShowsClaimsSettings`). Like
+   * Only for a practice that files claims here (`useShowsClaimsWork`). Like
    * `feature`, a false answer hides the nav item and 404s the route.
    */
   claimsOnly?: boolean
@@ -154,7 +155,7 @@ const baseGroups: SettingsGroup[] = [
     id: "you",
     label: "You",
     items: [
-      { id: "profile", label: "Profile", icon: User, page: ProfilePage, desc: "Your name, timezone and clinician type." },
+      { id: "profile", label: "Profile", icon: User, page: ProfilePage, desc: "Your name and clinician type." },
       { id: "appearance", label: "Appearance", icon: Palette, page: AppearancePage, desc: "How your workspace looks." },
       { id: "inbox", label: "Inbox", icon: Inbox, page: InboxPage, desc: "What happens to earlier messages when you reply." },
       { id: "away", label: "Away", icon: Plane, page: AwayPage, desc: "Dates you're away and the reply {people} get meanwhile." },
@@ -172,6 +173,14 @@ const baseGroups: SettingsGroup[] = [
     id: "practice",
     label: "Practice",
     items: [
+      {
+        id: "team",
+        label: "Team",
+        icon: Users,
+        page: TeamPage,
+        desc: "Your practice's name, the clinicians in it, and who can change settings. Invite a colleague here.",
+        keywords: "staff admin",
+      },
       {
         id: "availability",
         label: "Availability",

@@ -42,6 +42,12 @@ vi.mock("@/lib/api/payments", async (importOriginal) => ({
   fetchPatientBalance: vi.fn(),
 }))
 vi.mock("@/lib/api/coverage")
+const claimsWork = vi.hoisted(() => ({ shows: undefined as boolean | undefined, files: true }))
+vi.mock("@/hooks/useShowsClaimsWork", () => ({ useShowsClaimsWork: () => claimsWork.shows }))
+vi.mock("@/components/billing/billingSlots.extensions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/billing/billingSlots.extensions")>()),
+  useFilesClaims: () => claimsWork.files,
+}))
 vi.mock("@/lib/api/sessions")
 
 const createWrapper = () => {
@@ -170,8 +176,8 @@ describe("PatientChartTabs", () => {
       expect(screen.getByText("soap")).toBeInTheDocument()
     })
     expect(screen.getByText("narrative")).toBeInTheDocument()
-    expect(screen.getByText("Finalized")).toBeInTheDocument()
-    expect(screen.getByText("Draft")).toBeInTheDocument()
+    expect(screen.getByText("Signed")).toBeInTheDocument()
+    expect(screen.getByText("Ready to sign")).toBeInTheDocument()
     expect(
       screen.getByRole("link", { name: /view all notes/i }),
     ).toHaveAttribute("href", "/dashboard/patients/p1/notes")
@@ -284,6 +290,42 @@ describe("PatientChartTabs", () => {
     for (const name of ["Balance", "Rate", "Payments", "Insurance"]) {
       expect(within(panel).getByRole("region", { name })).toBeInTheDocument()
     }
+  })
+
+  describe("the Insurance section", () => {
+    afterEach(() => {
+      claimsWork.shows = undefined
+      claimsWork.files = true
+    })
+
+    const sectionsOnBilling = async () => {
+      const user = userEvent.setup()
+      render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
+      await user.click(screen.getByRole("tab", { name: /billing/i }))
+      return within(screen.getByRole("tabpanel"))
+        .getAllByRole("region")
+        .map((region) => region.id)
+    }
+
+    it("is left out for a practice that answered self-pay only", async () => {
+      claimsWork.shows = false
+      expect(await sectionsOnBilling()).toEqual([
+        "billing-balance",
+        "billing-rate",
+        "billing-payments",
+      ])
+    })
+
+    it("stays for a practice that files no claims, as before", async () => {
+      claimsWork.shows = false
+      claimsWork.files = false
+      expect(await sectionsOnBilling()).toContain("billing-insurance")
+    })
+
+    it("stays for a practice that does claims work", async () => {
+      claimsWork.shows = true
+      expect(await sectionsOnBilling()).toContain("billing-insurance")
+    })
   })
 
   describe("links to the tabs Billing replaced", () => {

@@ -30,18 +30,24 @@ from app.models.patient import Patient
 from app.models.payments import PatientCharge
 from app.payments.balance import patient_balance
 from app.repositories import (
+    get_appointment_repository,
+    get_appointment_type_repository,
+    get_claim_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
     get_payer_repository,
 )
 from app.repositories.audit import InMemoryAuditRepository
+from app.repositories.claims import InMemoryClaimRepository
 from app.repositories.patient_payment import WriteOffExceedsBalanceError
 from app.routes import patient_write_offs
 from app.routes.patient_write_offs import WriteOffPolicy, get_write_off_policy
 from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from tests.test_patient_payments import _FakeAppointments, _FakeAppointmentTypes
 
 _USER_ID = "user-1"
 _PATIENT_ID = "11111111-1111-4111-8111-111111111111"
@@ -129,6 +135,13 @@ class _FakePayments:
             note=note,
         )
 
+    def succeeded_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
+        kinds: dict[str, set[str]] = {}
+        for c in self.charges:
+            if c.appointment_id in appointment_ids and c.status == "succeeded":
+                kinds.setdefault(c.appointment_id, set()).add(c.kind)
+        return kinds
+
     def balance_cents(self, patient_id: str) -> int:
         return patient_balance(self.list_charges(patient_id)).balance_cents
 
@@ -193,6 +206,9 @@ def _client(
     audit: AuditService | None = None,
     coverage: _FakeCoverage | None = None,
     payers: _FakePayers | None = None,
+    appointments: _FakeAppointments | None = None,
+    appointment_types: _FakeAppointmentTypes | None = None,
+    claims: InMemoryClaimRepository | None = None,
 ) -> tuple[TestClient, AuditService]:
     app = FastAPI()
     app.include_router(patient_write_offs.router)
@@ -202,6 +218,13 @@ def _client(
     app.dependency_overrides[get_patient_coverage_repository] = lambda: coverage or _FakeCoverage()
     app.dependency_overrides[get_payer_repository] = lambda: payers or _FakePayers()
     app.dependency_overrides[get_write_off_policy] = lambda: policy or WriteOffPolicy()
+    app.dependency_overrides[get_appointment_repository] = lambda: (
+        appointments or _FakeAppointments()
+    )
+    app.dependency_overrides[get_appointment_type_repository] = lambda: (
+        appointment_types or _FakeAppointmentTypes()
+    )
+    app.dependency_overrides[get_claim_repository] = lambda: claims or InMemoryClaimRepository()
     audit_service = audit or AuditService(InMemoryAuditRepository())
     app.dependency_overrides[get_audit_service] = lambda: audit_service
     return TestClient(app, raise_server_exceptions=False), audit_service

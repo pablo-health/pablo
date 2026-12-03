@@ -1,24 +1,28 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-import { render, screen } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
+import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { peopleWords } from "@/lib/peopleTerm"
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard/settings/profile" }))
 vi.mock("@/lib/featureGates", () => ({ useFeaturePredicate: () => () => true }))
 vi.mock("@/hooks/usePeopleTerm", () => ({ usePeopleTerm: () => peopleWords("clients") }))
-vi.mock("@/components/billing/billingSlots.extensions", () => ({ useFilesClaims: () => false }))
-vi.mock("@/hooks/usePreferences", () => ({ usePreferences: () => ({ data: {} }) }))
+vi.mock("@/components/billing/billingSlots.extensions", () => ({ useFilesClaims: () => true }))
+vi.mock("@/hooks/usePreferences", () => ({ usePreferences: () => ({ data: { billing_setup_state: null } }) }))
 
 import { SettingsNav } from "../SettingsNav"
 
-describe("searching the settings nav", () => {
-  it.each(["fee", "rates"])("finds Scheduling for %s", async (query) => {
-    const user = userEvent.setup()
+describe("settings search", () => {
+  it.each(["invite", "team", "staff", "colleague", "admin"])("finds Team for %s", (word) => {
     render(<SettingsNav />)
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: word } })
 
-    await user.type(screen.getByLabelText("Find a setting"), query)
+    expect(screen.getByRole("link", { name: "Team" })).toBeInTheDocument()
+  })
+
+  it.each(["fee", "rates"])("finds Scheduling for %s", (query) => {
+    render(<SettingsNav />)
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: query } })
 
     expect(screen.getByRole("link", { name: "Scheduling" })).toHaveAttribute("href", "/dashboard/settings/scheduling")
   })

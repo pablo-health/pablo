@@ -201,7 +201,8 @@ def send_invite_email(
     who = inviter_name.strip() if inviter_name and inviter_name.strip() else "A colleague"
     text = (
         f"{who} invited you to join {practice_name} on Pablo.\n\n"
-        f"To accept, open this link and sign in:\n{link}\n\n"
+        "To accept, open this link and create your account, or sign in if you have one:\n"
+        f"{link}\n\n"
         f"The link works once and expires in {INVITE_TTL.days} days.\n"
     )
     try:

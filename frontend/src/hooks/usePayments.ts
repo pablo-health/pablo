@@ -204,6 +204,7 @@ export function useRecordPayment(token?: string) {
       queryKeys.payments.charges(patientId),
       queryKeys.payments.balance(patientId),
       queryKeys.billing.balances(),
+      queryKeys.billing.unbilledQueue(),
     ],
   })
 }

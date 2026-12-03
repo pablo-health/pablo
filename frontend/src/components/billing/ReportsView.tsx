@@ -6,7 +6,7 @@
  * Four sections read from one call to `GET /api/billing/report`: A/R aging
  * (a live snapshot as of the window's end, not filtered by it), payer mix,
  * collections rate, and claim-to-payment lag. The two payer sections show
- * only when `useFilesClaims()` says this practice files claims. There is no default window —
+ * only when `useShowsClaimsWork()` says this practice does claims work. There is no default window —
  * the caller picks one, because a report that silently means "this month"
  * answers a question nobody asked.
  *
@@ -20,6 +20,7 @@
 import { useState } from "react"
 import { BarChart3 } from "lucide-react"
 import { useBillingReport } from "@/hooks/useBilling"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { formatCents } from "@/lib/money"
 import type {
   AgingBucketResponse,
@@ -31,7 +32,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useFilesClaims } from "./billingSlots.extensions"
 
 function isoDate(date: Date): string {
   return date.toISOString().slice(0, 10)
@@ -188,7 +188,7 @@ export function ReportsView() {
   const [appliedRange, setAppliedRange] = useState({ from, to })
 
   const { data, isLoading, error } = useBillingReport(appliedRange.from, appliedRange.to)
-  const filesClaims = useFilesClaims() === true
+  const showsClaims = useShowsClaimsWork() === true
   const rangeInvalid = !from || !to || to < from
 
   return (
@@ -242,9 +242,9 @@ export function ReportsView() {
       {data && (
         <div className="grid gap-6 sm:grid-cols-2">
           <AgingSection buckets={data.aging.buckets} />
-          {filesClaims && <PayerMixSection entries={data.payer_mix.entries} />}
+          {showsClaims && <PayerMixSection entries={data.payer_mix.entries} />}
           <CollectionsRateSection collectionsRate={data.collections_rate} />
-          {filesClaims && <ClaimLagSection byPayer={data.claim_payment_lag.by_payer} />}
+          {showsClaims && <ClaimLagSection byPayer={data.claim_payment_lag.by_payer} />}
         </div>
       )}
     </div>

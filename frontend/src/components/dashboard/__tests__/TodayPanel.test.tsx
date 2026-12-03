@@ -282,7 +282,7 @@ describe("TodayPanel", () => {
 
     renderPanel()
 
-    expect(screen.getByText("To review")).toBeInTheDocument()
+    expect(screen.getByText("Ready to sign")).toBeInTheDocument()
     expect(screen.queryByText("Scheduled")).not.toBeInTheDocument()
   })
 

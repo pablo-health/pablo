@@ -11,7 +11,7 @@ import { useFeaturePredicate } from "@/lib/featureGates"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { sayPeople } from "@/lib/peopleTerm"
 import { settingsGroups } from "./registry"
-import { useShowsClaimsSettings } from "./useShowsClaimsSettings"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 
 const BASE = "/dashboard/settings"
 
@@ -19,13 +19,13 @@ const BASE = "/dashboard/settings"
  * The settings nav: every group this build ships, minus whatever this account's
  * gates hide, filtered live by a search field.
  *
- * Search matches label, description and group name, because people look for
+ * Search matches label, description, keywords and group name, because people look for
  * "recording" and "timezone", not for "Sessions" and "Profile".
  */
 export function SettingsNav() {
   const pathname = usePathname()
   const isOn = useFeaturePredicate()
-  const showsClaims = useShowsClaimsSettings() === true
+  const showsClaims = useShowsClaimsWork() === true
   const [query, setQuery] = useState("")
   const people = usePeopleTerm()
 

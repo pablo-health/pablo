@@ -22,6 +22,11 @@ vi.mock("../billingSlots.extensions", () => ({
   useFilesClaims: () => filesClaims.value,
 }))
 
+const setupState = vi.hoisted(() => ({ value: null as string[] | null }))
+vi.mock("@/hooks/usePreferences", () => ({
+  usePreferences: () => ({ data: { billing_setup_state: setupState.value } }),
+}))
+
 vi.mock("@/hooks/useBilling", () => ({
   useBillingReport: () => mockUseBillingReport(),
 }))
@@ -139,6 +144,21 @@ describe("ReportsView for a practice that files no claims", () => {
       expect(screen.queryByText(/claims/i)).not.toBeInTheDocument()
     } finally {
       filesClaims.value = true
+    }
+  })
+})
+
+describe("ReportsView for a practice that answered self-pay only", () => {
+  it("leaves out payer mix and claim lag", () => {
+    setupState.value = ["self_pay"]
+    try {
+      setup(emptyReport())
+
+      expect(screen.getByText(/Nothing is currently owed/)).toBeInTheDocument()
+      expect(screen.queryByText("Payer mix")).not.toBeInTheDocument()
+      expect(screen.queryByText("Claim-to-payment lag")).not.toBeInTheDocument()
+    } finally {
+      setupState.value = null
     }
   })
 })

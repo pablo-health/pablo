@@ -14,17 +14,23 @@ import { RemittanceHolds } from "@/components/billing/claims/RemittanceHolds"
 import { ReportsView } from "@/components/billing/ReportsView"
 import { UnbilledQueue } from "@/components/billing/UnbilledQueue"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 
 export default function BillingPage() {
   const filesClaims = useFilesClaims() === true
+  // The prompts above the tabs stay on filesClaims: holds and reminders show
+  // only when a payer already wants an answer, whatever setup said.
+  const showsClaims = useShowsClaimsWork() === true
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-display font-semibold text-neutral-900">Billing</h1>
         <p className="text-sm text-neutral-600 mt-1">
-          {filesClaims
+          {showsClaims
             ? "Sessions that happened and haven’t been charged yet, and the claims filed for them."
-            : "Sessions that happened and haven’t been charged yet."}
+            : filesClaims
+              ? "Sessions that happened and haven’t been paid yet."
+              : "Sessions that happened and haven’t been charged yet."}
         </p>
       </div>
 
@@ -54,7 +60,7 @@ export default function BillingPage() {
             <TabsTrigger value="balances" data-testid="billing-tab-balances">
               Balances
             </TabsTrigger>
-            {filesClaims && (
+            {showsClaims && (
               <>
                 <TabsTrigger value="claims" data-testid="billing-tab-claims">
                   Claims
@@ -70,12 +76,12 @@ export default function BillingPage() {
           </TabsList>
           <TabsContent value="unbilled" className="space-y-6">
             <UnbilledQueue />
-            {filesClaims && <BillerExport />}
+            {showsClaims && <BillerExport />}
           </TabsContent>
           <TabsContent value="balances">
             <BalancesView />
           </TabsContent>
-          {filesClaims && (
+          {showsClaims && (
             <>
               {/* The checklist is guidance, not a gate: it sits above the tracker
                   while setup is unfinished and never replaces it. */}
