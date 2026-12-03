@@ -192,15 +192,16 @@ async def payment_webhook(
         logger.info("payment_webhook_foreign_charge event=%s type=%s", event_id, event_type)
         return _record_unplaced(event_id, event_type, payload)
 
+    # The fee is the platform's and needs no practice, so it is returned even
+    # when the practice is no longer active. Before recording: a 503 retries.
+    refund_application_fee(event_type, obj, settings)
+
     resolved = resolve_practice_schema(practice_id)
     if resolved is None:
         # A signed event naming a practice this deployment does not have (or
         # has deactivated). Nothing a redelivery could fix, so acknowledge and
         # record rather than retry forever.
         logger.info("payment_webhook_unknown_practice event=%s", event_id)
-        # The fee is the platform's, so a refund on a charge whose practice is
-        # no longer active still returns it, before recording so a 503 retries.
-        refund_application_fee(event_type, obj, settings)
         return _record_unplaced(event_id, event_type, payload)
     resolved_practice_id, schema_name = resolved
 
@@ -244,10 +245,6 @@ async def payment_webhook(
             payment_intent_id=payment_intent_id,
             reason="event user id does not match the ledger row's creator",
         )
-
-    # Before recording: a fee that could not be returned raises 503, and the
-    # redelivery retries it.
-    refund_application_fee(event_type, obj, settings)
 
     # APPLIED or STALE — both handled. A stale delivery is a late duplicate of
     # something already applied, so a retry could only reach the same answer;
