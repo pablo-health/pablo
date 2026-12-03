@@ -22,4 +22,9 @@ describe("clinicianNavigation", () => {
     expect(clinicianNavigation.map((item) => item.href)).not.toContain("/dashboard/messages")
     expect(clinicianNavigation.map((item) => item.name)).not.toContain("Messages")
   })
+
+  it("names the unsigned-notes list for what is on it", () => {
+    const notes = clinicianNavigation.find((item) => item.href === "/dashboard/sessions")
+    expect(notes?.name).toBe("Notes to sign")
+  })
 })

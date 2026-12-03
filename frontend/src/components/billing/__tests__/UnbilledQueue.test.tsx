@@ -14,7 +14,7 @@
  * behind "Charge a different amount".
  */
 
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { UnbilledQueue } from "../UnbilledQueue"
@@ -22,6 +22,7 @@ import type { UnbilledSessionItem } from "@/types/billing"
 
 const useUnbilledQueue = vi.hoisted(() => vi.fn())
 const filesClaims = vi.hoisted(() => ({ value: true as boolean | undefined }))
+const takesCards = vi.hoisted(() => ({ value: true as boolean | undefined }))
 
 vi.mock("../billingSlots.extensions", () => ({
   useFilesClaims: () => filesClaims.value,
@@ -39,7 +40,12 @@ vi.mock("../claims/ClaimReviewDialog", () => ({
 // offer it (or not).
 vi.mock("@/hooks/usePayments", () => ({
   useCreateCharge: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCardPaymentsConfigured: () => takesCards.value,
 }))
+
+beforeEach(() => {
+  takesCards.value = true
+})
 
 vi.mock("@/hooks/usePreferences", () => ({
   useUserTimeZone: () => "America/New_York",
@@ -71,6 +77,7 @@ describe("UnbilledQueue", () => {
     useUnbilledQueue.mockReturnValue({ data: { items: [] }, isLoading: false })
     render(<UnbilledQueue />)
     expect(screen.getByText("Nothing unbilled")).toBeInTheDocument()
+    expect(screen.getByText("Every signed session has been paid.")).toBeInTheDocument()
   })
 
   it("lists each unbilled session with client, date and amount, linking to the session", () => {
@@ -305,5 +312,50 @@ describe("UnbilledQueue before the practice's claims answer is known", () => {
     } finally {
       filesClaims.value = true
     }
+  })
+})
+
+describe("UnbilledQueue for a practice that takes no cards", () => {
+  it("offers Record payment on the chart's Billing tab instead of Charge card", () => {
+    takesCards.value = false
+    useUnbilledQueue.mockReturnValue({ data: { items: [item()] }, isLoading: false })
+    render(<UnbilledQueue />)
+
+    expect(screen.getByRole("link", { name: "Record payment" })).toHaveAttribute(
+      "href",
+      "/dashboard/patients/patient-1?tab=billing&visit=appt-1",
+    )
+    expect(screen.queryByRole("link", { name: "Charge card" })).not.toBeInTheDocument()
+  })
+
+  it("leaves out the visit for a session that was never booked", () => {
+    takesCards.value = false
+    useUnbilledQueue.mockReturnValue({
+      data: { items: [item({ appointment_id: null })] },
+      isLoading: false,
+    })
+    render(<UnbilledQueue />)
+
+    expect(screen.getByRole("link", { name: "Record payment" })).toHaveAttribute(
+      "href",
+      "/dashboard/patients/patient-1?tab=billing",
+    )
+  })
+
+  it("offers Charge card and no Record payment once cards are set up", () => {
+    useUnbilledQueue.mockReturnValue({ data: { items: [item()] }, isLoading: false })
+    render(<UnbilledQueue />)
+
+    expect(screen.getByRole("link", { name: "Charge card" })).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Record payment" })).not.toBeInTheDocument()
+  })
+
+  it("offers neither while it is not yet known whether the practice takes cards", () => {
+    takesCards.value = undefined
+    useUnbilledQueue.mockReturnValue({ data: { items: [item()] }, isLoading: false })
+    render(<UnbilledQueue />)
+
+    expect(screen.queryByRole("link", { name: "Charge card" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Record payment" })).not.toBeInTheDocument()
   })
 })
