@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from ..models import User
     from ..models.patient import Patient
+    from ..repositories.note import NotesRepository
     from ..repositories.patient import PatientRepository
 
 
@@ -73,6 +74,20 @@ def visible_patient(
     if patient is None:
         raise not_found(patient_id)
     return patient
+
+
+def require_source_note(
+    notes: NotesRepository, note_id: str | None, patient_id: str, user_id: str
+) -> None:
+    """404 ``Source note not found`` unless the caller may read the note and it is this patient's.
+
+    The same answer for a colleague's note as for a made-up id, so it confirms nothing.
+    """
+    if note_id is None:
+        return
+    note = notes.get(note_id, user_id)
+    if note is None or note.patient_id != patient_id:
+        raise NotFoundError("Source note not found", {"source_note_id": note_id})
 
 
 async def read_capped_upload(file: UploadFile, allowed_suffixes: frozenset[str]) -> bytes:

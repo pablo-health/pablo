@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""Put a patient in a repository, in the test's own words."""
+"""Put a patient, or a note on one, in a repository, in the test's own words."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app.models import Patient
+from app.models import Note, Patient
 
 
 def seed_patient(
@@ -34,3 +34,17 @@ def seed_patient(
     )
     created: Patient = repo.create(patient, user_id)
     return created
+
+
+def seed_note(repo: Any, patient_id: str, user_id: str, *, note_id: str | None = None) -> Note:
+    """Add a SOAP note on ``patient_id`` to any notes repository with ``add``."""
+    now = datetime.now(UTC)
+    note = Note(
+        id=note_id or str(uuid.uuid4()),
+        patient_id=patient_id,
+        note_type="soap",
+        created_at=now,
+        updated_at=now,
+    )
+    added: Note = repo.add(note, user_id)
+    return added

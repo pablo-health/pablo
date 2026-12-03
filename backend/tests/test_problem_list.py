@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import pytest
 from app.main import app
@@ -22,7 +23,10 @@ from app.routes.patient_problems import get_problem_diagnostic_repository
 from fastapi.testclient import TestClient  # noqa: TC002 — runtime fixture type
 from pydantic import ValidationError
 
-from tests.patient_seeds import seed_patient
+from tests.patient_seeds import seed_note, seed_patient
+
+if TYPE_CHECKING:
+    from app.repositories.note import InMemoryNotesRepository
 
 # --- Code shape and free text ---------------------------------------------------
 
@@ -142,9 +146,11 @@ def test_api_add_list_edit_reorder_remove(
     mock_repo: InMemoryPatientRepository,
     mock_problem_repo: InMemoryPatientProblemRepository,
     mock_user_id: str,
+    mock_notes_repo: InMemoryNotesRepository,
     assessments: InMemoryDiagnosticAssessmentRepository,
 ) -> None:
     patient = seed_patient(mock_repo, mock_user_id)
+    seed_note(mock_notes_repo, patient.id, mock_user_id, note_id="note-1")
     base = f"/api/patients/{patient.id}/problems"
 
     assert client.get(base).json() == {"data": [], "total": 0}
