@@ -19,8 +19,10 @@ import { PracticeAdminAccessNote, usePracticeAdminAccess } from "./practiceAdmin
 import { useSettingsSaved } from "./SettingsSavedContext"
 import { useSettingsUserStatus } from "./useSettingsPreferences"
 
-export const BILLING_NPI_HELP =
-  "The NPI used when you bill insurance. For a group or organization, this is usually its Type 2 NPI. A sole proprietor may use their individual NPI."
+const NPI_KINDS =
+  "For a group or organization, this is usually its Type 2 NPI. A sole proprietor may use their individual NPI."
+export const BILLING_NPI_HELP = `The NPI used when you bill insurance. ${NPI_KINDS}`
+export const SELF_PAY_BILLING_NPI_HELP = `Your practice's NPI. ${NPI_KINDS}`
 
 const OWNED = ["legal_name", "billing_npi"] as const
 
@@ -44,9 +46,12 @@ const OWNED = ["legal_name", "billing_npi"] as const
 export function PracticeIdentityCard({
   profile,
   practiceDetails,
+  selfPayOnly = false,
 }: {
   profile: BillingProfileResponse
   practiceDetails?: PracticeDetails
+  /** The practice bills no insurance: describe the fields in superbill terms. */
+  selfPayOnly?: boolean
 }) {
   const update = useUpdateBillingProfile()
   const { flashSaved } = useSettingsSaved()
@@ -128,7 +133,11 @@ export function PracticeIdentityCard({
   return (
     <SettingsCard
       title="Practice identity"
-      description="The details insurers use to identify your practice. They match these against what they hold for your tax ID."
+      description={
+        selfPayOnly
+          ? "Your practice's legal name and tax ID, as they appear on superbills."
+          : "The details insurers use to identify your practice. They match these against what they hold for your tax ID."
+      }
     >
       {/* A disabled fieldset turns off every control inside it at once:
           inputs, the tax ID's Change, the prefill links and Save. */}
@@ -218,7 +227,7 @@ export function PracticeIdentityCard({
           </p>
         )}
 
-        <Field id="billing-npi" label="Billing NPI" help={BILLING_NPI_HELP}>
+        <Field id="billing-npi" label="Billing NPI" help={selfPayOnly ? SELF_PAY_BILLING_NPI_HELP : BILLING_NPI_HELP}>
           <Input
             id="billing-npi"
             value={billingNpi}

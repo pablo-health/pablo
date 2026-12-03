@@ -3,6 +3,7 @@
 "use client"
 
 import { useBillingProfile } from "@/hooks/useBillingProfile"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { BillingProfileBanner } from "../BillingProfileBanner"
 import { billingProfileGaps } from "../billingProfileGaps"
 import { PracticeIdentityCard } from "../PracticeIdentityCard"
@@ -29,6 +30,7 @@ import { WaiverPolicyCard } from "../WaiverPolicyCard"
 export function BillingProfilePage() {
   const { data: profile } = useBillingProfile()
   const { data: user } = useSettingsUserStatus()
+  const selfPayOnly = useShowsClaimsWork() === false
 
   if (!profile || !user) return null
 
@@ -40,7 +42,11 @@ export function BillingProfilePage() {
         gaps={billingProfileGaps(profile, clinician)}
         registered={Boolean(profile.clearinghouse_provider_id)}
       />
-      <PracticeIdentityCard profile={profile} practiceDetails={{ name: user.practice_name }} />
+      <PracticeIdentityCard
+        profile={profile}
+        practiceDetails={{ name: user.practice_name }}
+        selfPayOnly={selfPayOnly}
+      />
       <RenderingProviderCard
         npiNumber={clinician.npi_number}
         taxonomyCode={clinician.taxonomy_code}

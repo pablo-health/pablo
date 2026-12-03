@@ -17,6 +17,15 @@ import {
 } from "./SetupSteps"
 import type { CurrentStateId, StepId } from "./routes"
 
+// Read from this sitting's answers, which may not be saved yet. Same rule as
+// useShowsClaimsWork: exactly ["self_pay"], and no wish for insurance contracts.
+export function isSelfPayOnly(
+  selected: readonly CurrentStateId[],
+  wantsCredentialing: boolean,
+): boolean {
+  return selected.length === 1 && selected[0] === "self_pay" && !wantsCredentialing
+}
+
 export interface StepBodyProps {
   selected: readonly CurrentStateId[]
   wantsCredentialing: boolean
@@ -75,8 +84,12 @@ export const STEP_BODIES: Record<StepId, ComponentType<StepBodyProps>> = {
       onContinue={onContinue}
     />
   ),
-  identity: () => <PracticeIdentityStep />,
-  contact: () => <BillingContactStep />,
+  identity: ({ selected, wantsCredentialing }) => (
+    <PracticeIdentityStep selfPayOnly={isSelfPayOnly(selected, wantsCredentialing)} />
+  ),
+  contact: ({ selected, wantsCredentialing }) => (
+    <BillingContactStep selfPayOnly={isSelfPayOnly(selected, wantsCredentialing)} />
+  ),
   rates: () => <RatesStep />,
   payments: ({ onContinue, onBack }) => <PaymentsStep onContinue={onContinue} onBack={onBack} />,
   payers: () => <PayersStep />,
