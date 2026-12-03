@@ -8,10 +8,10 @@ import { Search } from "lucide-react"
 import { useMemo, useState } from "react"
 import { cn } from "@/lib/utils"
 import { useFeaturePredicate } from "@/lib/featureGates"
-import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { sayPeople } from "@/lib/peopleTerm"
 import { settingsGroups } from "./registry"
+import { useShowsClaimsSettings } from "./useShowsClaimsSettings"
 
 const BASE = "/dashboard/settings"
 
@@ -25,7 +25,7 @@ const BASE = "/dashboard/settings"
 export function SettingsNav() {
   const pathname = usePathname()
   const isOn = useFeaturePredicate()
-  const filesClaims = useFilesClaims() === true
+  const showsClaims = useShowsClaimsSettings() === true
   const [query, setQuery] = useState("")
   const people = usePeopleTerm()
 
@@ -44,13 +44,13 @@ export function SettingsNav() {
           }))
           .filter((item) => {
             if (!isOn(item.feature) || item.inNav === false) return false
-            if (item.claimsOnly && !filesClaims) return false
+            if (item.claimsOnly && !showsClaims) return false
             if (!needle) return true
             return `${item.label} ${item.desc} ${group.label}`.toLowerCase().includes(needle)
           }),
       }))
       .filter((group) => group.items.length > 0)
-  }, [query, isOn, filesClaims, people])
+  }, [query, isOn, showsClaims, people])
 
   return (
     <aside aria-label="Settings sections" className="flex min-h-0 flex-col border-r border-border bg-foreground/[0.03]">

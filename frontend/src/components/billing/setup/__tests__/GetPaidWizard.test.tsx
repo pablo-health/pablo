@@ -295,6 +295,15 @@ describe("a practice that files claims here", () => {
     expect(screen.getByText("I bill insurance myself")).toBeInTheDocument()
   })
 
+  // Settings hides the insurance pages from a self-pay-only answer; the way
+  // back is changing that answer here, so the option must stay.
+  it("is still offered billing insurance itself after answering self-pay only", () => {
+    usePreferences.mockReturnValue({ data: prefs({ billing_setup_state: ["self_pay"] }) })
+    render(<GetPaidWizard />)
+
+    expect(screen.getByText("I bill insurance myself")).toBeInTheDocument()
+  })
+
   it("plans claims from its answer", () => {
     usePreferences.mockReturnValue({
       data: prefs({

@@ -45,6 +45,12 @@ interface Me {
   npi_number: string | null
 }
 
+// One clinician serves every spec, and a self-pay-only answer hides the
+// claims pages in Settings, so the answer seeded below must not outlive it.
+test.afterEach(async ({ api }) => {
+  await api.request("PUT", "/api/users/me/preferences", { billing_setup_state: null })
+})
+
 async function setStructure(api: ApiClient, taxIdType: "ssn" | "ein") {
   await api.request("PATCH", "/api/practice/billing-profile", {
     tax_id: "123456789",

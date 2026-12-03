@@ -100,7 +100,7 @@ export interface SettingsItem {
    */
   feature?: string
   /**
-   * Only for a practice that files claims here (`useFilesClaims`). Like
+   * Only for a practice that files claims here (`useShowsClaimsSettings`). Like
    * `feature`, a false answer hides the nav item and 404s the route.
    */
   claimsOnly?: boolean
@@ -273,7 +273,7 @@ const baseGroups: SettingsGroup[] = [
         label: "Practice identity",
         icon: Building2,
         page: BillingProfilePage,
-        desc: "The legal and tax details insurers use to identify your practice.",
+        desc: "Your practice's legal name and tax ID, for superbills and claims.",
       },
       {
         id: BILLING_CONTACT_SETTINGS_ID,
@@ -281,6 +281,7 @@ const baseGroups: SettingsGroup[] = [
         icon: Mail,
         page: BillingContactPage,
         desc: "Where insurers and your clearinghouse reach you about enrollments and claims.",
+        claimsOnly: true,
       },
       {
         id: INSURANCE_PAYERS_SETTINGS_ID,
