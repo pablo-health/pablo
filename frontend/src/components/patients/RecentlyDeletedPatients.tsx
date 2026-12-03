@@ -40,6 +40,9 @@ import type { PatientResponse } from "@/types/patients"
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24
 
+// Mirrors UNDO_WINDOW_DAYS in backend/app/undo_window.py.
+export const RESTORE_WINDOW_DAYS = 30
+
 /**
  * Days between `now` and `deadlineIso`. Returns 0 if the deadline is
  * in the past so the UI never shows a negative countdown — past-window
@@ -112,7 +115,7 @@ export function RecentlyDeletedPatients() {
       <div className="card text-center py-12">
         <p className="text-neutral-500">
           No recently deleted {people.many}. Deleted {people.many} can be restored here
-          for 30 days; after that they are permanently removed.
+          for {RESTORE_WINDOW_DAYS} days; after that they are permanently removed.
         </p>
       </div>
     )
