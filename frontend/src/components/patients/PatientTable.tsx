@@ -30,6 +30,7 @@ import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import type { PatientResponse } from "@/types/patients"
 import { PatientForm } from "./PatientForm"
+import { RESTORE_WINDOW_DAYS } from "./RecentlyDeletedPatients"
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debouncedValue, setDebouncedValue] = useState<T>(value)
@@ -266,11 +267,12 @@ export function PatientTable() {
           <DialogHeader>
             <DialogTitle>Delete {people.One}</DialogTitle>
             <DialogDescription>
-              Are you sure you want to delete{" "}
+              Delete{" "}
               <strong>
                 {patientToDelete?.first_name} {patientToDelete?.last_name}
               </strong>
-              ? This action cannot be undone and will also delete all associated sessions.
+              ? Their sessions and notes go with them. You can restore them from
+              Recently deleted for {RESTORE_WINDOW_DAYS} days.
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-start gap-3 rounded-md border border-neutral-200 bg-neutral-50 p-3">
