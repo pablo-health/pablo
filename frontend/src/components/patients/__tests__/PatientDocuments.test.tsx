@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 
 import { PatientDocuments } from "../PatientDocuments"
@@ -85,7 +85,9 @@ describe("PatientDocuments", () => {
     })
     mockUseDeletePatientDocument.mockReturnValue({
       mutate: vi.fn(),
+      reset: vi.fn(),
       isPending: false,
+      isError: false,
       variables: undefined,
     })
     mockUsePatientDocument.mockReturnValue({ data: undefined, pollCount: 0 })
@@ -215,6 +217,45 @@ describe("PatientDocuments", () => {
     expect(invalidate).toHaveBeenCalledTimes(1)
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["patient-documents", "byPatient", "patient-1"],
+    })
+  })
+
+  describe("deleting a document", () => {
+    const openDeleteDialog = () => {
+      render(<PatientDocuments patientId="patient-1" />, { wrapper: createWrapper() })
+      fireEvent.click(screen.getByRole("button", { name: /^delete$/i }))
+      return screen.getByRole("dialog")
+    }
+
+    it("asks in the app's dialog, naming the file, not window.confirm", () => {
+      const confirmSpy = vi.fn()
+      vi.stubGlobal("confirm", confirmSpy)
+      const dialog = openDeleteDialog()
+
+      expect(within(dialog).getByText("Delete this file?")).toBeInTheDocument()
+      expect(dialog).toHaveTextContent(
+        "intake.pdf will be removed from the chart. This can't be undone.",
+      )
+      expect(dialog.textContent).not.toMatch(/ak6m/)
+      expect(confirmSpy).not.toHaveBeenCalled()
+      vi.unstubAllGlobals()
+    })
+
+    it("Cancel closes the dialog and keeps the file", () => {
+      const dialog = openDeleteDialog()
+      fireEvent.click(within(dialog).getByRole("button", { name: /^cancel$/i }))
+
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      expect(mockUseDeletePatientDocument.mock.results[0].value.mutate).not.toHaveBeenCalled()
+    })
+
+    it("Delete calls the delete mutation once for that file", () => {
+      const dialog = openDeleteDialog()
+      fireEvent.click(within(dialog).getByRole("button", { name: /^delete$/i }))
+
+      const { mutate } = mockUseDeletePatientDocument.mock.results[0].value
+      expect(mutate).toHaveBeenCalledTimes(1)
+      expect(mutate).toHaveBeenCalledWith({ documentId: "doc-1" }, expect.any(Object))
     })
   })
 })

@@ -8,7 +8,7 @@ import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { PaymentsSetup } from "./setupSlots.extensions"
 
 /**
- * Connecting a processor, so an invoice can be paid by card.
+ * Connecting a processor, so a card on file can be charged after a session.
  *
  * The panel itself comes from a slot, because which processor a deployment
  * uses is a per-deployment decision and the engine has no business naming one.
@@ -22,7 +22,7 @@ import { PaymentsSetup } from "./setupSlots.extensions"
  *
  * Skipping says what it costs. "Skip for now" alone leaves her guessing which
  * part of her practice just stayed switched off, and she meets the consequence
- * later as a surprise — an invoice she cannot collect on. One sentence now is
+ * later as a surprise — a session she cannot charge for. One sentence now is
  * cheaper than that, and it is the difference between deferring a thing
  * knowingly and not noticing it.
  */
@@ -39,7 +39,7 @@ export function PaymentsStep({
       <SetupStepHead
         eyebrow="Card payments"
         title={`Let ${people.many} pay by card`}
-        lede={`Connect a payment processor and every invoice carries a payment link ${people.many} can pay from.`}
+        lede={`Connect a payment processor to keep a card on file for each ${people.one} and charge it after a session.`}
       />
 
       <PaymentsSetup />
@@ -63,8 +63,8 @@ export function PaymentsStep({
             true if she walks past this, said once, without arguing with her
             about it. */}
         <p className="text-[12.5px] text-muted-foreground" data-testid="payments-skip-note">
-          You can set this up later in Settings. Until then, {people.many} can&rsquo;t pay an invoice by
-          card.
+          You can set this up later in Settings. Until then, you can record cash and check payments,
+          but not charge a card.
         </p>
       </div>
     </div>

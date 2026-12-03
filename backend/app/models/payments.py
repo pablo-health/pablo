@@ -175,12 +175,16 @@ class RecordPaymentRequest(BaseModel):
     number, a transfer date. Short, and deliberately not ``note``: this one
     can appear on a statement the client hands to a payer, so it must not
     become somewhere to write about the client.
+
+    ``appointment_id`` names the visit this pays for, in full. The route then
+    writes the visit's bill and its payment as one ``session`` row.
     """
 
     amount_cents: int = Field(gt=0, le=MAX_CHARGE_CENTS)
     method: str = Field(min_length=1, max_length=16)
     reference: str | None = Field(default=None, max_length=64)
     note: str | None = Field(default=None, max_length=2000)
+    appointment_id: str | None = None
 
 
 class ChargeAmountResponse(BaseModel):

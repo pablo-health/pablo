@@ -24,6 +24,14 @@ import { formatCompactFileSize } from "@/lib/utils/fileValidation"
 import { DocumentViewerSheet } from "@/components/patients/DocumentViewerSheet"
 import { Button } from "@/components/ui/button"
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
   EXTRACTION_POLL_TIMEOUT_TICKS,
   useDeletePatientDocument,
   usePatientDocument,
@@ -117,6 +125,7 @@ export function PatientDocuments({ patientId }: PatientDocumentsProps) {
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
   const [viewerDoc, setViewerDoc] = useState<PatientDocumentResponse | null>(null)
+  const [docToDelete, setDocToDelete] = useState<PatientDocumentResponse | null>(null)
   const [category, setCategory] = useState<DocumentCategory>("chart")
   // Set once finalize returns a document still mid-extraction; it counts as
   // extracting until usePatientDocument observes a terminal status below.
@@ -210,11 +219,12 @@ export function PatientDocuments({ patientId }: PatientDocumentsProps) {
     }
   }
 
-  const handleDelete = (doc: PatientDocumentResponse) => {
-    if (!confirm(`Delete ${doc.filename}? This can't be undone yet (undo support lands in ak6m.2.1).`)) {
-      return
-    }
-    remove.mutate({ documentId: doc.id })
+  const handleConfirmDelete = () => {
+    if (!docToDelete) return
+    remove.mutate(
+      { documentId: docToDelete.id },
+      { onSuccess: () => setDocToDelete(null) },
+    )
   }
 
   const stageLabel = (() => {
@@ -394,7 +404,10 @@ export function PatientDocuments({ patientId }: PatientDocumentsProps) {
                   <button
                     type="button"
                     className="btn-secondary inline-flex items-center gap-1 text-sm text-red-600 hover:text-red-700"
-                    onClick={() => handleDelete(doc)}
+                    onClick={() => {
+                      remove.reset()
+                      setDocToDelete(doc)
+                    }}
                     disabled={
                       remove.isPending && remove.variables?.documentId === doc.id
                     }
@@ -408,6 +421,44 @@ export function PatientDocuments({ patientId }: PatientDocumentsProps) {
           ))}
         </ul>
       )}
+
+      <Dialog
+        open={docToDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) setDocToDelete(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete this file?</DialogTitle>
+            <DialogDescription>
+              <strong>{docToDelete?.filename}</strong> will be removed from the
+              chart. This can&apos;t be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {remove.isError && (
+            <p className="text-sm text-red-600">
+              The file wasn&apos;t deleted. Try again.
+            </p>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setDocToDelete(null)}
+              disabled={remove.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleConfirmDelete}
+              disabled={remove.isPending}
+            >
+              {remove.isPending ? "Deleting…" : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <DocumentViewerSheet
         document={viewerDoc}

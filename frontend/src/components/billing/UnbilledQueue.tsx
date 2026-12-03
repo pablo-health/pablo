@@ -5,7 +5,8 @@
  *
  * Every row is a finalized session with no succeeded charge, newest first.
  * "Charge card" links to the session, where the charge action already lives
- * (see `ChargeCardSection`). When the client has coverage on file the row
+ * (see `ChargeCardSection`). A practice that takes no cards gets "Record
+ * payment" instead, on the chart's Billing tab. When the client has coverage on file the row
  * also offers "File claim", which opens the review step; a row whose claim
  * is already on its way shows where it stands instead.
  *
@@ -22,6 +23,7 @@ import { useState } from "react"
 import Link from "next/link"
 import { CircleDollarSign } from "lucide-react"
 import { useUnbilledQueue } from "@/hooks/useBilling"
+import { useCardPaymentsConfigured } from "@/hooks/usePayments"
 import { useUserTimeZone, formatInUserTimeZone } from "@/hooks/usePreferences"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { formatCents } from "@/lib/money"
@@ -56,7 +58,7 @@ export function UnbilledQueue() {
         <CircleDollarSign className="mx-auto h-8 w-8 text-neutral-300" />
         <p className="mt-3 text-sm font-medium text-neutral-900">Nothing unbilled</p>
         <p className="mt-1 text-sm text-neutral-500">
-          Every finalized session has a successful charge on it.
+          Every signed session has been paid.
         </p>
       </div>
     )
@@ -84,6 +86,13 @@ function offersClaim(item: UnbilledSessionItem): boolean {
   return item.claim === null || item.claim.frequency_code === "8"
 }
 
+/** The client's chart on its Billing tab; `visit` names the session being paid for. */
+function recordPaymentHref(item: UnbilledSessionItem): string {
+  const params = new URLSearchParams({ tab: "billing" })
+  if (item.appointment_id !== null) params.set("visit", item.appointment_id)
+  return `/dashboard/patients/${item.patient_id}?${params}`
+}
+
 function QueueRow({ item, timeZone }: { item: UnbilledSessionItem; timeZone: string }) {
   const [reviewing, setReviewing] = useState(false)
   const [fullRate, setFullRate] = useState(false)
@@ -96,6 +105,9 @@ function QueueRow({ item, timeZone }: { item: UnbilledSessionItem; timeZone: str
   const draft = claim !== null && claim.state === "draft"
   const filed = claim !== null && claim.frequency_code !== "8" && !draft
   const copay = filesClaims && offersCopay(item)
+  // The session page shows no charge without cards, so that button would dead-end.
+  const takesCards = useCardPaymentsConfigured()
+  const offersPayment = known && (!copay || fullRate)
 
   return (
     <li
@@ -128,9 +140,14 @@ function QueueRow({ item, timeZone }: { item: UnbilledSessionItem; timeZone: str
             Charge a different amount
           </Button>
         )}
-        {known && (!copay || fullRate) && (
+        {offersPayment && takesCards === true && (
           <Button asChild variant="outline" size="sm">
             <Link href={`/dashboard/sessions/${item.session_id}`}>Charge card</Link>
+          </Button>
+        )}
+        {offersPayment && takesCards === false && (
+          <Button asChild variant="outline" size="sm">
+            <Link href={recordPaymentHref(item)}>Record payment</Link>
           </Button>
         )}
         {filesClaims && (offersClaim(item) || draft) && item.appointment_id !== null && (

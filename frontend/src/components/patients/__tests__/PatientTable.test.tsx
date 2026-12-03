@@ -11,6 +11,7 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { PatientTable } from "../PatientTable"
+import { RESTORE_WINDOW_DAYS } from "../RecentlyDeletedPatients"
 import * as patientsApi from "@/lib/api/patients"
 import type { PatientResponse } from "@/types/patients"
 
@@ -417,6 +418,16 @@ describe("PatientTable", () => {
       const dialog = await screen.findByRole("dialog")
       return dialog
     }
+
+    it("says the client can be restored from Recently deleted, not that it cannot be undone", async () => {
+      const user = userEvent.setup()
+      const dialog = await openDeleteModal(user)
+
+      expect(dialog).not.toHaveTextContent(/cannot be undone/i)
+      expect(dialog).toHaveTextContent(
+        `You can restore them from Recently deleted for ${RESTORE_WINDOW_DAYS} days.`,
+      )
+    })
 
     it("disables Delete until the retention attestation checkbox is checked", async () => {
       const user = userEvent.setup()

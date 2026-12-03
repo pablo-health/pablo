@@ -229,6 +229,9 @@ class PublicBookingLinkResponse(BaseModel):
     # Present only on a single-slot link: the page shows this one time instead
     # of a day picker.
     slot: PublicSlotOffer | None = None
+    # Whether the page offers the insurance fields. The owner's billing
+    # answers stay private; only this conclusion is public.
+    accepts_insurance: bool = True
 
 
 class CreatePublicBookingRequest(BaseModel):

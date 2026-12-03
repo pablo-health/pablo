@@ -35,7 +35,7 @@ const statusConfig: Record<string, { label: string; className: string; icon: typ
     animate: true,
   },
   recording_complete: {
-    label: "Recording Complete",
+    label: "Drafting note",
     className: "bg-neutral-100 text-neutral-700 border-neutral-200",
     icon: FileText,
   },
@@ -45,28 +45,33 @@ const statusConfig: Record<string, { label: string; className: string; icon: typ
     icon: AlertCircle,
   },
   queued: {
-    label: "Queued",
+    label: "Drafting note",
+    className: "bg-neutral-100 text-neutral-700 border-neutral-200",
+    icon: Clock,
+  },
+  transcribing: {
+    label: "Drafting note",
     className: "bg-neutral-100 text-neutral-700 border-neutral-200",
     icon: Clock,
   },
   processing: {
-    label: "Processing",
+    label: "Drafting note",
     className: "bg-primary-100 text-primary-700 border-primary-200",
     icon: Loader2,
     animate: true,
   },
   pending_review: {
-    label: "Pending Review",
+    label: "Ready to sign",
     className: "bg-amber-100 text-amber-700 border-amber-200",
     icon: FileText,
   },
   finalized: {
-    label: "Finalized",
+    label: "Signed",
     className: "bg-secondary-100 text-secondary-700 border-secondary-200",
     icon: CheckCircle,
   },
   failed: {
-    label: "Failed",
+    label: "Draft failed",
     className: "bg-red-100 text-red-700 border-red-200",
     icon: AlertCircle,
   },

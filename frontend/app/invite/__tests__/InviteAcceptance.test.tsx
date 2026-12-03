@@ -53,13 +53,16 @@ describe("InviteAcceptance", () => {
     expect(window.location.hash).toBe("")
   })
 
-  it("offers a sign-in that comes back to this page when signed out", async () => {
+  it("offers a new account first, then a sign-in, both coming back here", async () => {
     auth.user = null
     arriveWith(`#${TOKEN}`)
     render(<InviteAcceptance />)
 
-    const link = await screen.findByRole("link", { name: "Sign in to accept" })
-    expect(link).toHaveAttribute("href", "/login?returnTo=%2Finvite")
+    const create = await screen.findByRole("link", { name: "Create your account" })
+    expect(create).toHaveAttribute("href", "/login?returnTo=%2Finvite&signup=1")
+    const signIn = screen.getByRole("link", { name: "I already have an account" })
+    expect(signIn).toHaveAttribute("href", "/login?returnTo=%2Finvite")
+    expect(create.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(redeemInvite).not.toHaveBeenCalled()
   })
 

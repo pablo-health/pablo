@@ -55,7 +55,7 @@ test.describe("Renaming the practice", () => {
     const signedBefore = (await api.get<BaaStatus>("/api/users/me/baa-status"))
       .signed_practice_name
 
-    await page.goto("/dashboard/settings/profile")
+    await page.goto("/dashboard/settings/team")
     const field = page.getByLabel("Practice name")
     await expect(field).toHaveValue(original)
     await expect(field).not.toHaveAttribute("readonly")

@@ -87,6 +87,8 @@ const CARD_FIELDS = new Set([
   "captcha_site_key",
   // Null on an ordinary link; a single-slot link's one time and whether it is taken.
   "slot",
+  // A conclusion from the owner's billing setup, never the answers themselves.
+  "accepts_insurance",
 ])
 const SLOTS_FIELDS = new Set(["date", "duration_minutes", "slots", "total", "configured"])
 const SLOT_FIELDS = new Set(["start", "end"])
