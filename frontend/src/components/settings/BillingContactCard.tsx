@@ -15,6 +15,7 @@ import { useSettingsSaved } from "./SettingsSavedContext"
 
 export const CONTACT_EMAIL_HELP =
   "Use an address you check regularly — this is where enrollment questions arrive."
+export const SELF_PAY_CONTACT_EMAIL_HELP = "Use an address you check regularly."
 
 const OWNED: readonly TextField[] = [
   "address_line1",
@@ -46,9 +47,12 @@ const OWNED: readonly TextField[] = [
 export function BillingContactCard({
   profile,
   practiceDetails,
+  selfPayOnly = false,
 }: {
   profile: BillingProfileResponse
   practiceDetails?: PracticeDetails
+  /** The practice bills no insurance: describe the fields in superbill terms. */
+  selfPayOnly?: boolean
 }) {
   const update = useUpdateBillingProfile()
   const { flashSaved } = useSettingsSaved()
@@ -107,7 +111,11 @@ export function BillingContactCard({
   return (
     <SettingsCard
       title="Billing contact"
-      description="Where insurers and your clearinghouse should contact you about enrollments and claims."
+      description={
+        selfPayOnly
+          ? "The address and phone printed on superbills and statements."
+          : "Where insurers and your clearinghouse should contact you about enrollments and claims."
+      }
     >
       {/* A disabled fieldset turns off every control inside it at once:
           inputs, the tax ID's Change, the prefill links and Save. */}
@@ -191,7 +199,7 @@ export function BillingContactCard({
             />
           </Field>
 
-          <Field id="contact-email" label="Billing email" help={CONTACT_EMAIL_HELP}>
+          <Field id="contact-email" label="Billing email" help={selfPayOnly ? SELF_PAY_CONTACT_EMAIL_HELP : CONTACT_EMAIL_HELP}>
             <Input
               id="contact-email"
               type="email"

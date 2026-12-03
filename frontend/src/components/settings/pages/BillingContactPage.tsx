@@ -3,6 +3,7 @@
 "use client"
 
 import { useBillingProfile } from "@/hooks/useBillingProfile"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { BillingContactCard } from "../BillingContactCard"
 import { useSettingsUserStatus } from "../useSettingsPreferences"
 
@@ -18,6 +19,7 @@ import { useSettingsUserStatus } from "../useSettingsPreferences"
 export function BillingContactPage() {
   const { data: profile } = useBillingProfile()
   const { data: user } = useSettingsUserStatus()
+  const selfPayOnly = useShowsClaimsWork() === false
 
   if (!profile || !user) return null
 
@@ -25,6 +27,7 @@ export function BillingContactPage() {
     <BillingContactCard
       profile={profile}
       practiceDetails={{ phone: user.practice_phone, address: user.practice_address }}
+      selfPayOnly={selfPayOnly}
     />
   )
 }

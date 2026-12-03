@@ -22,32 +22,59 @@ import { usePeopleTerm } from "@/hooks/usePeopleTerm"
  * of them — so the wizard borrows the surface instead of copying it.
  */
 
-export function PracticeIdentityStep() {
+// Self-pay only: the practice said it bills no insurance, so "insurers" would
+// read as the wrong flow. The fields are the same; superbills need them too.
+export function PracticeIdentityStep({ selfPayOnly }: { selfPayOnly: boolean }) {
   const { data: profile } = useBillingProfile()
 
   return (
     <div className="space-y-5">
-      <SetupStepHead
-        eyebrow="Practice identity"
-        title="How insurers identify your practice"
-        lede="The legal and tax details that appear on a claim. You'll only need to enter these once."
-      />
-      {profile ? <PracticeIdentityCard profile={profile} /> : <Skeleton className="h-64 w-full" />}
+      {selfPayOnly ? (
+        <SetupStepHead
+          eyebrow="Practice identity"
+          title="Your practice’s legal details"
+          lede="These appear on superbills and statements."
+        />
+      ) : (
+        <SetupStepHead
+          eyebrow="Practice identity"
+          title="How insurers identify your practice"
+          lede="The legal and tax details that appear on a claim. You'll only need to enter these once."
+        />
+      )}
+      {profile ? (
+        <PracticeIdentityCard profile={profile} selfPayOnly={selfPayOnly} />
+      ) : (
+        <Skeleton className="h-64 w-full" />
+      )}
     </div>
   )
 }
 
-export function BillingContactStep() {
+export function BillingContactStep({ selfPayOnly }: { selfPayOnly: boolean }) {
   const { data: profile } = useBillingProfile()
+  const people = usePeopleTerm()
 
   return (
     <div className="space-y-5">
-      <SetupStepHead
-        eyebrow="Billing contact"
-        title="Where should insurers reach you?"
-        lede="Where enrollment questions and payment notices go."
-      />
-      {profile ? <BillingContactCard profile={profile} /> : <Skeleton className="h-64 w-full" />}
+      {selfPayOnly ? (
+        <SetupStepHead
+          eyebrow="Billing contact"
+          title="Billing contact"
+          lede={`The address and phone printed on what you give ${people.many}.`}
+        />
+      ) : (
+        <SetupStepHead
+          eyebrow="Billing contact"
+          title="Where should insurers reach you?"
+          lede="Where enrollment questions and payment notices go."
+        />
+      )}
+      {profile ? (
+        <BillingContactCard profile={profile} selfPayOnly={selfPayOnly} />
+      ) : (
+        <Skeleton className="h-64 w-full" />
+      )}
     </div>
   )
 }
