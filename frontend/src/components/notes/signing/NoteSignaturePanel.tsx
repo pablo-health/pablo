@@ -5,8 +5,8 @@
  * addenda with theirs, earlier signed versions, and the actions a locked note
  * allows — add an addendum, or unlock it to correct an error.
  *
- * A note finalized before signatures existed shows "Signed <date>" and no
- * signature line; it stays locked and can be signed from here.
+ * A note locked with no signature record shows "Locked <date>", never "Signed";
+ * it stays locked and can be signed from here.
  */
 
 "use client"
@@ -156,7 +156,7 @@ export function NoteSignaturePanel({
         </div>
       ) : locked && note.finalized_at ? (
         <p data-testid="signature-block" className="text-sm text-neutral-700">
-          Signed {formatDay(note.finalized_at, timeZone)}
+          Locked {formatDay(note.finalized_at, timeZone)}
         </p>
       ) : null}
 
