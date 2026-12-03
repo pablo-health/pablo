@@ -198,6 +198,9 @@ async def payment_webhook(
         # has deactivated). Nothing a redelivery could fix, so acknowledge and
         # record rather than retry forever.
         logger.info("payment_webhook_unknown_practice event=%s", event_id)
+        # The fee is the platform's, so a refund on a charge whose practice is
+        # no longer active still returns it, before recording so a 503 retries.
+        refund_application_fee(event_type, obj, settings)
         return _record_unplaced(event_id, event_type, payload)
     resolved_practice_id, schema_name = resolved
 

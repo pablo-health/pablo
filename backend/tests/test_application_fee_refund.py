@@ -140,3 +140,50 @@ def test_a_fee_refund_that_fails_asks_for_a_redelivery(
 
     assert post(harness, event).status_code == 503
     assert "evt_1" not in harness["session"].processed_ids
+
+
+def _deactivate(practice: Any) -> None:
+    practice.is_active = False
+
+
+def _delete(practice: Any) -> None:
+    practice.deleted_at = "2026-12-01T00:00:00Z"
+
+
+@pytest.fixture(params=[_deactivate, _delete], ids=["deactivated", "deleted"])
+def gone(request: pytest.FixtureRequest, harness: dict[str, Any]) -> dict[str, Any]:
+    """The harness, its practice deactivated or deleted, with the platform key set."""
+    request.param(harness["session"]._practice)
+    harness["settings"].stripe_secret_key = SecretStr("sk_platform")
+    return harness
+
+
+def test_a_refund_after_the_practice_is_gone_still_returns_the_fee(
+    gone: dict[str, Any], stripe: _Stripe
+) -> None:
+    event = _event("charge.refunded", _ours({**_charge(), "payment_intent": "pi_ours"}))
+
+    assert post(gone, event).status_code == 200
+    assert stripe.refunds == [(20, f"application-fee-refund:{_FEE}:20")]
+    assert gone["conn"].statements == []
+    assert "evt_1" in gone["session"].processed_ids
+
+
+def test_a_refund_with_no_fee_after_the_practice_is_gone_is_recorded(
+    gone: dict[str, Any], stripe: _Stripe
+) -> None:
+    stripe.down = True  # any call to Stripe would turn this into a 503
+    event = _event("charge.refunded", _ours({**_charge(fee=None), "payment_intent": "pi_ours"}))
+
+    assert post(gone, event).status_code == 200
+    assert "evt_1" in gone["session"].processed_ids
+
+
+def test_a_failed_fee_refund_after_the_practice_is_gone_asks_for_a_redelivery(
+    gone: dict[str, Any], stripe: _Stripe
+) -> None:
+    stripe.down = True
+    event = _event("charge.refunded", _ours({**_charge(), "payment_intent": "pi_ours"}))
+
+    assert post(gone, event).status_code == 503
+    assert "evt_1" not in gone["session"].processed_ids
