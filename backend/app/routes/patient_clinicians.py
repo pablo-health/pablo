@@ -28,16 +28,14 @@ from sqlalchemy.exc import IntegrityError
 from ..api_errors import ConflictError, NotFoundError, UnprocessableEntityError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..db import get_db_session
-from ..db.platform_models import PracticeRow
-from ..db.practice_owner import is_owner_or_admin
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
 from ..models.enums import ClinicianRole
+from ..permissions.clinician_roles import ClientPermissions, ClinicianAction
 from ..portal.clinicians import clinician_name, practice_clinicians
 from ..repositories.postgres.patient_clinicians import expire, grant, live_grants
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
-from .users import _resolve_practice_id_for
 
 router = APIRouter(prefix="/api/patients", tags=["patients"])
 
@@ -80,14 +78,13 @@ class _Client:
         self.grants = live_grants(self.session, self.members, self.patient_id)
         if not self.grants:
             raise NotFoundError("Client not found", code="PATIENT_NOT_FOUND")
-        self.can_manage = self.grants.get(user.id) == ClinicianRole.PRIMARY or _is_owner_or_admin(
-            user
-        )
+        self.permissions = ClientPermissions(user, self.patient_id, self.grants.get(user.id))
+        self.can_manage = self.permissions.may(ClinicianAction.GRANT_ACCESS)
         if not self.can_manage and user.id not in self.grants:
             raise NotFoundError("Client not found", code="PATIENT_NOT_FOUND")
 
-    def require_manager(self) -> None:
-        if not self.can_manage:
+    def require_manager(self, action: ClinicianAction = ClinicianAction.GRANT_ACCESS) -> None:
+        if not self.permissions.may(action):
             raise NotFoundError("Client not found", code="PATIENT_NOT_FOUND")
 
     def require_member(self, user_id: str) -> None:
@@ -116,12 +113,6 @@ class _Client:
         return PatientCliniciansResponse(
             clinicians=clinicians, can_manage=self.can_manage, options=options
         )
-
-
-def _is_owner_or_admin(user: User) -> bool:
-    practice_id = _resolve_practice_id_for(user)
-    practice = get_db_session().get(PracticeRow, practice_id) if practice_id else None
-    return practice is not None and is_owner_or_admin(practice, user)
 
 
 def _schema(tenant_ctx: TenantContext) -> str:
@@ -230,7 +221,7 @@ def transfer_patient(
 ) -> PatientCliniciansResponse:
     """Make another clinician of the practice this client's primary clinician."""
     client = _Client(user, _schema(tenant_ctx), patient_id)
-    client.require_manager()
+    client.require_manager(ClinicianAction.TRANSFER)
     receiver = str(body.to_user_id)
     client.require_member(receiver)
     previous = client.primary()

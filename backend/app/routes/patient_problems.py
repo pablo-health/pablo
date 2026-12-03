@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, Request, status
 from ..api_errors import BadRequestError, ConflictError, NotFoundError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..models import AuditAction, User
+from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..problems.dependencies import get_problem_service
 from ..problems.schemas import (
     AddProblemRequest,
@@ -113,6 +114,7 @@ def add_problem(
     audit: AuditService = Depends(get_audit_service),
 ) -> ProblemResponse:
     patient = visible_patient(patients, patient_id, user.id, patient_not_found)
+    for_client(user, patient.id).require(ClinicianAction.CHANGE_DIAGNOSIS)
     require_source_note(notes, body.source_note_id, patient.id, user.id)
 
     assessment: dict[str, object] | None = None
@@ -162,6 +164,7 @@ def reorder_problems(
     audit: AuditService = Depends(get_audit_service),
 ) -> ProblemListResponse:
     patient = visible_patient(patients, patient_id, user.id, patient_not_found)
+    for_client(user, patient.id).require(ClinicianAction.CHANGE_DIAGNOSIS)
     try:
         problems = service.reorder(patient.id, body.problem_ids)
     except InvalidProblemOrderError as exc:
@@ -188,6 +191,7 @@ def update_problem(
     audit: AuditService = Depends(get_audit_service),
 ) -> ProblemResponse:
     patient = visible_patient(patients, patient_id, user.id, patient_not_found)
+    for_client(user, patient.id).require(ClinicianAction.CHANGE_DIAGNOSIS)
     try:
         problem = service.update(patient.id, problem_id, body)
     except ProblemNotFoundError as exc:
@@ -213,6 +217,7 @@ def remove_problem(
     audit: AuditService = Depends(get_audit_service),
 ) -> None:
     patient = visible_patient(patients, patient_id, user.id, patient_not_found)
+    for_client(user, patient.id).require(ClinicianAction.CHANGE_DIAGNOSIS)
     try:
         service.remove(patient.id, problem_id)
     except ProblemNotFoundError as exc:

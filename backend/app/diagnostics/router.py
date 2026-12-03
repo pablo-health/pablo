@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from ..api_errors import BadRequestError, NotFoundError
 from ..auth.service import require_baa_acceptance
+from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..repositories import (
     get_diagnostic_assessment_repository,
     get_diagnostic_definition_provider,
@@ -137,6 +138,8 @@ def delete_assessment(
 ) -> None:
     """Soft-delete an assessment (preserves the audit row)."""
     try:
+        assessment = service.get(assessment_id, user.id)
+        for_client(user, assessment.patient_id).require(ClinicianAction.CHANGE_DIAGNOSIS)
         service.soft_delete(assessment_id, user.id)
     except DiagnosticAssessmentNotFoundError as exc:
         raise NotFoundError(
@@ -161,6 +164,7 @@ def create_assessment(  # noqa: PLR0913 -- FastAPI Depends injection
     require_linked_visit(
         sessions, appointments, request.session_id, request.appointment_id, patient_id, user.id
     )
+    for_client(user, patient_id).require(ClinicianAction.CHANGE_DIAGNOSIS)
     try:
         return service.create(patient_id, request, user.id)
     except DiagnosticAssessmentNotFoundError as exc:

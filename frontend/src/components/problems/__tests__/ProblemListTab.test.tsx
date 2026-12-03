@@ -35,6 +35,11 @@ vi.mock("@/hooks/useProblems", () => ({
   useRemoveProblem: () => mutation(removeProblem),
 }))
 
+let abilities: string[] | undefined
+vi.mock("@/hooks/usePatients", () => ({
+  usePatientAbility: (_id: string, ability: string) => abilities?.includes(ability) ?? true,
+}))
+
 vi.mock("@/components/ui/Toast", () => ({
   useToast: () => ({ showToast }),
 }))
@@ -61,6 +66,17 @@ describe("ProblemListTab", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     problems = []
+    abilities = undefined
+  })
+
+  it("shows the list without its controls to a role that may not change the diagnosis", () => {
+    problems = [problem({ id: "p3", status: "resolved" })]
+    abilities = ["edit_own_note", "view_rates"]
+    render(<ProblemListTab patientId="patient_1" />)
+
+    expect(screen.getByTestId("problem-row")).toHaveTextContent("Generalized anxiety disorder")
+    expect(screen.queryByRole("button", { name: "Reactivate" })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Diagnosis")).not.toBeInTheDocument()
   })
 
   it("says when no diagnoses are recorded", () => {

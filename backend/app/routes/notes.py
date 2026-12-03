@@ -122,6 +122,7 @@ from ..services.session_dictation_service import awaiting_addendum
 from ..services.session_generation_worker import resolve_tenant_schema_for_user
 from ..settings import get_settings
 from ..utcnow import utc_now
+from ._deps import writable_note
 from .patients import get_therapy_session_repository
 
 if TYPE_CHECKING:
@@ -223,19 +224,15 @@ def get_registry() -> NoteTypeRegistry:
 
 
 def _restricted_change(note: Note) -> dict[str, bool]:
-    """The audit ``changes`` entry a restricted note carries, or nothing.
-
-    Same audit actions as every other note; the flag is what lets a review
-    of the log tell an author-only read from an ordinary one.
-    """
+    """The audit flag that tells an author-only read of a restricted note from an ordinary one."""
     return {"restricted": True} if note.restricted else {}
 
 
 def _refuse_imported(
     note_id: str, user: User, note_service: NoteService, sessions: TherapySessionRepository
 ) -> None:
-    """409 for an imported note: it is never signed, unlocked or added to here."""
-    refuse_imported_note(note_service.get_note(note_id, user.id), sessions, user.id)
+    """403 when the caller's role may not write the note; 409 for an imported note."""
+    refuse_imported_note(writable_note(note_id, user, note_service), sessions, user.id)
 
 
 def get_worker_note_service() -> NoteService:
@@ -323,6 +320,7 @@ def update_note(
     audit: AuditService = Depends(get_audit_service),
 ) -> NoteResponse:
     """Persist clinician edits to a note's content, and what they now propose for the chart."""
+    writable_note(note_id, user, note_service)
     try:
         note = note_service.update_note_edits(note_id, request.content_edited, user.id)
     except NoteNotFoundError as exc:
