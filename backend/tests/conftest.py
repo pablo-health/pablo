@@ -244,7 +244,7 @@ def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         clinician_roles,
         "roles_held",
-        lambda _session, _user_id, ids: dict.fromkeys(ids, ClinicianRole.PRIMARY),
+        lambda _user_id, ids: dict.fromkeys(ids, ClinicianRole.PRIMARY),
     )
     monkeypatch.setattr(clinician_roles, "caller_is_owner_or_admin", lambda _user: False)
 

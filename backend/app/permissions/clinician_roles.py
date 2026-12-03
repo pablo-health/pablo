@@ -30,8 +30,6 @@ from ..repositories.postgres._grants import grant_in_force
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-    from sqlalchemy.orm import Session
-
     from ..models import User
     from ..models.note import Note
 
@@ -96,14 +94,12 @@ def may(
     return role is not None and role in ALLOWED[action]
 
 
-def roles_held(
-    session: Session, user_id: str, patient_ids: Iterable[str]
-) -> dict[str, ClinicianRole]:
+def roles_held(user_id: str, patient_ids: Iterable[str]) -> dict[str, ClinicianRole]:
     """The role *user_id* holds in force on each client; the request is armed as them."""
     ids = [pid for pid in patient_ids if _is_uuid(pid)]
     if not ids:
         return {}
-    rows = session.execute(
+    rows = get_db_session().execute(
         select(PatientClinicianRow.patient_id, PatientClinicianRow.role).where(
             PatientClinicianRow.user_id == user_id,
             PatientClinicianRow.patient_id.in_(ids),
@@ -190,12 +186,12 @@ class ClientPermissions:
 
 def for_client(user: User, patient_id: str) -> ClientPermissions:
     """The caller's permissions on *patient_id*."""
-    role = roles_held(get_db_session(), user.id, [patient_id]).get(patient_id)
+    role = roles_held(user.id, [patient_id]).get(patient_id)
     return ClientPermissions(user, patient_id, role)
 
 
 def for_clients(user: User, patient_ids: Iterable[str]) -> dict[str, ClientPermissions]:
     """The caller's permissions on each of *patient_ids*, in one read."""
     ids = list(patient_ids)
-    roles = roles_held(get_db_session(), user.id, ids)
+    roles = roles_held(user.id, ids)
     return {pid: ClientPermissions(user, pid, roles.get(pid)) for pid in ids}
