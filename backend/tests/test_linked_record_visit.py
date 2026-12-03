@@ -48,14 +48,14 @@ class _Visit:
     patient_id: str
 
 
+@dataclass
 class _Visible:
     """Sessions or appointments the caller can see, by id."""
 
-    def __init__(self, rows: dict[str, _Visit]) -> None:
-        self._rows = rows
+    rows: dict[str, _Visit]
 
     def get(self, row_id: str, user_id: str) -> _Visit | None:
-        return self._rows.get(row_id)
+        return self.rows.get(row_id)
 
 
 def _measure_body(**link: str) -> dict[str, Any]:
