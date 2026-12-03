@@ -72,7 +72,7 @@ const baseClinicianNavigation: NavItem[] = [
   { name: "Inbox", href: "/dashboard/inbox", icon: Inbox, badge: "inbox" },
   { name: "Calendar", href: "/dashboard/calendar", icon: Calendar },
   { name: "{People}", href: "/dashboard/patients", icon: Users },
-  { name: "Review", href: "/dashboard/sessions", icon: ClipboardCheck },
+  { name: "Notes to sign", href: "/dashboard/sessions", icon: ClipboardCheck },
   // Only a deployment that serves the portal's refills module has requests
   // to answer, so the item is dark until FEATURES_ENABLED names it.
   { name: "Refills", href: "/dashboard/refills", icon: Pill, requiresFlag: "refill_requests" },

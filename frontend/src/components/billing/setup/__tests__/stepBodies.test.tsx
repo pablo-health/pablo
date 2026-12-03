@@ -24,9 +24,12 @@
 import { render, screen } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { peopleWords } from "@/lib/peopleTerm"
+import { type PeopleTerm, peopleWords } from "@/lib/peopleTerm"
 import { type CurrentStateId, stepsForState } from "../routes"
 import { STEP_BODIES } from "../stepBodies"
+
+const peopleTerm = vi.hoisted(() => ({ term: "clients" as PeopleTerm }))
+vi.mock("@/hooks/usePeopleTerm", () => ({ usePeopleTerm: () => peopleWords(peopleTerm.term) }))
 
 // The deployment offers credentialing unless a test says otherwise.
 const useFeature = vi.hoisted(() => vi.fn((_name: string | undefined) => true))
@@ -129,6 +132,7 @@ beforeEach(() => {
   clinician = { npi_number: "1999999984", taxonomy_code: "101YM0800X" }
   // The base build's answer: no processor concept, so no claim either way.
   paymentsConnected = null
+  peopleTerm.term = "clients"
 })
 
 describe("every reachable step has a real screen", () => {
@@ -354,5 +358,28 @@ describe("the plan screen", () => {
     render(<Body {...props(["self_pay"], false)} />)
 
     expect(screen.queryByTestId("platform-untouched")).not.toBeInTheDocument()
+  })
+})
+
+describe("card payments describe a card on file, not invoices", () => {
+  it.each([
+    ["clients", "client"],
+    ["patients", "patient"],
+  ] as const)("plan row and payments step use the word %s", (term, one) => {
+    peopleTerm.term = term
+    const sentence = `Connect a payment processor to keep a card on file for each ${one} and charge it after a session.`
+
+    const Plan = STEP_BODIES.plan
+    const plan = render(<Plan {...props(["self_pay"], false, true)} />)
+    expect(screen.getByText(sentence)).toBeInTheDocument()
+    plan.unmount()
+
+    const Payments = STEP_BODIES.payments
+    render(<Payments {...props(["self_pay"], false, true)} />)
+    expect(screen.getByText(sentence)).toBeInTheDocument()
+    expect(screen.getByTestId("payments-skip-note")).toHaveTextContent(
+      "You can set this up later in Settings. Until then, you can record cash and check payments, but not charge a card.",
+    )
+    expect(document.body).not.toHaveTextContent(/invoice|payment link/i)
   })
 })

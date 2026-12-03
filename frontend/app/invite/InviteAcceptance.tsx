@@ -3,7 +3,7 @@
 "use client"
 
 /**
- * The invitation page: who invited the reader, a sign-in if they need one,
+ * The invitation page: who invited the reader, an account or sign-in if they need one,
  * and the button that joins their account to the practice.
  *
  * The token arrives in the URL fragment. It is moved to session storage and
@@ -23,6 +23,7 @@ import { signOutAndClear } from "@/lib/auth/signOutAndClear"
 
 export const INVITE_TOKEN_KEY = "pablo-invite-token"
 const SIGN_IN_HERE = "/login?returnTo=%2Finvite"
+const SIGN_UP_HERE = "/login?returnTo=%2Finvite&signup=1"
 
 /** The token from the link, moved out of the address bar; or the one kept from before sign-in. */
 function takeToken(): string | null {
@@ -211,9 +212,14 @@ function Body({
               {busy ? "Joining…" : `Join ${view.practiceName}`}
             </button>
           ) : (
-            <Link href={SIGN_IN_HERE} className="auth-primary block">
-              Sign in to accept
-            </Link>
+            <>
+              <Link href={SIGN_UP_HERE} className="auth-primary block">
+                Create your account
+              </Link>
+              <Link href={SIGN_IN_HERE} className={`block ${SECONDARY}`}>
+                I already have an account
+              </Link>
+            </>
           )}
         </>
       )

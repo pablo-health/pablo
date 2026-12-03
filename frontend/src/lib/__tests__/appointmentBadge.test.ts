@@ -15,7 +15,7 @@ describe("appointmentBadge", () => {
     ["recording_complete", "Drafting note"],
     ["transcribing", "Drafting note"],
     ["processing", "Drafting note"],
-    ["pending_review", "To review"],
+    ["pending_review", "Ready to sign"],
     ["finalized", "Signed"],
     ["failed", "Draft failed"],
   ] as const)("follows the linked session once it is %s", (sessionStatus, label) => {

@@ -78,7 +78,7 @@ const baseLines: PabloNoteLine[] = [
     text: "Start session opens Pablo on your desktop; the note draft comes back here.",
     requiresFlag: "companion",
   },
-  { id: "review-sign", text: "Notes wait in Review until you sign them." },
+  { id: "review-sign", text: "A drafted note waits in Notes to sign until you sign it." },
   {
     id: "intake-packet",
     text: "Your intake packet goes out when a {person} books. Settings > {Person} portal decides what’s in it.",

@@ -69,6 +69,8 @@ export function FirebaseLoginScreen() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setDestination(postLoginDestination())
+    // signup=1 (from an invitation) opens the create-account form; read here for the same reason.
+    if (getUrlParam("signup") === "1") setIsSignUp(true)
   }, [])
 
   // Whether this mount was reached via a forced logout — an idle timeout, or a

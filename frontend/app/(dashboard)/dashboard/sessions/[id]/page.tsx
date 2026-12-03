@@ -422,16 +422,13 @@ export default function SessionDetailPage({ params }: PageProps) {
             />
           )}
 
-          {/* Quality Rating & Finalize Section */}
+          {/* Quality rating and signing */}
           {canReview && (
             <div className="border-t border-neutral-200 pt-6">
               <div className="space-y-6">
                 <div>
-                  <h3 className="text-lg font-semibold text-neutral-900 mb-2">Review Session</h3>
-                  <p className="text-sm text-neutral-600">
-                    Finalize to complete. Rating the quality of this session is
-                    optional.
-                  </p>
+                  <h3 className="text-lg font-semibold text-neutral-900 mb-2">Sign this note</h3>
+                  <p className="text-sm text-neutral-600">Rating the draft is optional.</p>
                 </div>
                 <QualityRatingWithFeedback
                   value={localRatingFeedback}

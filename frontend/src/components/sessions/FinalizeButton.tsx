@@ -75,12 +75,12 @@ export function FinalizeButton({
     return (
       <Button disabled variant="outline" size="lg">
         <Check className="mr-2 h-4 w-4" />
-        Finalized
+        Signed
       </Button>
     )
   }
 
-  // The "Finalized" badge above is a status indicator and stays; this is the
+  // The "Signed" badge above is a status indicator and stays; this is the
   // action itself, so it goes.
   if (readOnly) return null
 

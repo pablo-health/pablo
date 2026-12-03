@@ -50,11 +50,14 @@ describe("SessionStatusBadge", () => {
 
   describe("Rendering - Status Display", () => {
     const statusTests = [
-      { status: "queued" as const, label: "Queued" },
-      { status: "processing" as const, label: "Processing" },
-      { status: "pending_review" as const, label: "Pending Review" },
-      { status: "finalized" as const, label: "Finalized" },
-      { status: "failed" as const, label: "Failed" },
+      { status: "recording_complete" as const, label: "Drafting note" },
+      { status: "queued" as const, label: "Drafting note" },
+      { status: "transcribing" as const, label: "Drafting note" },
+      { status: "processing" as const, label: "Drafting note" },
+      { status: "pending_review" as const, label: "Ready to sign" },
+      { status: "finalized" as const, label: "Signed" },
+      { status: "failed" as const, label: "Draft failed" },
+      { status: "imported" as const, label: "Imported" },
     ]
 
     statusTests.forEach(({ status, label }) => {
@@ -145,7 +148,7 @@ describe("SessionStatusBadge", () => {
         expect(sessionsApi.getSession).toHaveBeenCalledWith("session-123", undefined)
       })
 
-      expect(screen.getByText("Processing")).toBeInTheDocument()
+      expect(screen.getByText("Drafting note")).toBeInTheDocument()
     })
 
     it("does not fetch when status is not processing", () => {
@@ -170,7 +173,7 @@ describe("SessionStatusBadge", () => {
 
       // Should fetch and then display the fetched status (pending_review)
       await waitFor(() => {
-        expect(screen.getByText("Pending Review")).toBeInTheDocument()
+        expect(screen.getByText("Ready to sign")).toBeInTheDocument()
       })
     })
 
@@ -219,7 +222,7 @@ describe("SessionStatusBadge", () => {
         { wrapper: createWrapper() }
       )
 
-      const badge = screen.getByLabelText("Session status: Finalized")
+      const badge = screen.getByLabelText("Session status: Signed")
       expect(badge).toBeInTheDocument()
     })
 
@@ -228,12 +231,12 @@ describe("SessionStatusBadge", () => {
         <SessionStatusBadge status="queued" sessionId="session-123" />,
         { wrapper: createWrapper() }
       )
-      expect(screen.getByLabelText("Session status: Queued")).toBeInTheDocument()
+      expect(screen.getByLabelText("Session status: Drafting note")).toBeInTheDocument()
 
       rerender(
         <SessionStatusBadge status="failed" sessionId="session-123" />
       )
-      expect(screen.getByLabelText("Session status: Failed")).toBeInTheDocument()
+      expect(screen.getByLabelText("Session status: Draft failed")).toBeInTheDocument()
     })
   })
 
@@ -271,14 +274,14 @@ describe("SessionStatusBadge", () => {
         { wrapper: createWrapper() }
       )
 
-      expect(screen.getByText("Queued")).toBeInTheDocument()
+      expect(screen.getByText("Drafting note")).toBeInTheDocument()
 
       // Change to different non-processing status
       rerender(<SessionStatusBadge status="finalized" sessionId="session-123" />)
-      expect(screen.getByText("Finalized")).toBeInTheDocument()
+      expect(screen.getByText("Signed")).toBeInTheDocument()
 
       rerender(<SessionStatusBadge status="failed" sessionId="session-123" />)
-      expect(screen.getByText("Failed")).toBeInTheDocument()
+      expect(screen.getByText("Draft failed")).toBeInTheDocument()
 
       // Should not have fetched for non-processing statuses
       expect(sessionsApi.getSession).not.toHaveBeenCalled()
@@ -294,7 +297,7 @@ describe("SessionStatusBadge", () => {
       )
 
       await waitFor(() => {
-        expect(screen.getByText("Processing")).toBeInTheDocument()
+        expect(screen.getByText("Drafting note")).toBeInTheDocument()
       })
 
       // Component fetches and displays processing status
