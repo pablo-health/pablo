@@ -133,6 +133,22 @@ describe("FirebaseLoginScreen destination", () => {
     expect(blockProps.skipPasskeyStepUp).toBe(false)
   })
 
+  it("opens in create-account mode when the link says signup=1", () => {
+    render(
+      <>
+        <ArriveByLink to="/login?returnTo=%2Finvite&signup=1" />
+        <FirebaseLoginScreen />
+      </>,
+    )
+    expect(blockProps.signUp).toBe(true)
+  })
+
+  it("opens in sign-in mode without signup=1", () => {
+    window.history.replaceState({}, "", "/login?returnTo=%2Finvite")
+    render(<FirebaseLoginScreen />)
+    expect(blockProps.signUp).toBe(false)
+  })
+
   it("sends a sign-up's verification email to the invitation only on the way to one", () => {
     window.history.replaceState({}, "", "/login?returnTo=%2Finvite")
     const { unmount } = render(<FirebaseLoginScreen />)

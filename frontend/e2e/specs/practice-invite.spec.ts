@@ -54,8 +54,8 @@ test.describe("@practice-invite an invitation joins whichever account accepts it
       // The token leaves the address bar as soon as the page has it.
       expect(new URL(page.url()).hash).toBe("")
 
-      await page.getByRole("link", { name: "Sign in to accept" }).click()
-      await page.waitForURL(/\/login\?returnTo=%2Finvite/)
+      await page.getByRole("link", { name: "I already have an account" }).click()
+      await page.waitForURL(/\/login\?returnTo=%2Finvite$/)
       await page.getByLabel("Email").fill(joiner)
       await page.getByLabel("Password", { exact: true }).fill(PASSWORD)
       await page.getByRole("button", { name: "Sign In", exact: true }).click()
@@ -103,9 +103,8 @@ test.describe("@practice-invite an invitation joins whichever account accepts it
     try {
       const page = await context.newPage()
       await page.goto(`/invite${link.hash}`)
-      await page.getByRole("link", { name: "Sign in to accept" }).click()
-      await page.waitForURL(/\/login\?returnTo=%2Finvite/)
-      await page.getByRole("button", { name: "Create account" }).click()
+      await page.getByRole("link", { name: "Create your account" }).click()
+      await page.waitForURL(/\/login\?returnTo=%2Finvite&signup=1/)
       await page.getByLabel("Email").fill(invited)
       await page.getByLabel("Create Password").fill(PASSWORD)
       await page.getByLabel("Confirm Password").fill(PASSWORD)
