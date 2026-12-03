@@ -15,19 +15,31 @@ Covered here:
 * ``other`` without a reference is refused, so no row lands unaccountable;
 * overpayment is allowed and shows as a credit, rather than being clamped;
 * the audit event names the method and amount but never the reference text;
-* an unseen client is 404, never 403.
+* an unseen client is 404, never 403;
+* a payment against a visit settles it in one ``session`` row, only at the
+  visit's full rate, only for a visit of this client that is not yet paid.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from app.models.payments import PatientCharge
 from app.payments.balance import patient_balance
 from app.repositories.audit import InMemoryAuditRepository
+from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.services import AuditService
 
+from tests.test_patient_payments import (
+    _APPOINTMENT_ID,
+    _OTHER_PATIENT_ID,
+    _TYPE_ID,
+    _appointment,
+    _FakeAppointments,
+    _FakeAppointmentTypes,
+)
 from tests.test_patient_write_offs import (
     _PATIENT_ID,
     _USER_ID,
@@ -35,6 +47,9 @@ from tests.test_patient_write_offs import (
     _FakePatients,
     _FakePayments,
 )
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 _PAYMENTS_URL = f"/api/patients/{_PATIENT_ID}/payments"
 
@@ -231,4 +246,114 @@ def test_unseen_client_is_404() -> None:
     response = client.post(_PAYMENTS_URL, json={"amount_cents": 5_000, "method": "cash"})
 
     assert response.status_code == 404
+    assert payments.charges == []
+
+
+def _visit_client(
+    payments: _FakePayments, *, appointment_patient_id: str = _PATIENT_ID
+) -> tuple[TestClient, AuditService]:
+    """A client with one $150 visit on the calendar, priced by its type."""
+    appointment = _appointment()
+    appointment.patient_id = appointment_patient_id
+    return _client(
+        payments,
+        _FakePatients(),
+        audit=AuditService(InMemoryAuditRepository()),
+        appointments=_FakeAppointments(appointment),
+        appointment_types=_FakeAppointmentTypes(
+            AppointmentType(
+                id=_TYPE_ID, user_id=_USER_ID, name="Standard", default_fee_cents=15_000
+            )
+        ),
+    )
+
+
+def _pay_visit(client: TestClient, amount_cents: int = 15_000, method: str = "check") -> Any:
+    return client.post(
+        _PAYMENTS_URL,
+        json={"amount_cents": amount_cents, "method": method, "appointment_id": _APPOINTMENT_ID},
+    )
+
+
+def test_payment_against_a_visit_is_one_session_row_that_nets_to_zero() -> None:
+    """The visit's bill and its payment in one row, so the visit is settled
+    and the client owes nothing rather than being owed a refund."""
+    payments = _FakePayments()
+    client, audit = _visit_client(payments)
+
+    response = _pay_visit(client)
+
+    assert response.status_code == 200, response.json()
+    [row] = payments.charges
+    assert (row.kind, row.status, row.method, row.appointment_id, row.amount_cents) == (
+        "session",
+        "succeeded",
+        "check",
+        _APPOINTMENT_ID,
+        15_000,
+    )
+    assert patient_balance(payments.charges).balance_cents == 0
+    entry = next(
+        e for e in audit._repo.list_for_user(_USER_ID) if e.action == "patient_payment_recorded"
+    )
+    assert entry.changes["appointment_id"] == _APPOINTMENT_ID
+
+
+def test_without_a_visit_the_audit_names_none() -> None:
+    payments = _FakePayments()
+    client, audit = _visit_client(payments)
+
+    client.post(_PAYMENTS_URL, json={"amount_cents": 5_000, "method": "cash"})
+
+    entry = next(
+        e for e in audit._repo.list_for_user(_USER_ID) if e.action == "patient_payment_recorded"
+    )
+    assert entry.changes["appointment_id"] is None
+    assert payments.charges[0].kind == "payment"
+
+
+@pytest.mark.parametrize("amount_cents", [14_999, 15_001])
+def test_an_amount_other_than_the_rate_is_refused_against_a_visit(amount_cents: int) -> None:
+    payments = _FakePayments()
+    client, _ = _visit_client(payments)
+
+    response = _pay_visit(client, amount_cents)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Record a different amount without picking a visit."
+    assert payments.charges == []
+
+
+def test_another_clients_visit_is_404() -> None:
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, appointment_patient_id=_OTHER_PATIENT_ID)
+
+    assert _pay_visit(client).status_code == 404
+    assert payments.charges == []
+
+
+def test_a_visit_the_caller_cannot_see_is_404() -> None:
+    payments = _FakePayments()
+    client, _ = _client(payments, _FakePatients())
+
+    assert _pay_visit(client).status_code == 404
+    assert payments.charges == []
+
+
+def test_a_visit_already_paid_is_409() -> None:
+    payments = _FakePayments()
+    client, _ = _visit_client(payments)
+    assert _pay_visit(client).status_code == 200
+
+    response = _pay_visit(client, method="cash")
+
+    assert response.status_code == 409
+    assert len(payments.charges) == 1
+
+
+def test_card_against_a_visit_is_still_refused() -> None:
+    payments = _FakePayments()
+    client, _ = _visit_client(payments)
+
+    assert _pay_visit(client, method="card").status_code == 422
     assert payments.charges == []
