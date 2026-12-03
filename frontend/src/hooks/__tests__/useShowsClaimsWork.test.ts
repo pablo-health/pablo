@@ -14,11 +14,11 @@ vi.mock("@/components/billing/billingSlots.extensions", () => ({
 }))
 vi.mock("@/hooks/usePreferences", () => ({ usePreferences: () => ({ data: prefs.data }) }))
 
-import { useShowsClaimsSettings } from "../useShowsClaimsSettings"
+import { useShowsClaimsWork } from "../useShowsClaimsWork"
 
-const shows = () => renderHook(() => useShowsClaimsSettings()).result.current
+const shows = () => renderHook(() => useShowsClaimsWork()).result.current
 
-describe("useShowsClaimsSettings", () => {
+describe("useShowsClaimsWork", () => {
   beforeEach(() => {
     claims.answer = true
     prefs.data = { billing_setup_state: null }

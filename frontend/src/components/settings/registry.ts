@@ -100,7 +100,7 @@ export interface SettingsItem {
    */
   feature?: string
   /**
-   * Only for a practice that files claims here (`useShowsClaimsSettings`). Like
+   * Only for a practice that files claims here (`useShowsClaimsWork`). Like
    * `feature`, a false answer hides the nav item and 404s the route.
    */
   claimsOnly?: boolean

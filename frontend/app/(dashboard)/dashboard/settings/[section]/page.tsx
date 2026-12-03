@@ -5,7 +5,7 @@
 import { notFound, redirect, useParams, useSearchParams } from "next/navigation"
 import { useSettledFeature } from "@/lib/featureGates"
 import { findSettingsItem, movedSettingsHref } from "@/components/settings/registry"
-import { useShowsClaimsSettings } from "@/components/settings/useShowsClaimsSettings"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 
 /**
  * One settings page, addressed by its registry id.
@@ -26,7 +26,7 @@ export default function SettingsSectionPage() {
   const section = typeof params?.section === "string" ? params.section : ""
   const item = findSettingsItem(section)
   const enabled = useSettledFeature(item?.feature)
-  const showsClaims = useShowsClaimsSettings()
+  const showsClaims = useShowsClaimsWork()
 
   if (!item) {
     const moved = movedSettingsHref(section, search)
