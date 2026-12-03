@@ -77,6 +77,7 @@ from ..reliability.hedge_sync import run_hedged_sync
 from ..settings import get_settings
 from .ai_features import AIFeature
 from .llm_telemetry import llm_feature
+from .structured_failure_log import hedged_legs
 from .structured_llm_gateway import (
     _STRUCTURED_LLM_TIMEOUT_SECONDS,
     StructuredCompletion,
@@ -241,7 +242,7 @@ class HedgedStructuredLLMGateway(StructuredLLMGateway):
         run: HedgeRun[StructuredCompletion] = HedgeRun(self.policy_for(model, timeout_seconds))
         started = time.monotonic()
         try:
-            with llm_feature(self._feature):
+            with llm_feature(self._feature), hedged_legs():
                 completion = run_hedged_sync(
                     run,
                     call,

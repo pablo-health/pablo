@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
     from ..reliability import RetryPolicy
 
-from ..reliability import LLM_JOB, LLM_REQUEST, SINGLE_ATTEMPT, Idempotency, call_with_retry
+from ..reliability import LLM_JOB, LLM_REQUEST, Idempotency, call_with_retry
 from ..settings import get_settings
 from .anthropic_direct_client import anthropic_direct_client, check_anthropic_direct_call
 from .claude_models import (
@@ -50,11 +50,8 @@ from .claude_models import (
 from .llm_provider import LLMProvider, strip_provider_prefix
 from .llm_telemetry import LLMSpanRequest, llm_span, usage_detail_tokens, usage_tokens
 from .model_standin import model_standin_base_url
-from .vertex_client import (
-    anthropic_vertex_client,
-    seconds_to_genai_timeout_ms,
-    vertex_genai_client,
-)
+from .structured_failure_log import log_structured_failure
+from .vertex_client import anthropic_vertex_client, seconds_to_genai_timeout_ms, vertex_genai_client
 
 logger = logging.getLogger(__name__)
 
@@ -79,26 +76,6 @@ _MISTRAL_VERTEX_REGION = os.environ.get("MISTRAL_VERTEX_REGION", "us-central1")
 _MIN_ATTEMPT_TIMEOUT_SECONDS = 0.001
 _GEMINI_THINKING_LOW_MAX_BUDGET = 2_048
 _GEMINI_THINKING_MEDIUM_MAX_BUDGET = 8_192
-
-
-def _log_failure(provider: str, policy: RetryPolicy, exc: BaseException) -> None:
-    """Log a failed structured call from inside its ``except`` block.
-
-    A hedged leg (the only caller that passes ``SINGLE_ATTEMPT``) is not the
-    call: the hedge may still answer it through the next leg, and it logs the
-    call's outcome itself, at ERROR when every leg failed. So a leg's failure
-    is a WARNING naming the error class, and a call the hedge rescued logs no
-    error at all. Any other caller's failure is the call's, logged with its
-    traceback.
-    """
-    if policy == SINGLE_ATTEMPT:
-        logger.warning(
-            "%s structured completion failed as a hedged leg: %s",
-            provider,
-            type(exc).__name__,
-        )
-    else:
-        logger.exception("%s structured completion failed", provider)
 
 
 def _attempt_bound(timeout_seconds: float | None, policy: RetryPolicy) -> float | None:
@@ -409,7 +386,7 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
             try:
                 response = call_with_retry(attempt, policy=policy, idempotency=Idempotency.SAFE)
             except Exception as exc:
-                _log_failure("Gemini", policy, exc)
+                log_structured_failure(logger, "Gemini", exc)
                 raise RuntimeError(f"Structured LLM call failed: {exc}") from exc
             usage_metadata = getattr(response, "usage_metadata", None)
             prompt_tokens, output_tokens, total_tokens = usage_tokens(usage_metadata)
@@ -573,7 +550,7 @@ class AnthropicStructuredLLMGateway(StructuredLLMGateway):
                     idempotency=Idempotency.SAFE,
                 )
             except Exception as exc:
-                _log_failure("Anthropic", policy, exc)
+                log_structured_failure(logger, "Anthropic", exc)
                 raise RuntimeError(f"Structured LLM call failed: {exc}") from exc
 
             usage = getattr(response, "usage", None)
@@ -789,7 +766,6 @@ class MistralStructuredLLMGateway(StructuredLLMGateway):
             ],
             "tool_choice": "any",
         }
-        policy = retry_policy or LLM_JOB
 
         with llm_span(LLMSpanRequest(operation="structured", model=normalized_model)) as span:
             try:
@@ -799,11 +775,11 @@ class MistralStructuredLLMGateway(StructuredLLMGateway):
                         if timeout_seconds is None
                         else self._do_request(url, payload, timeout_seconds)
                     ),
-                    policy=policy,
+                    policy=retry_policy or LLM_JOB,
                     idempotency=Idempotency.SAFE,
                 )
             except Exception as exc:
-                _log_failure("Mistral", policy, exc)
+                log_structured_failure(logger, "Mistral", exc)
                 raise RuntimeError(f"Structured LLM call failed: {exc}") from exc
             usage = data.get("usage") or {}
             prompt_tokens = usage.get("prompt_tokens")
