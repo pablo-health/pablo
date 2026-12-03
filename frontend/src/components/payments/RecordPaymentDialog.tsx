@@ -15,11 +15,16 @@
  * The amount defaults to the balance but is not capped at it. Paying ahead
  * for a block of sessions is ordinary, and the credit it leaves is real —
  * clamping it here would make the ledger disagree with the bank.
+ *
+ * "For" names the signed, unbilled visit being paid, which settles it. Only
+ * the visit's full rate can settle it (the server refuses anything else), so
+ * a different amount moves the choice to "No specific visit".
  */
 
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { AlertCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -40,9 +45,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useUnbilledQueue } from "@/hooks/useBilling"
 import { useRecordPayment } from "@/hooks/usePayments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
-import { centsToDollars, dollarsToCents } from "@/lib/money"
+import { formatInUserTimeZone, useUserTimeZone } from "@/hooks/usePreferences"
+import { centsToDollars, dollarsToCents, formatCents } from "@/lib/money"
 import { ApiError } from "@/lib/api/client"
 import { RECORDABLE_PAYMENT_METHODS } from "@/types/payments"
 import type { RecordPaymentRequest } from "@/types/payments"
@@ -72,6 +79,31 @@ const REFERENCE_PLACEHOLDERS: Record<RecordableMethod, string> = {
   other: "e.g. Zelle, 14 Mar",
 }
 
+const NO_VISIT = "none"
+
+interface PayableVisit {
+  appointmentId: string
+  sessionDate: string
+  rateCents: number
+}
+
+/** This client's signed, unbilled visits that have a rate, oldest first. */
+function usePayableVisits(patientId: string): PayableVisit[] {
+  const { data } = useUnbilledQueue()
+  return useMemo(() => {
+    const visits: PayableVisit[] = []
+    for (const item of data?.items ?? []) {
+      if (item.patient_id !== patientId || !item.appointment_id || !item.amount_cents) continue
+      visits.push({
+        appointmentId: item.appointment_id,
+        sessionDate: item.session_date,
+        rateCents: item.amount_cents,
+      })
+    }
+    return visits.sort((a, b) => a.sessionDate.localeCompare(b.sessionDate))
+  }, [data, patientId])
+}
+
 interface RecordPaymentDialogProps {
   patientId: string
   balanceCents: number
@@ -85,27 +117,59 @@ export function RecordPaymentDialog({
   open,
   onOpenChange,
 }: RecordPaymentDialogProps) {
+  // The form lives inside the content, which unmounts on close: its state
+  // starts fresh each time, and the unbilled list is fetched only while open.
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <RecordPaymentForm
+          patientId={patientId}
+          balanceCents={balanceCents}
+          onDone={() => onOpenChange(false)}
+        />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function RecordPaymentForm({
+  patientId,
+  balanceCents,
+  onDone,
+}: {
+  patientId: string
+  balanceCents: number
+  onDone: () => void
+}) {
   const recordPayment = useRecordPayment()
   const people = usePeopleTerm()
-  // Defaults to the balance, but only when one is owed: a client in credit
-  // would otherwise see a negative figure pre-filled as the amount to record.
-  const [amount, setAmount] = useState(() => centsToDollars(Math.max(balanceCents, 0)))
+  const timeZone = useUserTimeZone()
+  const visits = usePayableVisits(patientId)
+  const requestedVisit = useSearchParams()?.get("visit")
+  // Both null until the clinician touches them, so the defaults below can
+  // follow the visit list as it arrives.
+  const [chosenVisit, setChosenVisit] = useState<string | null>(null)
+  const [typedAmount, setTypedAmount] = useState<string | null>(null)
   const [method, setMethod] = useState<RecordableMethod | "">("")
   const [reference, setReference] = useState("")
   const [note, setNote] = useState("")
   const [problem, setProblem] = useState<string | null>(null)
 
-  function reset() {
-    setAmount(centsToDollars(Math.max(balanceCents, 0)))
-    setMethod("")
-    setReference("")
-    setNote("")
-    setProblem(null)
+  const defaultVisit = visits.find((v) => v.appointmentId === requestedVisit) ?? visits[0]
+  const visitId = chosenVisit ?? defaultVisit?.appointmentId ?? NO_VISIT
+  const visit = visits.find((v) => v.appointmentId === visitId)
+  // Without a visit the amount defaults to the balance, but only when one is
+  // owed: a client in credit would otherwise see a negative figure pre-filled.
+  const amount =
+    typedAmount ?? centsToDollars(visit ? visit.rateCents : Math.max(balanceCents, 0))
+
+  function chooseVisit(value: string) {
+    setChosenVisit(value)
+    setTypedAmount(value === NO_VISIT ? amount : null)
   }
 
-  function handleOpenChange(next: boolean) {
-    if (!next) reset()
-    onOpenChange(next)
+  function leaveAmount() {
+    if (visit && dollarsToCents(amount) !== visit.rateCents) setChosenVisit(NO_VISIT)
   }
 
   function handleSubmit() {
@@ -131,10 +195,12 @@ export function RecordPaymentDialog({
           method,
           reference: reference.trim() || undefined,
           note: note.trim() || undefined,
+          appointment_id:
+            visit && amountCents === visit.rateCents ? visit.appointmentId : undefined,
         },
       },
       {
-        onSuccess: () => handleOpenChange(false),
+        onSuccess: onDone,
         onError: (error) => {
           setProblem(
             error instanceof ApiError && error.message
@@ -147,82 +213,104 @@ export function RecordPaymentDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Record a payment</DialogTitle>
-          <DialogDescription>
-            Money you have already taken. Nothing is charged here.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4">
+    <>
+      <DialogHeader>
+        <DialogTitle>Record a payment</DialogTitle>
+        <DialogDescription>
+          Money you have already taken. Nothing is charged here.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="space-y-4">
+        {visits.length > 0 && (
           <div className="space-y-1.5">
-            <Label htmlFor="record-payment-amount">Amount</Label>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">$</span>
-              <Input
-                id="record-payment-amount"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-                inputMode="decimal"
-              />
-            </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="record-payment-method">How it arrived</Label>
-            <Select
-              value={method}
-              onValueChange={(value) => setMethod(value as RecordableMethod)}
-            >
-              <SelectTrigger id="record-payment-method" className="w-full">
-                <SelectValue placeholder="Choose one" />
+            <Label htmlFor="record-payment-visit">For</Label>
+            <Select value={visitId} onValueChange={chooseVisit}>
+              <SelectTrigger id="record-payment-visit" className="w-full">
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {RECORDABLE_PAYMENT_METHODS.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {METHOD_LABELS[value]}
+                {visits.map((v) => (
+                  <SelectItem key={v.appointmentId} value={v.appointmentId}>
+                    {formatInUserTimeZone(v.sessionDate, timeZone, {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}{" "}
+                    · {formatCents(v.rateCents)}
                   </SelectItem>
                 ))}
+                <SelectItem value={NO_VISIT}>No specific visit</SelectItem>
               </SelectContent>
             </Select>
           </div>
-          {method && (
-            <div className="space-y-1.5">
-              <Label htmlFor="record-payment-reference">{REFERENCE_LABELS[method]}</Label>
-              <Input
-                id="record-payment-reference"
-                value={reference}
-                onChange={(event) => setReference(event.target.value)}
-                placeholder={REFERENCE_PLACEHOLDERS[method]}
-                maxLength={64}
-              />
-            </div>
-          )}
-          <div className="space-y-1.5">
-            <Label htmlFor="record-payment-note">Note</Label>
-            <Textarea
-              id="record-payment-note"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder={`Optional — shown on this ${people.one}'s ledger, never sent to a payer.`}
+        )}
+        <div className="space-y-1.5">
+          <Label htmlFor="record-payment-amount">Amount</Label>
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">$</span>
+            <Input
+              id="record-payment-amount"
+              value={amount}
+              onChange={(event) => setTypedAmount(event.target.value)}
+              onBlur={leaveAmount}
+              inputMode="decimal"
             />
           </div>
-          {problem && (
-            <p role="alert" className="flex items-start gap-2 text-sm text-red-600">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              {problem}
-            </p>
-          )}
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={handleSubmit} disabled={recordPayment.isPending}>
-            {recordPayment.isPending ? "Recording..." : "Record payment"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <div className="space-y-1.5">
+          <Label htmlFor="record-payment-method">How it arrived</Label>
+          <Select
+            value={method}
+            onValueChange={(value) => setMethod(value as RecordableMethod)}
+          >
+            <SelectTrigger id="record-payment-method" className="w-full">
+              <SelectValue placeholder="Choose one" />
+            </SelectTrigger>
+            <SelectContent>
+              {RECORDABLE_PAYMENT_METHODS.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {METHOD_LABELS[value]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {method && (
+          <div className="space-y-1.5">
+            <Label htmlFor="record-payment-reference">{REFERENCE_LABELS[method]}</Label>
+            <Input
+              id="record-payment-reference"
+              value={reference}
+              onChange={(event) => setReference(event.target.value)}
+              placeholder={REFERENCE_PLACEHOLDERS[method]}
+              maxLength={64}
+            />
+          </div>
+        )}
+        <div className="space-y-1.5">
+          <Label htmlFor="record-payment-note">Note</Label>
+          <Textarea
+            id="record-payment-note"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder={`Optional — shown on this ${people.one}'s ledger, never sent to a payer.`}
+          />
+        </div>
+        {problem && (
+          <p role="alert" className="flex items-start gap-2 text-sm text-red-600">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            {problem}
+          </p>
+        )}
+      </div>
+      <DialogFooter>
+        <Button variant="outline" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button onClick={handleSubmit} disabled={recordPayment.isPending}>
+          {recordPayment.isPending ? "Recording..." : "Record payment"}
+        </Button>
+      </DialogFooter>
+    </>
   )
 }
