@@ -44,6 +44,7 @@ import { usePatientOutcomeMeasures } from "@/hooks/useOutcomeMeasures"
 import { usePatientDiagnoses } from "@/hooks/useDiagnoses"
 import { usePatientProblems } from "@/hooks/useProblems"
 import { usePatientMedications } from "@/hooks/useMedications"
+import { usePatientAbility } from "@/hooks/usePatients"
 import { usePatientCharges } from "@/hooks/usePayments"
 import {
   formatNoteDateTime,
@@ -222,6 +223,7 @@ export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProp
   // Hidden only for a claims-filing build whose practice answered self-pay
   // only; a practice that files no claims keeps the section.
   const showsClaims = useShowsClaimsWork()
+  const seesRate = usePatientAbility(patientId, "view_rates")
   const filesClaims = useFilesClaims()
   const showsInsurance = showsClaims !== false || filesClaims === false
 
@@ -322,9 +324,11 @@ export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProp
           <BillingSection section="balance" title="Balance">
             <BalanceTab patientId={patientId} />
           </BillingSection>
-          <BillingSection section="rate" title="Rate">
-            <ClientRateSection patientId={patientId} />
-          </BillingSection>
+          {seesRate && (
+            <BillingSection section="rate" title="Rate">
+              <ClientRateSection patientId={patientId} />
+            </BillingSection>
+          )}
           <BillingSection section="payments" title="Payments">
             <PaymentsTab patientId={patientId} />
           </BillingSection>

@@ -5,6 +5,7 @@
 import { useQuery } from "@tanstack/react-query"
 import type {
   CreatePatientRequest,
+  PatientAbility,
   PatientListParams,
   PatientResponse,
   UpdateAllergiesRequest,
@@ -52,6 +53,19 @@ export function usePatient(
     staleTime: 60 * 1000,
     ...options,
   })
+}
+
+/**
+ * Whether the caller's role on this client allows `ability`. Until the chart
+ * has loaded every control shows; the server refuses what the role does not allow.
+ */
+export function usePatientAbility(patientId: string, ability: PatientAbility): boolean {
+  const { data } = usePatient(patientId)
+  return allows(data, ability)
+}
+
+export function allows(patient: PatientResponse | undefined, ability: PatientAbility): boolean {
+  return patient?.abilities?.includes(ability) ?? true
 }
 
 export function useCreatePatient(token?: string) {

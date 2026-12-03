@@ -63,6 +63,7 @@ from ..notes import (  # noqa: TC001 — FastAPI resolves at runtime
     NoteTypeDefinition,
     NoteTypeRegistry,
 )
+from ..permissions.clinician_roles import for_client
 from ..repositories import (
     ChartHistoryRepository,
     ChartProposalRepository,
@@ -170,6 +171,7 @@ def decide_chart_proposal(
     audit: AuditService = Depends(get_audit_service),
 ) -> ChartProposalResponse:
     note, patient = _note_and_patient(notes, patients, note_id, user)
+    for_client(user, note.patient_id).require_note_write(note)
     writers = ChartWriters(
         history=ChartHistoryService(history),
         patients=patients,
@@ -242,6 +244,7 @@ def retry_chart_proposals(
     audit: AuditService = Depends(get_audit_service),
 ) -> ChartProposalsResponse:
     note, patient = _note_and_patient(notes, patients, note_id, user)
+    for_client(user, note.patient_id).require_note_write(note)
     try:
         definition: NoteTypeDefinition | None = registry.get(note.note_type, note.note_type_version)
     except KeyError:

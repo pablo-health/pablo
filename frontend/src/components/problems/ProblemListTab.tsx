@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/components/ui/Toast"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
+import { usePatientAbility } from "@/hooks/usePatients"
 import {
   usePatientProblems,
   useRemoveProblem,
@@ -38,7 +39,8 @@ export function ProblemListTab({ patientId }: { patientId: string }) {
   const reorderProblems = useReorderProblems()
   const removeProblem = useRemoveProblem()
   const { showToast } = useToast()
-  const { readOnly } = useReadOnlyMode()
+  const { readOnly: practiceReadOnly } = useReadOnlyMode()
+  const readOnly = !usePatientAbility(patientId, "change_diagnosis") || practiceReadOnly
 
   if (isLoading) {
     return (

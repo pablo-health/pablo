@@ -22,6 +22,7 @@ import {
   type DiagnosisFormProminence,
 } from "./RecordDiagnosisButton"
 import { useDeleteDiagnosis, usePatientDiagnoses } from "@/hooks/useDiagnoses"
+import { usePatientAbility } from "@/hooks/usePatients"
 import type { DiagnosticAssessment } from "@/types/diagnoses"
 
 interface DiagnosesTabProps {
@@ -33,6 +34,7 @@ export function DiagnosesTab({ patientId, prominence }: DiagnosesTabProps) {
   const { data, isLoading, error } = usePatientDiagnoses(patientId)
   const { showToast } = useToast()
   const deleteDiagnosis = useDeleteDiagnosis()
+  const mayChange = usePatientAbility(patientId, "change_diagnosis")
 
   async function handleDelete(assessment: DiagnosticAssessment) {
     if (
@@ -73,19 +75,21 @@ export function DiagnosesTab({ patientId, prominence }: DiagnosesTabProps) {
       <div className="flex flex-col items-center gap-3 py-8 text-center">
         <Stethoscope className="h-8 w-8 text-neutral-300" />
         <p className="text-sm text-neutral-600">No diagnoses recorded yet.</p>
-        <RecordDiagnosisButton patientId={patientId} prominence={prominence} />
+        {mayChange && <RecordDiagnosisButton patientId={patientId} prominence={prominence} />}
       </div>
     )
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <RecordDiagnosisButton patientId={patientId} prominence={prominence} />
-      </div>
+      {mayChange && (
+        <div className="flex justify-end">
+          <RecordDiagnosisButton patientId={patientId} prominence={prominence} />
+        </div>
+      )}
       <DiagnosisList
         assessments={assessments}
-        onDelete={handleDelete}
+        onDelete={mayChange ? handleDelete : undefined}
         deletingId={
           deleteDiagnosis.isPending
             ? deleteDiagnosis.variables?.assessmentId

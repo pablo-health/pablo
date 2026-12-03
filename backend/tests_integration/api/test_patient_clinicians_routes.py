@@ -422,3 +422,123 @@ class TestTheDatabase:
             with pytest.raises(IntegrityError, match="uq_patient_clinicians_one_live_primary"):
                 conn.execute(second, {"p": x, "u": _B})
             conn.rollback()
+
+
+@pytest.fixture
+def team(engine: Engine, tenant_schema: str, x: str) -> str:
+    """Client x with a rate set: A primary, B co-treating, C supervising, the outsider covering."""
+    with engine.begin() as conn:
+        _scoped(conn, tenant_schema, _A)
+        conn.execute(
+            text("UPDATE patients SET rate_cents = 9000 WHERE id = CAST(:p AS uuid)"), {"p": x}
+        )
+    roles = {_B: "co_treating", _C: "supervisor", _OUTSIDER: "covering"}
+    for user_id, role in roles.items():
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, user_id)
+            conn.execute(
+                text(
+                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                    "VALUES (CAST(:p AS uuid), :u, :a, :r)"
+                ),
+                {"p": x, "u": user_id, "a": _A, "r": role},
+            )
+    return x
+
+
+def _note(engine: Engine, schema: str, author: str, pid: str, *, finalized: bool) -> str:
+    note_id = str(uuid.uuid4())
+    with engine.begin() as conn:
+        _scoped(conn, schema, author)
+        conn.execute(
+            text(
+                "INSERT INTO notes (id, patient_id, note_type, content, status, author_user_id, "
+                "restricted, finalized_at, created_at, updated_at) VALUES (CAST(:id AS uuid), "
+                "CAST(:p AS uuid), 'soap', CAST('{}' AS jsonb), 'complete', CAST(:u AS uuid), "
+                "false, :fin, now(), now())"
+            ),
+            {"id": note_id, "p": pid, "u": author, "fin": datetime.now(UTC) if finalized else None},
+        )
+    return note_id
+
+
+_ROLES = {_A: "primary", _B: "co_treating", _C: "supervisor", _OUTSIDER: "covering"}
+
+
+class TestWhatEachRoleMayDo:
+    """The permission table (``app.permissions.clinician_roles``) on the real routes."""
+
+    @pytest.mark.parametrize(
+        ("who", "sees_rate"), [(_A, True), (_B, True), (_C, False), (_OUTSIDER, False)]
+    )
+    def test_only_primary_and_co_treating_see_the_rate(
+        self, api: TestClient, acting: dict[str, str], team: str, who: str, sees_rate: bool
+    ) -> None:
+        acting["id"] = who
+        detail = api.get(f"/api/patients/{team}")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["rate_cents"] == (9000 if sees_rate else None)
+        assert ("view_rates" in detail.json()["abilities"]) is sees_rate
+        listed = api.get("/api/patients").json()["data"]
+        assert [p["rate_cents"] for p in listed if p["id"] == team] == [9000 if sees_rate else None]
+
+    @pytest.mark.parametrize(("who", "status"), [(_A, 200), (_B, 403), (_C, 403), (_OUTSIDER, 403)])
+    def test_only_the_primary_sets_the_rate(
+        self, api: TestClient, acting: dict[str, str], team: str, who: str, status: int
+    ) -> None:
+        acting["id"] = who
+        assert api.patch(f"/api/patients/{team}", json={"rate_cents": 12000}).status_code == status
+
+    @pytest.mark.parametrize(("who", "status"), [(_A, 201), (_OUTSIDER, 201), (_B, 403), (_C, 403)])
+    def test_the_primary_or_covering_clinician_changes_the_diagnosis(
+        self, api: TestClient, acting: dict[str, str], team: str, who: str, status: int
+    ) -> None:
+        acting["id"] = who
+        added = api.post(f"/api/patients/{team}/problems", json={"label": f"Insomnia {who[:4]}"})
+        assert added.status_code == status, added.text
+        if status == 403:
+            assert added.json()["error"]["code"] == "CLINICIAN_ROLE_FORBIDS"
+
+    def test_a_finalized_note_refuses_its_own_author(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str, team: str
+    ) -> None:
+        note_id = _note(engine, tenant_schema, _A, team, finalized=True)
+        acting["id"] = _A
+        edit = api.patch(f"/api/notes/{note_id}", json={"content_edited": {"plan": "changed"}})
+        assert edit.status_code == 409, edit.text
+
+    @pytest.mark.parametrize(("who", "status"), [(_A, 403), (_B, 200), (_C, 403), (_OUTSIDER, 403)])
+    def test_a_note_is_written_by_its_author_alone(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        team: str,
+        who: str,
+        status: int,
+    ) -> None:
+        note_id = _note(engine, tenant_schema, _B, team, finalized=False)
+        acting["id"] = who
+        edit = api.patch(f"/api/notes/{note_id}", json={"content_edited": {"plan": "changed"}})
+        assert edit.status_code == status, edit.text
+
+    @pytest.mark.parametrize(("who", "status"), [(_B, 403), (_C, 403), (_OUTSIDER, 403), (_A, 200)])
+    def test_only_the_primary_closes_and_reopens_the_chart(
+        self, api: TestClient, acting: dict[str, str], team: str, who: str, status: int
+    ) -> None:
+        acting["id"] = who
+        assert api.post(f"/api/patients/{team}/close-chart", json={}).status_code == status
+        acting["id"] = _A
+        api.post(f"/api/patients/{team}/close-chart", json={})
+        acting["id"] = who
+        assert api.post(f"/api/patients/{team}/reopen-chart").status_code == status
+
+    @pytest.mark.parametrize("who", [_B, _C, _OUTSIDER])
+    def test_only_the_primary_or_owner_transfers(
+        self, api: TestClient, acting: dict[str, str], team: str, who: str
+    ) -> None:
+        acting["id"] = who
+        moved = api.post(f"/api/patients/{team}/transfer", json={"to_user_id": who})
+        assert moved.status_code == 404, moved.text
+        assert _roles(api, acting, _A, team)[_A] == "primary"

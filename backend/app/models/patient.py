@@ -194,6 +194,9 @@ class PatientResponse(BaseModel):
     needs_name: bool = Field(
         default=False, description="The chart has no first or no last name yet"
     )
+    abilities: list[str] | None = Field(
+        default=None, description="What the caller's role lets them do on this client (detail read)"
+    )
 
     @classmethod
     def from_patient(

@@ -231,6 +231,25 @@ def practice_admins(monkeypatch: pytest.MonkeyPatch) -> InMemoryPracticeAdminRep
 
 
 @pytest.fixture(autouse=True)
+def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller is primary on every client and owns no practice.
+
+    The suite's one clinician owns every in-memory client, and the mock session
+    holds no grants. The role table is proven against Postgres in
+    ``tests_integration/api/test_clinician_role_permissions.py``.
+    """
+    from app.models.enums import ClinicianRole
+    from app.permissions import clinician_roles
+
+    monkeypatch.setattr(
+        clinician_roles,
+        "roles_held",
+        lambda _session, _user_id, ids: dict.fromkeys(ids, ClinicianRole.PRIMARY),
+    )
+    monkeypatch.setattr(clinician_roles, "caller_is_owner_or_admin", lambda _user: False)
+
+
+@pytest.fixture(autouse=True)
 def mock_firebase_init() -> Any:
     """Prevent Firebase Admin SDK from making real network calls in tests.
 

@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { useAppointmentTypes } from "@/hooks/useAppointmentTypes"
-import { usePatient, useUpdatePatient } from "@/hooks/usePatients"
+import { allows, usePatient, useUpdatePatient } from "@/hooks/usePatients"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { queryKeys } from "@/lib/api/queryKeys"
 import { centsToDollars, dollarsToCents, formatCents } from "@/lib/money"
@@ -95,15 +95,27 @@ function RateForm({ patient }: { patient: PatientResponse }) {
     }
   }
 
+  const applies =
+    savedRate == null ? (
+      <DefaultFees />
+    ) : (
+      <p className="text-sm text-neutral-600">
+        This {people.one}&rsquo;s own rate applies: {formatCents(savedRate)} per session.
+      </p>
+    )
+
+  if (!allows(patient, "edit_rates")) {
+    return (
+      <div className="space-y-2">
+        {applies}
+        {savedNote && <p className="text-sm text-neutral-600">Sliding scale: {savedNote}</p>}
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-4">
-      {savedRate == null ? (
-        <DefaultFees />
-      ) : (
-        <p className="text-sm text-neutral-600">
-          This {people.one}&rsquo;s own rate applies: {formatCents(savedRate)} per session.
-        </p>
-      )}
+      {applies}
       <div className="space-y-1.5">
         <Label htmlFor="client-rate-amount">This {people.one} pays</Label>
         <div className="flex items-center gap-2">

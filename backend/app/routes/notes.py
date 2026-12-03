@@ -63,6 +63,7 @@ from ..notes.chart_context import chart_context_for
 from ..notes.chart_fields import compose_from_chart, rendered_fields
 from ..notes.practice_types import validate_note_inputs
 from ..people_term_lookup import worker_people_term_lookup
+from ..permissions.clinician_roles import for_client
 from ..problems.dependencies import get_problem_service
 from ..repositories import (
     ChartHistoryRepository,
@@ -231,6 +232,16 @@ def _restricted_change(note: Note) -> dict[str, bool]:
     return {"restricted": True} if note.restricted else {}
 
 
+def writable_note(note_id: str, user: User, note_service: NoteService) -> Note:
+    """The note, once the caller's role on its client lets them write it (403 if not)."""
+    try:
+        note = note_service.get_note(note_id, user.id)
+    except NoteNotFoundError as exc:
+        raise NotFoundError("Note not found", {"note_id": note_id}) from exc
+    for_client(user, note.patient_id).require_note_write(note)
+    return note
+
+
 def _refuse_imported(
     note_id: str, user: User, note_service: NoteService, sessions: TherapySessionRepository
 ) -> None:
@@ -323,6 +334,7 @@ def update_note(
     audit: AuditService = Depends(get_audit_service),
 ) -> NoteResponse:
     """Persist clinician edits to a note's content, and what they now propose for the chart."""
+    writable_note(note_id, user, note_service)
     try:
         note = note_service.update_note_edits(note_id, request.content_edited, user.id)
     except NoteNotFoundError as exc:
@@ -372,6 +384,7 @@ def finalize_note(
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
 ) -> NoteResponse:
     """Finalize a note — record quality rating + finalized_at."""
+    writable_note(note_id, user, note_service)
     try:
         _refuse_imported(note_id, user, note_service, sessions)
         note = note_service.finalize_note(
@@ -454,6 +467,7 @@ def sign_note(
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
 ) -> NoteResponse:
     """Sign and lock a note with the name and credentials entered."""
+    writable_note(note_id, user, note_service)
     _refuse_imported(note_id, user, note_service, sessions)
     note, signature = note_service.sign_note(
         note_id,
@@ -500,6 +514,7 @@ def unlock_note(
     The audit row names the superseded version; the reason itself is kept
     on that version, not in the log.
     """
+    writable_note(note_id, user, note_service)
     _refuse_imported(note_id, user, note_service, sessions)
     note, superseded = note_service.unlock_note(note_id, reason=request.reason, user_id=user.id)
     audit.log_note_action(
@@ -534,6 +549,7 @@ def add_note_addendum(
     ``dictation_id`` names the dictation the addendum was drafted from; the
     dictation then stops offering its draft.
     """
+    writable_note(note_id, user, note_service)
     _refuse_imported(note_id, user, note_service, sessions)
     dictation_repo = get_session_dictation_repository() if request.dictation_id else None
     if dictation_repo is not None and request.dictation_id is not None:

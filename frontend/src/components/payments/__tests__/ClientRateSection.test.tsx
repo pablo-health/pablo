@@ -17,7 +17,8 @@ const mockUpdatePatient = vi.fn()
 const mockPatient = vi.fn()
 const mockAppointmentTypes = vi.fn()
 
-vi.mock("@/hooks/usePatients", () => ({
+vi.mock("@/hooks/usePatients", async (importOriginal) => ({
+  allows: (await importOriginal<typeof import("@/hooks/usePatients")>()).allows,
   usePatient: () => mockPatient(),
   useUpdatePatient: () => ({ mutateAsync: mockUpdatePatient, isPending: false }),
 }))
@@ -129,5 +130,17 @@ describe("ClientRateSection", () => {
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent("The rate could not be saved."),
     )
+  })
+
+  it("shows a role that may only see the rate what applies, with nothing to change", () => {
+    setup({
+      rate_cents: 9000,
+      sliding_scale_note: "Reduced while studying",
+      abilities: ["view_rates"],
+    })
+
+    expect(screen.getByText(/own rate applies: \$90\.00 per session/)).toBeInTheDocument()
+    expect(screen.getByText("Sliding scale: Reduced while studying")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Save rate" })).not.toBeInTheDocument()
   })
 })

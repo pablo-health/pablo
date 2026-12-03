@@ -24,6 +24,7 @@ from ..notes.mdm_review import (
     review,
     with_visit_details,
 )
+from ..permissions.clinician_roles import for_client
 from ..services import AuditService, NoteService, get_audit_service
 from ..services.note_service import NoteNotFoundError
 from .notes import get_note_service, get_registry
@@ -94,6 +95,7 @@ def put_mdm_choices(
 ) -> MdmReviewResponse:
     """Record the clinician's MDM choices. Nothing is drafted again."""
     note, definition = _note_with_review(note_id, user, note_service, registry)
+    for_client(user, note.patient_id).require_note_write(note)
     chosen = {
         CHOICE_INPUTS["problems"]: body.problems,
         CHOICE_INPUTS["data"]: body.data,
@@ -131,6 +133,7 @@ def apply_mdm_codes(
 ) -> MdmReviewResponse:
     """Put the computed codes in the note's visit details, as the clinician's edit."""
     note, definition = _note_with_review(note_id, user, note_service, registry)
+    for_client(user, note.patient_id).require_note_write(note)
     applied = _review(note, definition).visit_details_with_codes
     if applied is None:
         raise ConflictError("The note already states these codes", {"note_id": note_id})
