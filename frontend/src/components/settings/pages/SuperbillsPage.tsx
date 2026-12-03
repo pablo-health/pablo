@@ -3,6 +3,7 @@
 "use client"
 
 import { useState, type FormEvent } from "react"
+import Link from "next/link"
 import { AlertCircle, Download, Receipt } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -130,6 +131,13 @@ export function SuperbillsPage() {
             )}
           </div>
         </form>
+        <p className="mt-4 text-sm text-muted-foreground">
+          Session fees are set on each appointment type, in{" "}
+          <Link href="/dashboard/settings/scheduling" className="underline">
+            Scheduling
+          </Link>
+          .
+        </p>
       </SettingsCard>
 
       {findings && (

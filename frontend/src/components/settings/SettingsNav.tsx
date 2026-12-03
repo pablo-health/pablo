@@ -46,7 +46,7 @@ export function SettingsNav() {
             if (!isOn(item.feature) || item.inNav === false) return false
             if (item.claimsOnly && !showsClaims) return false
             if (!needle) return true
-            return `${item.label} ${item.desc} ${group.label}`.toLowerCase().includes(needle)
+            return `${item.label} ${item.desc} ${item.keywords ?? ""} ${group.label}`.toLowerCase().includes(needle)
           }),
       }))
       .filter((group) => group.items.length > 0)

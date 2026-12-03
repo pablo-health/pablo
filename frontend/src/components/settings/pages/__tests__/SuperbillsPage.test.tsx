@@ -63,6 +63,12 @@ describe("SuperbillsPage", () => {
     expect(screen.getByRole("option", { name: "Other, Jane" })).toBeInTheDocument()
   })
 
+  it("points to Scheduling, where session fees are set", () => {
+    render(<SuperbillsPage />)
+
+    expect(screen.getByRole("link", { name: "Scheduling" })).toHaveAttribute("href", "/dashboard/settings/scheduling")
+  })
+
   it("keeps Generate disabled until a client and both dates are picked", async () => {
     const user = userEvent.setup()
     render(<SuperbillsPage />)
