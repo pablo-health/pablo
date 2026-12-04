@@ -193,7 +193,8 @@ const baseGroups: SettingsGroup[] = [
         label: "Scheduling",
         icon: CalendarClock,
         page: SchedulingPage,
-        desc: "Which appointments exist, how new {people} start, and what Pablo may offer versus what {people} may book.",
+        desc: "Which appointments exist, how new {people} start, and what Pablo may offer versus what {people} may book. Session fees are set here too.",
+        keywords: "rates prices",
       },
       {
         id: WAITLIST_SETTINGS_ID,
@@ -274,7 +275,7 @@ const baseGroups: SettingsGroup[] = [
     items: [
       {
         id: "superbills",
-        label: "Superbills & rates",
+        label: "Superbills",
         icon: Receipt,
         page: SuperbillsPage,
         desc: "Itemized receipts of visits and payments.",

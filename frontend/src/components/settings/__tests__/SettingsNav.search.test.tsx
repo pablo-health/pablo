@@ -19,4 +19,17 @@ describe("settings search", () => {
 
     expect(screen.getByRole("link", { name: "Team" })).toBeInTheDocument()
   })
+
+  it.each(["fee", "rates"])("finds Scheduling for %s", (query) => {
+    render(<SettingsNav />)
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: query } })
+
+    expect(screen.getByRole("link", { name: "Scheduling" })).toHaveAttribute("href", "/dashboard/settings/scheduling")
+  })
+
+  it("lists Superbills under its own name", () => {
+    render(<SettingsNav />)
+
+    expect(screen.getByRole("link", { name: "Superbills" })).toHaveAttribute("href", "/dashboard/settings/superbills")
+  })
 })
