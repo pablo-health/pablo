@@ -187,13 +187,6 @@ def acting(
         fastapi_app.dependency_overrides.clear()
 
 
-@pytest.fixture
-def api(fastapi_app: FastAPI, acting: dict[str, str]) -> TestClient:
-    from fastapi.testclient import TestClient
-
-    return TestClient(fastapi_app)
-
-
 def _opens(api: TestClient, acting: dict[str, str], who: str, pid: str) -> bool:
     """Whether *who* opens the chart through the real patients route."""
     acting["id"] = who

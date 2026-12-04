@@ -26,6 +26,7 @@ import pytest
 from sqlalchemy import text
 
 from tests_integration.api.test_coverage import _scoped
+from tests_integration.api.test_patient_clinicians_routes import _opens
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -298,20 +299,6 @@ def acting(
         yield who
     finally:
         fastapi_app.dependency_overrides.clear()
-
-
-@pytest.fixture
-def api(fastapi_app: FastAPI, acting: dict[str, str]) -> TestClient:
-    from fastapi.testclient import TestClient
-
-    return TestClient(fastapi_app)
-
-
-def _opens(api: TestClient, acting: dict[str, str], who: str, pid: str) -> bool:
-    acting["id"] = who
-    response = api.get(f"/api/patients/{pid}")
-    assert response.status_code in (200, 404), response.text
-    return response.status_code == 200
 
 
 def _grants_in_force(engine: Engine, schema: str, user_id: str) -> int:
