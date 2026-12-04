@@ -35,9 +35,6 @@ One route ignores the body id by design: the transcript upload files the
 session under the path's client. There the case expects the upload to go
 through and asserts the same footprint: nothing lands on Xavier.
 
-A case whose refusal is missing today is marked ``xfail(strict=True)`` with
-the bug that tracks it, so the fix turns it green and the marker must go.
-
 Run: ``make test-integration``.
 """
 
@@ -222,8 +219,9 @@ def seed(engine: Engine, tenant_schema: str) -> _Seed:
             "INSERT INTO therapy_sessions (id, user_id, patient_id, session_date, "
             "session_number, status, transcript, created_at) "
             "VALUES (CAST(:id AS uuid), CAST(:u AS uuid), CAST(:pid AS uuid), :now, 1, "
-            "'finalized', CAST('{}' AS jsonb), :now)",
+            "'finalized', CAST(:transcript AS jsonb), :now)",
             id=chart.session,
+            transcript=json.dumps({"format": "txt", "content": "Therapist: Hello."}),
             pid=chart.patient,
         )
         _insert(
@@ -655,9 +653,6 @@ class _Request:
     body: dict[str, Any]
 
 
-# Every case below that is marked with this bug stores the body's id today.
-_STORED_UNCHECKED = "PABLO-3tho"
-
 # Built per case: (control request as Avery, Blake's request builder taking the
 # foreign id, the foreign id, extra markers for the footprint).
 _Built = tuple[_Request, Callable[[str], _Request], str, list[str]]
@@ -669,7 +664,6 @@ class _Case:
     route: str  # METHOD path, as the sweep lists it
     build: Callable[[_World], _Built]
     refusals: tuple[int, ...] = (404, 422)
-    xfail: str | None = None
 
 
 def _problem_source_note(w: _World) -> _Built:
@@ -1164,25 +1158,21 @@ _CASES = (
         "outcome_measure_session",
         "POST /api/patients/{patient_id}/outcome-measures",
         _linked_record("outcome-measures", _measure_body, "session_id"),
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "outcome_measure_appointment",
         "POST /api/patients/{patient_id}/outcome-measures",
         _linked_record("outcome-measures", _measure_body, "appointment_id"),
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "diagnostic_assessment_session",
         "POST /api/patients/{patient_id}/diagnostic-assessments",
         _linked_record("diagnostic-assessments", _assessment_body, "session_id"),
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "diagnostic_assessment_appointment",
         "POST /api/patients/{patient_id}/diagnostic-assessments",
         _linked_record("diagnostic-assessments", _assessment_body, "appointment_id"),
-        xfail=_STORED_UNCHECKED,
     ),
     _Case(
         "intake_correction",
@@ -1196,14 +1186,7 @@ def _call(w: _World, req: _Request) -> Response:
     return w.client.request(req.method, req.path, json=req.body)
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(c, marks=pytest.mark.xfail(strict=True, reason=c.xfail)) if c.xfail else c
-        for c in _CASES
-    ],
-    ids=lambda c: c.name,
-)
+@pytest.mark.parametrize("case", _CASES, ids=lambda c: c.name)
 def test_body_cannot_name_another_clinicians_object(case: _Case, world: _World) -> None:
     w = world
     ctl, blake, foreign, extra = case.build(w)

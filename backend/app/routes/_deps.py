@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     from ..models.patient import Patient
     from ..repositories.note import NotesRepository
     from ..repositories.patient import PatientRepository
+    from ..repositories.session import TherapySessionRepository
+    from ..scheduling_engine.models.appointment import Appointment
+    from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..services.note_service import NoteService
 
 
@@ -52,6 +55,11 @@ def practice_id_or_404(user: User) -> str:
 def client_not_found(_patient_id: str) -> Exception:
     """404 ``Client not found.``, the billing routes' answer."""
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
+
+
+def visit_not_found(_appointment_id: str) -> Exception:
+    """404 ``Visit not found.``, the billing routes' answer for a visit."""
+    return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit not found.")
 
 
 def patient_not_found(patient_id: str) -> Exception:
@@ -91,6 +99,43 @@ def require_source_note(
     note = notes.get(note_id, user_id)
     if note is None or note.patient_id != patient_id:
         raise NotFoundError("Source note not found", {"source_note_id": note_id})
+
+
+def visit_on_client(
+    appointments: AppointmentRepository,
+    appointment_id: str,
+    patient_id: str,
+    user_id: str,
+    not_found: Callable[[str], Exception],
+) -> Appointment:
+    """The caller's visit on this patient, else ``not_found(appointment_id)``, as if unknown."""
+    appointment = appointments.get(appointment_id, user_id)
+    if appointment is None or appointment.patient_id != patient_id:
+        raise not_found(appointment_id)
+    return appointment
+
+
+def require_linked_visit(
+    sessions: TherapySessionRepository,
+    appointments: AppointmentRepository,
+    session_id: str | None,
+    appointment_id: str | None,
+    patient_id: str,
+    user_id: str,
+) -> None:
+    """404 unless each session or appointment the body names is the caller's and this patient's."""
+    if session_id is not None:
+        session = sessions.get(session_id, user_id)
+        if session is None or session.patient_id != patient_id:
+            raise NotFoundError("Session not found", {"session_id": session_id})
+    if appointment_id is not None:
+        visit_on_client(
+            appointments,
+            appointment_id,
+            patient_id,
+            user_id,
+            lambda i: NotFoundError("Appointment not found", {"appointment_id": i}),
+        )
 
 
 def writable_note(note_id: str, user: User, note_service: NoteService) -> Note:

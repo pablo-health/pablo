@@ -63,9 +63,9 @@ from ..repositories import (
 from ..repositories.patient_payment import WriteOffExceedsBalanceError
 from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
-from ._deps import client_not_found, visible_patient
+from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
 from .billing_queue import _SETTLING_CHARGE_KINDS
-from .patient_payments import _effective_rate_cents, _to_charge_response, _visit_on_client
+from .patient_payments import _effective_rate_cents, _to_charge_response
 
 if TYPE_CHECKING:
     from ..models import Patient, User
@@ -336,7 +336,9 @@ def _check_visit_payment(
     """
     if payload.appointment_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit not found.")
-    appointment = _visit_on_client(payload.appointment_id, patient, user_id, appointments)
+    appointment = visit_on_client(
+        appointments, payload.appointment_id, patient.id, user_id, visit_not_found
+    )
     # Settled the way the Unbilled queue reads it: a settling charge or a paid claim.
     charged = payments.succeeded_charge_kinds([appointment.id]).get(appointment.id, set())
     claim = claims.latest_by_appointment([appointment.id]).get(appointment.id)
