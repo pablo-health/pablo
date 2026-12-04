@@ -64,15 +64,12 @@ export function CredentialingPrompt() {
       <div className="pr-8">
         <div className="min-w-0">
           <p className="text-sm font-medium text-neutral-900">
-            Finish setting up how you get paid
+            Set up how you get paid.
           </p>
-          {/* One sentence, and no pronoun for the client. The version this
-              replaces spent its second half saying we hold nothing yet, which
-              is the card's own reason for being on screen rather than
-              anything the reader needs told. */}
+          {/* No claim or superbill here: the card also shows to a practice
+              that files no claims. */}
           <p className="mt-1 text-sm text-neutral-600">
-            A few questions about your practice, so Pablo knows whether a
-            session bills as a claim or a superbill.
+            A few questions about your practice and your rates.
           </p>
           <div className="mt-3 text-sm">
             <Link

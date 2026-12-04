@@ -19,10 +19,25 @@ vi.mock("@/components/billing/billingSlots.extensions", () => ({
   useFilesClaims: () => filesClaims.value,
 }))
 
-const setup = vi.hoisted(() => ({ state: null as string[] | null }))
+const setup = vi.hoisted(() => ({ state: null as string[] | null, complete: false }))
 vi.mock("@/hooks/usePreferences", () => ({
-  usePreferences: () => ({ data: { billing_setup_state: setup.state } }),
+  usePreferences: () => ({
+    data: { billing_setup_state: setup.state, billing_setup_complete: setup.complete },
+  }),
 }))
+
+// The setup card is real here. With no checklist loaded it renders nothing.
+const checklist = vi.hoisted(() => ({ data: undefined as unknown }))
+vi.mock("@/hooks/useCredentialingChecklist", () => ({
+  useChecklist: () => ({ data: checklist.data }),
+}))
+const PANELS_UNANSWERED = {
+  supervised: false,
+  prescriber: false,
+  claims_ready: false,
+  progress: [],
+  fields: [{ key: "payer_participation", answered: false }],
+}
 
 vi.mock("@/components/billing/UnbilledQueue", () => ({
   UnbilledQueue: () => <div data-testid="unbilled-queue" />,
@@ -35,9 +50,6 @@ vi.mock("@/components/billing/claims/RemittanceHolds", () => ({
 }))
 vi.mock("@/components/billing/claims/ClaimsTracker", () => ({
   ClaimsTracker: () => <div data-testid="claims-tracker" />,
-}))
-vi.mock("@/components/billing/CredentialingPrompt", () => ({
-  CredentialingPrompt: () => <div data-testid="credentialing-prompt" />,
 }))
 
 // A practice that has set nothing up, so every checklist step is outstanding.
@@ -104,7 +116,6 @@ describe("a practice that files no claims", () => {
         "billing-tab-claims",
         "billing-tab-remittances",
         "remittance-holds",
-        "credentialing-prompt",
         "biller-export",
       ]) {
         expect(screen.queryByTestId(id), id).not.toBeInTheDocument()
@@ -153,4 +164,60 @@ describe("a practice that answered self-pay only", () => {
       }
     },
   )
+})
+
+describe("the way into billing setup", () => {
+  const setupLink = () => screen.getByRole("link", { name: "Billing setup" })
+
+  it.each([
+    ["incomplete", false, true],
+    ["complete", true, true],
+    ["incomplete, filing no claims", false, false],
+    ["complete, filing no claims", true, false],
+  ])("is in the header with setup %s", (_label, complete, files) => {
+    setup.complete = complete
+    filesClaims.value = files
+    try {
+      render(<BillingPage />)
+
+      expect(setupLink()).toHaveAttribute("href", "/dashboard/billing/setup")
+    } finally {
+      setup.complete = false
+      filesClaims.value = true
+    }
+  })
+
+  it("offers the setup card to a practice that files no claims", () => {
+    filesClaims.value = false
+    checklist.data = PANELS_UNANSWERED
+    try {
+      render(<BillingPage />)
+
+      expect(screen.getByText("Set up how you get paid.")).toBeInTheDocument()
+      expect(
+        screen.getByText("A few questions about your practice and your rates."),
+      ).toBeInTheDocument()
+      expect(screen.getByRole("link", { name: "Set up billing" })).toHaveAttribute(
+        "href",
+        "/dashboard/billing/setup",
+      )
+    } finally {
+      filesClaims.value = true
+      checklist.data = undefined
+    }
+  })
+
+  it("keeps the header link once setup is done and the card has gone", () => {
+    setup.complete = true
+    checklist.data = PANELS_UNANSWERED
+    try {
+      render(<BillingPage />)
+
+      expect(screen.queryByText("Set up how you get paid.")).not.toBeInTheDocument()
+      expect(setupLink()).toHaveAttribute("href", "/dashboard/billing/setup")
+    } finally {
+      setup.complete = false
+      checklist.data = undefined
+    }
+  })
 })
