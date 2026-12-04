@@ -57,6 +57,8 @@ interface IntakeItemEditorProps {
   onPublish: () => void
   saving?: boolean
   publishing?: boolean
+  /** The questions as a list to read, for a clinician who cannot change the practice's forms. */
+  readOnly?: boolean
   /** What the server said when it refused to publish, shown as it said it. */
   publishError?: string | null
   /** The practice's published documents, for a consent item to point at. */
@@ -234,6 +236,7 @@ export function IntakeItemEditor({
   onPublish,
   saving,
   publishing,
+  readOnly = false,
   publishError,
   documents,
   instruments,
@@ -365,10 +368,12 @@ export function IntakeItemEditor({
     onSave(next)
   }
 
-  if (published) {
+  if (published || readOnly) {
     return (
       <div className="space-y-3">
-        <p className="text-[13px] text-muted-foreground">{PUBLISHED_NOTICE}</p>
+        {published && !readOnly && (
+          <p className="text-[13px] text-muted-foreground">{PUBLISHED_NOTICE}</p>
+        )}
         <ol className="space-y-1">
           {version.items.map((item) => (
             <li key={item.id} className="text-sm text-foreground">

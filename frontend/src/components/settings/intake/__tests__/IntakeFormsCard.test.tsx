@@ -14,6 +14,7 @@ import userEvent from "@testing-library/user-event"
 
 import { IntakeFormsCard } from "../IntakeFormsCard"
 import { DRAFT_BADGE, EMPTY_STATE, PUBLISHED_BADGE } from "../intakeCopy"
+import { PRACTICE_ADMIN_ONLY } from "../../practiceAdminAccess"
 import type { IntakeTemplate, IntakeVersionDetail } from "@/types/intakePackets"
 
 const mockUseTemplates = vi.fn()
@@ -64,6 +65,12 @@ vi.mock("@/hooks/useIntakePackets", () => ({
   useUpdateIntakeTemplate: () => ({ mutate: mockUpdateTemplate, isPending: false, error: null }),
 }))
 
+let isPracticeAdmin = true
+
+vi.mock("@/components/settings/useSettingsPreferences", () => ({
+  useSettingsUserStatus: () => ({ data: { is_practice_admin: isPracticeAdmin } }),
+}))
+
 const DRAFT: IntakeVersionDetail = {
   id: "version-2",
   template_id: "template-1",
@@ -106,6 +113,7 @@ describe("IntakeFormsCard", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockSearchParams.current = new URLSearchParams()
+    isPracticeAdmin = true
     mockUseTemplates.mockReturnValue({ data: [TEMPLATE] })
     mockUseVersion.mockReturnValue({ data: DRAFT })
     mockUsePublishedDocuments.mockReturnValue({ data: [] })
@@ -277,5 +285,40 @@ describe("IntakeFormsCard", () => {
 
     await waitFor(() => expect(screen.getByLabelText("Packet name")).toHaveValue("Intake"))
     expect(mockUseVersion).toHaveBeenCalledWith("template-1", "version-2")
+  })
+
+  describe("for a clinician who is not the owner or a practice admin", () => {
+    beforeEach(() => {
+      isPracticeAdmin = false
+    })
+
+    it("shows the packet's questions with nothing to change them", async () => {
+      const user = userEvent.setup()
+      render(<IntakeFormsCard />)
+
+      expect(screen.getByText(PRACTICE_ADMIN_ONLY)).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Add a packet" })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole("button", { name: "Intake" }))
+
+      expect(screen.getByText("reason")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Version 1" })).toBeInTheDocument()
+      for (const name of ["Save", "Publish", "Add question", "Remove reason"]) {
+        expect(screen.queryByRole("button", { name })).not.toBeInTheDocument()
+      }
+      expect(screen.queryByLabelText("Packet name")).not.toBeInTheDocument()
+    })
+
+    it("offers no new version of a published one", async () => {
+      const user = userEvent.setup()
+      mockUseVersion.mockReturnValue({
+        data: { ...DRAFT, id: "version-1", version: 1, published_at: "2026-09-01T12:00:00Z" },
+      })
+      render(<IntakeFormsCard />)
+
+      await user.click(screen.getByRole("button", { name: "Intake" }))
+
+      expect(screen.queryByRole("button", { name: "Start a new version" })).not.toBeInTheDocument()
+    })
   })
 })

@@ -27,6 +27,7 @@ import {
   LICENSE_REFERENCE_LABEL,
   SOLD_GUIDANCE,
 } from "../intakeCopy"
+import { PRACTICE_ADMIN_ONLY } from "../../practiceAdminAccess"
 import type { Instrument } from "@/types/instruments"
 
 const mockUseInstruments = vi.fn()
@@ -41,6 +42,12 @@ vi.mock("@/hooks/useInstruments", () => ({
     isPending: false,
     error: null,
   }),
+}))
+
+let isPracticeAdmin = true
+
+vi.mock("@/components/settings/useSettingsPreferences", () => ({
+  useSettingsUserStatus: () => ({ data: { is_practice_admin: isPracticeAdmin } }),
 }))
 
 const FREE: Instrument = {
@@ -90,6 +97,7 @@ function withInstruments(instruments: Instrument[]) {
 describe("LicensedInstrumentsCard", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    isPracticeAdmin = true
   })
 
   it("shows a restricted measure with the publisher's own line", () => {
@@ -181,5 +189,17 @@ describe("LicensedInstrumentsCard", () => {
     expect(screen.getByText(LICENSED_CHECKBOX).textContent).toBe(
       "Our practice holds the permission required to use this instrument"
     )
+  })
+
+  it("shows a clinician who is not a practice admin what is on file, with nothing to change", () => {
+    isPracticeAdmin = false
+    withInstruments([RESTRICTED, { ...RESTRICTED, code: "x", attested: true, license_reference: "PO-4417" }])
+
+    expect(screen.getByText(PRACTICE_ADMIN_ONLY)).toBeInTheDocument()
+    expect(screen.getByText("PO-4417")).toBeInTheDocument()
+    expect(screen.queryByLabelText(LICENSED_CHECKBOX)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(LICENSE_REFERENCE_LABEL)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: LICENSED_SAVE })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: LICENSED_WITHDRAW })).not.toBeInTheDocument()
   })
 })

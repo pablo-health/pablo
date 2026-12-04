@@ -14,6 +14,7 @@ import {
   useRevokeInstrumentAttestation,
 } from "@/hooks/useInstruments"
 import type { Instrument } from "@/types/instruments"
+import { PracticeAdminAccessNote, usePracticeAdminAccess } from "../practiceAdminAccess"
 import {
   LICENSED_CHECKBOX,
   LICENSED_DESCRIPTION,
@@ -40,6 +41,7 @@ interface RestrictedRowProps {
   onAttest: (reference: string) => void
   onWithdraw: () => void
   busy?: boolean
+  canEdit: boolean
 }
 
 /**
@@ -50,7 +52,7 @@ interface RestrictedRowProps {
  * records rather than a control that toggles. Two ways to undo one thing is
  * how a practice ends up unsure which one it used.
  */
-function RestrictedRow({ instrument, onAttest, onWithdraw, busy }: RestrictedRowProps) {
+function RestrictedRow({ instrument, onAttest, onWithdraw, busy, canEdit }: RestrictedRowProps) {
   const [checked, setChecked] = useState(false)
   const [reference, setReference] = useState("")
   const fieldId = `license-${instrument.code}`
@@ -93,46 +95,50 @@ function RestrictedRow({ instrument, onAttest, onWithdraw, busy }: RestrictedRow
               {instrument.license_reference}
             </span>
           )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={onWithdraw}
-            disabled={busy}
-          >
-            {LICENSED_WITHDRAW}
-          </Button>
+          {canEdit && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onWithdraw}
+              disabled={busy}
+            >
+              {LICENSED_WITHDRAW}
+            </Button>
+          )}
         </div>
       ) : (
-        <div className="mt-3 space-y-3">
-          <div className="flex items-start gap-2">
-            <Checkbox
-              id={`${fieldId}-holds`}
-              checked={checked}
-              onCheckedChange={(next) => setChecked(next === true)}
-            />
-            <Label htmlFor={`${fieldId}-holds`} className="text-[13px] font-normal leading-snug">
-              {LICENSED_CHECKBOX}
-            </Label>
+        canEdit && (
+          <div className="mt-3 space-y-3">
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id={`${fieldId}-holds`}
+                checked={checked}
+                onCheckedChange={(next) => setChecked(next === true)}
+              />
+              <Label htmlFor={`${fieldId}-holds`} className="text-[13px] font-normal leading-snug">
+                {LICENSED_CHECKBOX}
+              </Label>
+            </div>
+            <div>
+              <Label htmlFor={`${fieldId}-reference`}>{LICENSE_REFERENCE_LABEL}</Label>
+              <Input
+                id={`${fieldId}-reference`}
+                value={reference}
+                placeholder={LICENSE_REFERENCE_PLACEHOLDER}
+                onChange={(e) => setReference(e.target.value)}
+              />
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => onAttest(reference)}
+              disabled={!checked || busy}
+            >
+              {LICENSED_SAVE}
+            </Button>
           </div>
-          <div>
-            <Label htmlFor={`${fieldId}-reference`}>{LICENSE_REFERENCE_LABEL}</Label>
-            <Input
-              id={`${fieldId}-reference`}
-              value={reference}
-              placeholder={LICENSE_REFERENCE_PLACEHOLDER}
-              onChange={(e) => setReference(e.target.value)}
-            />
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => onAttest(reference)}
-            disabled={!checked || busy}
-          >
-            {LICENSED_SAVE}
-          </Button>
-        </div>
+        )
       )}
     </li>
   )
@@ -161,9 +167,11 @@ export function LicensedInstrumentsCard() {
   const sold = list.filter((i) => i.rights === "never_ship")
   const error = messageOf(attest.error) ?? messageOf(withdraw.error)
   const busy = attest.isPending || withdraw.isPending
+  const { canEdit, note } = usePracticeAdminAccess()
 
   return (
     <SettingsCard title={LICENSED_TITLE} description={LICENSED_DESCRIPTION}>
+      {note && restricted.length > 0 && <PracticeAdminAccessNote note={note} />}
       {restricted.length === 0 && sold.length === 0 && (
         <p className="text-[13px] text-muted-foreground">{LICENSED_EMPTY}</p>
       )}
@@ -174,6 +182,7 @@ export function LicensedInstrumentsCard() {
             key={instrument.code}
             instrument={instrument}
             busy={busy}
+            canEdit={canEdit}
             onAttest={(reference) =>
               attest.mutate({
                 code: instrument.code,

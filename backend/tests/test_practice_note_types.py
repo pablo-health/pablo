@@ -41,6 +41,9 @@ from app.services.structured_llm_gateway import (
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+pytestmark = pytest.mark.usefixtures("signed_in_as_practice_admin")
+
+
 NOW = datetime(2026, 9, 23, tzinfo=UTC)
 
 COACH_SPEC: dict[str, Any] = {

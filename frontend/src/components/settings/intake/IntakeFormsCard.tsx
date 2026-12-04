@@ -31,6 +31,7 @@ import { PacketFromLink } from "./PacketFromLink"
 import { DocumentVersionPicker } from "./DocumentVersionPicker"
 import { NewDocumentInline } from "./NewDocumentInline"
 import { PacketClientTitle } from "./PacketClientTitle"
+import { PracticeAdminAccessNote, usePracticeAdminAccess } from "../practiceAdminAccess"
 import {
   ADD_PACKET,
   DRAFT_BADGE,
@@ -132,6 +133,7 @@ export function IntakeFormsCard() {
   const createVersion = useCreateIntakeVersion()
   const saveItems = useSaveIntakeItems()
   const publish = usePublishIntakeVersion()
+  const { canEdit, note } = usePracticeAdminAccess()
 
   // `?packet=<id>` opens that packet: see PacketFromLink, rendered below.
   const [openTemplateId, setOpenTemplateId] = useState<string | null>(null)
@@ -183,6 +185,7 @@ export function IntakeFormsCard() {
 
   return (
     <SettingsCard title={FORMS_TITLE} description={FORMS_DESCRIPTION}>
+      {note && <PracticeAdminAccessNote note={note} />}
       <Suspense fallback={null}>
         <PacketFromLink onPacket={setOpenTemplateId} />
       </Suspense>
@@ -215,8 +218,15 @@ export function IntakeFormsCard() {
 
               {open && version && (
                 <div className="mt-3 space-y-3 border-t border-border pt-3">
-                  <PacketName key={template.name} template={template} />
-                  <PacketClientTitle key={`title-${template.client_title ?? ""}`} template={template} />
+                  {canEdit && (
+                      <>
+                        <PacketName key={template.name} template={template} />
+                        <PacketClientTitle
+                          key={`title-${template.client_title ?? ""}`}
+                          template={template}
+                        />
+                      </>
+                  )}
                   <div className="flex items-center gap-2">
                     {template.versions.map((v) => (
                       <Button
@@ -229,7 +239,7 @@ export function IntakeFormsCard() {
                         {`Version ${v.version}`}
                       </Button>
                     ))}
-                    {version.published_at && (
+                    {version.published_at && canEdit && (
                       <Button
                         type="button"
                         size="sm"
@@ -247,6 +257,7 @@ export function IntakeFormsCard() {
                     onPublish={handlePublish}
                     saving={saveItems.isPending}
                     publishing={publish.isPending}
+                    readOnly={!canEdit}
                     publishError={messageOf(publish.error) ?? messageOf(saveItems.error)}
                     documents={publishedDocuments}
                     instruments={instruments ?? []}
@@ -273,6 +284,7 @@ export function IntakeFormsCard() {
         })}
       </ul>
 
+      {canEdit && (
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <PacketsBuildOptions />
         <Button
@@ -291,6 +303,7 @@ export function IntakeFormsCard() {
           {ADD_PACKET}
         </Button>
       </div>
+      )}
     </SettingsCard>
   )
 }
