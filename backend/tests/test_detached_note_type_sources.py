@@ -38,6 +38,9 @@ from fastapi.testclient import TestClient
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+pytestmark = pytest.mark.usefixtures("signed_in_as_practice_admin")
+
+
 BUILT_IN = "psychiatric_follow_up"
 COPY = "custom.our_follow_up"
 NOW = datetime(2026, 10, 9, 15, tzinfo=UTC)
