@@ -64,6 +64,7 @@ from ..services.intake_blank_form_service import (
     UploadNotCompleteError,
 )
 from ..settings import Settings, get_settings
+from .users import require_practice_admin
 
 if TYPE_CHECKING:
     from ..repositories.intake_blank_form import IntakeBlankFormRepository
@@ -188,7 +189,11 @@ def _response(row: Row) -> BlankFormResponse:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/init", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/init",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def init_blank_form_upload(
     body: InitBlankFormRequest,
     service: BlankForms,
@@ -230,7 +235,10 @@ def init_blank_form_upload(
     )
 
 
-@router.post("/{form_id}/finalize")
+@router.post(
+    "/{form_id}/finalize",
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def finalize_blank_form_upload(
     form_id: str,
     service: BlankForms,
@@ -279,7 +287,10 @@ def download_blank_form(
     return BlankFormDownloadUrlResponse(url=url)
 
 
-@router.delete("/{form_id}")
+@router.delete(
+    "/{form_id}",
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def delete_blank_form(
     form_id: str,
     service: BlankForms,

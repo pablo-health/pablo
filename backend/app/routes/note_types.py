@@ -55,6 +55,7 @@ from ..services.note_generation_service import (
 )
 from ..utcnow import utc_now
 from .notes import get_note_generation_service
+from .users import require_practice_admin
 
 if TYPE_CHECKING:
     from ..models import User
@@ -384,7 +385,11 @@ def get_note_type(
 _SLUG = Path(pattern=SLUG_PATTERN, description="The part of the key after 'custom.'.")
 
 
-@router.put("/custom/{slug}", response_model=NoteTypeSchema)
+@router.put(
+    "/custom/{slug}",
+    response_model=NoteTypeSchema,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def save_practice_note_type(
     spec: PracticeNoteTypeSpec,
     slug: str = _SLUG,
@@ -473,7 +478,7 @@ def _patch_refused(error: PatchError) -> RequestValidationError:
 @router.delete(
     "/custom/{slug}",
     response_model=NoteTypeSchema,
-    dependencies=[Depends(require_baa_acceptance)],
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
 )
 def retire_practice_note_type(
     slug: str = _SLUG,

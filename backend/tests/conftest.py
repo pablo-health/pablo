@@ -37,6 +37,7 @@ os.environ["ENABLE_PATIENT_PORTAL"] = "true"
 # a real Cloud Logging stream. Tests that specifically exercise the
 # dual-write re-enable the flag per-test (see TestCloudLoggingDualWrite).
 os.environ["AUDIT_DUAL_WRITE_ENABLED"] = "false"
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -164,6 +165,7 @@ from app.routes.sessions import (  # noqa: E402
 from app.routes.sessions import (  # noqa: E402
     get_session_repository,
 )
+from app.routes.users import require_practice_admin  # noqa: E402
 from app.services import AuditService, MockEhrNavigationService, get_audit_service  # noqa: E402
 from app.services.recording_consent import (  # noqa: E402
     RecordingConsentGate,
@@ -228,6 +230,18 @@ def practice_admins(monkeypatch: pytest.MonkeyPatch) -> InMemoryPracticeAdminRep
     repo = InMemoryPracticeAdminRepository()
     monkeypatch.setattr(app_repositories, "get_practice_admin_repository", lambda: repo)
     return repo
+
+
+@pytest.fixture
+def signed_in_as_practice_admin() -> Iterator[None]:
+    """Pass the owner-or-admin check on the shared app, as the owner would.
+
+    For suites about what a practice-content write does; who may make it is
+    proven in ``test_practice_content_admin_gate.py``.
+    """
+    app.dependency_overrides[require_practice_admin] = lambda: None
+    yield
+    app.dependency_overrides.pop(require_practice_admin, None)
 
 
 @pytest.fixture(autouse=True)

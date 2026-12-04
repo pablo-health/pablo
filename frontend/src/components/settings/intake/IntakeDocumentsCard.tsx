@@ -20,6 +20,10 @@ import {
 import { useDocumentUsage } from "@/hooks/useIntakePackets";
 import type { IntakeDocument } from "@/types/intakeDocuments";
 import {
+  PracticeAdminAccessNote,
+  usePracticeAdminAccess,
+} from "../practiceAdminAccess";
+import {
   ADD_DOCUMENT,
   DOCUMENTS_DESCRIPTION,
   DOCUMENTS_EMPTY,
@@ -191,6 +195,7 @@ export function IntakeDocumentsCard() {
   const saveDocument = useSaveIntakeDocument();
   const publish = usePublishIntakeDocument();
   const newVersion = useNewIntakeDocumentVersion();
+  const { canEdit, note } = usePracticeAdminAccess();
 
   const [openId, setOpenId] = useState<string | null>(null);
   // Closed until asked for: a packet's own editor picks and writes documents,
@@ -217,6 +222,7 @@ export function IntakeDocumentsCard() {
       </Button>
       {shown && (
         <div className="mt-2">
+          {note && <PracticeAdminAccessNote note={note} />}
           {list.length === 0 && (
             <p className="text-[13px] text-muted-foreground">
               {DOCUMENTS_EMPTY}
@@ -256,11 +262,13 @@ export function IntakeDocumentsCard() {
 
                   {open && (
                     <div className="mt-3 space-y-3 border-t border-border pt-3">
-                      {published ? (
+                      {published || !canEdit ? (
                         <>
-                          <p className="text-[13px] text-muted-foreground">
-                            {DOCUMENT_PUBLISHED_NOTICE}
-                          </p>
+                          {published && canEdit && (
+                            <p className="text-[13px] text-muted-foreground">
+                              {DOCUMENT_PUBLISHED_NOTICE}
+                            </p>
+                          )}
                           <div
                             className="prose-sm max-h-[22rem] overflow-y-auto rounded-xl border border-border p-3 text-sm text-foreground"
                             // Server-rendered from this version's markdown; see
@@ -269,19 +277,21 @@ export function IntakeDocumentsCard() {
                               __html: document.rendered_html,
                             }}
                           />
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              newVersion.mutate(document.id, {
-                                onSuccess: (draft) => setOpenId(draft.id),
-                              })
-                            }
-                            disabled={newVersion.isPending}
-                          >
-                            {NEW_DOCUMENT_VERSION_BUTTON}
-                          </Button>
+                          {canEdit && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  newVersion.mutate(document.id, {
+                                    onSuccess: (draft) => setOpenId(draft.id),
+                                  })
+                                }
+                                disabled={newVersion.isPending}
+                              >
+                                {NEW_DOCUMENT_VERSION_BUTTON}
+                              </Button>
+                          )}
                         </>
                       ) : (
                         <DocumentEditor
@@ -309,6 +319,7 @@ export function IntakeDocumentsCard() {
             })}
           </ul>
 
+          {canEdit && (
           <div className="mt-3">
             <Button
               type="button"
@@ -326,6 +337,7 @@ export function IntakeDocumentsCard() {
               {ADD_DOCUMENT}
             </Button>
           </div>
+          )}
         </div>
       )}
     </SettingsCard>

@@ -35,6 +35,9 @@ if TYPE_CHECKING:
     from app.models import User
     from app.repositories.audit import InMemoryAuditRepository
 
+pytestmark = pytest.mark.usefixtures("signed_in_as_practice_admin")
+
+
 TRANSCRIPT = {"format": "txt", "content": "[00:01] Therapist: Hello\n[00:03] Client: Hi"}
 DRAFT = {
     "fix": {"one_thing": "Ask for referrals by minute 12."},

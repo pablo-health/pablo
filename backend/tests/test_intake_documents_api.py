@@ -64,6 +64,9 @@ if TYPE_CHECKING:
 
     from app.repositories.audit import InMemoryAuditRepository
 
+pytestmark = pytest.mark.usefixtures("signed_in_as_practice_admin")
+
+
 BASE = "/api/intake/documents"
 PORTAL = "/api/patient/intake/documents"
 

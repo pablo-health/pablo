@@ -62,6 +62,7 @@ from ..services.intake_packet_service import (
     ItemConfigError,
     PublishedVersionError,
 )
+from .users import require_practice_admin
 
 if TYPE_CHECKING:
     from ..repositories.intake_packet import IntakePacketRepository
@@ -201,6 +202,7 @@ def document_usage(
     "/templates",
     response_model=IntakeTemplateResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
 )
 def create_template(
     body: CreateTemplateRequest,
@@ -222,7 +224,11 @@ def get_template(
     return _template_response(service, _require_template(service, template_id))
 
 
-@router.patch("/templates/{template_id}", response_model=IntakeTemplateResponse)
+@router.patch(
+    "/templates/{template_id}",
+    response_model=IntakeTemplateResponse,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def update_template(
     template_id: str,
     body: UpdateTemplateRequest,
@@ -248,6 +254,7 @@ def update_template(
     "/templates/{template_id}/versions",
     response_model=IntakeVersionDetailResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
 )
 def create_version(
     template_id: str,
@@ -284,6 +291,7 @@ def get_version(
 @router.put(
     "/templates/{template_id}/versions/{version_id}/items",
     response_model=IntakeVersionDetailResponse,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
 )
 def replace_items(
     template_id: str,
@@ -325,6 +333,7 @@ def replace_items(
 @router.post(
     "/templates/{template_id}/versions/{version_id}/publish",
     response_model=IntakeVersionDetailResponse,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
 )
 def publish_version(
     template_id: str,

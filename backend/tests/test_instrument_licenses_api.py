@@ -40,6 +40,9 @@ from fastapi.testclient import TestClient
 if TYPE_CHECKING:
     from app.services import AuditService
 
+pytestmark = pytest.mark.usefixtures("signed_in_as_practice_admin")
+
+
 BASE = "/api/intake/instruments"
 
 #: One of the registry's use-restricted measures. Any would do; this one is

@@ -36,6 +36,7 @@ from app.routes.intake_blank_forms import (
     get_intake_blank_form_service,
     get_patient_intake_blank_form_service,
 )
+from app.routes.users import require_practice_admin
 from app.services.audit_service import AuditService, get_audit_service
 from app.services.file_storage import FileStorageProvider, UploadTarget
 from app.services.intake_blank_form_service import IntakeBlankFormService
@@ -192,6 +193,7 @@ def app(
     built.dependency_overrides[get_intake_blank_form_service] = lambda: service
     built.dependency_overrides[get_patient_intake_blank_form_service] = lambda: service
     built.dependency_overrides[get_audit_service] = lambda: AuditService(audit_repo)
+    built.dependency_overrides[require_practice_admin] = lambda: None
     built.dependency_overrides[require_baa_acceptance] = lambda: User(
         id=_CLINICIAN,
         email="clinician@example.com",

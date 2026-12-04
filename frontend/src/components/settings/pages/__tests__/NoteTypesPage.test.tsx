@@ -15,6 +15,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 import { NoteTypesPage } from "../NoteTypesPage"
+import { PRACTICE_ADMIN_ONLY } from "../../practiceAdminAccess"
 import { renderWithProviders } from "@/test/renderWithProviders"
 import { ApiError } from "@/lib/api/client"
 import builtinNoteTypes from "@/test/fixtures/builtinNoteTypes.json"
@@ -48,6 +49,12 @@ vi.mock("@/lib/api/noteTypes", () => ({
   listDeriveReferences: (...a: unknown[]) => mockReferences(...a),
   listNoteTypeBases: (...a: unknown[]) => mockBases(...a),
   resolveNoteTypeSpec: (...a: unknown[]) => mockResolve(...a),
+}))
+
+let isPracticeAdmin = true
+
+vi.mock("@/components/settings/useSettingsPreferences", () => ({
+  useSettingsUserStatus: () => ({ data: { is_practice_admin: isPracticeAdmin } }),
 }))
 
 vi.mock("@/hooks/useSessions", () => ({
@@ -138,6 +145,7 @@ function based(base: NoteTypeBase, patch: Partial<NoteTypePatch>): PracticeNoteT
 }
 
 beforeEach(() => {
+  isPracticeAdmin = true
   mockBases.mockResolvedValue({ bases: [EVALUATION, FOLLOW_UP] })
   mockList.mockResolvedValue({ note_types: [SOAP, COACH] })
   mockGet.mockResolvedValue({ ...COACH, spec: COACH_SPEC })
@@ -169,6 +177,17 @@ describe("NoteTypesPage list", () => {
     await user.click(screen.getByRole("button", { name: "Retire" }))
 
     await waitFor(() => expect(mockRetire).toHaveBeenCalledWith("coach", undefined))
+  })
+
+  it("shows a clinician who is not a practice admin the types, with no way to change them", async () => {
+    isPracticeAdmin = false
+    renderWithProviders(<NoteTypesPage />)
+
+    expect(await screen.findByText("Coaching check-in")).toBeInTheDocument()
+    expect(screen.getByText(PRACTICE_ADMIN_ONLY)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Edit Coaching check-in" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Retire Coaching check-in" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "New note type" })).not.toBeInTheDocument()
   })
 })
 

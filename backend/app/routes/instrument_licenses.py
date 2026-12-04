@@ -50,6 +50,7 @@ from ..services.instrument_license_service import (
     InstrumentLicenseService,
     UnlicensableInstrumentError,
 )
+from .users import require_practice_admin
 
 if TYPE_CHECKING:
     from ..repositories.instrument_license import InstrumentLicenseRepository
@@ -127,6 +128,7 @@ def list_instruments(
     "/{instrument_code}/attestation",
     response_model=InstrumentAttestationResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
 )
 def attest_instrument(
     instrument_code: str,
@@ -164,6 +166,7 @@ def attest_instrument(
 @router.delete(
     "/{instrument_code}/attestation",
     response_model=InstrumentAttestationResponse,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
 )
 def revoke_instrument_attestation(
     instrument_code: str,

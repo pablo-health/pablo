@@ -69,6 +69,7 @@ from ..services.intake_document_service import (
     PublishedDocumentError,
     SignerRoleError,
 )
+from .users import require_practice_admin
 
 if TYPE_CHECKING:
     from ..repositories.intake_document import IntakeDocumentRepository
@@ -219,7 +220,12 @@ def list_documents(
     return [_response(row, values) for row in rows]
 
 
-@router.post("", response_model=IntakeDocumentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=IntakeDocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def create_document(
     body: CreateDocumentRequest,
     service: DocumentService,
@@ -266,7 +272,11 @@ def get_document(
     return _response(_require(service, document_id), values)
 
 
-@router.put("/{document_id}", response_model=IntakeDocumentResponse)
+@router.put(
+    "/{document_id}",
+    response_model=IntakeDocumentResponse,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def update_document(
     document_id: str,
     body: UpdateDocumentRequest,
@@ -292,7 +302,11 @@ def update_document(
     return _response(updated, values)
 
 
-@router.post("/{document_id}/publish", response_model=IntakeDocumentResponse)
+@router.post(
+    "/{document_id}/publish",
+    response_model=IntakeDocumentResponse,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def publish_document(
     document_id: str,
     request: Request,
@@ -333,6 +347,7 @@ def publish_document(
     "/{document_id}/new-version",
     response_model=IntakeDocumentResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
 )
 def new_version(
     document_id: str,
@@ -409,7 +424,11 @@ def list_starters(
     ]
 
 
-@starter_router.post("/{starter_key}", response_model=StarterAdoptedResponse)
+@starter_router.post(
+    "/{starter_key}",
+    response_model=StarterAdoptedResponse,
+    dependencies=[Depends(require_baa_acceptance), Depends(require_practice_admin)],
+)
 def adopt_starter(
     starter_key: str,
     request: Request,

@@ -13,10 +13,12 @@ import { basedOnLine } from "./basedModel"
 interface NoteTypeListProps {
   noteTypes: NoteTypeSchema[]
   onEdit: (key: string) => void
+  /** False for a clinician who may read the practice's types but not change them. */
+  canEdit: boolean
 }
 
 /** The practice's own note types, newest version of each, with edit and retire. */
-export function NoteTypeList({ noteTypes, onEdit }: NoteTypeListProps) {
+export function NoteTypeList({ noteTypes, onEdit, canEdit }: NoteTypeListProps) {
   const retire = useRetirePracticeNoteType()
   const [confirming, setConfirming] = useState<string | null>(null)
   const own = noteTypes.filter((t) => isPracticeKey(t.key) && t.version != null)
@@ -57,14 +59,16 @@ export function NoteTypeList({ noteTypes, onEdit }: NoteTypeListProps) {
                   </Button>
                 </>
               ) : (
-                <>
-                  <Button size="sm" variant="outline" aria-label={`Edit ${t.label}`} onClick={() => onEdit(t.key)}>
-                    Edit
-                  </Button>
-                  <Button size="sm" variant="ghost" aria-label={`Retire ${t.label}`} onClick={() => setConfirming(t.key)}>
-                    Retire
-                  </Button>
-                </>
+                canEdit && (
+                  <>
+                    <Button size="sm" variant="outline" aria-label={`Edit ${t.label}`} onClick={() => onEdit(t.key)}>
+                      Edit
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label={`Retire ${t.label}`} onClick={() => setConfirming(t.key)}>
+                      Retire
+                    </Button>
+                  </>
+                )
               )}
             </ListRow>
           ))}

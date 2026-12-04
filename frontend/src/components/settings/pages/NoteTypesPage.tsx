@@ -12,6 +12,7 @@ import {
   type PracticeNoteTypeSpec,
   type SampleVisit,
 } from "@/types/noteTypes"
+import { PracticeAdminAccessNote, usePracticeAdminAccess } from "../practiceAdminAccess"
 import { SettingsCard } from "../ui"
 import { BasedNoteTypeEditor } from "../noteTypes/BasedNoteTypeEditor"
 import { FromYourNotes } from "../noteTypes/FromYourNotes"
@@ -44,6 +45,7 @@ export function NoteTypesPage() {
   const [savedMessage, setSavedMessage] = useState<string | null>(null)
   const { data, isLoading, isError } = useNoteTypes()
   const { data: basesData } = useNoteTypeBases()
+  const { canEdit, note } = usePracticeAdminAccess()
   const bases = basesData?.bases ?? []
   const noteTypes = data?.note_types ?? []
   const takenKeys = noteTypes.map((t) => t.key)
@@ -127,23 +129,31 @@ export function NoteTypesPage() {
           {savedMessage}
         </p>
       )}
+      {note && (
+        <div className="mb-3">
+          <PracticeAdminAccessNote note={note} />
+        </div>
+      )}
       <NoteTypeList
         noteTypes={noteTypes}
+        canEdit={canEdit}
         onEdit={(key) => {
           setSavedMessage(null)
           setMode({ kind: "edit", key })
         }}
       />
-      <StartOptions
-        bases={bases}
-        onBlank={() => startNew(blankDraft())}
-        onBase={(base) => startBased(basedDraftFrom(base, { preferredSlug: base.slug }))}
-        onFromNotes={() => {
-          setSavedMessage(null)
-          setMode({ kind: "derive" })
-        }}
-        onImport={(spec) => startNew(draftFromSpec(spec, null))}
-      />
+      {canEdit && (
+        <StartOptions
+          bases={bases}
+          onBlank={() => startNew(blankDraft())}
+          onBase={(base) => startBased(basedDraftFrom(base, { preferredSlug: base.slug }))}
+          onFromNotes={() => {
+            setSavedMessage(null)
+            setMode({ kind: "derive" })
+          }}
+          onImport={(spec) => startNew(draftFromSpec(spec, null))}
+        />
+      )}
     </>
   )
 }

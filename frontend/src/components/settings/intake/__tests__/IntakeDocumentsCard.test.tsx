@@ -29,6 +29,7 @@ import {
   PUBLISHED_BADGE,
   USED_IN,
 } from "../intakeCopy"
+import { PRACTICE_ADMIN_ONLY } from "../../practiceAdminAccess"
 import type { IntakeDocument } from "@/types/intakeDocuments"
 
 const mockUseDocuments = vi.fn()
@@ -52,6 +53,12 @@ vi.mock("@/hooks/useIntakeDocuments", () => ({
   useSaveIntakeDocument: () => ({ mutate: mockSave, isPending: false, error: null }),
   usePublishIntakeDocument: () => ({ mutate: mockPublish, isPending: false, error: publishError }),
   useNewIntakeDocumentVersion: () => ({ mutate: mockNewVersion, isPending: false, error: null }),
+}))
+
+let isPracticeAdmin = true
+
+vi.mock("@/components/settings/useSettingsPreferences", () => ({
+  useSettingsUserStatus: () => ({ data: { is_practice_admin: isPracticeAdmin } }),
 }))
 
 const DRAFT: IntakeDocument = {
@@ -87,6 +94,7 @@ describe("IntakeDocumentsCard", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     publishError = null
+    isPracticeAdmin = true
     mockUseDocuments.mockReturnValue({ data: [DRAFT] })
     mockUseUsage.mockReturnValue({ data: [] })
   })
@@ -267,5 +275,38 @@ describe("IntakeDocumentsCard", () => {
     await user.click(screen.getByRole("button", { name: /Consent for treatment/ }))
 
     expect(screen.getByRole("alert")).toHaveTextContent("This version is already published.")
+  })
+
+  describe("for a clinician who is not the owner or a practice admin", () => {
+    beforeEach(() => {
+      isPracticeAdmin = false
+    })
+
+    it("shows a draft's words with nothing to change them", async () => {
+      const user = userEvent.setup()
+      renderOpen()
+
+      expect(screen.getByText(PRACTICE_ADMIN_ONLY)).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Add a document" })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole("button", { name: /Consent for treatment/ }))
+
+      expect(screen.getByText("Please read this.")).toBeInTheDocument()
+      expect(screen.queryByLabelText("Name")).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument()
+    })
+
+    it("offers no new version of a published one, and no line telling them to start one", async () => {
+      const user = userEvent.setup()
+      mockUseDocuments.mockReturnValue({ data: [PUBLISHED] })
+      renderOpen()
+
+      await user.click(screen.getByRole("button", { name: /Consent for treatment/ }))
+
+      expect(screen.getByText("The words that went live.")).toBeInTheDocument()
+      expect(screen.queryByText(DOCUMENT_PUBLISHED_NOTICE)).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: /new version/i })).not.toBeInTheDocument()
+    })
   })
 })
