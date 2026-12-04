@@ -124,6 +124,7 @@ def remove_member(
         str(body.default_receiver_id) if body.default_receiver_id else None,
         {str(pid): str(receiver) for pid, receiver in body.overrides.items()},
         allowed,
+        user.id,
     )
     now = utc_now()
     with session.begin_nested():

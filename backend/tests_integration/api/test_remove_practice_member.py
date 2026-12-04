@@ -11,6 +11,8 @@ wrong colleague; a leaver grant left in force; the leaver still resolving to
 the practice; a refused removal that wrote anything; the membership hook
 missed, called twice or called on a refusal; anyone but the owner or an admin
 removing, an admin removing an admin, the owner removable; and names in audit.
+Every test runs twice: with the owner's address on the practice, and blank, as
+the default practice of a self-hosted deployment has it.
 
 Run: ``make test-integration``.
 """
@@ -91,20 +93,26 @@ def _member_rows(practice_id: str, user_id: str, email: str, now: datetime) -> l
 
 def _delete_member(session: Session, user_id: str, email: str) -> None:
     from app.db.platform_models import (
+        BookingLinkRow,
         EmailTenantMappingRow,
         PlatformAllowedEmailRow,
         PlatformUserRow,
         PracticeMemberRow,
     )
 
+    session.query(BookingLinkRow).filter_by(user_id=user_id).delete()
     session.query(PracticeMemberRow).filter_by(user_id=user_id).delete()
     session.query(EmailTenantMappingRow).filter_by(email=email).delete()
     session.query(PlatformAllowedEmailRow).filter_by(email=email).delete()
     session.query(PlatformUserRow).filter_by(id=user_id).delete()
 
 
-@pytest.fixture(scope="module")
-def practice(engine: Engine) -> Iterator[tuple[str, str]]:
+@pytest.fixture(
+    scope="module",
+    params=[_STAFF[_OWNER][0], ""],
+    ids=["owner_email", "blank_owner_email"],
+)
+def practice(engine: Engine, request: pytest.FixtureRequest) -> Iterator[tuple[str, str]]:
     """``(practice_id, schema)`` with the owner, an admin, C, D and E."""
     from app.db.platform_models import PlatformUserRow, PracticeRow
     from app.db.provisioning import create_practice_schema
@@ -120,7 +128,7 @@ def practice(engine: Engine) -> Iterator[tuple[str, str]]:
                 id=practice_id,
                 name="Removals",
                 schema_name=schema,
-                owner_email=_STAFF[_OWNER][0],
+                owner_email=request.param,
                 owner_user_id=_OWNER,
                 created_at=now,
             )
@@ -150,7 +158,9 @@ def practice(engine: Engine) -> Iterator[tuple[str, str]]:
         conn.commit()
 
 
-def _chart(engine: Engine, schema: str, primary: str, first_name: str) -> str:
+def _chart(
+    engine: Engine, schema: str, primary: str, first_name: str, status: str = "active"
+) -> str:
     pid = str(uuid.uuid4())
     with engine.begin() as conn:
         _scoped(conn, schema, primary)
@@ -158,10 +168,10 @@ def _chart(engine: Engine, schema: str, primary: str, first_name: str) -> str:
             text(
                 "INSERT INTO patients (id, first_name, last_name, first_name_lower, "
                 "last_name_lower, status, session_count, created_at, updated_at) "
-                "VALUES (CAST(:pid AS uuid), :f, 'Client', lower(:f), 'client', 'active', 0, "
+                "VALUES (CAST(:pid AS uuid), :f, 'Client', lower(:f), 'client', :s, 0, "
                 "now(), now())"
             ),
-            {"pid": pid, "f": first_name},
+            {"pid": pid, "f": first_name, "s": status},
         )
         conn.execute(
             text(
@@ -320,6 +330,52 @@ def _access_rows(engine: Engine, leaver: _Leaver) -> tuple[bool, bool, bool]:
         )
 
 
+def _booking_link(engine: Engine, practice_id: str, user_id: str) -> str:
+    from app.db.platform_models import BookingLinkRow
+    from sqlalchemy.orm import Session as OrmSession
+
+    link_id, now = str(uuid.uuid4()), datetime.now(UTC)
+    with OrmSession(engine) as session:
+        session.add(
+            BookingLinkRow(
+                id=link_id,
+                slug=f"leaver-{link_id[:8]}",
+                user_id=user_id,
+                practice_id=practice_id,
+                host_name="Blair Bose",
+                title="Intro call",
+                appointment_type_id=str(uuid.uuid4()),
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+    return link_id
+
+
+def _link_active(engine: Engine, link_id: str) -> bool:
+    with engine.begin() as conn:
+        return conn.execute(
+            text("SELECT is_active FROM platform.booking_links WHERE id = CAST(:i AS uuid)"),
+            {"i": link_id},
+        ).scalar_one()
+
+
+def _primary_of(engine: Engine, schema: str, reader: str, pid: str) -> str:
+    with engine.begin() as conn:
+        _scoped(conn, schema, reader)
+        return str(
+            conn.execute(
+                text(
+                    "SELECT user_id FROM patient_clinicians WHERE patient_id = CAST(:p AS uuid)"
+                    " AND role = 'primary' AND (expires_at IS NULL OR expires_at > now())"
+                ),
+                {"p": pid},
+            ).scalar_one()
+        )
+
+
 def _remove(api: TestClient, acting: dict[str, str], who: str, leaver: str, body: dict) -> Response:
     acting["id"] = who
     return api.post(f"/api/practice/members/{leaver}/remove", json=body)
@@ -339,6 +395,7 @@ class TestRemove:
 
         practice_id, schema = practice
         b = leavers["clinician"]
+        link = _booking_link(engine, practice_id, b.id)
         acting["id"] = _OWNER
         listed = api.get(f"/api/practice/members/{b.id}/clients")
         assert listed.status_code == 200, listed.text
@@ -362,6 +419,7 @@ class TestRemove:
         assert _access_rows(engine, b) == (False, False, False)
         assert _resolve_practice(b.id, b.email) is None
         assert hook_calls == [(practice_id, b.id, "left")]
+        assert not _link_active(engine, link)
 
         # The co-treated client keeps C as primary.
         assert _opens(api, acting, _C, b.co_treated)
@@ -424,6 +482,82 @@ class TestRemove:
             assert refused.status_code == 422, refused.text
         assert _grants_in_force(engine, practice[1], b.id) == 4
         assert hook_calls == []
+
+    def test_a_client_who_is_not_the_leavers_is_refused_like_a_made_up_one(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+        hook_calls: list[tuple[str, str, str]],
+    ) -> None:
+        b = leavers["clinician"]
+        # C's own client, and the other leaver's: neither is b's to hand over.
+        for foreign in (b.co_treated, leavers["admin"].clients[0], str(uuid.uuid4())):
+            refused = _remove(
+                api, acting, _OWNER, b.id, {"default_receiver_id": _D, "overrides": {foreign: _D}}
+            )
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["error"]["code"] == "NOT_THEIR_CLIENT"
+        assert not _opens(api, acting, _D, b.co_treated)
+        assert not _opens(api, acting, _D, leavers["admin"].clients[0])
+        assert _grants_in_force(engine, practice[1], b.id) == 4
+        assert hook_calls == []
+
+
+class TestPendingCharts:
+    """A chart still being created is not in the dialog, and never blocks the removal."""
+
+    def test_a_leaver_whose_only_chart_is_pending_is_removed_from_the_dialog(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        from app.db.platform_models import PlatformUserRow
+        from sqlalchemy.orm import Session as OrmSession
+
+        practice_id, schema = practice
+        user_id = str(uuid.uuid4())
+        email = f"pending-{user_id[:8]}@example.com"
+        now = datetime.now(UTC)
+        with OrmSession(engine) as session:
+            session.add(PlatformUserRow(id=user_id, email=email, name="Pat Pend", created_at=now))
+            session.flush()
+            session.add_all(_member_rows(practice_id, user_id, email, now))
+            session.commit()
+        _PEOPLE[user_id] = (email, "Pat Pend")
+        leavers["pending"] = _Leaver(user_id, email, [], "")
+        held = _chart(engine, schema, user_id, "Hold", status="pending")
+
+        acting["id"] = _OWNER
+        listed = api.get(f"/api/practice/members/{user_id}/clients")
+        assert listed.json()["clients"] == []
+        removed = _remove(
+            api, acting, _OWNER, user_id, {"default_receiver_id": None, "overrides": {}}
+        )
+        assert removed.status_code == 200, removed.text
+        assert _grants_in_force(engine, schema, user_id) == 0
+        assert _primary_of(engine, schema, _OWNER, held) == _OWNER
+
+    def test_overrides_only_hand_a_pending_chart_to_one_of_their_receivers(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        b = leavers["clinician"]
+        held = _chart(engine, practice[1], b.id, "Hold", status="pending")
+        x, y, z = b.clients
+        removed = _remove(api, acting, _OWNER, b.id, {"overrides": {x: _D, y: _D, z: _D}})
+        assert removed.status_code == 200, removed.text
+        assert removed.json() == {"clients_handed_over": 4}
+        assert _primary_of(engine, practice[1], _D, held) == _D
 
 
 class TestWhoMayRemove:

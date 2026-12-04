@@ -23,7 +23,8 @@ from sqlalchemy import select, update
 from ..api_errors import BadRequestError, ForbiddenError, NotFoundError, UnprocessableEntityError
 from ..db import read_once_as
 from ..db.models import PatientClinicianRow, PatientRow
-from ..db.platform_models import PracticeMemberRow
+from ..db.platform_models import BookingLinkRow, PracticeMemberRow
+from ..db.practice_owner import is_owner, is_owner_or_admin
 from ..models.enums import ClinicianRole
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres._grants import grant_in_force
@@ -45,7 +46,7 @@ class PrimaryChart:
     patient_id: str
     first_name: str
     last_name: str
-    #: A chart still being created; it is handed over but not listed.
+    #: A chart still being created: not listed, and always given a receiver (``hand_over``).
     pending: bool
 
 
@@ -107,19 +108,21 @@ def check_leaver(
     users: UserRepository,
     admins: PracticeAdminRepository,
 ) -> Leaver:
-    """Refuse a removal the caller may not make. The caller is the owner or an admin."""
-    # Here, not at the top: routes.users imports the services package.
-    from ..routes.users import _is_practice_owner
-
+    """Refuse a removal the caller may not make: only the owner or an admin removes."""
+    if not is_owner_or_admin(practice, caller):
+        raise ForbiddenError(
+            "Only the practice owner or a practice admin can remove a clinician",
+            code="NOT_PRACTICE_ADMIN",
+        )
     user = users.get(leaver_id)
     if user is None or leaver_id not in practice_clinicians(session, practice.schema_name):
         raise NotFoundError("No clinician with that id in this practice", code="NOT_A_CLINICIAN")
-    if leaver_id == practice.owner_user_id or _is_practice_owner(practice, user):
+    if is_owner(practice, user):
         raise BadRequestError(
             "The practice owner can't be removed from the practice", code="PRACTICE_OWNER"
         )
     is_admin = admins.is_admin(leaver_id)
-    if is_admin and not _is_practice_owner(practice, caller):
+    if is_admin and not is_owner(practice, caller):
         raise ForbiddenError(
             "Only the practice owner can remove a practice admin", code="NOT_PRACTICE_OWNER"
         )
@@ -139,8 +142,12 @@ def hand_over(
     default_receiver: str | None,
     overrides: dict[str, str],
     allowed: list[str],
+    caller_id: str,
 ) -> dict[str, str]:
-    """Each chart's receiver: its override, else the default. Refuses gaps and strangers."""
+    """Each chart's receiver: its override, else the default. Refuses gaps and strangers.
+
+    A pending chart is not in the dialog, so it falls back to any named receiver, then the caller.
+    """
     chart_ids = {chart.patient_id for chart in charts}
     if set(overrides) - chart_ids:
         raise UnprocessableEntityError(
@@ -151,8 +158,11 @@ def hand_over(
         raise UnprocessableEntityError(
             "Clients can only go to another clinician in this practice", code="NOT_A_CLINICIAN"
         )
+    fallback = default_receiver or next(iter(overrides.values()), None) or caller_id
     plan = {
-        chart.patient_id: overrides.get(chart.patient_id) or default_receiver for chart in charts
+        chart.patient_id: overrides.get(chart.patient_id)
+        or (fallback if chart.pending else default_receiver)
+        for chart in charts
     }
     if any(receiver is None for receiver in plan.values()):
         raise BadRequestError(
@@ -164,7 +174,7 @@ def hand_over(
 def remove(
     session: Session, leaver: Leaver, plan: dict[str, str], removed_by: str, now: datetime
 ) -> list[str]:
-    """End the leaver's grants, give each client its receiver, and cut the leaver's access.
+    """End the leaver's grants and booking links, give each client its receiver, cut access.
 
     Returns the clients whose grants were ended. Runs in one savepoint.
     """
@@ -184,5 +194,10 @@ def remove(
             by_receiver.setdefault(receiver, []).append(patient_id)
         for receiver, patient_ids in by_receiver.items():
             grant(session, receiver, patient_ids, ClinicianRole.PRIMARY, removed_by, now)
+        session.execute(
+            update(BookingLinkRow)
+            .where(BookingLinkRow.user_id == leaver_id, BookingLinkRow.is_active)
+            .values(is_active=False, updated_at=now)
+        )
         PostgresAllowlistRepository(session).remove(leaver.email)
     return [str(row[0]) for row in ended]
