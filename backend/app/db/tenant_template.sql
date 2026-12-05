@@ -752,6 +752,98 @@ CREATE TABLE __TENANT_SCHEMA__.google_created_calendars (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.group_attendance (
+    group_session_id uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    status character varying(20) NOT NULL,
+    arrived_at timestamp with time zone,
+    excused_source character varying(20),
+    marked_by uuid,
+    marked_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_group_attendance_excused_source CHECK (((excused_source IS NULL) OR (((status)::text = 'excused'::text) AND ((excused_source)::text = ANY ((ARRAY['portal'::character varying, 'clinician'::character varying])::text[]))))),
+    CONSTRAINT ck_group_attendance_status CHECK (((status)::text = ANY ((ARRAY['present'::character varying, 'late'::character varying, 'absent'::character varying, 'excused'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.group_leaders (
+    group_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    role character varying(20) NOT NULL,
+    CONSTRAINT ck_group_leaders_role CHECK (((role)::text = ANY ((ARRAY['lead'::character varying, 'co_lead'::character varying])::text[])))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.group_memberships (
+    id uuid NOT NULL,
+    group_id uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    status character varying(20) NOT NULL,
+    waitlist_position integer,
+    joined_at timestamp with time zone NOT NULL,
+    left_at timestamp with time zone,
+    fee_override_cents integer,
+    CONSTRAINT ck_group_memberships_fee_override CHECK ((fee_override_cents >= 0)),
+    CONSTRAINT ck_group_memberships_left_at CHECK ((((status)::text = 'left'::text) = (left_at IS NOT NULL))),
+    CONSTRAINT ck_group_memberships_status CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'waitlisted'::character varying, 'left'::character varying])::text[]))),
+    CONSTRAINT ck_group_memberships_waitlist_position CHECK ((((status)::text = 'waitlisted'::text) = (waitlist_position IS NOT NULL)))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.group_sessions (
+    id uuid NOT NULL,
+    group_id uuid NOT NULL,
+    start_at timestamp with time zone NOT NULL,
+    end_at timestamp with time zone NOT NULL,
+    status character varying(20) DEFAULT 'scheduled'::character varying NOT NULL,
+    summary_topics text,
+    summary_exercises text,
+    summary_plan text,
+    summary_status character varying(20) DEFAULT 'draft'::character varying NOT NULL,
+    signed_by uuid,
+    signed_at timestamp with time zone,
+    CONSTRAINT ck_group_sessions_signed_at CHECK ((((summary_status)::text = 'signed'::text) = (signed_at IS NOT NULL))),
+    CONSTRAINT ck_group_sessions_status CHECK (((status)::text = ANY ((ARRAY['scheduled'::character varying, 'in_progress'::character varying, 'ended'::character varying, 'cancelled'::character varying])::text[]))),
+    CONSTRAINT ck_group_sessions_summary_status CHECK (((summary_status)::text = ANY ((ARRAY['draft'::character varying, 'signed'::character varying])::text[]))),
+    CONSTRAINT ck_group_sessions_times CHECK ((end_at > start_at))
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.groups (
+    id uuid NOT NULL,
+    name character varying(200) NOT NULL,
+    kind character varying(20) NOT NULL,
+    capacity integer NOT NULL,
+    fee_cents integer DEFAULT 0 NOT NULL,
+    place character varying(20) NOT NULL,
+    room text,
+    video_link text,
+    weekday smallint NOT NULL,
+    start_time time without time zone NOT NULL,
+    duration_minutes integer NOT NULL,
+    starts_on date NOT NULL,
+    ends_on date,
+    note_shape character varying(30) NOT NULL,
+    status character varying(20) DEFAULT 'active'::character varying NOT NULL,
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_groups_capacity CHECK ((capacity > 0)),
+    CONSTRAINT ck_groups_dates CHECK (((ends_on IS NULL) OR (ends_on >= starts_on))),
+    CONSTRAINT ck_groups_duration CHECK ((duration_minutes > 0)),
+    CONSTRAINT ck_groups_fee CHECK ((fee_cents >= 0)),
+    CONSTRAINT ck_groups_kind CHECK (((kind)::text = ANY ((ARRAY['therapy'::character varying, 'education'::character varying, 'skills'::character varying])::text[]))),
+    CONSTRAINT ck_groups_note_shape CHECK (((note_shape)::text = ANY ((ARRAY['summary_and_member_note'::character varying, 'summary_and_attendance'::character varying])::text[]))),
+    CONSTRAINT ck_groups_place CHECK (((place)::text = ANY ((ARRAY['in_person'::character varying, 'video'::character varying])::text[]))),
+    CONSTRAINT ck_groups_status CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'ended'::character varying])::text[]))),
+    CONSTRAINT ck_groups_weekday CHECK (((weekday >= 0) AND (weekday <= 6)))
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.homework_assignments (
     id uuid NOT NULL,
     patient_id uuid NOT NULL,
@@ -1081,8 +1173,9 @@ CREATE TABLE __TENANT_SCHEMA__.patient_charges (
     settled_by_charge_id character varying(128),
     method character varying(16),
     payment_reference character varying(64),
+    group_session_id uuid,
     CONSTRAINT ck_patient_charges_amount_positive CHECK ((amount_cents > 0)),
-    CONSTRAINT ck_patient_charges_kind CHECK (((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying, 'patient_resp'::character varying, 'contractual_adjustment'::character varying, 'write_off'::character varying, 'credit'::character varying])::text[]))),
+    CONSTRAINT ck_patient_charges_kind CHECK (((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying, 'patient_resp'::character varying, 'contractual_adjustment'::character varying, 'write_off'::character varying, 'credit'::character varying, 'missed_session_fee'::character varying])::text[]))),
     CONSTRAINT ck_patient_charges_method CHECK (((method IS NULL) OR ((method)::text = ANY ((ARRAY['card'::character varying, 'cash'::character varying, 'check'::character varying, 'other'::character varying])::text[])))),
     CONSTRAINT ck_patient_charges_method_kind CHECK ((((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying])::text[])) = (method IS NOT NULL))),
     CONSTRAINT ck_patient_charges_other_has_reference CHECK ((((method)::text IS DISTINCT FROM 'other'::text) OR (payment_reference IS NOT NULL))),
@@ -1809,10 +1902,12 @@ CREATE TABLE __TENANT_SCHEMA__.scheduling_policy (
     intake_forms_due_hours integer DEFAULT 48 NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    missed_session_fee_cents integer,
     CONSTRAINT ck_scheduling_policy_cancel_cutoff CHECK ((cancel_cutoff_hours >= 0)),
     CONSTRAINT ck_scheduling_policy_intake_forms_due CHECK ((intake_forms_due_hours >= 0)),
     CONSTRAINT ck_scheduling_policy_max_horizon CHECK ((max_horizon_days > 0)),
     CONSTRAINT ck_scheduling_policy_min_notice CHECK ((min_notice_hours >= 0)),
+    CONSTRAINT ck_scheduling_policy_missed_fee CHECK ((missed_session_fee_cents >= 0)),
     CONSTRAINT ck_scheduling_policy_new_patient_flow CHECK (((new_patient_flow)::text = ANY ((ARRAY['consult'::character varying, 'intake'::character varying])::text[]))),
     CONSTRAINT ck_scheduling_policy_pending_hold CHECK ((pending_hold_hours > 0)),
     CONSTRAINT ck_scheduling_policy_reschedule_cutoff CHECK ((reschedule_cutoff_hours >= 0)),
@@ -1957,7 +2052,8 @@ CREATE TABLE __TENANT_SCHEMA__.therapy_sessions (
     transcription_job_metadata jsonb,
     client_present_end_seconds double precision,
     source_signer text,
-    source_document_id uuid
+    source_document_id uuid,
+    group_session_id uuid
 );
 
 
@@ -2142,6 +2238,31 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.google_calendar_tokens
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.google_created_calendars
     ADD CONSTRAINT google_created_calendars_pkey PRIMARY KEY (user_id, calendar_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_attendance
+    ADD CONSTRAINT group_attendance_pkey PRIMARY KEY (group_session_id, patient_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_leaders
+    ADD CONSTRAINT group_leaders_pkey PRIMARY KEY (group_id, user_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_memberships
+    ADD CONSTRAINT group_memberships_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_sessions
+    ADD CONSTRAINT group_sessions_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.groups
+    ADD CONSTRAINT groups_pkey PRIMARY KEY (id);
 
 
 
@@ -2490,6 +2611,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.external_calendar_events
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_sessions
+    ADD CONSTRAINT uq_group_sessions_group_start UNIQUE (group_id, start_at);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.intake_documents
     ADD CONSTRAINT uq_intake_documents_version UNIQUE (document_key, version);
 
@@ -2792,6 +2918,22 @@ CREATE INDEX ix_external_calendar_events_user_answer ON __TENANT_SCHEMA__.extern
 
 
 CREATE INDEX ix_good_faith_estimates_patient_id ON __TENANT_SCHEMA__.good_faith_estimates USING btree (patient_id);
+
+
+
+CREATE INDEX ix_group_attendance_patient_id ON __TENANT_SCHEMA__.group_attendance USING btree (patient_id);
+
+
+
+CREATE INDEX ix_group_leaders_user_id ON __TENANT_SCHEMA__.group_leaders USING btree (user_id);
+
+
+
+CREATE INDEX ix_group_memberships_patient_id ON __TENANT_SCHEMA__.group_memberships USING btree (patient_id);
+
+
+
+CREATE INDEX ix_group_sessions_start_at ON __TENANT_SCHEMA__.group_sessions USING btree (start_at);
 
 
 
@@ -3155,6 +3297,10 @@ CREATE INDEX ix_therapy_sessions_deleted_at_partial ON __TENANT_SCHEMA__.therapy
 
 
 
+CREATE INDEX ix_therapy_sessions_group_session_id ON __TENANT_SCHEMA__.therapy_sessions USING btree (group_session_id);
+
+
+
 CREATE INDEX ix_therapy_sessions_patient_id ON __TENANT_SCHEMA__.therapy_sessions USING btree (patient_id);
 
 
@@ -3192,6 +3338,10 @@ CREATE UNIQUE INDEX uq_appointments_user_start_active ON __TENANT_SCHEMA__.appoi
 
 
 CREATE UNIQUE INDEX uq_good_faith_estimates_draft_key ON __TENANT_SCHEMA__.good_faith_estimates USING btree (draft_key) WHERE (draft_key IS NOT NULL);
+
+
+
+CREATE UNIQUE INDEX uq_group_memberships_live ON __TENANT_SCHEMA__.group_memberships USING btree (group_id, patient_id) WHERE ((status)::text <> 'left'::text);
 
 
 
@@ -3589,6 +3739,36 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.good_faith_estimates
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_attendance
+    ADD CONSTRAINT group_attendance_group_session_id_fkey FOREIGN KEY (group_session_id) REFERENCES __TENANT_SCHEMA__.group_sessions(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_attendance
+    ADD CONSTRAINT group_attendance_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_leaders
+    ADD CONSTRAINT group_leaders_group_id_fkey FOREIGN KEY (group_id) REFERENCES __TENANT_SCHEMA__.groups(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_memberships
+    ADD CONSTRAINT group_memberships_group_id_fkey FOREIGN KEY (group_id) REFERENCES __TENANT_SCHEMA__.groups(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_memberships
+    ADD CONSTRAINT group_memberships_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_sessions
+    ADD CONSTRAINT group_sessions_group_id_fkey FOREIGN KEY (group_id) REFERENCES __TENANT_SCHEMA__.groups(id);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.homework_assignments
     ADD CONSTRAINT homework_assignments_note_id_fkey FOREIGN KEY (note_id) REFERENCES __TENANT_SCHEMA__.notes(id) ON DELETE SET NULL;
 
@@ -3900,6 +4080,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.tasks
 
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.therapy_sessions
+    ADD CONSTRAINT therapy_sessions_group_session_id_fkey FOREIGN KEY (group_session_id) REFERENCES __TENANT_SCHEMA__.group_sessions(id) ON DELETE SET NULL;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.therapy_sessions
     ADD CONSTRAINT therapy_sessions_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
 
 
@@ -3983,6 +4168,12 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.google_calendar_settings FORCE ROW LEVEL SECU
 ALTER TABLE ONLY __TENANT_SCHEMA__.google_calendar_tokens FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.google_created_calendars FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_attendance FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_memberships FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.group_sessions FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.homework_assignments FORCE ROW LEVEL SECURITY;
 
@@ -4112,6 +4303,12 @@ ALTER TABLE __TENANT_SCHEMA__.google_calendar_tokens ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.google_created_calendars ENABLE ROW LEVEL SECURITY;
 
+ALTER TABLE __TENANT_SCHEMA__.group_attendance ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE __TENANT_SCHEMA__.group_memberships ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE __TENANT_SCHEMA__.group_sessions ENABLE ROW LEVEL SECURITY;
+
 ALTER TABLE __TENANT_SCHEMA__.homework_assignments ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.ical_sync_configs ENABLE ROW LEVEL SECURITY;
@@ -4226,6 +4423,16 @@ CREATE POLICY rls_grant_read ON __TENANT_SCHEMA__.therapy_sessions FOR SELECT US
 
 COMMENT ON POLICY rls_grant_read ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-fingerprint-v1-b784731885ee3ba703eb70c91a3fe08c77c22d4a82872429590988408c8bcc12';
 
+CREATE POLICY rls_group_session_access ON __TENANT_SCHEMA__.group_sessions USING (((EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.group_leaders gl
+  WHERE ((gl.group_id = group_sessions.group_id) AND ((gl.user_id)::text = current_setting('app.current_user_id'::text, true))))) OR (EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.practice_admins pa
+  WHERE ((pa.user_id)::text = current_setting('app.current_user_id'::text, true)))) OR (EXISTS ( SELECT 1
+   FROM platform.practices p
+  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.group_sessions'::text)))::oid = ('__TENANT_SCHEMA__.group_sessions'::regclass)::oid))))));
+
+COMMENT ON POLICY rls_group_session_access ON __TENANT_SCHEMA__.group_sessions IS 'rls-fingerprint-v1-97860ed71159795206a91fde356fda704a4a633d171fd2c595854f1fc316fa79';
+
 CREATE POLICY rls_note_access ON __TENANT_SCHEMA__.notes USING ((((NOT restricted) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying)) OR (restricted AND ((author_user_id)::text = current_setting('app.current_user_id'::text, true)))));
 
 COMMENT ON POLICY rls_note_access ON __TENANT_SCHEMA__.notes IS 'rls-fingerprint-v1-32ba5c337260ce18807032cf7189eff3c9e3e445c239c91400afa41480ff8743';
@@ -4283,6 +4490,14 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.eligibility_refresh_it
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.good_faith_estimates USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
 COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.good_faith_estimates IS 'rls-fingerprint-v1-85364b18ce6c2931c2df688b09806581d8e356f73926dd10755c0731bf656c81';
+
+CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.group_attendance USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
+
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.group_attendance IS 'rls-fingerprint-v1-d1f287f14e96f9bef42dc4d4b30112d3af874cca3730b0fdb2814b8d89dc37c3';
+
+CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.group_memberships USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
+
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-1234bd6ca205aa72d416b5d9f3626d5fa3a87eb9ea5d145608ca2efeb029b226';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.homework_assignments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 

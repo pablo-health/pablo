@@ -96,6 +96,9 @@ class Shape(Enum):
     #: (``rls_practice_answers``): a calendar's answers are any armed
     #: clinician's, a clinician's own and the old unscoped rows are their owner's.
     PRACTICE_ANSWERS = "practice_answers"
+    #: ``group_sessions`` (``rls_group_session_access``): the group's leaders and
+    #: the practice's admins.
+    GROUP_SESSION = "group_session_access"
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,7 @@ _CLASSIFY_BY_COLUMN: list[tuple[str, Shape]] = [
 #: Reached only when neither of the scoping columns is present.
 _CLASSIFY_FALLBACK_RULES: list[tuple[str, Shape]] = [
     ("chat_messages", Shape.CHAT_MESSAGES),
+    ("group_sessions", Shape.GROUP_SESSION),
     ("compliance_documents", Shape.UPLOADER),
 ]
 
@@ -254,6 +258,15 @@ def _practice_answer(_schema: str, _table: str) -> str:
     )
 
 
+def _group_session(schema: str, table: str) -> str:
+    """Mirrors ``rls_group_session_access`` by its leader arm only, so a session of
+    a group with no leader counts as orphaned even if an admin could read it."""
+    return (
+        f"NOT EXISTS (SELECT 1 FROM {schema}.group_leaders gl "  # noqa: S608 — schema/table are validated identifiers, never user input
+        f"WHERE gl.group_id = {schema}.{table}.group_id)"
+    )
+
+
 #: One entry per shape. A dispatch table rather than a branch chain so that
 #: adding a shape without its predicate is a KeyError at the point of use —
 #: loud — instead of a fall-through that reports the table clean.
@@ -268,6 +281,7 @@ _ORPHAN_PREDICATE = {
     Shape.NOTE_CHILD: _note_child,
     Shape.CHAT_MESSAGES: _chat_message,
     Shape.PRACTICE_ANSWERS: _practice_answer,
+    Shape.GROUP_SESSION: _group_session,
 }
 
 

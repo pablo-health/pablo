@@ -276,9 +276,12 @@ class TherapySessionRow(Base):
     source_document_id: Mapped[str | None] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("patient_documents.id", ondelete="SET NULL")
     )
-    # Soft-delete marker (THERAPY-nyb). NULL = live row; non-null hides the
-    # session (and JSONB transcript payload) from normal reads.
+    # Soft-delete marker: non-null hides the session and its transcript from normal reads.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set on a member's row from a group session; its transcript stays empty.
+    group_session_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("group_sessions.id", ondelete="SET NULL"), index=True
+    )
 
 
 class NoteRow(Base):
@@ -3007,10 +3010,8 @@ class SchedulingPolicyRow(Base):
     what an appointment IS; this says what the practice allows to happen to its
     calendar. Singleton, pinned by ``CHECK (id = 1)``, so a save upserts.
 
-    Every gate defaults off or strict — ``self_book_existing`` and
-    ``self_book_new`` false, ``self_book_mode`` ``request`` rather than
-    ``auto`` — because a practice upgrading into this code must not discover
-    that patients can suddenly book it.
+    Every gate defaults off or strict (no self-booking, ``request`` mode): a
+    practice upgrading into this code must not find patients suddenly booking.
 
     Whether a PARTICULAR type may be self-booked lives on
     ``appointment_types.self_bookable``. Two switches deliberately: this one is
@@ -3031,6 +3032,8 @@ class SchedulingPolicyRow(Base):
     #: The furthest ahead anything may be booked, whatever a type says.
     max_horizon_days: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     cancel_cutoff_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
+    #: What a group member is charged for missing without notice; NULL charges nothing.
+    missed_session_fee_cents: Mapped[int | None] = mapped_column(Integer)
     reschedule_cutoff_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
     #: How long a request-mode booking holds its slot before the sweep releases it.
     pending_hold_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=72)
@@ -3065,6 +3068,7 @@ class SchedulingPolicyRow(Base):
         CheckConstraint("min_notice_hours >= 0", name="ck_scheduling_policy_min_notice"),
         CheckConstraint("max_horizon_days > 0", name="ck_scheduling_policy_max_horizon"),
         CheckConstraint("cancel_cutoff_hours >= 0", name="ck_scheduling_policy_cancel_cutoff"),
+        CheckConstraint("missed_session_fee_cents >= 0", name="ck_scheduling_policy_missed_fee"),
         CheckConstraint(
             "reschedule_cutoff_hours >= 0", name="ck_scheduling_policy_reschedule_cutoff"
         ),
@@ -4256,25 +4260,16 @@ CHARGE_STATUSES: tuple[str, ...] = (
 DEFAULT_CHARGE_CURRENCY = "usd"
 
 #: What a ledger row IS, as distinct from how its charge attempt ended
-#: (``CHARGE_STATUSES``). Before insurance there was one kind — the full-rate
-#: charge for a visit — so rows predating this column read as ``session``,
-#: hence the default.
+#: (``CHARGE_STATUSES``). Rows from before the column read as ``session``.
 #:
-#: ``copay`` is the client's share taken at the visit; ``patient_resp`` what
-#: the payer's remittance says they owe after adjudication. ``payment`` is
-#: money collected against a bill somebody else raised, deliberately distinct
-#: from ``session``: a session charge is itself a bill, so settling a
-#: ``patient_resp`` with one would re-bill the amount it was paying off.
-#: ``contractual_adjustment`` is the gap between the practice's rate and the
-#: payer's allowed amount — a participating practice agrees never to bill it,
-#: so it explains the arithmetic and is owed by nobody. ``write_off`` is money
-#: the practice decides not to collect; ``credit`` money held on the client's
-#: behalf, usually an over-collected copay.
-#:
-#: Only ``session`` and ``patient_resp`` are ever OWED; ``session``, ``copay``
-#: and ``payment`` COLLECT. ``session`` is both, which is what makes a paid
-#: self-pay visit net to zero. Nothing here encodes that — the arithmetic lives
-#: in :func:`app.payments.balance.patient_balance`.
+#: ``copay`` is the client's share taken at the visit; ``patient_resp`` what the
+#: payer's remittance says they owe. ``payment`` settles a bill somebody else
+#: raised; settling one with a ``session`` row would re-bill it.
+#: ``contractual_adjustment`` is the gap to the payer's allowed amount, owed by
+#: nobody; ``write_off`` money the practice will not collect; ``credit`` money
+#: held for the client. ``missed_session_fee`` is a group member's charge for
+#: missing without notice. ``session`` and ``patient_resp`` are OWED, ``session``,
+#: ``copay`` and ``payment`` COLLECT: see :func:`app.payments.balance.patient_balance`.
 CHARGE_KINDS: tuple[str, ...] = (
     "session",
     "copay",
@@ -4283,6 +4278,7 @@ CHARGE_KINDS: tuple[str, ...] = (
     "contractual_adjustment",
     "write_off",
     "credit",
+    "missed_session_fee",
 )
 
 #: Why a practice stopped trying to collect. Required on a ``write_off`` row
@@ -4378,9 +4374,9 @@ class PatientChargeRow(Base):
     ``stripe_payment_intent_id``. A ledger written only on success would lose
     exactly the cases somebody needs to look at.
 
-    ``appointment_id`` is nullable and a soft reference with no foreign key: a
-    charge need not hang off an appointment (a late-cancellation fee, a
-    balance), and an appointment can be deleted while the money record must not.
+    ``appointment_id`` and ``group_session_id`` are soft references with no foreign
+    key: a charge need not hang off a visit, and a visit may be deleted while the
+    money record must not.
     """
 
     __tablename__ = "patient_charges"
@@ -4476,8 +4472,9 @@ class PatientChargeRow(Base):
     # Native uuid so the schema's ``has_patient_access`` policy applies.
     patient_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
 
-    # Soft reference to ``appointments.id``, nullable — see the docstring.
+    # Soft references to ``appointments.id`` and ``group_sessions.id`` — see the docstring.
     appointment_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False), nullable=True)
+    group_session_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False), nullable=True)
 
     # What this row IS. Defaulted in the database as well as here: every row
     # written before the column existed is a full-rate session charge, and the
@@ -5388,5 +5385,6 @@ class ImportRecordRow(Base):
 from . import (  # noqa: E402, F401
     eligibility_refresh_models,
     good_faith_estimate_models,
+    group_session_models,
     portal_passkey_models,
 )
