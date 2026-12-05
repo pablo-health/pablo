@@ -16,6 +16,7 @@
  */
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { givePatient } from "../fixtures/scenarios"
 
 test("opening a chart reads the charge list without a server error", async ({
@@ -50,7 +51,7 @@ test("the payments section says cards are not set up, and nothing else", async (
   })
 
   await page.goto(`/dashboard/patients/${patient.id}`)
-  await page.getByRole("tab", { name: /Billing/ }).click()
+  await chartMenuLink(page, /Billing/).click()
 
   const payments = page.getByRole("region", { name: "Payments" })
   await expect(payments.getByText("Card payments are not set up for this practice.")).toBeVisible()
@@ -68,7 +69,7 @@ test("a payment recorded without cards shows in the charge history", async ({
   const patient = await givePatient(api)
 
   await page.goto(`/dashboard/patients/${patient.id}`)
-  await page.getByRole("tab", { name: /Billing/ }).click()
+  await chartMenuLink(page, /Billing/).click()
   await page.getByRole("button", { name: "Record payment" }).click()
   await page.getByLabel("Amount").fill("80.00")
   await page.getByRole("combobox", { name: /how it arrived/i }).click()

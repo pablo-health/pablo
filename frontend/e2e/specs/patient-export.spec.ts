@@ -23,6 +23,7 @@ import type { Download, Page, Response } from "@playwright/test"
 import Ajv2020 from "ajv/dist/2020.js"
 import JSZip from "jszip"
 import { expect, test } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { parseCsv } from "../fixtures/csv"
 import { defaultIntakeVersion, fillTheFormIn } from "../fixtures/intake"
 import {
@@ -274,7 +275,7 @@ test.describe("patient export", () => {
 
     // A document filed on the chart the way a clinician files one.
     const records = fixtureFile("records.pdf", "application/pdf")
-    await page.getByRole("tab", { name: /Documents/ }).click()
+    await chartMenuLink(page, /Documents/).click()
     await page.getByTestId("patient-document-file-input").setInputFiles(toInputFile(records))
     await expect(
       page.getByRole("listitem").filter({ hasText: records.name }),
@@ -455,7 +456,7 @@ test.describe("patient export billing", () => {
     // The payment, recorded the way a clinician records one: from the
     // chart's Billing tab, a cheque with its number.
     await page.goto(`/dashboard/patients/${patient.id}`)
-    await page.getByRole("tab", { name: /Billing/ }).click()
+    await chartMenuLink(page, /Billing/).click()
     await page.getByRole("button", { name: "Record payment" }).click()
     await page.getByLabel("Amount").fill("150.00")
     await page.getByRole("combobox", { name: /how it arrived/i }).click()

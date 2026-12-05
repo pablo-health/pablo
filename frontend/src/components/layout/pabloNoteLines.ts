@@ -106,7 +106,7 @@ const baseLines: PabloNoteLine[] = [
   },
   {
     id: "superbills",
-    text: "Download a superbill for any date range from a {person}’s Billing tab.",
+    text: "Download a superbill for any date range under Billing in a {person}’s chart.",
   },
   {
     id: "passkeys",

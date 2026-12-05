@@ -8,6 +8,7 @@
 
 import type { Page } from "@playwright/test"
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { givePatient } from "../fixtures/scenarios"
 
 async function openPatients(page: Page): Promise<void> {
@@ -274,7 +275,7 @@ test.describe("Patient Management", () => {
 
     await page.getByText(`Dx-${timestamp} Client`).click()
     await expect(page.getByTestId("chart-diagnoses")).toHaveText("Diagnoses:Adjustment disorder")
-    await page.getByRole("tab", { name: /Problems/ }).click()
+    await chartMenuLink(page, /Problems/).click()
     await expect(
       page.getByTestId("problem-row").filter({ hasText: "Adjustment disorder" }),
     ).toBeVisible()
@@ -336,12 +337,12 @@ test.describe("Patient Management", () => {
       await expect(page.getByRole("heading", { name: `Detail-${timestamp} View` })).toBeVisible()
     })
 
-    test("detail page shows back to patients link", async ({ signedInPage: page }) => {
+    test("the chart menu leads back to all clients", async ({ signedInPage: page }) => {
       const timestamp = Date.now()
       await createPatientViaDialog(page, `Back-${timestamp}`, "Test")
       await page.getByText(`Back-${timestamp} Test`).click()
 
-      await page.getByRole("link", { name: /back to clients/i }).click()
+      await chartMenuLink(page, "All clients").click()
 
       await expect(page).toHaveURL(/\/dashboard\/patients$/)
       await expect(page.getByRole("heading", { name: /^clients$/i })).toBeVisible()
