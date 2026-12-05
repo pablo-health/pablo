@@ -56,6 +56,8 @@ from app.auth.service import (
 from app.main import app
 from app.route_introspection import iter_api_routes
 
+from tests.dependency_tree import has_dependency
+
 if TYPE_CHECKING:
     from fastapi.routing import APIRoute
 
@@ -85,18 +87,11 @@ SECURITY_MARKERS: dict[str, tuple] = {
 }
 
 
-def _has_dependency(dependant, target_callables: tuple) -> bool:
-    """True if any of ``target_callables`` appears anywhere in this tree."""
-    if dependant.call in target_callables:
-        return True
-    return any(_has_dependency(sub, target_callables) for sub in dependant.dependencies)
-
-
 def _classify(route: APIRoute) -> str | None:
     """Return the first matching marker name, or None if the route is
     not classified by any of them."""
     for name, marker in SECURITY_MARKERS.items():
-        if _has_dependency(route.dependant, marker):
+        if has_dependency(route.dependant, marker):
             return name
     return None
 

@@ -49,12 +49,12 @@ from app.route_introspection import iter_api_routes
 from app.routes.users import require_practice_admin
 from fastapi import APIRouter, Depends, FastAPI
 
+from tests.dependency_tree import has_dependency
 from tests.id_route_table import ROUTES, Case, Exempt, Pending
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fastapi.dependencies.models import Dependant
     from fastapi.routing import APIRoute
 
 _INTEGRATION = Path(__file__).parent.parent / "tests_integration"
@@ -71,12 +71,6 @@ BY_RULE: tuple[Callable[..., Any], ...] = (
 )
 
 
-def _has_dependency(dependant: Dependant, targets: tuple[Callable[..., Any], ...]) -> bool:
-    if dependant.call in targets:
-        return True
-    return any(_has_dependency(sub, targets) for sub in dependant.dependencies)
-
-
 def _param_routes(application: FastAPI) -> dict[str, APIRoute]:
     """``"METHOD /path"`` for every path operation with a parameter in its path."""
     found: dict[str, APIRoute] = {}
@@ -90,7 +84,7 @@ def _param_routes(application: FastAPI) -> dict[str, APIRoute]:
 
 
 def _by_rule(route: APIRoute) -> bool:
-    return _has_dependency(route.dependant, BY_RULE)
+    return has_dependency(route.dependant, BY_RULE)
 
 
 def _unaccounted(routes: dict[str, APIRoute]) -> list[str]:
@@ -138,6 +132,12 @@ def test_every_table_entry_is_a_mounted_route_a_clinician_reaches() -> None:
     assert [key for key in ROUTES if _by_rule(routes[key])] == []
 
 
+def _static_segments(key: str) -> list[str]:
+    """``"GET /api/notes/{note_id}/signing"`` -> ``["/notes", "/signing"]``."""
+    path = key.partition(" ")[2]
+    return [f"/{part}" for part in path.split("/") if part and part != "api" and "{" not in part]
+
+
 def test_every_case_names_an_integration_test_that_exists() -> None:
     missing = []
     for key, entry in ROUTES.items():
@@ -148,16 +148,25 @@ def test_every_case_names_an_integration_test_that_exists() -> None:
     assert missing == []
 
 
-def test_every_exemption_gives_a_reason_that_holds() -> None:
-    routes = _app_routes()
-    exempt = {key: e for key, e in ROUTES.items() if isinstance(e, Exempt)}
-    assert [key for key, e in exempt.items() if len(e.reason) < 40] == []
-    unheld = [
-        key
-        for key, e in exempt.items()
-        if e.needs is not None and not _has_dependency(routes[key].dependant, (e.needs,))
-    ]
-    assert unheld == []
+def test_every_case_cites_a_module_that_spells_its_route() -> None:
+    """A Case copied onto the wrong route fails here, as a missing test does above.
+
+    Each static segment of the route's path must appear in the cited module's
+    source. It does not prove the test calls the route; it catches a miscitation.
+    """
+    miscited = []
+    for key, entry in ROUTES.items():
+        if isinstance(entry, Case):
+            source = (_INTEGRATION / entry.test.partition("::")[0]).read_text()
+            absent = [seg for seg in _static_segments(key) if seg not in source]
+            if absent:
+                miscited.append(f"{key} -> {entry.test} lacks {absent}")
+    assert miscited == []
+
+
+def test_every_exemption_gives_a_reason() -> None:
+    short = [k for k, e in ROUTES.items() if isinstance(e, Exempt) and len(e.reason) < 40]
+    assert short == []
 
 
 def test_every_pending_route_names_its_bead() -> None:

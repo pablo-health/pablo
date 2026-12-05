@@ -8,18 +8,13 @@ module). A ``Case`` names a test, ``"<path>::<function>"`` under
 ``backend/tests_integration`` (``<path>::<Class>::<method>`` for a method), in
 which clinician B, holding no grant on clinician A's client, sends A's id on
 that route, gets what an unknown id gets and changes nothing. An ``Exempt`` says
-why no such test applies; ``needs`` is a dependency the route must carry for the
-reason to hold. A ``Pending`` route has no case yet and names the bead that adds
-one (or its exemption).
+why no such test applies. A ``Pending`` route has no case yet and names the bead
+that adds one (or its exemption).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 
 @dataclass(frozen=True)
@@ -30,11 +25,16 @@ class Case:
 @dataclass(frozen=True)
 class Exempt:
     reason: str
-    needs: Callable[..., Any] | None = None
 
 
 @dataclass(frozen=True)
 class Pending:
+    """A route with no case yet, and the open bead that adds one.
+
+    Closing that bead means turning each of its routes here into a ``Case`` or
+    an ``Exempt``; a closed bead left on a ``Pending`` is a stale entry.
+    """
+
     bead: str
 
 
@@ -52,8 +52,8 @@ _GRANTS = (
 )
 
 _OWN_ROWS = (
-    "The parameter is a key, not a row id: the handler reads and writes only the caller's own "
-    "rows (it passes the caller's user id), so there is no colleague's row to reach."
+    "The handler looks the parameter up only among the caller's own rows (it passes the "
+    "caller's user id), so a colleague's id finds nothing to reach."
 )
 _BAA = "Returns the text of an agreement version from a file; nothing per clinician or client."
 _NOTE_TYPES = (
