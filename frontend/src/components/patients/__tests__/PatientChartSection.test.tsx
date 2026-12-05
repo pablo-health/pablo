@@ -1,20 +1,15 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * PatientChartTabs tests (PABLO-6x5.2 shell + PABLO-6x5.4 notes preview)
- *
- * Covers the default tab, tab switching, the count badges wired to the
- * list hooks, and the Notes-tab preview: 3-most-recent rows with type and
- * draft/finalized badges, click-through routing, and the empty state; and
- * the Billing tab, which holds Balance, Payments and Insurance as sections
- * and still answers links that name them as tabs.
+ * The open section of a client's chart: which one `?tab=` opens, the Notes
+ * preview (recent rows, routing, the empty state), and Billing, which holds
+ * Balance, Rate, Payments and Insurance and answers links that name them.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor, within } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { PatientChartTabs } from "../PatientChartTabs"
+import { PatientChartSection } from "../PatientChartSection"
 import { ToastProvider } from "@/components/ui/Toast"
 import { createMockNote } from "@/test/factories"
 import * as notesApi from "@/lib/api/notes"
@@ -63,7 +58,7 @@ const createWrapper = () => {
   return Wrapper
 }
 
-describe("PatientChartTabs", () => {
+describe("PatientChartSection", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     authLoading = false
@@ -137,7 +132,7 @@ describe("PatientChartTabs", () => {
       data: [createMockNote({ id: "n3", note_type: "dap", session_id: null })],
       total: 1,
     })
-    render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
+    render(<PatientChartSection patientId="p1" />, { wrapper: createWrapper() })
 
     expect(await screen.findByText("DAP")).toBeInTheDocument()
     expect(screen.queryByText("dap")).not.toBeInTheDocument()
@@ -156,7 +151,7 @@ describe("PatientChartTabs", () => {
       ],
       total: 2,
     })
-    render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
+    render(<PatientChartSection patientId="p1" />, { wrapper: createWrapper() })
 
     await waitFor(() =>
       expect(screen.getAllByTestId("only-you-badge")).toHaveLength(1),
@@ -166,11 +161,10 @@ describe("PatientChartTabs", () => {
     expect(within(row as HTMLElement).getByText("psychotherapy")).toBeInTheDocument()
   })
 
-  it("defaults to the Notes tab and previews recent notes", async () => {
-    render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
+  it("opens on Notes and previews recent notes", async () => {
+    render(<PatientChartSection patientId="p1" />, { wrapper: createWrapper() })
 
-    const notesTab = screen.getByRole("tab", { name: /notes/i })
-    expect(notesTab).toHaveAttribute("data-state", "active")
+    expect(screen.getByRole("heading", { level: 2, name: "Notes" })).toBeInTheDocument()
 
     await waitFor(() => {
       expect(screen.getByText("soap")).toBeInTheDocument()
@@ -184,7 +178,7 @@ describe("PatientChartTabs", () => {
   })
 
   it("routes session notes to the session and standalone notes to their edit page", async () => {
-    render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
+    render(<PatientChartSection patientId="p1" />, { wrapper: createWrapper() })
 
     const soapRow = await screen.findByText("soap")
     expect(soapRow.closest("a")).toHaveAttribute(
@@ -202,7 +196,7 @@ describe("PatientChartTabs", () => {
       data: [],
       total: 0,
     })
-    render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
+    render(<PatientChartSection patientId="p1" />, { wrapper: createWrapper() })
 
     await waitFor(() => {
       expect(screen.getByText(/no notes yet/i)).toBeInTheDocument()
@@ -219,10 +213,10 @@ describe("PatientChartTabs", () => {
       total: 0,
     })
     authLoading = true
-    const { rerender } = render(<PatientChartTabs patientId="p1" />, {
+    const { rerender } = render(<PatientChartSection patientId="p1" />, {
       wrapper: createWrapper(),
     })
-    const panel = screen.getByRole("tabpanel")
+    const panel = screen.getByRole("region", { name: "Notes" })
 
     expect(screen.queryByText(/no notes yet/i)).not.toBeInTheDocument()
     expect(
@@ -231,7 +225,7 @@ describe("PatientChartTabs", () => {
     expect(notesApi.listNotesForPatient).not.toHaveBeenCalled()
 
     authLoading = false
-    rerender(<PatientChartTabs patientId="p1" />)
+    rerender(<PatientChartSection patientId="p1" />)
 
     expect(await screen.findByText(/no notes yet/i)).toBeInTheDocument()
     expect(
@@ -239,45 +233,27 @@ describe("PatientChartTabs", () => {
     ).toBeInTheDocument()
   })
 
-  it("switches to the Documents tab and mounts the documents panel", async () => {
-    const user = userEvent.setup()
-    render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
+  it("opens ?tab=documents on the documents panel and nothing else", () => {
+    render(<PatientChartSection patientId="p1" tab="documents" />, { wrapper: createWrapper() })
 
-    await user.click(screen.getByRole("tab", { name: /documents/i }))
-
-    expect(screen.getByRole("tab", { name: /documents/i })).toHaveAttribute(
-      "data-state",
-      "active",
-    )
+    expect(screen.getByRole("heading", { level: 2, name: "Documents" })).toBeInTheDocument()
     // PatientDocuments renders its upload control; the mocked list is
     // empty so it falls through to the empty state.
     expect(
       screen.getByRole("button", { name: /upload document/i }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/no documents uploaded yet/i)).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: /view all notes/i })).not.toBeInTheDocument()
   })
 
-  it("shows count badges sourced from the list hooks", async () => {
-    render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
-
-    const notesTab = screen.getByRole("tab", { name: /notes/i })
-    const documentsTab = screen.getByRole("tab", { name: /documents/i })
-    await waitFor(() => {
-      expect(within(notesTab).getByText("2")).toBeInTheDocument()
-      expect(within(documentsTab).getByText("1")).toBeInTheDocument()
-    })
+  it("has no tab row: the sidebar's chart menu moves between sections", () => {
+    render(<PatientChartSection patientId="p1" />, { wrapper: createWrapper() })
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
   })
 
-  it("puts balance, rate, payments and insurance under one Billing tab", async () => {
-    const user = userEvent.setup()
-    render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
+  it("puts balance, rate, payments and insurance under one Billing section", () => {
+    render(<PatientChartSection patientId="p1" tab="billing" />, { wrapper: createWrapper() })
 
-    for (const gone of [/^payments/i, /^balance/i, /^insurance/i]) {
-      expect(screen.queryByRole("tab", { name: gone })).not.toBeInTheDocument()
-    }
-    await user.click(screen.getByRole("tab", { name: /billing/i }))
-
-    const panel = screen.getByRole("tabpanel")
+    const panel = screen.getByRole("region", { name: "Billing" })
     const sections = within(panel)
       .getAllByRole("region")
       .map((region) => region.id)
@@ -299,10 +275,8 @@ describe("PatientChartTabs", () => {
     })
 
     const sectionsOnBilling = async () => {
-      const user = userEvent.setup()
-      render(<PatientChartTabs patientId="p1" />, { wrapper: createWrapper() })
-      await user.click(screen.getByRole("tab", { name: /billing/i }))
-      return within(screen.getByRole("tabpanel"))
+      render(<PatientChartSection patientId="p1" tab="billing" />, { wrapper: createWrapper() })
+      return within(screen.getByRole("region", { name: "Billing" }))
         .getAllByRole("region")
         .map((region) => region.id)
     }
@@ -328,7 +302,7 @@ describe("PatientChartTabs", () => {
     })
   })
 
-  describe("links to the tabs Billing replaced", () => {
+  describe("links to the sections Billing replaced", () => {
     const scrolledTo: string[] = []
 
     beforeEach(() => {
@@ -343,30 +317,24 @@ describe("PatientChartTabs", () => {
       delete (Element.prototype as Partial<Element>).scrollIntoView
     })
 
-    it.each(["balance", "payments", "insurance"])(
+    it.each(["balance", "rate", "payments", "insurance"])(
       "opens ?tab=%s on Billing, scrolled to that section",
       (section) => {
-        render(<PatientChartTabs patientId="p1" initialTab={section} />, {
+        render(<PatientChartSection patientId="p1" tab={section} />, {
           wrapper: createWrapper(),
         })
 
-        expect(screen.getByRole("tab", { name: /billing/i })).toHaveAttribute(
-          "data-state",
-          "active",
-        )
+        expect(screen.getByRole("heading", { level: 2, name: "Billing" })).toBeInTheDocument()
         expect(scrolledTo).toEqual([`billing-${section}`])
       },
     )
 
     it("opens ?tab=billing at the top", () => {
-      render(<PatientChartTabs patientId="p1" initialTab="billing" />, {
+      render(<PatientChartSection patientId="p1" tab="billing" />, {
         wrapper: createWrapper(),
       })
 
-      expect(screen.getByRole("tab", { name: /billing/i })).toHaveAttribute(
-        "data-state",
-        "active",
-      )
+      expect(screen.getByRole("heading", { level: 2, name: "Billing" })).toBeInTheDocument()
       expect(scrolledTo).toEqual([])
     })
   })

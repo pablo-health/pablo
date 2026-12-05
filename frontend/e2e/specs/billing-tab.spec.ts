@@ -15,6 +15,7 @@
  */
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { givePatient } from "../fixtures/scenarios"
 
 test("a practice without card processing reads Billing with no errors in it", async ({
@@ -25,11 +26,11 @@ test("a practice without card processing reads Billing with no errors in it", as
 
   await page.goto(`/dashboard/patients/${patient.id}`)
   for (const gone of [/^Payments/, /^Balance/, /^Insurance/]) {
-    await expect(page.getByRole("tab", { name: gone })).toHaveCount(0)
+    await expect(chartMenuLink(page, gone)).toHaveCount(0)
   }
-  await page.getByRole("tab", { name: /Billing/ }).click()
+  await chartMenuLink(page, /Billing/).click()
 
-  const billing = page.getByRole("tabpanel")
+  const billing = page.getByRole("region", { name: "Billing", exact: true })
   await expect(billing.getByRole("region", { name: "Balance" })).toBeVisible()
   await expect(billing.getByRole("button", { name: "Record payment" })).toBeVisible()
 
@@ -58,9 +59,9 @@ for (const section of ["payments", "insurance"] as const) {
 
     await page.goto(`/dashboard/patients/${patient.id}?tab=${section}`)
 
-    await expect(page.getByRole("tab", { name: /Billing/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
+    await expect(chartMenuLink(page, /Billing/)).toHaveAttribute(
+      "aria-current",
+      "page",
     )
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeInViewport()
   })

@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto"
 import type { Page } from "@playwright/test"
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { givePatient } from "../fixtures/scenarios"
 
 type Session = { id: string; status: string }
@@ -23,7 +24,7 @@ type Appointment = { id: string }
 
 async function openHistory(page: Page, patientId: string): Promise<void> {
   await page.goto(`/dashboard/patients/${patientId}?tab=history`)
-  await expect(page.getByRole("tab", { name: /History/ })).toHaveAttribute("data-state", "active")
+  await expect(chartMenuLink(page, /History/)).toHaveAttribute("aria-current", "page")
 }
 
 /** Do ``save`` and wait until the server has the value, so a reload reads it back. */

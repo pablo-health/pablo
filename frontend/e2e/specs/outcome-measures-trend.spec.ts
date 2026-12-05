@@ -15,6 +15,7 @@
 import type { Locator } from "@playwright/test"
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { BROWSER_TIME_ZONE } from "../fixtures/clock"
 import { givePatient } from "../fixtures/scenarios"
 
@@ -80,8 +81,8 @@ test("the Measures tab trends a client's PHQ-9 scores in date order, with the se
   expect(october).toMatchObject({ total_score: 7, severity: "mild" })
 
   await page.goto(`/dashboard/patients/${patient.id}`)
-  await page.getByRole("tab", { name: /Measures/ }).click()
-  const tab = page.getByRole("tabpanel")
+  await chartMenuLink(page, /Measures/).click()
+  const tab = page.getByRole("region", { name: "Measures", exact: true })
 
   await expect(tab.getByRole("heading", { name: "PHQ-9" })).toBeVisible()
   await expect(tab.getByText("2 administrations")).toBeVisible()

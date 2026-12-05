@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import {
   givePatient,
   giveTranscribedSession,
@@ -23,20 +24,20 @@ test("the patient chart renders without browser errors", async ({ signedInPage: 
   await expect(
     page.getByRole("heading", { name: `${patient.first_name} ${patient.last_name}` }),
   ).toBeVisible()
-  await expect(page.getByRole("heading", { name: "Chart", exact: true })).toBeVisible()
-  await expect(page.getByRole("tab", { name: /Notes/ })).toBeVisible()
-  await expect(page.getByRole("tab", { name: /Documents/ })).toBeVisible()
+  await expect(page.getByRole("region", { name: "Notes", exact: true })).toBeVisible()
+  await expect(chartMenuLink(page, /Notes/)).toBeVisible()
+  await expect(chartMenuLink(page, /Documents/)).toBeVisible()
   expect(pageErrors).toEqual([])
   expect(consoleErrors).toEqual([])
 })
 
 /**
  * What a client's chart shows, by the labels on the screen: the header facts,
- * the Chart card's tabs, and the Notes tab both empty and with notes. Each
+ * the chart menu's sections, and Notes both empty and with notes. Each
  * assertion names the label a clinician reads, so a renamed label fails here.
  */
 test.describe("What is in a client's chart", () => {
-  test("a new chart's header and its tabs", async ({ signedInPage: page, api }) => {
+  test("a new chart's header and its sections", async ({ signedInPage: page, api }) => {
     const patient = await givePatient(api, {
       email: `chart-${Date.now()}@example.com`,
       phone: "(555) 010-0199",
@@ -62,22 +63,22 @@ test.describe("What is in a client's chart", () => {
     await expect(page.getByTestId("chart-diagnoses")).toHaveText("Diagnoses:None recorded")
     await expect(page.getByTestId("chart-allergies")).toContainText("Allergies:Not recorded")
 
-    // The Chart card's tabs, in order, opening on Notes.
-    const tabs = page.getByRole("tab")
-    await expect(tabs).toHaveText([
+    // The sidebar is the chart's menu: its sections in order, opening on Notes.
+    const sections = page.getByRole("navigation", { name: "Chart" }).getByRole("listitem")
+    await expect(sections).toHaveText([
       "Notes",
-      "Intake",
-      "Documents",
-      "Measures",
-      "Homework",
       "Problems",
-      "History",
       "Diagnoses",
       "Medications",
+      "History",
+      "Measures",
+      "Homework",
+      "Intake",
+      "Documents",
       "Billing",
     ])
-    await expect(page.getByRole("tab", { name: "Notes" })).toHaveAttribute("data-state", "active")
-    const notes = page.getByRole("tabpanel")
+    await expect(chartMenuLink(page, "Notes")).toHaveAttribute("aria-current", "page")
+    const notes = page.getByRole("region", { name: "Notes", exact: true })
     await expect(notes.getByText("No notes yet for this client.")).toBeVisible()
     await expect(notes.getByRole("button", { name: /new note/i })).toBeVisible()
   })
@@ -109,13 +110,13 @@ test.describe("What is in a client's chart", () => {
     )
   })
 
-  test("a diagnosis added on the Problems tab shows in the header", async ({
+  test("a diagnosis added on Problems shows in the header", async ({
     signedInPage: page,
     api,
   }) => {
     const patient = await givePatient(api)
     await page.goto(`/dashboard/patients/${patient.id}`)
-    await page.getByRole("tab", { name: /Problems/ }).click()
+    await chartMenuLink(page, /Problems/).click()
     await expect(page.getByText("No diagnoses recorded.")).toBeVisible()
 
     const form = page.getByRole("form", { name: "Add a diagnosis" })
@@ -154,8 +155,8 @@ test.describe("What is in a client's chart", () => {
     const hrefFor = (visit: BilledVisit) => `/dashboard/sessions/${visit.sessionId}`
     await page.goto(`/dashboard/patients/${patient.id}`)
 
-    await expect(page.getByRole("tab", { name: "Notes 4" })).toBeVisible()
-    const notes = page.getByRole("tabpanel")
+    await expect(chartMenuLink(page, "Notes 4")).toBeVisible()
+    const notes = page.getByRole("region", { name: "Notes", exact: true })
     const rows = notes.getByRole("listitem")
     await expect(rows).toHaveCount(3)
     // Which three, and in what order: the last three finalized, newest first.
