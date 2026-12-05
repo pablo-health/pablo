@@ -225,9 +225,8 @@ class SchedulingService:
     ) -> Appointment:
         """Create a single appointment.
 
-        Required keys in data: patient_id, title, start_at, end_at, duration_minutes.
-        Optional: appointment_type_id, session_type, video_link, video_platform,
-        notes.
+        Required keys in data: patient_id, title, start_at, end_at and
+        duration_minutes; every other key is optional.
 
         ``tz`` is the zone availability rules are evaluated in — see
         ``AvailabilityEngine.check_conflicts``. Defaults to UTC.
@@ -273,6 +272,7 @@ class SchedulingService:
             status=status,
             pending_expires_at=pending_expires_at,
             confirmation_token_hash=data.get("confirmation_token_hash"),
+            manage_token_hash=data.get("manage_token_hash"),
             session_type=str(data.get("session_type", "individual")),
             appointment_type_id=data.get("appointment_type_id"),
             video_link=data.get("video_link"),
@@ -623,7 +623,7 @@ class SchedulingService:
         #     make the next sync delete or overwrite the wrong one.
         #   session_id — the clinical session, which belongs to the encounter
         #     that did or did not happen at the original time.
-        #   confirmation_token_hash — a credential minted for the old hold.
+        #   confirmation_token_hash, manage_token_hash — the old hold's credentials.
         #   reminder_24h_sent / reminder_1h_sent — reminders for the new time
         #     have not been sent, and resetting them is the point.
         #   client_link_notice — the new time has not been sent to the client

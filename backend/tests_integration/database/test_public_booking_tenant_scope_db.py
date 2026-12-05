@@ -582,3 +582,59 @@ class TestInsuranceOffer:
             {"pid": patient.id},
         ).scalar_one()
         assert coverage == 1
+
+
+class TestHoldLookups:
+    """The two Postgres lookups a hold's confirm and manage steps rest on."""
+
+    def _chart(self, session: Session, email: str) -> Patient:
+        return PostgresPatientRepository(session).create(
+            Patient(
+                id=str(uuid.uuid4()),
+                first_name="Chart",
+                last_name="Holder",
+                email=email,
+                created_at=_now(),
+                updated_at=_now(),
+            ),
+            _OWNER_A,
+        )
+
+    def test_sole_match_is_none_when_two_charts_share_the_address(
+        self, pg_session: Session
+    ) -> None:
+        _resolve(_SLUG_A, get_booking_link_repository(), get_user_repository())
+        repo = PostgresPatientRepository(pg_session)
+        email = f"shared-{uuid.uuid4().hex[:8]}@example.com"
+
+        first = self._chart(pg_session, email)
+        assert repo.find_sole_by_email(email.upper(), _OWNER_A).id == first.id  # type: ignore[union-attr]
+
+        self._chart(pg_session, email)
+        assert repo.find_sole_by_email(email, _OWNER_A) is None
+        assert repo.find_by_email(email, _OWNER_A).id == first.id  # type: ignore[union-attr]
+
+    def test_manage_hash_finds_its_appointment(self, pg_session: Session) -> None:
+        _resolve(_SLUG_A, get_booking_link_repository(), get_user_repository())
+        chart = self._chart(pg_session, f"hold-{uuid.uuid4().hex[:8]}@example.com")
+        start_at = datetime.combine(_BOOKING_DATE, datetime.min.time(), UTC) + timedelta(hours=20)
+        appt_repo = PostgresAppointmentRepository(pg_session)
+        held = SchedulingService(appt_repo).create_appointment(
+            _OWNER_A,
+            data={
+                "patient_id": chart.id,
+                "title": "Consultation",
+                "start_at": start_at,
+                "end_at": start_at + timedelta(minutes=30),
+                "duration_minutes": 30,
+                "confirmation_token_hash": "c" * 64,
+                "manage_token_hash": "m" * 64,
+            },
+        )
+
+        found = appt_repo.get_by_manage_token_hash(_OWNER_A, "m" * 64)
+        assert found is not None
+        assert found.id == held.id
+        assert found.manage_token_hash == "m" * 64
+        assert appt_repo.get_by_manage_token_hash(_OWNER_A, "c" * 64) is None
+        assert appt_repo.get_by_manage_token_hash(_OWNER_B, "m" * 64) is None

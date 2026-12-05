@@ -1020,7 +1020,11 @@ def test_required_link_places_a_hold_and_emails_a_confirmation(
     token = re.search(r"token=(\S+)", message.text).group(1)  # type: ignore[union-attr]  # match is guaranteed by the assert above
     assert hashlib.sha256(token.encode()).hexdigest() == appt.confirmation_token_hash
     assert "Please call ahead" not in message.text
-    assert body["manage_url"] == f"{manage_prefix}{token}"
+    # The response goes to whoever filled in the form, so it carries its own
+    # manage token, never the one mailed to the address.
+    manage_token = body["manage_url"][len(manage_prefix) :]
+    assert manage_token != token
+    assert hashlib.sha256(manage_token.encode()).hexdigest() == appt.manage_token_hash
 
     patient = public_client.patient_repo.get(appt.patient_id, OWNER_ID)
     assert patient is not None
@@ -1689,7 +1693,9 @@ def test_confirm_attaches_to_neither_chart_when_two_share_the_address(
         public_client, "intro-call", f"{date_str}T09:00:00Z", email="client@example.com"
     )
     held = _only_appointment(public_client)
-    resp = public_client.post("/api/public/booking-links/intro-call/confirm", json={"token": emailed})
+    resp = public_client.post(
+        "/api/public/booking-links/intro-call/confirm", json={"token": emailed}
+    )
     assert resp.status_code == 200
 
     booked_on = _stored(public_client, held.id).patient_id
@@ -1710,7 +1716,9 @@ def test_confirm_never_attaches_to_a_pending_chart(
         public_client, "intro-call", f"{date_str}T09:00:00Z", email="client@example.com"
     )
     held = _only_appointment(public_client)
-    resp = public_client.post("/api/public/booking-links/intro-call/confirm", json={"token": emailed})
+    resp = public_client.post(
+        "/api/public/booking-links/intro-call/confirm", json={"token": emailed}
+    )
     assert resp.status_code == 200
     assert _stored(public_client, held.id).patient_id != pending.id
 

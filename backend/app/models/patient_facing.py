@@ -241,6 +241,7 @@ APPOINTMENT_COLUMN_DECISIONS: Final[Mapping[str, str | None]] = {
     "status": SHOWN,
     "pending_expires_at": "When a held slot lapses; nothing patient-facing explains it yet.",
     "confirmation_token_hash": "A credential digest.",
+    "manage_token_hash": "A credential digest.",
     "cancelled_at": "Cancellation bookkeeping behind `status`.",
     "cancelled_by": "Who cancelled, recorded so a fee is defensible afterwards.",
     "cancelled_by_id": "An internal identifier for whoever cancelled.",
