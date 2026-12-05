@@ -82,14 +82,28 @@ describe("next.config.ts headers()", () => {
     )
   })
 
-  it("adds nothing new to app pages, whose nosniff comes from the middleware", async () => {
+  it.each([
+    "/fonts/practice/inter-OFL.txt",
+    "/fonts/practice/crimson-pro.woff2",
+    "/robots.txt",
+    "/_next/image",
+  ])("serves %s with nosniff but not the app's Permissions-Policy", async (pathname) => {
+    const headers = await headersFor(pathname)
+
+    expect(headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(headers.has("Permissions-Policy")).toBe(false)
+  })
+
+  it("adds only nosniff to app pages, matching the middleware's value", async () => {
     const headers = await headersFor("/patients")
 
     expect([...headers.keys()].sort()).toEqual([
       "Content-Security-Policy",
       "Cross-Origin-Opener-Policy",
       "Strict-Transport-Security",
+      "X-Content-Type-Options",
       "X-Frame-Options",
     ])
+    expect(headers.get("X-Content-Type-Options")).toBe("nosniff")
   })
 })

@@ -134,17 +134,14 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // Build assets (JS and CSS chunks). Pages get nosniff and
-        // Permissions-Policy from the route-protection middleware's
-        // `addSecurityHeaders`, but proxy.ts passes /_next/static straight
-        // through without calling it, so these two are set here instead.
-        // Same values as the middleware's.
+        // Build assets (JS and CSS chunks). Pages get Permissions-Policy from
+        // the route-protection middleware's `addSecurityHeaders`, but
+        // proxy.ts passes /_next/static straight through without calling it,
+        // so it is set here instead, with the middleware's value. It stays
+        // off other file paths: a practice website's own pages are served on
+        // file paths, and this policy is the app's, not theirs.
         source: "/_next/static/:path*",
         headers: [
-          {
-            key: "X-Content-Type-Options",
-            value: "nosniff",
-          },
           {
             key: "Permissions-Policy",
             value: "geolocation=(), microphone=(self), camera=()",
@@ -152,15 +149,21 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // HSTS belongs on every response, including the proxied Firebase
-        // helper (/__/auth/handler, /__/auth/iframe) — but those two paths
-        // are mirrored verbatim from <project>.firebaseapp.com and must stay
-        // otherwise untouched, so this rule sends HSTS alone.
+        // HSTS and nosniff belong on every response: pages, build assets,
+        // public-folder files, /_next/image and 404s alike. proxy.ts passes
+        // every file path through without `addSecurityHeaders`, so this rule
+        // is what reaches those. The proxied Firebase helper
+        // (/__/auth/handler, /__/auth/iframe) is mirrored verbatim from
+        // <project>.firebaseapp.com and must stay untouched, so it is excluded.
         source: "/((?!__/auth/(?:handler|iframe)).*)",
         headers: [
           {
             key: "Strict-Transport-Security",
             value: "max-age=31536000; includeSubDomains; preload",
+          },
+          {
+            key: "X-Content-Type-Options",
+            value: "nosniff",
           },
         ],
       },
