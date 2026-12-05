@@ -171,6 +171,34 @@ describe("when the saved value changes underneath the row", () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  it("shows the new fee after an earlier tab-through, and writes nothing back", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, fee, savedAs } = renderRow({ default_fee_cents: 16000 })
+
+    await user.click(fee)
+    await user.tab()
+    savedAs({ default_fee_cents: 17500 })
+    expect(fee).toHaveValue(175)
+    await user.click(fee)
+    await user.tab()
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("shows the new length after an earlier tab-through, and writes nothing back", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, length, savedAs } = renderRow({ duration_minutes: 50 })
+
+    await user.click(length)
+    await user.tab()
+    savedAs({ duration_minutes: 60 })
+    expect(length).toHaveValue(60)
+    await user.click(length)
+    await user.tab()
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it("keeps a fee being typed when the saved one arrives", async () => {
     const user = userEvent.setup({ delay: null })
     const { onChange, fee, savedAs } = renderRow({ default_fee_cents: 16000 })
