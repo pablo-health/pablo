@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""Tests for the public-content checker, focused on binary files.
+"""Tests for the public-content checker: binary files, commit messages, PR body.
 
 The checker passes ``--text`` to ``git diff`` on purpose, so that a file git
 would otherwise call binary still has its bytes inspected -- the module
@@ -20,6 +20,7 @@ this file.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -33,12 +34,13 @@ _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_public_conten
 _BINARY_BLOB = b"%PDF-1.7\n\x93\x94\x95\xff\xfe binary noise \x00\x93\n%%EOF\n"
 
 
-def _run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+def _run(*args: str, cwd: Path, pr_body: str = "") -> subprocess.CompletedProcess[str]:
     # S603: argv is this interpreter plus a path resolved from __file__ plus
     # flags written in this file. Nothing here comes from outside the test.
     return subprocess.run(  # noqa: S603
         [sys.executable, str(_SCRIPT), *args],
         cwd=cwd,
+        env={**os.environ, "PR_BODY": pr_body},
         capture_output=True,
         text=True,
         check=False,
@@ -112,3 +114,36 @@ def test_empty_diff_reports_nothing_inspected(repo: Path) -> None:
 
     assert result.returncode == 0
     assert "NOTHING TO INSPECT" in result.stdout
+
+
+def _commit_change(repo: Path, message: str) -> None:
+    (repo / "notes.md").write_text("an ordinary line of prose\n")
+    _git(repo, "add", "notes.md")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+@pytest.mark.parametrize(
+    "trailer",
+    [
+        "Co-Authored-By: " + "Cla" + "ude Opus <someone@example.invalid>",
+        "Co-Authored-By: Someone <noreply@" + "anthropic.com>",
+        "Generated with [" + "Cla" + "ude Code](https://example.invalid)",
+    ],
+)
+def test_attribution_in_a_commit_message_fails(repo: Path, trailer: str) -> None:
+    _commit_change(repo, f"ordinary change\n\n{trailer}\n")
+
+    result = _run("--diff-base", "base", cwd=repo)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "commit message: AI attribution" in result.stderr
+
+
+def test_attribution_in_the_pr_body_fails(repo: Path) -> None:
+    _commit_change(repo, "ordinary change")
+    body = "Summary.\n\nGenerated with " + "Cla" + "ude Code\n"
+
+    result = _run("--diff-base", "base", cwd=repo, pr_body=body)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "PR body: AI attribution" in result.stderr

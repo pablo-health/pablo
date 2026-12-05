@@ -31,6 +31,7 @@ the check, not by reading it:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -38,6 +39,7 @@ import sys
 # Assembled, not spelled out — see the module docstring.
 _OTHER_REPO_PREFIX = "pablo" + "-" + "saas:"
 _ASSISTANT = "Cla" + "ude"
+_ASSISTANT_EMAIL = "noreply@" + "anthropic.com"
 
 FORBIDDEN: tuple[tuple[str, str], ...] = (
     # A comment that explains a seam by pointing at a file path in another
@@ -47,6 +49,7 @@ FORBIDDEN: tuple[tuple[str, str], ...] = (
     # Commits here are the author's work, tool-assisted.
     (r"Co-Authored-By:\s*" + _ASSISTANT, "AI attribution"),
     (r"Generated with \[?" + _ASSISTANT, "AI attribution"),
+    (re.escape(_ASSISTANT_EMAIL), "AI attribution"),
 )
 
 
@@ -102,6 +105,8 @@ def main() -> int:
         ("diff", added_lines(_git(["diff", "--text", f"{base}...HEAD"]))),
         # A squash-merge publishes the branch's commit messages too.
         ("commit message", _git(["log", "--format=%B", f"{base}..HEAD"])),
+        # CI passes the pull request body through the environment, never inline.
+        ("PR body", os.environ.get("PR_BODY", "")),
     )
     for source, text in sources:
         for label, hit in scan(text):
