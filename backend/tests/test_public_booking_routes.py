@@ -1620,6 +1620,127 @@ def test_confirm_attaches_verified_email_to_existing_chart(
     assert total == 1
 
 
+def _chart(public_client: Any, first_name: str = "Realfirst", status: str = "active") -> Patient:
+    now = utc_now()
+    return public_client.patient_repo.create(  # type: ignore[no-any-return]
+        Patient(
+            id=str(uuid.uuid4()),
+            first_name=first_name,
+            last_name="Reallast",
+            email="client@example.com",
+            status=status,
+            created_at=now,
+            updated_at=now,
+        ),
+        OWNER_ID,
+    )
+
+
+def _handed_back_token(hold: Any, slug: str = "intro-call") -> str:
+    """The token in the manage link the hold response carries."""
+    prefix = f"{get_settings().app_url}/book/{slug}/manage?token="
+    manage_url = hold.json()["manage_url"]
+    assert manage_url.startswith(prefix)
+    return manage_url[len(prefix) :]  # type: ignore[no-any-return]
+
+
+def test_hold_response_token_cannot_confirm_onto_an_existing_chart(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link())
+    date_str = _bookable_date()
+    public_client.rule_repo.create(_working_hours_rule(date_str))
+    existing = _chart(public_client)
+
+    hold, emailed = _hold(
+        public_client, "intro-call", f"{date_str}T09:00:00Z", email="client@example.com"
+    )
+    held = _only_appointment(public_client)
+
+    # Whoever placed the hold has the response, not the client's inbox.
+    refused = public_client.post(
+        "/api/public/booking-links/intro-call/confirm", json={"token": _handed_back_token(hold)}
+    )
+    assert refused.status_code == 404
+    assert refused.json()["error"]["message"] == public_booking_module._CONFIRMATION_INVALID
+    assert _stored(public_client, held.id).status == "pending"
+    assert _stored(public_client, held.id).patient_id != existing.id
+
+    # The emailed token still confirms, attaches once, and a retry changes nothing.
+    for _ in range(2):
+        confirmed = public_client.post(
+            "/api/public/booking-links/intro-call/confirm", json={"token": emailed}
+        )
+        assert confirmed.status_code == 200
+    assert _stored(public_client, held.id).patient_id == existing.id
+    attached = [c for c in public_client.audit.calls if (c["changes"] or {}).get("attached")]
+    assert len(attached) == 1
+
+
+def test_confirm_attaches_to_neither_chart_when_two_share_the_address(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link())
+    date_str = _bookable_date()
+    public_client.rule_repo.create(_working_hours_rule(date_str))
+    charts = {_chart(public_client).id, _chart(public_client, first_name="Otherfirst").id}
+
+    _resp, emailed = _hold(
+        public_client, "intro-call", f"{date_str}T09:00:00Z", email="client@example.com"
+    )
+    held = _only_appointment(public_client)
+    resp = public_client.post("/api/public/booking-links/intro-call/confirm", json={"token": emailed})
+    assert resp.status_code == 200
+
+    booked_on = _stored(public_client, held.id).patient_id
+    assert booked_on == held.patient_id
+    assert booked_on not in charts
+    assert public_client.patient_repo.get(booked_on, OWNER_ID).status == "active"
+
+
+def test_confirm_never_attaches_to_a_pending_chart(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link())
+    date_str = _bookable_date()
+    public_client.rule_repo.create(_working_hours_rule(date_str))
+    pending = _chart(public_client, status="pending")
+
+    _resp, emailed = _hold(
+        public_client, "intro-call", f"{date_str}T09:00:00Z", email="client@example.com"
+    )
+    held = _only_appointment(public_client)
+    resp = public_client.post("/api/public/booking-links/intro-call/confirm", json={"token": emailed})
+    assert resp.status_code == 200
+    assert _stored(public_client, held.id).patient_id != pending.id
+
+
+def test_hold_response_token_views_and_cancels_its_booking(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link())
+    date_str = _bookable_date()
+    public_client.rule_repo.create(_working_hours_rule(date_str))
+
+    hold, emailed = _hold(public_client, "intro-call", f"{date_str}T09:00:00Z")
+    handed_back = _handed_back_token(hold)
+    manage = "/api/public/booking-links/intro-call/manage"
+
+    before = public_client.post(manage, json={"token": handed_back})
+    assert before.status_code == 200
+    assert before.json()["status"] == "pending"
+
+    public_client.post("/api/public/booking-links/intro-call/confirm", json={"token": emailed})
+    after = public_client.post(manage, json={"token": handed_back})
+    assert after.status_code == 200
+    assert after.json()["status"] == "confirmed"
+
+    cancelled = public_client.post(f"{manage}/cancel", json={"token": handed_back})
+    assert cancelled.status_code == 200
+    assert public_client.post(manage, json={"token": handed_back}).status_code == 404
+    assert public_client.post(manage, json={"token": emailed}).status_code == 404
+
+
 def test_confirm_with_unknown_token_is_404(
     public_client: Any, link_repo: InMemoryBookingLinkRepository
 ) -> None:
