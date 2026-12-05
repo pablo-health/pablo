@@ -49,7 +49,8 @@ _CARD = CardOnFile(
     stripe_customer_id="cus_CARDSENTINEL1",
     stripe_payment_method_id="pm_CARDSENTINEL2",
     card_brand="visa",
-    card_last4="4242",
+    # Not four digits: the export's own timestamps can spell any four digits by chance.
+    card_last4="CARDSENTINEL4",
     card_exp_month=12,
     card_exp_year=2030,
 )
@@ -285,8 +286,8 @@ def test_nothing_about_the_card_is_anywhere_in_the_archive(payments: Mock) -> No
         text = data.decode("latin-1")
         assert "CARDSENTINEL" not in text, name
         if not name.endswith(".pdf"):
-            # A PDF's compressed streams and offsets can spell four digits by chance.
-            for sentinel in ("4242", "visa", "cus_", "pm_", "pi_"):
+            # A PDF's compressed streams can spell a short string by chance.
+            for sentinel in ("visa", "cus_", "pm_", "pi_"):
                 assert sentinel not in text, (name, sentinel)
     # Control: the ledger row the card paid is in the same copy, as a category.
     assert "charge-session" in files["patient.json"].decode()
