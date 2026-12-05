@@ -2,8 +2,8 @@
 
 /**
  * The fee and length fields keep every keystroke and save once, on blur or
- * Enter. The parent here never re-renders with a new value, the way the page
- * looks between a save and its refetch.
+ * Enter. Most tests never re-render the parent, the way the page looks between
+ * a save and its refetch; the last block moves the saved value underneath.
  */
 
 import { describe, expect, it, vi } from "vitest"
@@ -35,10 +35,10 @@ function makeType(overrides: Partial<AppointmentTypeResponse> = {}): Appointment
 
 function renderRow(overrides: Partial<AppointmentTypeResponse> = {}) {
   const onChange = vi.fn()
-  render(
+  const row = (type: AppointmentTypeResponse) => (
     <ul>
       <AppointmentTypeRow
-        appointmentType={makeType(overrides)}
+        appointmentType={type}
         open
         onToggle={vi.fn()}
         onChange={onChange}
@@ -49,7 +49,14 @@ function renderRow(overrides: Partial<AppointmentTypeResponse> = {}) {
       />
     </ul>
   )
-  return { onChange, fee: screen.getByLabelText(/^fee/i), length: screen.getByLabelText(/^length/i) }
+  const { rerender } = render(row(makeType(overrides)))
+  return {
+    onChange,
+    savedAs: (next: Partial<AppointmentTypeResponse>) => rerender(row(makeType({ ...overrides, ...next }))),
+    fee: screen.getByLabelText(/^fee/i),
+    length: screen.getByLabelText(/^length/i),
+    code: screen.getByLabelText(/^service code/i),
+  }
 }
 
 describe("the fee field", () => {
@@ -77,7 +84,7 @@ describe("the fee field", () => {
     expect(onChange).toHaveBeenCalledWith({ default_fee_cents: 17550 })
   })
 
-  it("writes nothing when she only tabs through", async () => {
+  it("writes nothing when the field is only tabbed through", async () => {
     const user = userEvent.setup({ delay: null })
     const { onChange, fee } = renderRow({ default_fee_cents: 16000 })
 
@@ -124,5 +131,82 @@ describe("the length field", () => {
 
     expect(onChange).not.toHaveBeenCalled()
     expect(length).toHaveValue(50)
+  })
+})
+
+describe("when the saved value changes underneath the row", () => {
+  it("shows the new fee, and tabbing through writes nothing back", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, fee, savedAs } = renderRow({ default_fee_cents: 16000 })
+
+    savedAs({ default_fee_cents: 17500 })
+    expect(fee).toHaveValue(175)
+    await user.click(fee)
+    await user.tab()
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("shows the new length, and tabbing through writes nothing back", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, length, savedAs } = renderRow({ duration_minutes: 50 })
+
+    savedAs({ duration_minutes: 60 })
+    expect(length).toHaveValue(60)
+    await user.click(length)
+    await user.tab()
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("shows the new service code, and tabbing through writes nothing back", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, code, savedAs } = renderRow({ cpt: "90837" })
+
+    savedAs({ cpt: "90834" })
+    expect(code).toHaveValue("90834")
+    await user.click(code)
+    await user.tab()
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("keeps a fee being typed when the saved one arrives", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, fee, savedAs } = renderRow({ default_fee_cents: 16000 })
+
+    await user.clear(fee)
+    await user.type(fee, "18")
+    savedAs({ default_fee_cents: 17500 })
+    expect(fee).toHaveValue(18)
+    await user.type(fee, "0")
+    await user.tab()
+
+    expect(onChange).toHaveBeenCalledWith({ default_fee_cents: 18000 })
+  })
+
+  it("sends a correction made before the first save's refetch lands", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, fee } = renderRow({ default_fee_cents: 16000 })
+
+    await user.clear(fee)
+    await user.type(fee, "175{Enter}")
+    await user.clear(fee)
+    await user.type(fee, "160{Enter}")
+
+    expect(onChange.mock.calls).toEqual([[{ default_fee_cents: 17500 }], [{ default_fee_cents: 16000 }]])
+  })
+
+  it("puts back the fee just saved, not the stale one, when the text is not a fee", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, fee } = renderRow({ default_fee_cents: 16000 })
+
+    await user.clear(fee)
+    await user.type(fee, "175{Enter}")
+    await user.clear(fee)
+    await user.type(fee, "-5{Enter}")
+
+    expect(onChange.mock.calls).toEqual([[{ default_fee_cents: 17500 }]])
+    expect(fee).toHaveValue(175)
   })
 })
