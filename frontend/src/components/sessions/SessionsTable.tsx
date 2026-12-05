@@ -154,6 +154,7 @@ export function SessionsTable({
                     status={session.status}
                     sessionId={session.id}
                     timestamp={session.note?.finalized_at ?? null}
+                    signable={session.note?.requires_signature !== false}
                   />
                 </td>
                 <td className="px-4 py-4">

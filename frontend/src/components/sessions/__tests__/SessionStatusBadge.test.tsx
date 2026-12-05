@@ -78,6 +78,17 @@ describe("SessionStatusBadge", () => {
         expect(badge).toHaveTextContent(label)
       })
     })
+
+    it("says a never-signed note is ready, not ready to sign", () => {
+      render(
+        <SessionStatusBadge status="pending_review" sessionId="session-123" signable={false} />,
+        { wrapper: createWrapper() }
+      )
+
+      const badge = screen.getByRole("status")
+      expect(badge).toHaveTextContent("Ready")
+      expect(badge).not.toHaveTextContent("sign")
+    })
   })
 
 

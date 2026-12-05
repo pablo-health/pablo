@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .registry import NoteFieldDef, NoteSectionDef, NoteTypeDefinition
+from .speakers import neutral_speakers
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -73,7 +74,7 @@ def build_meeting_summary_prompt(
             f"Meeting date: {session_date.isoformat().split('T', 1)[0]}",
             "",
             "Transcript:",
-            transcript.content,
+            neutral_speakers(transcript.content),
         ]
     )
     return "\n".join(lines)
@@ -84,6 +85,8 @@ MEETING_SUMMARY_DEFINITION = NoteTypeDefinition(
     prompt_builder=build_meeting_summary_prompt,
     system_prompt=MEETING_SUMMARY_SYSTEM_PROMPT,
     reads_chart=False,
+    requires_signature=False,
+    neutral_speakers=True,
     label="Meeting Summary",
     description=(
         "Professional minutes for a recorded business meeting — attendees, "

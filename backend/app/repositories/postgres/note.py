@@ -31,6 +31,7 @@ from ...db.models import (
 from ...models.enums import SessionStatus
 from ...models.note import Note
 from ...models.note_signing import NoteAddendum, NoteSignature
+from ...notes.builtin import NEVER_SIGNED_NOTE_TYPES
 from ...utcnow import utc_now
 from ..note import NotesRepository, PatientAccessDeniedError
 from ._grants import live_grant
@@ -178,7 +179,7 @@ class PostgresNotesRepository(NotesRepository):
         # Single-query join through patient_clinicians so the count covers
         # exactly the notes the user is granted on. session_id IS NOT NULL
         # restricts to session-attached notes ("awaiting your signature"),
-        # and an imported note is never one of those.
+        # and an imported note or a never-signed type is never one of those.
         imported = select(TherapySessionRow.id).where(
             TherapySessionRow.id == NoteRow.session_id,
             TherapySessionRow.status == SessionStatus.IMPORTED,
@@ -195,6 +196,7 @@ class PostgresNotesRepository(NotesRepository):
                     NoteRow.session_id.is_not(None),
                     NoteRow.finalized_at.is_(None),
                     NoteRow.deleted_at.is_(None),
+                    NoteRow.note_type.not_in(NEVER_SIGNED_NOTE_TYPES),
                     ~imported.exists(),
                     *live_grant(user_id),
                 )

@@ -21,7 +21,9 @@ from typing import TYPE_CHECKING
 from sqlalchemy import String, Uuid, bindparam, func, select, text, update
 
 from ...db.models import NoteRow, PatientClinicianRow, TherapySessionRow
+from ...models.enums import SessionStatus
 from ...models.session import TherapySession, Transcript
+from ...notes.builtin import NEVER_SIGNED_NOTE_TYPES
 from ...utcnow import utc_now
 from ..session import TherapySessionRepository, _compute_day_boundaries
 from ._grants import live_grant
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection
     from datetime import datetime
 
+    from sqlalchemy import ColumnElement
     from sqlalchemy.orm import Session
 
 
@@ -241,9 +244,7 @@ class PostgresTherapySessionRepository(TherapySessionRepository):
         ).all()
         return {str(status): count for status, count in rows}
 
-    def list_recent_by_status(
-        self, user_id: str, status: str, *, limit: int
-    ) -> list[TherapySession]:
+    def list_awaiting_signature(self, user_id: str, *, limit: int) -> list[TherapySession]:
         rows = (
             self._session.execute(
                 select(TherapySessionRow)
@@ -251,11 +252,7 @@ class PostgresTherapySessionRepository(TherapySessionRepository):
                     PatientClinicianRow,
                     PatientClinicianRow.patient_id == TherapySessionRow.patient_id,
                 )
-                .where(
-                    TherapySessionRow.status == status,
-                    TherapySessionRow.deleted_at.is_(None),
-                    *live_grant(user_id),
-                )
+                .where(*_awaiting_signature(user_id))
                 .order_by(TherapySessionRow.session_date.desc())
                 .limit(limit)
             )
@@ -263,6 +260,20 @@ class PostgresTherapySessionRepository(TherapySessionRepository):
             .all()
         )
         return [_row_to_session(r) for r in rows]
+
+    def count_awaiting_signature(self, user_id: str) -> int:
+        return (
+            self._session.scalar(
+                select(func.count())
+                .select_from(TherapySessionRow)
+                .join(
+                    PatientClinicianRow,
+                    PatientClinicianRow.patient_id == TherapySessionRow.patient_id,
+                )
+                .where(*_awaiting_signature(user_id))
+            )
+            or 0
+        )
 
     def get_next_session_date(
         self,
@@ -498,3 +509,16 @@ def _session_to_row(session: TherapySession, row: TherapySessionRow) -> None:
     row.naturalized_transcript = session.naturalized_transcript
     row.source_signer = session.source_signer
     row.source_document_id = session.source_document_id
+
+
+def _awaiting_signature(user_id: str) -> tuple[ColumnElement[bool], ...]:
+    never_signed = select(NoteRow.id).where(
+        NoteRow.session_id == TherapySessionRow.id,
+        NoteRow.note_type.in_(NEVER_SIGNED_NOTE_TYPES),
+    )
+    return (
+        TherapySessionRow.status == SessionStatus.PENDING_REVIEW,
+        TherapySessionRow.deleted_at.is_(None),
+        ~never_signed.exists(),
+        *live_grant(user_id),
+    )

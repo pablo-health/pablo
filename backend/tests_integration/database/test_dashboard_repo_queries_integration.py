@@ -6,10 +6,13 @@ The dashboard summary route is backed by three repository reads added with it:
 
 * ``PostgresTherapySessionRepository.count_by_status`` — GROUP BY status over
   the caller's accessible, non-deleted sessions,
-* ``PostgresTherapySessionRepository.list_recent_by_status`` — the most-recent
-  N sessions in one status, and
+* ``PostgresTherapySessionRepository.list_awaiting_signature`` and
+  ``count_awaiting_signature`` — the most-recent N sessions whose note waits
+  to be signed, and how many there are, and
 * ``PostgresNotesRepository.count_unfinalized`` — session-attached notes
   (``session_id IS NOT NULL``) still awaiting signature.
+
+A note type that is never signed (meeting minutes) is in none of them.
 
 The route's unit test drives these against in-memory repositories, which don't
 enforce the join through ``patient_clinicians``, the grant filters, the GROUP
@@ -130,6 +133,7 @@ def _seed_note(
     patient_id: str,
     session_id: str | None,
     finalized_at: datetime | None,
+    note_type: str = "soap",
 ) -> None:
     now = datetime(2026, 1, 1, tzinfo=UTC)
     PostgresNotesRepository(session).add(
@@ -137,7 +141,7 @@ def _seed_note(
             id=str(uuid.uuid4()),
             patient_id=patient_id,
             session_id=session_id,
-            note_type="soap",
+            note_type=note_type,
             content={"subjective": "S"},
             finalized_at=finalized_at,
             created_at=now,
@@ -169,7 +173,7 @@ def test_count_by_status_groups_over_full_accessible_set(session: Session) -> No
     assert counts.get(SessionStatus.FINALIZED) == 1
 
 
-def test_list_recent_by_status_orders_desc_and_limits(session: Session) -> None:
+def test_list_awaiting_signature_orders_desc_and_limits(session: Session) -> None:
     user_id = _user()
     _arm(session, user_id)
     patient_id = seed_patient_row(session, user_id)
@@ -190,9 +194,7 @@ def test_list_recent_by_status_orders_desc_and_limits(session: Session) -> None:
     session.commit()
 
     _arm(session, user_id)
-    rows = PostgresTherapySessionRepository(session).list_recent_by_status(
-        user_id, SessionStatus.PENDING_REVIEW, limit=5
-    )
+    rows = PostgresTherapySessionRepository(session).list_awaiting_signature(user_id, limit=5)
     assert len(rows) == 5
     assert all(r.status == SessionStatus.PENDING_REVIEW for r in rows)
     # Newest session_date first (days 7,6,5,4,3 — the top 5 of 1..7).
@@ -265,8 +267,41 @@ def test_queries_isolate_across_grants(session: Session) -> None:
     assert counts.get(SessionStatus.PENDING_REVIEW) == 1
     assert counts.get(SessionStatus.QUEUED) == 1
 
-    recent = session_repo.list_recent_by_status(user_a, SessionStatus.PENDING_REVIEW, limit=5)
+    recent = session_repo.list_awaiting_signature(user_a, limit=5)
     assert {r.patient_id for r in recent} == {patient_a}
+    assert session_repo.count_awaiting_signature(user_a) == 1
 
     # A's one unsigned note; B's is not counted.
     assert notes_repo.count_unfinalized(user_a) == 1
+
+
+def test_meeting_minutes_are_never_awaiting_signature(session: Session) -> None:
+    user_id = _user()
+    _arm(session, user_id)
+    patient_id = seed_patient_row(session, user_id)
+    meeting, visit = (
+        _seed_session(
+            session,
+            user_id=user_id,
+            patient_id=patient_id,
+            n=n,
+            status=SessionStatus.PENDING_REVIEW,
+        )
+        for n in (1, 2)
+    )
+    _seed_note(
+        session,
+        user_id=user_id,
+        patient_id=patient_id,
+        session_id=meeting,
+        finalized_at=None,
+        note_type="meeting_summary",
+    )
+    _seed_note(session, user_id=user_id, patient_id=patient_id, session_id=visit, finalized_at=None)
+    session.commit()
+
+    _arm(session, user_id)
+    session_repo = PostgresTherapySessionRepository(session)
+    assert [r.id for r in session_repo.list_awaiting_signature(user_id, limit=5)] == [visit]
+    assert session_repo.count_awaiting_signature(user_id) == 1
+    assert PostgresNotesRepository(session).count_unfinalized(user_id) == 1

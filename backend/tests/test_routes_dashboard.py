@@ -285,6 +285,36 @@ def test_an_imported_note_is_never_counted_as_awaiting_signature(
     assert imported.id not in {row["session_id"] for row in body["awaiting_review"]}
 
 
+def test_meeting_minutes_are_never_counted_as_awaiting_signature(
+    seeded_client,
+    mock_session_repo: InMemoryTherapySessionRepository,
+    mock_notes_repo: InMemoryNotesRepository,
+    mock_user_id: str,
+) -> None:
+    """A Meeting Summary is never signed, so it is not on the to-sign list or counts."""
+    meeting = mock_session_repo.create(_session(mock_user_id, P1, 99, SessionStatus.PENDING_REVIEW))
+    now = datetime.now(UTC)
+    mock_notes_repo.add(
+        Note(
+            id=str(uuid.uuid4()),
+            patient_id=P1,
+            session_id=meeting.id,
+            note_type="meeting_summary",
+            content={"overview": {"summary": "S"}},
+            finalized_at=None,
+            created_at=now,
+            updated_at=now,
+        ),
+        mock_user_id,
+    )
+
+    body = _get_summary(seeded_client)
+
+    assert body["awaiting_review_total"] == 7
+    assert body["notes_pending_count"] == 3
+    assert meeting.id not in {row["session_id"] for row in body["awaiting_review"]}
+
+
 def test_chart_updates_waiting_are_counted_for_todays_clients_and_in_total(
     seeded_client, chart_proposals: InMemoryChartProposalRepository, mock_user_id: str
 ) -> None:
