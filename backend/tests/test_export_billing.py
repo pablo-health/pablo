@@ -11,9 +11,12 @@ pins the mapping and the documents over the in-memory repositories.
 
 from __future__ import annotations
 
+import base64
 import io
 import json
+import re
 import zipfile
+import zlib
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import Mock
@@ -279,19 +282,34 @@ def test_the_archive_carries_the_lists_and_the_documents(payments: Mock) -> None
     assert result["balance_cents"] == -4000
 
 
+def _readable(name: str, data: bytes) -> str:
+    """A file's text as a reader sees it: a PDF's page streams decoded, since
+    ReportLab compresses them and a drawn string never shows in the raw bytes."""
+    if not name.endswith(".pdf"):
+        return data.decode("latin-1")
+    streams = []
+    for match in re.finditer(rb"<<(.*?)>>\s*stream\r?\n(.*?)endstream", data, re.S):
+        header, body = match.groups()
+        if b"ASCII85Decode" in header:
+            body = base64.a85decode(body.strip().removesuffix(b"~>"))
+        if b"FlateDecode" in header:
+            body = zlib.decompress(body)
+        streams.append(body.decode("latin-1"))
+    return "\n".join(streams)
+
+
 def test_nothing_about_the_card_is_anywhere_in_the_archive(payments: Mock) -> None:
     _, files = _archive(payments)
 
     for name, data in files.items():
-        text = data.decode("latin-1")
-        assert "CARDSENTINEL" not in text, name
-        if not name.endswith(".pdf"):
-            # A PDF's compressed streams can spell a short string by chance.
-            for sentinel in ("visa", "cus_", "pm_", "pi_"):
-                assert sentinel not in text, (name, sentinel)
-    # Control: the ledger row the card paid is in the same copy, as a category.
+        text = _readable(name, data)
+        for sentinel in ("CARDSENTINEL", "visa", "cus_", "pm_", "pi_"):
+            assert sentinel not in text, (name, sentinel)
+    # Controls: the ledger row the card paid is in the same copy, as a category,
+    # and the chart's billing section decodes to text the check can read.
     assert "charge-session" in files["patient.json"].decode()
     assert json.loads(files["patient.json"])["charges"][0]["method"] == "card"
+    assert "Balance:" in _readable("chart.pdf", files["chart.pdf"])
 
 
 def test_a_bare_service_has_no_billing_and_no_billing_files() -> None:
