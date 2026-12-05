@@ -320,4 +320,25 @@ describe("when a save fails", () => {
 
     expect(fee).toHaveValue(18)
   })
+
+  it("shows the saved fee when two saves in flight both fail, and retyping either sends it again", async () => {
+    const user = userEvent.setup({ delay: null })
+    const fails: ((saved: boolean) => void)[] = []
+    const pending = () => new Promise<boolean>((resolve) => fails.push(resolve))
+    const { onChange, fee } = renderRow({ default_fee_cents: 16000 })
+    onChange.mockReturnValueOnce(pending()).mockReturnValueOnce(pending())
+
+    await user.clear(fee)
+    await user.type(fee, "175{Enter}")
+    await user.clear(fee)
+    await user.type(fee, "200{Enter}")
+    await act(async () => fails[0](false))
+    await act(async () => fails[1](false))
+
+    expect(fee).toHaveValue(160)
+    await user.clear(fee)
+    await user.type(fee, "175{Enter}")
+    expect(onChange.mock.calls.at(-1)).toEqual([{ default_fee_cents: 17500 }])
+    expect(onChange).toHaveBeenCalledTimes(3)
+  })
 })

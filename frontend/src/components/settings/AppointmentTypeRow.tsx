@@ -147,9 +147,10 @@ function useSavedDraft<T>(saved: T, format: (value: T) => string) {
     /** Commits, then sends a change. A failed send shows the last saved value again, so a retry goes out. */
     save(parsed: T | undefined, send: (value: T) => Promise<boolean>) {
       if (!commit(parsed)) return
-      const before = sent
-      void send(parsed).then((saved) => {
-        if (saved) return
+      // The value the server last confirmed, not `sent`: that may be an earlier save still in flight.
+      const before = saved
+      void send(parsed).then((ok) => {
+        if (ok) return
         setSent((cur) => (cur === parsed ? before : cur))
         setText((cur) => (cur === format(parsed) ? format(before) : cur))
       })
