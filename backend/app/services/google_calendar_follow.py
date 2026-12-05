@@ -51,7 +51,8 @@ from ..scheduling_engine.models.appointment import (
 )
 from ..scheduling_engine.services.scheduling import SchedulingService
 from ..utcnow import utc_now
-from .google_calendar_service import FOLLOW_MAIN_CALENDAR, parse_event_time
+from .google_calendar_events import parse_event_time
+from .google_calendar_service import FOLLOW_MAIN_CALENDAR
 from .telehealth import GOOGLE_MEET
 
 if TYPE_CHECKING:

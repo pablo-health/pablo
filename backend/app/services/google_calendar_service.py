@@ -22,7 +22,7 @@ import logging
 import time
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
@@ -60,6 +60,12 @@ from ..repositories.google_calendar_token import (
 )
 from ..settings import get_settings
 from ..utcnow import utc_now, utc_now_iso
+from .google_calendar_events import (
+    PABLO_APPOINTMENT_KEY,
+    event_to_change,
+    main_calendar_change,
+    parse_event_time,
+)
 from .telehealth import GOOGLE_MEET
 from .token_encryption import decrypt_tokens, derive_subkey, encrypt_tokens
 
@@ -366,10 +372,6 @@ _IMPORT_CALENDAR_ID = "primary"
 #: calendar's real id. Google accepts it as an id on every call.
 FOLLOW_MAIN_CALENDAR = "primary"
 
-# The private property every event Pablo writes carries, naming the
-# appointment behind it.
-_PABLO_APPOINTMENT_KEY = "pablo_appointment_id"
-
 _HTTP_OK = 200
 # Google answers a syncToken it no longer honours with 410 Gone.
 _HTTP_GONE = 410
@@ -401,7 +403,7 @@ class _EventPage(NamedTuple):
 
     @property
     def changes(self) -> list[dict[str, Any]]:
-        return [_event_to_change(event) for event in self.events]
+        return [event_to_change(event) for event in self.events]
 
 
 def _http_status(exc: Exception) -> int | None:
@@ -459,62 +461,6 @@ def read_error_kind(exc: BaseException) -> ReadErrorKind:
     if status == _HTTP_NOT_FOUND:
         return ReadErrorKind.CALENDAR_NOT_FOUND
     return ReadErrorKind.READ_FAILED
-
-
-def _event_to_change(event: dict[str, Any]) -> dict[str, Any]:
-    """Map a Google event to the change dict the sync scheduler consumes."""
-    return {
-        "google_event_id": event.get("id"),
-        "summary": event.get("summary", ""),
-        "start": event.get("start", {}),
-        "end": event.get("end", {}),
-        "status": event.get("status", ""),
-    }
-
-
-def _declined(event: Mapping[str, Any]) -> bool:
-    """Whether the calendar's owner said no to this event."""
-    return any(
-        attendee.get("self") and attendee.get("responseStatus") == "declined"
-        for attendee in event.get("attendees") or []
-    )
-
-
-def _pablo_appointment_id(event: Mapping[str, Any]) -> str | None:
-    private = (event.get("extendedProperties") or {}).get("private") or {}
-    value = private.get(_PABLO_APPOINTMENT_KEY)
-    return str(value) if value else None
-
-
-def _main_calendar_change(
-    event: dict[str, Any], *, ours: Callable[[str], bool] | None = None
-) -> dict[str, Any] | None:
-    """A change on the clinician's own calendar, for following outside sessions.
-
-    None for an event Pablo wrote itself (followed as Pablo's own) and for an
-    all-day event, which is never a session. A declined event reads as gone:
-    the clinician is not going. A deletion carries no times or properties, so
-    it passes as a deletion and whoever holds its id decides what it was.
-
-    ``ours`` decides whether an event Pablo wrote is this practice's. Given
-    when the calendar read is one another Pablo setup writes to: its events
-    carry Pablo's property too, but name appointments this practice doesn't
-    have, so they are outside sessions here. Without it, every event Pablo
-    wrote is left out.
-    """
-    written_for = _pablo_appointment_id(event)
-    if written_for is not None and (ours is None or ours(written_for)):
-        return None
-    change = _event_to_change(event)
-    change["series_id"] = event.get("recurringEventId")
-    if change["status"] == "cancelled":
-        return change
-    if _declined(event):
-        change["status"] = "cancelled"
-        return change
-    if parse_event_time(change["start"]) is None or parse_event_time(change["end"]) is None:
-        return None
-    return change
 
 
 class MainCalendarRead(NamedTuple):
@@ -827,7 +773,7 @@ def _event_to_candidate(event: dict[str, Any]) -> ImportCandidate | None:
     practice being imported, and proposing them would book each twice.
     """
     private = event.get("extendedProperties", {}).get("private", {})
-    if private.get(_PABLO_APPOINTMENT_KEY):
+    if private.get(PABLO_APPOINTMENT_KEY):
         return None
     start = parse_event_time(event.get("start", {}))
     end = parse_event_time(event.get("end", {}))
@@ -844,18 +790,6 @@ def _event_to_candidate(event: dict[str, Any]) -> ImportCandidate | None:
         attendee_count=sum(1 for attendee in attendees if not attendee.get("self")),
         series_id=event.get("recurringEventId"),
     )
-
-
-def parse_event_time(slot: dict[str, Any]) -> datetime | None:
-    """A Google event boundary as an instant; None for an all-day date."""
-    raw = slot.get("dateTime")
-    if not raw:
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 class GoogleCalendarService:
@@ -1522,7 +1456,7 @@ class GoogleCalendarService:
         )
         changes = [
             change
-            for change in (_main_calendar_change(event, ours=ours) for event in page.events)
+            for change in (main_calendar_change(event, ours=ours) for event in page.events)
             if change is not None
         ]
         # HIPAA: counts only.
@@ -2268,7 +2202,7 @@ class GoogleCalendarService:
             "description": f"Session type: {appointment.session_type}",
             "extendedProperties": {
                 "private": {
-                    _PABLO_APPOINTMENT_KEY: appointment.id,
+                    PABLO_APPOINTMENT_KEY: appointment.id,
                 }
             },
         }

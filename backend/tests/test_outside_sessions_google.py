@@ -508,6 +508,111 @@ def test_pablos_own_all_day_and_declined_events_are_left_out(stack: _Stack) -> N
     assert [row.source_event_id for row in stack.events.list_open(USER_ID)] == ["yes"]
 
 
+#: Who sent an invitation, when it wasn't the clinician.
+_SOMEONE_ELSE = {"email": "anyone@elsewhere.test"}
+
+
+def _invitation(
+    event_id: str, start: datetime, response: str | None, *, series: str | None = None
+) -> dict[str, Any]:
+    """An event someone else organized, titled with a client's full name."""
+    attendees = [{"email": "anyone@elsewhere.test", "organizer": True}]
+    if response is not None:
+        attendees.append({"email": MAIN, "self": True, "responseStatus": response})
+    return _google_event(
+        event_id,
+        start,
+        series=series,
+        summary="Robert Jones",
+        organizer=_SOMEONE_ELSE,
+        attendees=attendees,
+    )
+
+
+def _booked(stack: _Stack, event_id: str) -> bool:
+    appointment = stack.appointments.get_by_outside_event(USER_ID, GOOGLE_CALENDAR_SOURCE, event_id)
+    return appointment is not None and appointment.status != AppointmentStatus.CANCELLED
+
+
+class TestAnInvitationFromSomeoneElse:
+    """Anyone can send an invitation: only one the clinician made or accepted books."""
+
+    @pytest.fixture(autouse=True)
+    def _robert(self, stack: _Stack) -> None:
+        now = utc_now()
+        stack.patients.create(
+            Patient(
+                id="p2", first_name="Robert", last_name="Jones", created_at=now, updated_at=now
+            ),
+            USER_ID,
+        )
+        stack.appointments.grant_access("p2", USER_ID)
+
+    @pytest.mark.parametrize("response", ["needsAction", "tentative", None])
+    def test_an_unaccepted_invitation_naming_a_client_books_nothing(
+        self, stack: _Stack, response: str | None
+    ) -> None:
+        stack.poll([_invitation("inv", _in(3), response)])
+
+        assert not _booked(stack, "inv")
+        assert _open_ids(stack) == ["inv"]
+
+    @pytest.mark.parametrize(
+        "event",
+        [
+            _google_event(
+                "e", _in(3), series=None, summary="Robert Jones", organizer={"self": True}
+            ),
+            _invitation("e", _in(3), "accepted"),
+        ],
+        ids=["organized", "accepted"],
+    )
+    def test_the_clinicians_own_or_accepted_event_still_books(
+        self, stack: _Stack, event: dict[str, Any]
+    ) -> None:
+        stack.poll([event])
+
+        assert _booked(stack, "e")
+
+    def test_an_unaccepted_recurring_invitation_books_no_occurrence(self, stack: _Stack) -> None:
+        stack.poll(
+            [_invitation(f"r{n}", _in(3 + 7 * n), "needsAction", series="inv") for n in range(3)]
+        )
+
+        assert not any(_booked(stack, f"r{n}") for n in range(3))
+        assert stack.appointments.list_by_patient(USER_ID, "p2") == []
+
+    def test_accepting_it_later_books_it_on_the_next_read(self, stack: _Stack) -> None:
+        start = _in(3)
+        stack.poll([_invitation("inv", start, "needsAction")])
+        stack.poll([_invitation("inv", start, "accepted")])
+
+        assert _booked(stack, "inv")
+
+    def test_a_remembered_series_books_only_the_occurrences_accepted(self, stack: _Stack) -> None:
+        stack.client("p1", "wk")
+        accepted, unanswered = (
+            {
+                **_google_event(event_id, _in(days)),
+                "organizer": _SOMEONE_ELSE,
+                "attendees": [{"self": True, "responseStatus": response}],
+            }
+            for event_id, days, response in (("o1", 3, "accepted"), ("o2", 10, "needsAction"))
+        )
+
+        stack.poll([accepted, unanswered])
+
+        assert _booked(stack, "o1")
+        assert not _booked(stack, "o2")
+
+    def test_a_session_already_booked_is_not_unbooked(self, stack: _Stack) -> None:
+        start = _in(3)
+        stack.poll([_invitation("inv", start, "accepted")])
+        stack.poll([_invitation("inv", start, "needsAction")])
+
+        assert _booked(stack, "inv")
+
+
 def _open_ids(stack: _Stack) -> list[str]:
     return sorted(row.source_event_id for row in stack.events.list_open(USER_ID))
 
