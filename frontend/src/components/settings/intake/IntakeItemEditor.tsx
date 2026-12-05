@@ -37,6 +37,7 @@ import {
   labelPlaceholder,
 } from "./intakeCopy"
 import { AddDocumentPicker } from "./AddDocumentPicker"
+import { IntakePreviewButton } from "./IntakePreview"
 import { StarterPicker } from "./StarterPicker"
 import type { IntakeStarter } from "@/types/intakeDocuments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
@@ -383,6 +384,7 @@ export function IntakeItemEditor({
             </li>
           ))}
         </ol>
+        {version.items.length > 0 && <IntakePreviewButton items={toInput(version.items)} />}
       </div>
     )
   }
@@ -554,6 +556,7 @@ export function IntakeItemEditor({
         <Button type="button" variant="outline" onClick={onPublish} disabled={publishing}>
           {PUBLISH_BUTTON}
         </Button>
+        {items.length > 0 && <IntakePreviewButton items={items} />}
       </div>
     </div>
   )
