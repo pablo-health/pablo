@@ -136,8 +136,10 @@ function useSavedDraft<T>(saved: T, format: (value: T) => string) {
     },
     /** Shows `next`, or the last saved value for `undefined`; true when it is a change to save. */
     commit(parsed: T | undefined): parsed is T {
-      setText(format(parsed === undefined ? sent : parsed))
-      setDirty(false)
+      // Skip no-op updates: React keeps them queued, and a later render's resync would be undone.
+      const shown = format(parsed === undefined ? sent : parsed)
+      if (shown !== text) setText(shown)
+      if (dirty) setDirty(false)
       if (parsed === undefined || parsed === sent) return false
       setSent(parsed)
       return true
