@@ -134,6 +134,24 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // Build assets (JS and CSS chunks). Pages get nosniff and
+        // Permissions-Policy from the route-protection middleware's
+        // `addSecurityHeaders`, but proxy.ts passes /_next/static straight
+        // through without calling it, so these two are set here instead.
+        // Same values as the middleware's.
+        source: "/_next/static/:path*",
+        headers: [
+          {
+            key: "X-Content-Type-Options",
+            value: "nosniff",
+          },
+          {
+            key: "Permissions-Policy",
+            value: "geolocation=(), microphone=(self), camera=()",
+          },
+        ],
+      },
+      {
         // HSTS belongs on every response, including the proxied Firebase
         // helper (/__/auth/handler, /__/auth/iframe) — but those two paths
         // are mirrored verbatim from <project>.firebaseapp.com and must stay

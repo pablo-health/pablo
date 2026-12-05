@@ -40,7 +40,12 @@ describe("next.config.ts route sources", () => {
 describe("next.config.ts headers()", () => {
   async function headersFor(pathname: string) {
     const rules = await nextConfig.headers!()
-    const matching = rules.filter((rule) => new RegExp(`^${rule.source}$`).test(pathname))
+    // Match the way Next does, from the regex its own parser builds, so a
+    // `:path*` source is tested as Next reads it.
+    const matching = rules.filter((rule) => {
+      const { regexStr } = tryToParsePath(rule.source)
+      return regexStr !== undefined && new RegExp(regexStr).test(pathname)
+    })
     const merged = new Map<string, string>()
     for (const rule of matching) {
       for (const header of rule.headers) {
@@ -66,5 +71,25 @@ describe("next.config.ts headers()", () => {
 
     expect(handler.size).toBe(0)
     expect(iframe.size).toBe(0)
+  })
+
+  it("serves build assets with nosniff and Permissions-Policy", async () => {
+    const headers = await headersFor("/_next/static/chunks/app/page-0123abcd.js")
+
+    expect(headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(headers.get("Permissions-Policy")).toBe(
+      "geolocation=(), microphone=(self), camera=()"
+    )
+  })
+
+  it("adds nothing new to app pages, whose nosniff comes from the middleware", async () => {
+    const headers = await headersFor("/patients")
+
+    expect([...headers.keys()].sort()).toEqual([
+      "Content-Security-Policy",
+      "Cross-Origin-Opener-Policy",
+      "Strict-Transport-Security",
+      "X-Frame-Options",
+    ])
   })
 })
