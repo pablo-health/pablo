@@ -40,7 +40,12 @@ describe("next.config.ts route sources", () => {
 describe("next.config.ts headers()", () => {
   async function headersFor(pathname: string) {
     const rules = await nextConfig.headers!()
-    const matching = rules.filter((rule) => new RegExp(`^${rule.source}$`).test(pathname))
+    // Match the way Next does, from the regex its own parser builds, so a
+    // `:path*` source is tested as Next reads it.
+    const matching = rules.filter((rule) => {
+      const { regexStr } = tryToParsePath(rule.source)
+      return regexStr !== undefined && new RegExp(regexStr).test(pathname)
+    })
     const merged = new Map<string, string>()
     for (const rule of matching) {
       for (const header of rule.headers) {
@@ -66,5 +71,39 @@ describe("next.config.ts headers()", () => {
 
     expect(handler.size).toBe(0)
     expect(iframe.size).toBe(0)
+  })
+
+  it("serves build assets with nosniff and Permissions-Policy", async () => {
+    const headers = await headersFor("/_next/static/chunks/app/page-0123abcd.js")
+
+    expect(headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(headers.get("Permissions-Policy")).toBe(
+      "geolocation=(), microphone=(self), camera=()"
+    )
+  })
+
+  it.each([
+    "/fonts/practice/inter-OFL.txt",
+    "/fonts/practice/crimson-pro.woff2",
+    "/robots.txt",
+    "/_next/image",
+  ])("serves %s with nosniff but not the app's Permissions-Policy", async (pathname) => {
+    const headers = await headersFor(pathname)
+
+    expect(headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(headers.has("Permissions-Policy")).toBe(false)
+  })
+
+  it("adds only nosniff to app pages, matching the middleware's value", async () => {
+    const headers = await headersFor("/patients")
+
+    expect([...headers.keys()].sort()).toEqual([
+      "Content-Security-Policy",
+      "Cross-Origin-Opener-Policy",
+      "Strict-Transport-Security",
+      "X-Content-Type-Options",
+      "X-Frame-Options",
+    ])
+    expect(headers.get("X-Content-Type-Options")).toBe("nosniff")
   })
 })
