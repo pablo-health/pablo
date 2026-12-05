@@ -206,6 +206,17 @@ The invariant holds through two layers that fail safe independently:
    in the booking request, the link's settings, or the management API
    can produce the same effect.
 
+   *Two tokens.* A hold mints two secrets and stores only their SHA-256
+   digests. The confirmation token goes only into the email, and only
+   it confirms the hold and attaches it to a chart. The manage token
+   goes back in the booking response as `manage_url`, to whoever filled
+   in the form; it views and cancels the booking and never confirms it.
+   The emailed token also opens the manage page, since whoever holds it
+   already controls the address. Attach needs exactly one live chart
+   with the address: when several share it, the placeholder becomes a
+   chart of its own and none of them is touched, as portal access
+   recovery does.
+
 Booking links book *time*, and chart identity stays
 confirmation-gated — by a booker's own click, or by a practice's
 declared edition, never by an unverified claim alone.

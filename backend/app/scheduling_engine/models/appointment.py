@@ -184,6 +184,9 @@ class Appointment:
     # Set only while status is 'pending'; the raw token itself is never
     # stored. None for every appointment that never went through that path.
     confirmation_token_hash: str | None = None
+    # SHA-256 of the hold's manage token, the one returned to whoever booked
+    # it: it views and cancels the booking, and never confirms it.
+    manage_token_hash: str | None = None
 
     # --- Cancellation record ------------------------------------------------
     #
@@ -291,6 +294,7 @@ class Appointment:
             client_link_notice=data.get("client_link_notice"),
             pending_expires_at=data.get("pending_expires_at"),
             confirmation_token_hash=data.get("confirmation_token_hash"),
+            manage_token_hash=data.get("manage_token_hash"),
             cancelled_at=data.get("cancelled_at"),
             cancelled_by=data.get("cancelled_by"),
             cancelled_by_id=data.get("cancelled_by_id"),
@@ -349,6 +353,7 @@ class Appointment:
             "diagnosis_codes": self.diagnosis_codes,
             "pending_expires_at": self.pending_expires_at,
             "confirmation_token_hash": self.confirmation_token_hash,
+            "manage_token_hash": self.manage_token_hash,
             "reminder_24h_sent": self.reminder_24h_sent,
             "reminder_1h_sent": self.reminder_1h_sent,
             "client_link_notice": self.client_link_notice,

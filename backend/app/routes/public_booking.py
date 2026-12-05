@@ -15,9 +15,7 @@ patient data, no existing appointments, no internal ids.
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -102,6 +100,7 @@ from ..services.google_calendar_service import (
 from ..services.slot_link_booking import SlotTakenError, book_slot_link, is_slot_gone, slot_window
 from ..settings import get_settings
 from ..utcnow import utc_now
+from ._booking_hold import mint_token, promote_pending_patient, release_the_loser, token_digest
 from .scheduling import (
     ClientBookingRoom,
     MeetLinkFollowUp,
@@ -198,24 +197,6 @@ def _record_intake_coverage(
     # Check the plan before the first session: queued, so a slow payer never
     # holds the booking page. The link's owner is the clinician of record.
     repos.auto_check(coverage.id, ctx.owner.id, "intake")
-
-
-def _carry_coverage_to_existing_chart(
-    placeholder_id: str, existing_id: str, repos: CoverageRepos
-) -> None:
-    """Move a placeholder's intake coverage onto the chart it merged into.
-
-    The existing chart's own coverage, if it has one, is never touched: the
-    placeholder's row is deactivated instead, and what the client typed
-    stays readable on it for a person to reconcile.
-    """
-    typed = repos.coverage.get_active(placeholder_id)
-    if typed is None:
-        return
-    if repos.coverage.get_active(existing_id) is None:
-        repos.coverage.update(typed.model_copy(update={"patient_id": existing_id}))
-    else:
-        repos.coverage.update(typed.model_copy(update={"active": False}))
 
 
 def get_public_appointment_type_repository() -> AppointmentTypeRepository:
@@ -680,9 +661,8 @@ def _link_page_url(ctx: PublicBookingContext, path: str = "") -> str:
 def _manage_url(ctx: PublicBookingContext, token: str) -> str:
     """The booker's own capability link to view or cancel this booking.
 
-    It is the confirmation token folded into a URL, not a second secret —
-    see docs/design/public-booking.md. A capability, not an id, so handing
-    it back on every response that carries a token is not a disclosure.
+    Never built from the confirmation token on a hold's response, which goes
+    to whoever filled in the form: see ``_booking_hold``.
     """
     return _link_page_url(ctx, f"/manage?token={token}")
 
@@ -747,8 +727,8 @@ def _place_hold(
     )
     _record_intake_coverage(request, patient, ctx, repos, http_request, audit)
 
-    token = secrets.token_urlsafe(32)
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    token, token_hash = mint_token()
+    manage_token, manage_token_hash = mint_token()
 
     try:
         appt = scheduling.create_appointment(
@@ -766,6 +746,7 @@ def _place_hold(
                 "status": "pending",
                 "pending_expires_at": now + timedelta(minutes=HOLD_TTL_MINUTES),
                 "confirmation_token_hash": token_hash,
+                "manage_token_hash": manage_token_hash,
             },
         )
     except InvalidAppointmentError as e:
@@ -799,7 +780,7 @@ def _place_hold(
         end_at=slot.end,
         duration_minutes=ctx.appointment_type.duration_minutes,
         status="pending_confirmation",
-        manage_url=_manage_url(ctx, token),
+        manage_url=_manage_url(ctx, manage_token),
     )
 
 
@@ -1053,105 +1034,6 @@ def _confirmation_from_appointment(
     )
 
 
-def _release_the_loser(
-    appt: Appointment,
-    ctx: PublicBookingContext,
-    scheduling: SchedulingService,
-    patient_repo: PatientRepository,
-    http_request: Request,
-    audit: AuditService,
-) -> None:
-    """The slot went to someone else while this hold sat pending or lapsed.
-
-    Cancels this hold and soft-deletes its placeholder explicitly rather
-    than relying on the request rolling back — the winner's write already
-    committed, so this cleanup has to be its own, separately-committed
-    step for the two paths to agree on a single non-cancelled appointment.
-    """
-    scheduling.cancel_appointment(appt.id, ctx.link.user_id)
-    placeholder = patient_repo.get(appt.patient_id, ctx.link.user_id)
-    if placeholder is not None and placeholder.status == "pending":
-        patient_repo.delete(placeholder.id, ctx.link.user_id)
-        audit.log_patient_action(
-            AuditAction.PATIENT_DELETED,
-            ctx.owner,
-            http_request,
-            placeholder,
-            changes={"source": "public_booking_hold_lost_race"},
-            actor_type=ACTOR_TYPE_ANONYMOUS,
-        )
-    audit.log_appointment_action(
-        AuditAction.APPOINTMENT_UPDATED,
-        ctx.owner,
-        http_request,
-        appt.id,
-        patient_id=appt.patient_id,
-        changes={"source": "public_booking", "status": "cancelled_slot_taken"},
-        actor_type=ACTOR_TYPE_ANONYMOUS,
-    )
-
-
-def _promote_pending_patient(
-    appt: Appointment,
-    ctx: PublicBookingContext,
-    patient_repo: PatientRepository,
-    repos: CoverageRepos,
-    scheduling: SchedulingService,
-    http_request: Request,
-    audit: AuditService,
-) -> Appointment:
-    """Turn a confirmed hold's quarantined placeholder into a real chart.
-
-    A verified email that matches an existing chart re-points the
-    appointment at it and drops the placeholder — the existing chart's own
-    fields are never touched. Otherwise the placeholder itself graduates
-    to an active patient, keeping its ``public_booking`` origin as
-    provenance rather than quarantine. Returns the appointment, re-pointed
-    if it was re-pointed — callers must use the returned value rather than
-    their own copy, since the object identity backing it isn't guaranteed
-    to be shared with the write this makes.
-    """
-    placeholder = patient_repo.get(appt.patient_id, ctx.link.user_id)
-    if placeholder is None or placeholder.status != "pending":
-        return appt  # already promoted (e.g. the idempotent second confirm)
-
-    existing = patient_repo.find_by_email(str(placeholder.email), ctx.link.user_id)
-    if existing is not None:
-        appt = scheduling.update_appointment(appt.id, ctx.link.user_id, patient_id=existing.id)
-        _carry_coverage_to_existing_chart(placeholder.id, existing.id, repos)
-        patient_repo.delete(placeholder.id, ctx.link.user_id)
-        audit.log_appointment_action(
-            AuditAction.APPOINTMENT_UPDATED,
-            ctx.owner,
-            http_request,
-            appt.id,
-            patient_id=existing.id,
-            changes={"source": "public_booking", "attached": "verified_email"},
-            actor_type=ACTOR_TYPE_ANONYMOUS,
-        )
-        audit.log_patient_action(
-            AuditAction.PATIENT_DELETED,
-            ctx.owner,
-            http_request,
-            placeholder,
-            changes={"source": "public_booking_placeholder_merged"},
-            actor_type=ACTOR_TYPE_ANONYMOUS,
-        )
-        return appt
-
-    placeholder.status = "active"
-    patient_repo.update(placeholder)
-    audit.log_patient_action(
-        AuditAction.PATIENT_UPDATED,
-        ctx.owner,
-        http_request,
-        placeholder,
-        changes={"source": "public_booking", "status": "active"},
-        actor_type=ACTOR_TYPE_ANONYMOUS,
-    )
-    return appt
-
-
 @router.post(
     "/api/public/booking-links/{slug}/confirm",
     response_model=PublicBookingConfirmation,
@@ -1179,8 +1061,7 @@ def confirm_public_booking(
     """
     _require_owner_may_accept_bookings(ctx.owner)
 
-    token_hash = hashlib.sha256(request.token.encode()).hexdigest()
-    appt = appt_repo.get_by_confirmation_token_hash(ctx.link.user_id, token_hash)
+    appt = appt_repo.get_by_confirmation_token_hash(ctx.link.user_id, token_digest(request.token))
     if appt is None:
         raise NotFoundError(_CONFIRMATION_INVALID)
 
@@ -1192,7 +1073,7 @@ def confirm_public_booking(
         try:
             appt = scheduling.confirm_appointment(appt.id, ctx.link.user_id)
         except AppointmentConflictError:
-            _release_the_loser(appt, ctx, scheduling, patient_repo, http_request, audit)
+            release_the_loser(appt, ctx, scheduling, patient_repo, http_request, audit)
             raise ConflictError(_SLOT_TAKEN) from None
     elif appt.status == AppointmentStatus.CANCELLED:
         # Found by its hash, which only a lapsed hold still carries — a
@@ -1215,7 +1096,7 @@ def confirm_public_booking(
     else:
         raise NotFoundError(_CONFIRMATION_INVALID)
 
-    appt = _promote_pending_patient(appt, ctx, patient_repo, repos, scheduling, http_request, audit)
+    appt = promote_pending_patient(appt, ctx, patient_repo, repos, scheduling, http_request, audit)
     # The room is made only now: a hold that lapses unconfirmed never had one
     # to give back.
     appt = room.settle(scheduling, ctx.owner, appt)
@@ -1238,14 +1119,16 @@ def _redeem_manage_token(
     ctx: PublicBookingContext,
     appt_repo: AppointmentRepository,
 ) -> Appointment:
-    """Resolve a manage-link token to the appointment it still controls.
+    """Resolve a manage token, or the emailed confirmation token, to its booking.
 
     Refuses with the identical message for a token that never existed,
     belongs to another link, was already cancelled, or has aged past its
     own start time — the same no-oracle posture as ``confirm_public_booking``.
     """
-    token_hash = hashlib.sha256(request.token.encode()).hexdigest()
-    appt = appt_repo.get_by_confirmation_token_hash(ctx.link.user_id, token_hash)
+    token_hash = token_digest(request.token)
+    appt = appt_repo.get_by_manage_token_hash(
+        ctx.link.user_id, token_hash
+    ) or appt_repo.get_by_confirmation_token_hash(ctx.link.user_id, token_hash)
     if appt is None or appt.status == AppointmentStatus.CANCELLED or appt.start_at <= utc_now():
         raise NotFoundError(_MANAGE_LINK_INVALID)
     return appt

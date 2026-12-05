@@ -186,8 +186,8 @@ class PostgresPatientRepository(PatientRepository):
             self._session.flush()
         return self.get_for_patient_principal(patient_id)
 
-    def find_by_email(self, email: str, user_id: str) -> Patient | None:
-        row = (
+    def _live_by_email(self, email: str, user_id: str, limit: int) -> list[PatientRow]:
+        return list(
             self._session.execute(
                 select(PatientRow)
                 .join(PatientClinicianRow, PatientClinicianRow.patient_id == PatientRow.id)
@@ -198,12 +198,19 @@ class PostgresPatientRepository(PatientRepository):
                     *live_grant(user_id),
                 )
                 .order_by(PatientRow.created_at)
-                .limit(1)
+                .limit(limit)
             )
             .scalars()
-            .one_or_none()
+            .all()
         )
-        return _row_to_patient(row) if row else None
+
+    def find_by_email(self, email: str, user_id: str) -> Patient | None:
+        rows = self._live_by_email(email, user_id, limit=1)
+        return _row_to_patient(rows[0]) if rows else None
+
+    def find_sole_by_email(self, email: str, user_id: str) -> Patient | None:
+        rows = self._live_by_email(email, user_id, limit=2)
+        return _row_to_patient(rows[0]) if len(rows) == 1 else None
 
     def get_last_name(self, patient_id: str, user_id: str) -> str | None:
         """Single-column variant of :meth:`get` — never selects the rest
