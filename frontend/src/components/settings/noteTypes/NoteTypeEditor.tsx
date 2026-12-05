@@ -12,6 +12,7 @@ import { SettingsCard } from "../ui"
 import { DerivedFindings } from "./DerivedFindings"
 import { FieldMessages, Labelled } from "./EditorParts"
 import { InputsEditor } from "./InputsEditor"
+import { NotePreview } from "./NotePreview"
 import { SectionsEditor } from "./SectionsEditor"
 import { TryItPanel } from "./TryItPanel"
 import {
@@ -88,6 +89,10 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
 
   return (
     <>
+      <div className="mb-3 flex justify-end">
+        <NotePreview shape={spec} errors={errors} />
+      </div>
+
       <SettingsCard title={draft.slug ? `Edit ${initial.label}` : "New note type"}>
         <div className="space-y-3">
           <Labelled label="Note type name" messages={errorsAt(errors, "label")}>

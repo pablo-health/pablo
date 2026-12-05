@@ -62,6 +62,8 @@ export interface SchemaNoteViewProps {
   /** A reference copy from another system: nothing here drafted or edited it. */
   imported?: boolean
   readonly?: boolean
+  /** Open the blank note to type into, with nothing offered to save: a look at a note type. */
+  preview?: boolean
   onSave?: (editedNote: NoteContent) => void
   /** Offered beside each stated diagnosis while the note is not being edited. */
   diagnosisAction?: DiagnosisAction
@@ -175,6 +177,7 @@ export function SchemaNoteBody({
   newByHand = false,
   imported = false,
   readonly = false,
+  preview = false,
   onSave,
   diagnosisAction,
   pdfMetadata,
@@ -186,7 +189,7 @@ export function SchemaNoteBody({
   // created note opens straight in the editor until it is first saved, empty
   // or with what was filled in from the chart.
   const isBlank = !noteEdited && !note
-  const canEdit = !readonly && !!onSave
+  const canEdit = preview || (!readonly && !!onSave)
   const isManual = isBlank || newByHand
   const startEditing = isManual && canEdit
 
@@ -317,7 +320,7 @@ export function SchemaNoteBody({
         })}
       </div>
 
-      {editMode && (
+      {editMode && !preview && (
         <div className="flex justify-end gap-2 pt-4 border-t border-neutral-200">
           {!isManual && (
             <Button variant="outline" onClick={handleCancel}>
