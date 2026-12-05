@@ -4,7 +4,7 @@
 
 import { Calendar, ChevronDown, ChevronUp, UserPlus } from "lucide-react"
 import Link from "next/link"
-import { useId, useState } from "react"
+import { type KeyboardEvent, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -103,11 +103,22 @@ function feeInputValue(cents: number | null): string {
   return cents == null ? "" : String(cents / 100)
 }
 
-function parseFeeInput(raw: string): number | null {
+/** `undefined` when the text is not a fee, so the caller keeps the saved one. */
+function parseFeeInput(raw: string): number | null | undefined {
   if (raw.trim() === "") return null
   const dollars = Number(raw)
-  if (!Number.isFinite(dollars) || dollars < 0) return null
+  if (!Number.isFinite(dollars) || dollars < 0) return undefined
   return Math.round(dollars * 100)
+}
+
+function parseDurationInput(raw: string): number | undefined {
+  const minutes = Number(raw)
+  return raw.trim() !== "" && Number.isInteger(minutes) && minutes >= 5 && minutes <= 480 ? minutes : undefined
+}
+
+// Enter commits a draft the same way leaving the field does.
+function blurOnEnter(e: KeyboardEvent<HTMLInputElement>) {
+  if (e.key === "Enter") e.currentTarget.blur()
 }
 
 export function AppointmentTypeRow({
@@ -134,6 +145,10 @@ export function AppointmentTypeRow({
   const people = usePeopleTerm()
   const [nameDraft, setNameDraft] = useState(appointmentType.name)
   const [cptDraft, setCptDraft] = useState(appointmentType.cpt ?? "")
+  // Fee and length are drafts saved on blur: a save per keystroke raced its
+  // own refetch, and the field dropped the digits typed in between.
+  const [feeDraft, setFeeDraft] = useState(feeInputValue(appointmentType.default_fee_cents))
+  const [durationDraft, setDurationDraft] = useState(String(appointmentType.duration_minutes))
   const serviceCodeListId = useId()
   const isNewPatientType = appointmentType.audience === "new"
   const notice = appointmentType.min_notice_hours ?? defaultNoticeHours
@@ -214,8 +229,14 @@ export function AppointmentTypeRow({
                   step={5}
                   min={5}
                   max={480}
-                  value={appointmentType.duration_minutes}
-                  onChange={(e) => onChange({ duration_minutes: Number(e.target.value) })}
+                  value={durationDraft}
+                  onChange={(e) => setDurationDraft(e.target.value)}
+                  onKeyDown={blurOnEnter}
+                  onBlur={() => {
+                    const next = parseDurationInput(durationDraft) ?? appointmentType.duration_minutes
+                    setDurationDraft(String(next))
+                    if (next !== appointmentType.duration_minutes) onChange({ duration_minutes: next })
+                  }}
                 />
                 <span className="font-normal text-muted-foreground">min</span>
               </span>
@@ -227,8 +248,15 @@ export function AppointmentTypeRow({
                 <Input
                   type="number"
                   min={0}
-                  value={feeInputValue(fee)}
-                  onChange={(e) => onChange({ default_fee_cents: parseFeeInput(e.target.value) })}
+                  value={feeDraft}
+                  onChange={(e) => setFeeDraft(e.target.value)}
+                  onKeyDown={blurOnEnter}
+                  onBlur={() => {
+                    const parsed = parseFeeInput(feeDraft)
+                    const next = parsed === undefined ? fee : parsed
+                    setFeeDraft(feeInputValue(next))
+                    if (next !== fee) onChange({ default_fee_cents: next })
+                  }}
                 />
               </span>
             </label>
