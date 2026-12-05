@@ -43,7 +43,7 @@ function makeType(overrides: Partial<AppointmentTypeResponse> = {}): Appointment
 }
 
 function renderRow(overrides: Partial<AppointmentTypeResponse> = {}) {
-  const onChange = vi.fn()
+  const onChange = vi.fn().mockResolvedValue(true)
   render(
     <ul>
       <AppointmentTypeRow

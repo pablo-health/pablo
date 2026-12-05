@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * The fee and length fields keep every keystroke and save once, on blur or
- * Enter. Most tests never re-render the parent, the way the page looks between
+ * The text fields keep every keystroke and save once, on blur or Enter, and
+ * only on a real change. Most tests never re-render the parent, the way the page looks between
  * a save and its refetch; the last block moves the saved value underneath.
  */
 
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { AppointmentTypeRow } from "../AppointmentTypeRow"
 import type { AppointmentTypeResponse } from "@/types/scheduling"
@@ -34,7 +34,7 @@ function makeType(overrides: Partial<AppointmentTypeResponse> = {}): Appointment
 }
 
 function renderRow(overrides: Partial<AppointmentTypeResponse> = {}) {
-  const onChange = vi.fn()
+  const onChange = vi.fn().mockResolvedValue(true)
   const row = (type: AppointmentTypeResponse) => (
     <ul>
       <AppointmentTypeRow
@@ -56,6 +56,7 @@ function renderRow(overrides: Partial<AppointmentTypeResponse> = {}) {
     fee: screen.getByLabelText(/^fee/i),
     length: screen.getByLabelText(/^length/i),
     code: screen.getByLabelText(/^service code/i),
+    name: screen.getByLabelText(/^name/i),
   }
 }
 
@@ -236,5 +237,87 @@ describe("when the saved value changes underneath the row", () => {
 
     expect(onChange.mock.calls).toEqual([[{ default_fee_cents: 17500 }]])
     expect(fee).toHaveValue(175)
+  })
+})
+
+describe("the name field", () => {
+  it("writes nothing when the field is only tabbed through", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, name } = renderRow()
+
+    await user.click(name)
+    await user.tab()
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("shows a new saved name, and tabbing through writes nothing back", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, name, savedAs } = renderRow()
+
+    savedAs({ name: "Long session" })
+    expect(name).toHaveValue("Long session")
+    await user.click(name)
+    await user.tab()
+
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("saves a rename once, and puts the saved name back when emptied", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, name } = renderRow()
+
+    await user.clear(name)
+    await user.type(name, "Intake{Enter}")
+    await user.clear(name)
+    await user.tab()
+
+    expect(onChange.mock.calls).toEqual([[{ name: "Intake" }]])
+    expect(name).toHaveValue("Intake")
+  })
+})
+
+describe("when a save fails", () => {
+  it("shows the saved fee again, and retyping the rejected one sends it again", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, fee } = renderRow({ default_fee_cents: 16000 })
+    onChange.mockResolvedValueOnce(false)
+
+    await user.clear(fee)
+    await user.type(fee, "175{Enter}")
+    await waitFor(() => expect(fee).toHaveValue(160))
+    await user.clear(fee)
+    await user.type(fee, "175{Enter}")
+
+    expect(onChange.mock.calls).toEqual([[{ default_fee_cents: 17500 }], [{ default_fee_cents: 17500 }]])
+  })
+
+  it("shows the saved length again, and retyping the rejected one sends it again", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange, length } = renderRow({ duration_minutes: 50 })
+    onChange.mockResolvedValueOnce(false)
+
+    await user.clear(length)
+    await user.type(length, "60{Enter}")
+    await waitFor(() => expect(length).toHaveValue(50))
+    await user.clear(length)
+    await user.type(length, "60{Enter}")
+
+    expect(onChange.mock.calls).toEqual([[{ duration_minutes: 60 }], [{ duration_minutes: 60 }]])
+  })
+
+  it("keeps what was typed after the failed save went out", async () => {
+    const user = userEvent.setup({ delay: null })
+    let fail: (saved: boolean) => void = () => {}
+    const { onChange, fee } = renderRow({ default_fee_cents: 16000 })
+    onChange.mockReturnValueOnce(new Promise<boolean>((resolve) => (fail = resolve)))
+
+    await user.clear(fee)
+    await user.type(fee, "175{Enter}")
+    await user.clear(fee)
+    await user.type(fee, "18")
+    await act(async () => fail(false))
+
+    expect(fee).toHaveValue(18)
   })
 })
