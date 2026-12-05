@@ -31,6 +31,17 @@ const CLINICIANS = [
   { user_id: "c", name: "Casey Colleague", email: "casey@example.com", is_owner: false, is_admin: false },
 ]
 
+const LEAVER_CLIENTS = {
+  clients: [
+    { patient_id: "p1", first_name: "Xan", last_name: "Client" },
+    { patient_id: "p2", first_name: "Yara", last_name: "Client" },
+  ],
+  receivers: [
+    { user_id: "owner", name: "Olive Owner" },
+    { user_id: "d", name: "Devon Diaz" },
+  ],
+}
+
 let pending: PracticeInvite[]
 
 function invite(id: string, email: string): PracticeInvite {
@@ -61,9 +72,11 @@ beforeEach(() => {
   api.get.mockImplementation(async (path: string) => {
     if (path === "/api/practice/admins") return { clinicians: CLINICIANS }
     if (path === "/api/practice/invites") return { invites: [...pending] }
+    if (path === "/api/practice/members/c/clients") return LEAVER_CLIENTS
     throw new Error(`unexpected GET ${path}`)
   })
   api.post.mockImplementation(async (path: string, body: { email: string }) => {
+    if (path === "/api/practice/members/c/remove") return { clients_handed_over: 2 }
     if (path !== "/api/practice/invites") throw new Error(`unexpected POST ${path}`)
     const created = invite("i2", body.email)
     pending = [created, ...pending]
@@ -163,6 +176,56 @@ describe("ClinicianCard", () => {
     await waitFor(() => expect(api.post).toHaveBeenCalled())
     await waitFor(() => expect(screen.getByRole("button", { name: "Invite" })).toBeEnabled())
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("removes a clinician once every client has someone to take them over", async () => {
+    renderCard()
+
+    expect(
+      screen.queryByRole("button", { name: "Remove Olive Owner from the practice" }),
+    ).toBeNull()
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove Casey Colleague from the practice" }),
+    )
+    const dialog = await screen.findByRole("dialog")
+    expect(await within(dialog).findByText("Xan Client")).toBeInTheDocument()
+    const confirm = within(dialog).getByRole("button", { name: "Remove Casey Colleague" })
+    expect(confirm).toBeDisabled()
+
+    await userEvent.selectOptions(
+      within(dialog).getByRole("combobox", { name: "Who takes over Xan Client" }),
+      "d",
+    )
+    expect(confirm).toBeDisabled()
+    await userEvent.selectOptions(within(dialog).getByLabelText(/Hand their/), "owner")
+    expect(confirm).toBeEnabled()
+    await userEvent.click(confirm)
+
+    expect(api.post).toHaveBeenCalledWith(
+      "/api/practice/members/c/remove",
+      { default_receiver_id: "owner", overrides: { p1: "d" } },
+      undefined,
+    )
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("says why when an admin may not remove another admin", async () => {
+    api.post.mockRejectedValueOnce(
+      new ApiError("NOT_PRACTICE_OWNER", "owner only", undefined, 403),
+    )
+    renderCard()
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove Casey Colleague from the practice" }),
+    )
+    const dialog = await screen.findByRole("dialog")
+    await within(dialog).findByText("Xan Client")
+    await userEvent.selectOptions(within(dialog).getByLabelText(/Hand their/), "d")
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Casey Colleague" }))
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Only the practice owner can remove a practice admin.",
+    )
   })
 
   it("shows an admin the invitations but not the owner-only clinicians list", async () => {

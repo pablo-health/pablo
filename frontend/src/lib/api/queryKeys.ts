@@ -387,6 +387,12 @@ const baseQueryKeys = {
     all: ["practiceAdmins"] as const,
   },
 
+  // A clinician being removed from the practice: their clients and who may take them
+  practiceMembers: {
+    all: ["practiceMembers"] as const,
+    clients: (userId: string) => ["practiceMembers", "clients", userId] as const,
+  },
+
   // Open invitations into the practice
   practiceInvites: {
     all: ["practiceInvites"] as const,

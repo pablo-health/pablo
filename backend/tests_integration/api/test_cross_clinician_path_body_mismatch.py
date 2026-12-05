@@ -1233,6 +1233,9 @@ _NOT_A_CLINICIANS_OBJECT = {
     "POST /api/message-threads/{thread_id}/assign": "user_id: the colleague assigned",
     "PATCH /api/away-periods/{period_id}": "covering_user_id: the colleague covering",
     "POST /api/patients/{patient_id}/transfer": "to_user_id: the colleague receiving the client",
+    # Owner or admin only, who may move any client. Receivers are colleagues; a
+    # client not the leaver's primary is NOT_THEIR_CLIENT (test_remove_practice_member).
+    "POST /api/practice/members/{user_id}/remove": "receivers: colleagues; clients: leaver's",
     "POST /api/patients/{patient_id}/payment-method": "covered by payment_method_setup_intent",
     # A practice intake form version, shared by every clinician.
     "POST /api/patients/{patient_id}/intake-assignments": "version_id: practice form",
