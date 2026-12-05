@@ -449,6 +449,15 @@ class PostgresAppointmentRepository(AppointmentRepository):
         ).scalar_one_or_none()
         return _row_to_appointment(row) if row else None
 
+    def get_by_manage_token_hash(self, user_id: str, token_hash: str) -> Appointment | None:
+        row = self._session.execute(
+            select(AppointmentRow).where(
+                AppointmentRow.user_id == user_id,
+                AppointmentRow.manage_token_hash == token_hash,
+            )
+        ).scalar_one_or_none()
+        return _row_to_appointment(row) if row else None
+
     def outside_appointment_id(
         self, source: str, calendar_id: str | None, event_id: str, user_id: str
     ) -> str | None:
@@ -625,6 +634,7 @@ def _row_to_appointment(row: AppointmentRow) -> Appointment:
         client_link_notice=row.client_link_notice,
         pending_expires_at=row.pending_expires_at,
         confirmation_token_hash=row.confirmation_token_hash,
+        manage_token_hash=row.manage_token_hash,
         cancelled_at=row.cancelled_at,
         cancelled_by=row.cancelled_by,
         cancelled_by_id=row.cancelled_by_id,
@@ -694,6 +704,7 @@ def _appointment_to_row(appt: Appointment, row: AppointmentRow) -> None:
     row.client_link_notice = appt.client_link_notice
     row.pending_expires_at = appt.pending_expires_at
     row.confirmation_token_hash = appt.confirmation_token_hash
+    row.manage_token_hash = appt.manage_token_hash
     # The cancellation record, together: set as one and cleared as one.
     (
         row.cancelled_at,

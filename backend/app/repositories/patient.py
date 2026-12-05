@@ -136,6 +136,14 @@ class PatientRepository(ABC):
         """
 
     @abstractmethod
+    def find_sole_by_email(self, email: str, user_id: str) -> Patient | None:
+        """The one live patient of ``user_id`` with this email, or ``None``.
+
+        ``None`` when two or more share the address: a caller that would
+        attach something to the match must not guess which.
+        """
+
+    @abstractmethod
     def list_by_user(
         self,
         user_id: str,
@@ -337,8 +345,8 @@ class InMemoryPatientRepository(PatientRepository):
         patient.updated_at = utc_now()
         return self.get_for_patient_principal(patient_id)
 
-    def find_by_email(self, email: str, user_id: str) -> Patient | None:
-        matches = [
+    def _live_by_email(self, email: str, user_id: str) -> list[Patient]:
+        return [
             p
             for p in self._patients.values()
             if (p.email or "").lower() == email.lower()
@@ -346,7 +354,14 @@ class InMemoryPatientRepository(PatientRepository):
             and p.status != "pending"
             and self._can_access(p.id, user_id)
         ]
+
+    def find_by_email(self, email: str, user_id: str) -> Patient | None:
+        matches = self._live_by_email(email, user_id)
         return min(matches, key=lambda p: p.created_at) if matches else None
+
+    def find_sole_by_email(self, email: str, user_id: str) -> Patient | None:
+        matches = self._live_by_email(email, user_id)
+        return matches[0] if len(matches) == 1 else None
 
     def list_by_user(
         self,
