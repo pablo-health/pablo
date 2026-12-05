@@ -1175,7 +1175,7 @@ CREATE TABLE __TENANT_SCHEMA__.patient_charges (
     payment_reference character varying(64),
     group_session_id uuid,
     CONSTRAINT ck_patient_charges_amount_positive CHECK ((amount_cents > 0)),
-    CONSTRAINT ck_patient_charges_kind CHECK (((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying, 'patient_resp'::character varying, 'contractual_adjustment'::character varying, 'write_off'::character varying, 'credit'::character varying, 'missed_session_fee'::character varying])::text[]))),
+    CONSTRAINT ck_patient_charges_kind CHECK (((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying, 'patient_resp'::character varying, 'contractual_adjustment'::character varying, 'write_off'::character varying, 'credit'::character varying])::text[]))),
     CONSTRAINT ck_patient_charges_method CHECK (((method IS NULL) OR ((method)::text = ANY ((ARRAY['card'::character varying, 'cash'::character varying, 'check'::character varying, 'other'::character varying])::text[])))),
     CONSTRAINT ck_patient_charges_method_kind CHECK ((((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying])::text[])) = (method IS NOT NULL))),
     CONSTRAINT ck_patient_charges_other_has_reference CHECK ((((method)::text IS DISTINCT FROM 'other'::text) OR (payment_reference IS NOT NULL))),

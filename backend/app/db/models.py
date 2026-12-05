@@ -4267,8 +4267,7 @@ DEFAULT_CHARGE_CURRENCY = "usd"
 #: raised; settling one with a ``session`` row would re-bill it.
 #: ``contractual_adjustment`` is the gap to the payer's allowed amount, owed by
 #: nobody; ``write_off`` money the practice will not collect; ``credit`` money
-#: held for the client. ``missed_session_fee`` is a group member's charge for
-#: missing without notice. ``session`` and ``patient_resp`` are OWED, ``session``,
+#: held for the client. ``session`` and ``patient_resp`` are OWED; ``session``,
 #: ``copay`` and ``payment`` COLLECT: see :func:`app.payments.balance.patient_balance`.
 CHARGE_KINDS: tuple[str, ...] = (
     "session",
@@ -4278,7 +4277,6 @@ CHARGE_KINDS: tuple[str, ...] = (
     "contractual_adjustment",
     "write_off",
     "credit",
-    "missed_session_fee",
 )
 
 #: Why a practice stopped trying to collect. Required on a ``write_off`` row

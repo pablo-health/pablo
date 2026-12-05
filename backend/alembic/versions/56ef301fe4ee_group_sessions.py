@@ -3,10 +3,9 @@
 """group sessions: groups, leaders, memberships, weekly sessions, attendance
 
 Five tables, a ``group_session_id`` on ``therapy_sessions`` and
-``patient_charges``, the ``missed_session_fee`` charge kind and
-``scheduling_policy.missed_session_fee_cents``. Additive, and a no-op over a
-schema built from the template. Row-level security comes from the template
-pass after the chain.
+``patient_charges``, and ``scheduling_policy.missed_session_fee_cents``.
+Additive, and a no-op over a schema built from the template. Row-level
+security comes from the template pass after the chain.
 
 Revision ID: 56ef301fe4ee
 Revises: c3f8a1d6e924
@@ -30,25 +29,6 @@ depends_on: str | Sequence[str] | None = None
 
 _UUID = sa.Uuid(as_uuid=False)
 _TS = sa.DateTime(timezone=True)
-
-_CHARGE_KINDS = (
-    "session",
-    "copay",
-    "payment",
-    "patient_resp",
-    "contractual_adjustment",
-    "write_off",
-    "credit",
-)
-
-
-def _set_charge_kinds(kinds: tuple[str, ...]) -> None:
-    listed = ", ".join(f"'{kind}'" for kind in kinds)
-    op.execute("ALTER TABLE patient_charges DROP CONSTRAINT IF EXISTS ck_patient_charges_kind")
-    op.execute(
-        "ALTER TABLE patient_charges ADD CONSTRAINT ck_patient_charges_kind "
-        f"CHECK (kind IN ({listed}))"
-    )
 
 
 def upgrade() -> None:
@@ -205,19 +185,16 @@ def upgrade() -> None:
         "ix_group_attendance_patient_id", "group_attendance", ["patient_id"], if_not_exists=True
     )
 
-    op.add_column(
-        "therapy_sessions",
-        sa.Column(
-            "group_session_id",
-            _UUID,
-            sa.ForeignKey(
-                "group_sessions.id",
-                name="therapy_sessions_group_session_id_fkey",
-                ondelete="SET NULL",
-            ),
-            nullable=True,
-        ),
-        if_not_exists=True,
+    # ADD COLUMN IF NOT EXISTS still adds an inline REFERENCES, so the key is its own step.
+    op.execute(
+        """
+        ALTER TABLE therapy_sessions ADD COLUMN IF NOT EXISTS group_session_id uuid;
+        ALTER TABLE therapy_sessions
+            DROP CONSTRAINT IF EXISTS therapy_sessions_group_session_id_fkey;
+        ALTER TABLE therapy_sessions
+            ADD CONSTRAINT therapy_sessions_group_session_id_fkey
+            FOREIGN KEY (group_session_id) REFERENCES group_sessions (id) ON DELETE SET NULL;
+        """
     )
     op.create_index(
         "ix_therapy_sessions_group_session_id",
@@ -230,7 +207,6 @@ def upgrade() -> None:
         sa.Column("group_session_id", _UUID, nullable=True),
         if_not_exists=True,
     )
-    _set_charge_kinds((*_CHARGE_KINDS, "missed_session_fee"))
     op.add_column(
         "scheduling_policy",
         sa.Column("missed_session_fee_cents", sa.Integer(), nullable=True),
@@ -247,9 +223,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_column("scheduling_policy", "missed_session_fee_cents")
-    # Narrowing fails while a missed-session fee row exists: refusing beats
-    # deleting a record of money.
-    _set_charge_kinds(_CHARGE_KINDS)
     op.drop_column("patient_charges", "group_session_id")
     op.drop_index("ix_therapy_sessions_group_session_id", table_name="therapy_sessions")
     op.drop_column("therapy_sessions", "group_session_id")
