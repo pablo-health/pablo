@@ -87,7 +87,7 @@ export function ClaimsSetupChecklist() {
       id: "coverage",
       label: `Put a ${people.one}'s plan on file`,
       href: uncovered ? `/dashboard/patients/${uncovered.patient_id}` : "/dashboard/patients",
-      detail: `A claim is built from the coverage on the ${people.one}'s Insurance tab.`,
+      detail: `A claim is built from the coverage under Billing in the ${people.one}'s chart.`,
       done: covered,
     },
   ]

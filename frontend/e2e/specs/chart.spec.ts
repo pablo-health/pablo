@@ -47,7 +47,9 @@ test.describe("What is in a client's chart", () => {
     await expect(
       page.getByRole("heading", { name: `${patient.first_name} ${patient.last_name}` }),
     ).toBeVisible()
-    await expect(page.getByRole("link", { name: /back to clients/i })).toBeVisible()
+    await expect(
+      page.getByRole("navigation", { name: "Chart" }).getByRole("link", { name: "All clients" }),
+    ).toBeVisible()
 
     // The header: contact details, date of birth and the session count.
     await expect(page.getByText(patient.email ?? "")).toBeVisible()

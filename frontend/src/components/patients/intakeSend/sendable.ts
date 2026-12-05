@@ -99,7 +99,7 @@ export function deliveryOutcome(facts: DeliveryFacts, people: PeopleWords): Deli
   }
   if (invited) {
     const lines = [`They'll get a link by email at ${email} and a code by text at ${phone}.`]
-    if (forms) lines.push("You'll see their answers on the Intake tab once they're done.")
+    if (forms) lines.push("You'll see their answers under Intake in their chart once they're done.")
     return { heading: forms ? `${packetsWord(formCount)} and invitation sent` : "Invitation sent", lines, complete: true }
   }
   if (hadAccess && forms) {
