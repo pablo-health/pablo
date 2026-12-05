@@ -49,7 +49,7 @@ from ..scheduling_engine.exceptions import (
 )
 from ..scheduling_engine.models.appointment import Appointment, AppointmentStatus
 from ..utcnow import utc_now
-from .google_calendar_service import parse_event_time
+from .google_calendar_events import parse_event_time
 
 if TYPE_CHECKING:
     from datetime import datetime, tzinfo
@@ -413,7 +413,9 @@ class OutsideSessions:
                 end_at=end,
                 title=str(change.get("summary") or ""),
             )
-            result.held += self._place(incoming, row, ctx, result)
+            result.held += self._place(
+                incoming, row, ctx, result, invited=bool(change.get("unaccepted_invitation"))
+            )
         logger.info(
             "Followed %d outside sessions from a followed calendar, booked %d",
             result.held,
@@ -427,6 +429,8 @@ class OutsideSessions:
         row: ExternalCalendarEvent | None,
         ctx: MatchContext,
         result: Ingested,
+        *,
+        invited: bool,
     ) -> int:
         identity = self._identity(incoming)
         match = match_patient(identity.hint, ctx, name_alone_is_enough=False)
@@ -450,7 +454,9 @@ class OutsideSessions:
                 # copy of it). Read now from the one followed, it is that
                 # calendar's, and so is the session following it.
                 self._record_calendar(row.appointment_id, incoming.user_id, incoming.calendar_id)
-        patient_id = self._unattended(incoming, identity, match, ctx)
+        would_book = self._unattended(incoming, identity, match, ctx)
+        # Anyone can send an invitation: until the clinician accepts it, it is asked about.
+        patient_id = None if invited and incoming.answer == ANSWER_OPEN else would_book
         if patient_id is not None:
             if incoming.answer == ANSWER_OPEN:
                 by_name = (
@@ -480,11 +486,12 @@ class OutsideSessions:
             self._events.save(incoming)
             return 1
         qualifies = bool(
-            incoming.source_series_id
+            would_book
+            or incoming.source_series_id
             or match.patient_id
             or match.possible_ids
             # Remembered as a client whose chart is gone: ask again.
-            or _remembered(ctx, identity)
+            or _known(ctx, identity) is not None
         )
         if incoming.answer == ANSWER_OPEN and not qualifies:
             if row is not None:
@@ -995,20 +1002,11 @@ def _one_bearer(
     return bearing[0]
 
 
-def _remembered(ctx: MatchContext, identity: _Identity) -> bool:
-    return _known(ctx, identity) is not None
-
-
 def _known(ctx: MatchContext, identity: _Identity) -> PatientSourceMapping | None:
     """The answer on record under this identifier, whatever became of its chart."""
     if identity.scope is None:
         return None
     return ctx.lookup(identity.mapping_source, identity.scope, identity.identifier)
-
-
-def _title_only(hint: PatientHint) -> PatientHint:
-    """What the title says, without what was remembered under it."""
-    return hint.model_copy(update={"source_identifier": None})
 
 
 def _match(identity: _Identity, ctx: MatchContext) -> MatchResult:
@@ -1034,7 +1032,8 @@ def _by_title(identity: _Identity, ctx: MatchContext) -> MatchResult:
     booking rule never books on it.
     """
     if not identity.readings:
-        return match_patient(_title_only(identity.hint), ctx)
+        # What the title says, without what was remembered under it.
+        return match_patient(identity.hint.model_copy(update={"source_identifier": None}), ctx)
     results = [
         match_patient(
             identity.hint.model_copy(
