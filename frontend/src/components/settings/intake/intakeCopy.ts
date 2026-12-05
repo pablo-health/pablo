@@ -284,3 +284,18 @@ export const CHART_FIELD_CHOICES: { key: string; label: string }[] = [
   { key: "family_psychiatric", label: "Family history: Psychiatric" },
   { key: "family_medical", label: "Family history: Medical" },
 ]
+
+/**
+ * The form preview: the draft walked as the {person} would walk it.
+ * `{person}` is filled from the practice's own word for the people it sees.
+ */
+export const PREVIEW_BUTTON = "Preview"
+export const PREVIEW_TITLE = "Preview"
+export const PREVIEW_DESCRIPTION =
+  "Try the form as a {person} would. Closing the preview clears your answers."
+export const PREVIEW_PHONE = "Phone"
+export const PREVIEW_DESKTOP = "Desktop"
+export const PREVIEW_SEND_OFF = "Sending is off in a preview"
+export const PREVIEW_SIGNING_OFF = "Signing is off in a preview."
+export const PREVIEW_UPLOAD_OFF = "Uploads are off in a preview."
+export const PREVIEW_MEASURE_OFF = "The measure's questions show when a {person} opens the form."
