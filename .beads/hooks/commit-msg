@@ -1,0 +1,31 @@
+#!/usr/bin/env sh
+# Refuse a commit message the public-content CI check would reject.
+#
+# This repository is public: commits here carry no AI attribution. The CI job
+# "Public content" already fails a PR whose commit messages carry it, but by
+# then the commit exists and has to be rewritten. This hook stops it at the
+# commit. The patterns are not repeated here: they are imported from
+# backend/scripts/check_public_content.py, so the hook and CI never drift.
+#
+# Lines starting with '#' are dropped first: git strips them after this hook
+# runs, so they never reach the commit.
+_root=$(cd "$(dirname "$0")/../.." && pwd)
+_checker="$_root/backend/scripts/check_public_content.py"
+if [ ! -f "$_checker" ] || ! command -v python3 >/dev/null 2>&1; then
+  exit 0
+fi
+python3 -I - "$_checker" "$1" <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("check_public_content", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+with open(sys.argv[2], encoding="utf-8", errors="replace") as f:
+    text = "\n".join(ln for ln in f.read().splitlines() if not ln.startswith("#"))
+hits = mod.scan(text)
+if hits:
+    for label, hit in dict.fromkeys(hits):
+        print(f"commit-msg: refused, {label} ({hit!r}). This repository is public.", file=sys.stderr)
+    sys.exit(1)
+PY
