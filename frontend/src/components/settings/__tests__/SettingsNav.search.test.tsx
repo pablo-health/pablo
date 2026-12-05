@@ -27,6 +27,16 @@ describe("settings search", () => {
     expect(screen.getByRole("link", { name: "Scheduling" })).toHaveAttribute("href", "/dashboard/settings/scheduling")
   })
 
+  it.each(["timezone", "time zone"])("finds Availability, where the time zone is set, for %s", (query) => {
+    render(<SettingsNav />)
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: query } })
+
+    expect(screen.getByRole("link", { name: "Availability" })).toHaveAttribute(
+      "href",
+      "/dashboard/settings/availability",
+    )
+  })
+
   it("lists Superbills under its own name", () => {
     render(<SettingsNav />)
 
