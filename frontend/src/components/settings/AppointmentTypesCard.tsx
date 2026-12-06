@@ -16,6 +16,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SettingsCard, SettingsRow } from "@/components/settings/ui"
 import { AppointmentTypeRow } from "./AppointmentTypeRow"
+import { BookingWindowAmount, NOTICE_UNITS } from "./BookingWindowAmount"
 import { PracticeAdminAccessNote, usePracticeAdminAccess } from "./practiceAdminAccess"
 import { ApiError } from "@/lib/api/client"
 import {
@@ -27,15 +28,6 @@ import {
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { useSchedulingPolicy, useUpdateSchedulingPolicy } from "@/hooks/useSchedulingPolicy"
 import type { AppointmentTypeResponse, UpdateAppointmentTypeRequest } from "@/types/scheduling"
-
-const NOTICE_DEFAULT_OPTIONS = [
-  { value: "2", label: "2 hours" },
-  { value: "12", label: "12 hours" },
-  { value: "24", label: "A day" },
-  { value: "48", label: "2 days" },
-  { value: "72", label: "3 days" },
-  { value: "168", label: "A week" },
-]
 
 const CANCEL_OPTIONS = [
   { value: "24", label: "A day before" },
@@ -54,9 +46,8 @@ const NEW_TYPE_DEFAULTS = {
   name: "New type",
   duration_minutes: 50,
   audience: "existing" as const,
-  earliest_offer_business_days: 1,
   horizon: 10,
-  horizon_unit: "business" as const,
+  horizon_unit: "days" as const,
 }
 
 /** Names are unique per clinician; the server answers a collision with 409. */
@@ -202,22 +193,19 @@ export function AppointmentTypesCard({
               label="How much warning before any new booking"
               description="A type can ask for more in its own details."
             >
-              <Select
-                value={String(policy.min_notice_hours)}
-                onValueChange={(v) => updatePolicy.mutate({ min_notice_hours: Number(v) })}
+              <BookingWindowAmount
+                label="Default notice"
+                value={policy.min_notice_hours}
+                units={NOTICE_UNITS}
+                min={0}
                 disabled={!canEdit}
-              >
-                <SelectTrigger aria-label="Default notice">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {NOTICE_DEFAULT_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(hours) =>
+                  updatePolicy.mutateAsync({ min_notice_hours: hours ?? policy.min_notice_hours }).then(
+                    () => true,
+                    () => false,
+                  )
+                }
+              />
             </SettingsRow>
             {/* Cutoffs for the patients' own changes: only once they can book. */}
             {selfBookOn && (

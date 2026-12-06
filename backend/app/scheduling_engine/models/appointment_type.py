@@ -54,9 +54,9 @@ class AppointmentType:
     cpt: str | None = None
     audience: Audience = "existing"
     min_notice_hours: int | None = None
-    earliest_offer_business_days: int = 1
+    earliest_offer_business_days: int = 0
     horizon: int = 10
-    horizon_unit: HorizonUnit = "business"
+    horizon_unit: HorizonUnit = "days"
     self_bookable: bool = False
     offerable: bool = True
     #: The place of service this type was last booked with, the clinician's
