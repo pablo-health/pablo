@@ -171,8 +171,8 @@ export function FirebaseLoginScreen() {
 
   const finishLogin = async (credential: UserCredential) => {
     const idToken = await credential.user.getIdToken()
-    // With the refresh token the server starts the session without
-    // service-account signing, so login works on any host.
+    // The server starts the session from the refresh token, and refuses a
+    // login without one.
     await fetch("/api/login", {
       method: "POST",
       headers: sessionSyncHeaders(idToken, credential.user.refreshToken),

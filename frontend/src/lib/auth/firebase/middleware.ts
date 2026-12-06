@@ -8,6 +8,7 @@
 
 import { type NextRequest, NextResponse } from "next/server"
 import { authMiddleware, redirectToLogin, redirectToHome } from "next-firebase-auth-edge"
+import { REFRESH_TOKEN_HEADER_NAME } from "next-firebase-auth-edge/next/cookies"
 import { authConfig, loginPath, logoutPath } from "@/lib/auth-config"
 import { isForcedLogoutArrival } from "@/lib/auth/forced-logout"
 import { isLogoutNavigation, loginRedirectAfterLogout } from "@/lib/auth/logout-navigation"
@@ -160,6 +161,11 @@ export default async function firebaseAuthMiddleware(request: NextRequest) {
   })
 
   if (request.nextUrl.pathname.replace(/\/+$/, "") === loginPath) {
+    // A session starts only from the refresh token every sign-in sends.
+    if (!request.headers.get(REFRESH_TOKEN_HEADER_NAME)) {
+      console.warn("login refused: no refresh token")
+      return unauthorizedLogin(nonce)
+    }
     // The client always gets the same 401; the log line is what tells a
     // wrong credential apart from login being broken for everyone.
     try {

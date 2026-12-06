@@ -19,6 +19,7 @@ interface SignUpResponse {
 
 interface SignInResponse {
   idToken: string
+  refreshToken: string
 }
 
 async function identityToolkit<T>(
@@ -83,12 +84,16 @@ export async function ensureEmulatorUser(
 
 /** An id token for an existing emulator user, for direct API calls. */
 export async function signInWithPassword(email: string, password: string): Promise<string> {
-  const signedIn = await identityToolkit<SignInResponse>("accounts:signInWithPassword", {
+  return (await signInTokens(email, password)).idToken
+}
+
+/** The id and refresh tokens a password sign-in gives the browser's SDK. */
+export async function signInTokens(email: string, password: string): Promise<SignInResponse> {
+  return identityToolkit<SignInResponse>("accounts:signInWithPassword", {
     email,
     password,
     returnSecureToken: true,
   })
-  return signedIn.idToken
 }
 
 /**

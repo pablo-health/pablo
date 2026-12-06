@@ -180,6 +180,15 @@ export async function syncAuthTick(
     return
   }
 
+  // /api/login refuses a sync without the refresh token, so a restored
+  // session that has none is treated as expired.
+  if (!firebaseUser.refreshToken) {
+    console.warn("Restored session has no refresh token; clearing it")
+    setUser(null)
+    await clearStaleSession(auth)
+    return
+  }
+
   // Sync the SSR session cookie before surfacing the user (middleware gates
   // /dashboard on it). A failed sync — commonly an in-flight request aborted
   // by navigation — is non-fatal: the SDK session is still valid and the next
@@ -189,9 +198,8 @@ export async function syncAuthTick(
       fetch("/api/login", {
         method: "POST",
         // The refresh token as well, as the login screen and passkey step-up
-        // send it: the server starts the session from it, with no
-        // service-account signing. This sync fires first, so without it the
-        // user reaches /dashboard before any session cookie exists.
+        // send it: the server starts the session from it. This sync fires
+        // first, so without it the user reaches /dashboard with no cookie.
         headers: sessionSyncHeaders(idToken, firebaseUser.refreshToken),
       }),
       AUTH_SYNC_TIMEOUT_MS,
