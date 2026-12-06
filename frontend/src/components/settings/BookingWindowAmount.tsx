@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"use client"
+
+import { type KeyboardEvent, useState } from "react"
+import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+
+export interface WindowUnit {
+  value: string
+  one: string
+  many: string
+  /** How many stored units (hours or days) one of these is. */
+  size: number
+}
+
+export const NOTICE_UNITS: WindowUnit[] = [
+  { value: "hours", one: "hour", many: "hours", size: 1 },
+  { value: "days", one: "day", many: "days", size: 24 },
+  { value: "weeks", one: "week", many: "weeks", size: 168 },
+]
+
+export const HORIZON_UNITS: WindowUnit[] = [
+  { value: "days", one: "day", many: "days", size: 1 },
+  { value: "weeks", one: "week", many: "weeks", size: 7 },
+  { value: "months", one: "month", many: "months", size: 30 },
+]
+
+/** The largest unit that divides `total` evenly: 60 days is 2 months, 10 is 10 days. */
+export function splitAmount(total: number, units: WindowUnit[]): { count: number; unit: WindowUnit } {
+  const unit = [...units].reverse().find((u) => total > 0 && total % u.size === 0) ?? units[0]
+  return { count: total / unit.size, unit }
+}
+
+export function formatAmount(total: number, units: WindowUnit[]): string {
+  const { count, unit } = splitAmount(total, units)
+  return `${count} ${count === 1 ? unit.one : unit.many}`
+}
+
+// Radix `Select.Item` rejects an empty value, so "use the default" needs its own.
+const DEFAULT = "default"
+
+/**
+ * A number and a unit, stored as a total of the smallest unit. The number
+ * saves on blur or Enter; the unit saves when picked.
+ */
+export function BookingWindowAmount({
+  label,
+  value,
+  units,
+  min,
+  onChange,
+  defaultTotal,
+  disabled = false,
+}: {
+  label: string
+  /** `null` follows the default, offered only when `defaultTotal` is given. */
+  value: number | null
+  units: WindowUnit[]
+  min: number
+  /** Resolves false when the save failed. */
+  onChange: (total: number | null) => Promise<boolean>
+  defaultTotal?: number
+  disabled?: boolean
+}) {
+  // The last value sent, so the fields show a change before the save returns.
+  const [shown, setShown] = useState(value)
+  const [seen, setSeen] = useState(value)
+  const [text, setText] = useState<string | null>(null)
+  if (value !== seen) {
+    setSeen(value)
+    setShown(value)
+  }
+  const split = shown == null ? null : splitAmount(shown, units)
+
+  function send(next: number | null) {
+    if (next === shown) return
+    const before = value
+    setShown(next)
+    void onChange(next).then((ok) => {
+      if (!ok) setShown((cur) => (cur === next ? before : cur))
+    })
+  }
+
+  function typedCount(): number | undefined {
+    const count = Number(text)
+    return text != null && text.trim() !== "" && Number.isInteger(count) && count >= min ? count : undefined
+  }
+
+  function commitText() {
+    const count = typedCount()
+    setText(null)
+    if (split && count !== undefined) send(count * split.unit.size)
+  }
+
+  function pickUnit(next: string) {
+    if (next === DEFAULT) return send(null)
+    const unit = units.find((u) => u.value === next) ?? units[0]
+    // The number stays and the unit changes; from the default, its number.
+    const count = typedCount() ?? (split ?? splitAmount(defaultTotal ?? 1, units)).count
+    setText(null)
+    send(count * unit.size)
+  }
+
+  return (
+    <div className="flex gap-2">
+      {split && (
+        <Input
+          type="number"
+          inputMode="numeric"
+          min={min}
+          className="w-20"
+          aria-label={`${label}: number`}
+          value={text ?? String(split.count)}
+          disabled={disabled}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commitText}
+          onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+            if (e.key === "Enter") e.currentTarget.blur()
+          }}
+        />
+      )}
+      <Select value={split ? split.unit.value : DEFAULT} onValueChange={pickUnit} disabled={disabled}>
+        <SelectTrigger aria-label={`${label}: unit`} className={split ? "w-28" : undefined}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {defaultTotal != null && (
+            <SelectItem value={DEFAULT}>Practice default ({formatAmount(defaultTotal, units)})</SelectItem>
+          )}
+          {units.map((u) => (
+            <SelectItem key={u.value} value={u.value}>
+              {split && split.count === 1 ? u.one : u.many}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  )
+}

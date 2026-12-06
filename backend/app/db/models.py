@@ -2943,19 +2943,17 @@ class AppointmentTypeRow(Base):
     #: "no notice required".
     min_notice_hours: Mapped[int | None] = mapped_column(Integer)
 
-    #: How far out the first offerable day is, in working days. ``0`` allows
-    #: same-day; ``1`` means "not today". Which days count comes from the
-    #: availability rules, never from here.
+    #: No longer a control; always 0 since the notice in hours covers it. Kept
+    #: until the last reader stops reading it.
     earliest_offer_business_days: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default="1"
+        Integer, nullable=False, server_default="0"
     )
 
-    #: How far ahead this type may be offered, in ``horizon_unit`` units.
+    #: How far ahead this type may be offered, in calendar days. ``business``
+    #: (working days) is still accepted from older clients.
     horizon: Mapped[int] = mapped_column(Integer, nullable=False, server_default="10")
 
-    #: ``business`` counts only days the practice works; ``days`` is calendar
-    #: days. "Ten business days" and "two weeks" are different promises.
-    horizon_unit: Mapped[str] = mapped_column(String(10), nullable=False, server_default="business")
+    horizon_unit: Mapped[str] = mapped_column(String(10), nullable=False, server_default="days")
 
     #: Whether a patient may take a slot of this type themselves. Off by
     #: default: booking without the clinician in the loop is opt-in per type

@@ -7,14 +7,8 @@ import Link from "next/link"
 import { type KeyboardEvent, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { SegmentedControl, SettingsBadge, Toggle } from "@/components/settings/ui"
+import { BookingWindowAmount, formatAmount, HORIZON_UNITS, NOTICE_UNITS } from "@/components/settings/BookingWindowAmount"
 import { SchedulingTypeExtras } from "@/components/settings/settingsSlots.extensions"
 import {
   COMMON_SERVICE_CODES,
@@ -46,56 +40,6 @@ function audienceOptions(people: PeopleWords): { value: AppointmentAudience; lab
     { value: "existing", label: labels.existing },
     { value: "both", label: labels.both },
   ]
-}
-
-/** Radix `Select.Item` rejects an empty-string value, so "defer to the
- * practice default" needs a sentinel distinct from every real hour count. */
-const PRACTICE_DEFAULT_NOTICE = "practice-default"
-
-const NOTICE_OPTIONS: { value: string; label: string }[] = [
-  { value: "2", label: "2 hours" },
-  { value: "12", label: "12 hours" },
-  { value: "24", label: "A day" },
-  { value: "48", label: "2 days" },
-  { value: "72", label: "3 days" },
-  { value: "168", label: "A week" },
-]
-
-const EARLIEST_OPTIONS: { value: string; label: string }[] = [
-  { value: "0", label: "Same day" },
-  { value: "1", label: "Next day" },
-  { value: "2", label: "2 business days out" },
-  { value: "3", label: "3 business days out" },
-  { value: "5", label: "About a week out" },
-]
-
-const HORIZON_OPTIONS: { value: string; label: string }[] = [
-  { value: "5|business", label: "5 business days" },
-  { value: "10|business", label: "10 business days" },
-  { value: "14|days", label: "2 weeks" },
-  { value: "21|days", label: "3 weeks" },
-  { value: "30|days", label: "30 days" },
-  { value: "60|days", label: "60 days" },
-]
-
-/** "24" -> "1 day", "48" -> "2 days", "2" -> "2 h". Mirrors the design's `hrs`. */
-function formatHours(hours: number): string {
-  if (hours >= 24 && hours % 24 === 0) {
-    const days = hours / 24
-    return `${days} day${days === 1 ? "" : "s"}`
-  }
-  return `${hours} h`
-}
-
-function earliestLabel(days: number): string {
-  const match = EARLIEST_OPTIONS.find((o) => Number(o.value) === days)
-  return match ? match.label.toLowerCase() : `${days} business days out`
-}
-
-function horizonLabel(horizon: number, unit: string): string {
-  const match = HORIZON_OPTIONS.find((o) => o.value === `${horizon}|${unit}`)
-  if (match) return match.label.toLowerCase()
-  return `${horizon} ${unit === "business" ? "business days" : "days"}`
 }
 
 /** Whole-dollar fee input <-> stored cents. `null` (unset) is distinct from 0 (free). */
@@ -230,9 +174,9 @@ export function AppointmentTypeRow({
             </div>
             {showOffering && (
               <small className="mt-0.5 block text-[12.5px] text-muted-foreground" data-testid="appointment-type-offering">
-                Offered from {earliestLabel(appointmentType.earliest_offer_business_days)} up to{" "}
-                {horizonLabel(appointmentType.horizon, appointmentType.horizon_unit)} out, needs {formatHours(notice)} warning
-                {appointmentType.min_notice_hours == null ? " (default)" : ""}
+                Bookable from {formatAmount(notice, NOTICE_UNITS)}
+                {appointmentType.min_notice_hours == null ? " (default)" : ""} to{" "}
+                {formatAmount(appointmentType.horizon, HORIZON_UNITS)} ahead
               </small>
             )}
           </div>
@@ -346,73 +290,29 @@ export function AppointmentTypeRow({
           </div>
 
           {showOffering && (
-          <div className="grid grid-cols-3 gap-3" data-testid="appointment-type-offering-fields">
-            <label className="grid gap-1 text-[12.5px] font-semibold text-foreground">
-              How much warning do you need?
-              <Select
-                value={
-                  appointmentType.min_notice_hours == null
-                    ? PRACTICE_DEFAULT_NOTICE
-                    : String(appointmentType.min_notice_hours)
-                }
-                onValueChange={(value) =>
-                  onChange({ min_notice_hours: value === PRACTICE_DEFAULT_NOTICE ? null : Number(value) })
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={PRACTICE_DEFAULT_NOTICE}>
-                    Practice default ({formatHours(defaultNoticeHours)})
-                  </SelectItem>
-                  {NOTICE_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </label>
-            <label className="grid gap-1 text-[12.5px] font-semibold text-foreground">
-              Earliest Pablo may offer
-              <Select
-                value={String(appointmentType.earliest_offer_business_days)}
-                onValueChange={(value) => onChange({ earliest_offer_business_days: Number(value) })}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {EARLIEST_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </label>
-            <label className="grid gap-1 text-[12.5px] font-semibold text-foreground">
-              How far ahead
-              <Select
-                value={`${appointmentType.horizon}|${appointmentType.horizon_unit}`}
-                onValueChange={(value) => {
-                  const [horizon, unit] = value.split("|")
-                  onChange({ horizon: Number(horizon), horizon_unit: unit as "business" | "days" })
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {HORIZON_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>
-                      {o.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </label>
+          <div className="grid gap-2 text-[12.5px] font-semibold text-foreground" data-testid="appointment-type-offering-fields">
+            <div className="flex flex-wrap items-center gap-2">
+              {people.Many} can book as soon as
+              <BookingWindowAmount
+                label="As soon as"
+                value={appointmentType.min_notice_hours}
+                units={NOTICE_UNITS}
+                min={0}
+                defaultTotal={defaultNoticeHours}
+                onChange={(hours) => onChange({ min_notice_hours: hours })}
+              />
+              {appointmentType.min_notice_hours != null && "from now"}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              and as far ahead as
+              <BookingWindowAmount
+                label="As far ahead as"
+                value={appointmentType.horizon}
+                units={HORIZON_UNITS}
+                min={1}
+                onChange={(days) => onChange({ horizon: days ?? appointmentType.horizon, horizon_unit: "days" })}
+              />
+            </div>
           </div>
           )}
 

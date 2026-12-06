@@ -62,9 +62,9 @@ const SESSION = {
   cpt: null,
   audience: "existing",
   min_notice_hours: null,
-  earliest_offer_business_days: 1,
+  earliest_offer_business_days: 0,
   horizon: 10,
-  horizon_unit: "business",
+  horizon_unit: "days",
   self_bookable: true,
   offerable: true,
   created_at: null,
@@ -98,7 +98,7 @@ describe("AppointmentTypesCard — booking controls", () => {
     renderWithProviders(<AppointmentTypesCard />)
 
     expect(await screen.findByTestId("appointment-type-offering")).toHaveTextContent(
-      "Offered from next day",
+      "Bookable from 1 day (default) to 10 days ahead",
     )
     await waitFor(() => expect(mockPolicy).toHaveBeenCalled())
     expect(screen.queryByRole("switch", { name: "Session self-book" })).not.toBeInTheDocument()
@@ -144,7 +144,8 @@ describe("AppointmentTypesCard — booking controls", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Defaults for all types/ }))
 
     expect(await screen.findByTestId("practice-admin-only")).toBeInTheDocument()
-    expect(screen.getByRole("combobox", { name: "Default notice" })).toBeDisabled()
+    expect(screen.getByRole("combobox", { name: "Default notice: unit" })).toBeDisabled()
+    expect(screen.getByRole("spinbutton", { name: "Default notice: number" })).toBeDisabled()
     expect(screen.getByRole("combobox", { name: "Cancel cutoff" })).toBeDisabled()
     expect(screen.getByRole("combobox", { name: "Reschedule cutoff" })).toBeDisabled()
   })

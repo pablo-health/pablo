@@ -48,9 +48,9 @@ class TestDefaultsDescribeAStandardSession:
 
         assert appointment_type.duration_minutes == 50
         assert appointment_type.audience == "existing"
-        assert appointment_type.earliest_offer_business_days == 1
+        assert appointment_type.earliest_offer_business_days == 0
         assert appointment_type.horizon == 10
-        assert appointment_type.horizon_unit == "business"
+        assert appointment_type.horizon_unit == "days"
         assert appointment_type.offerable is True
 
     def test_self_booking_is_off_until_asked_for(self) -> None:
@@ -126,8 +126,13 @@ class TestRequestValidation:
             CreateAppointmentTypeRequest(name="X", horizon=0)
 
     def test_same_day_offers_are_allowed(self) -> None:
-        # 0 business days out is a real choice, distinct from a zero horizon.
-        assert CreateAppointmentTypeRequest(name="X", earliest_offer_business_days=0)
+        # 0 hours of notice is a real choice, distinct from a zero horizon.
+        assert CreateAppointmentTypeRequest(name="X", min_notice_hours=0)
+
+    def test_the_window_needs_no_earliest_day(self) -> None:
+        request = CreateAppointmentTypeRequest(name="X")
+
+        assert (request.earliest_offer_business_days, request.horizon_unit) == (0, "days")
 
     def test_negative_notice_is_rejected(self) -> None:
         with pytest.raises(ValidationError):
@@ -303,18 +308,18 @@ class TestDefaultAppointmentTypeSeeding:
         assert by_name["Session"].audience == "existing"
         assert by_name["Session"].min_notice_hours == 24
         assert by_name["Session"].horizon == 10
-        assert by_name["Session"].horizon_unit == "business"
+        assert by_name["Session"].horizon_unit == "days"
 
         assert by_name["Consultation"].duration_minutes == 15
         assert by_name["Consultation"].default_fee_cents == 0
         assert by_name["Consultation"].audience == "new"
+        assert by_name["Consultation"].min_notice_hours == 24
         assert by_name["Consultation"].horizon == 5
-        assert by_name["Consultation"].horizon_unit == "business"
+        assert by_name["Consultation"].horizon_unit == "days"
 
         assert by_name["Intake"].duration_minutes == 60
         assert by_name["Intake"].audience == "new"
         assert by_name["Intake"].min_notice_hours == 72
-        assert by_name["Intake"].earliest_offer_business_days == 3
         assert by_name["Intake"].horizon == 21
         assert by_name["Intake"].horizon_unit == "days"
 
