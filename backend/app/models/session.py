@@ -16,7 +16,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
+from ..notes.builtin import NEUTRAL_SPEAKER_NOTE_TYPES
 from ..notes.client_present import recording_end, segments_from_transcript
+from ..notes.speakers import neutral_speakers
 from .enums import (
     SessionSource,
     SessionStatus,
@@ -281,9 +283,17 @@ class SessionResponse(BaseModel):
         surfaced through ``include_deleted=recent``; the dataclass does not
         carry the tombstone, so the listing hands it in out-of-band.
         """
+        # A meeting's transcript is shown with neutral speaker labels; the
+        # stored text keeps the labels it was transcribed with.
+        neutral = note is not None and note.note_type in NEUTRAL_SPEAKER_NOTE_TYPES
+
+        def shown(content: str | None) -> str | None:
+            return neutral_speakers(content) if neutral and content else content
+
+        transcript_content = shown(session.transcript.content) or ""
         transcript_segments = None
         if note is not None and note.content is not None:
-            transcript_segments = parse_transcript_segments(session.transcript.content)
+            transcript_segments = parse_transcript_segments(transcript_content)
         if note is not None and session.status == SessionStatus.IMPORTED:
             note = note.model_copy(update={"imported": True})
 
@@ -297,7 +307,7 @@ class SessionResponse(BaseModel):
             status=SessionStatus(session.status),
             transcript=TranscriptModel(
                 format=TranscriptFormat(session.transcript.format),
-                content=session.transcript.content,
+                content=transcript_content,
             ),
             created_at=session.created_at,
             scheduled_at=session.scheduled_at,
@@ -316,8 +326,8 @@ class SessionResponse(BaseModel):
             processing_started_at=session.processing_started_at,
             processing_completed_at=session.processing_completed_at,
             error=session.error,
-            redacted_transcript=session.redacted_transcript,
-            naturalized_transcript=session.naturalized_transcript,
+            redacted_transcript=shown(session.redacted_transcript),
+            naturalized_transcript=shown(session.naturalized_transcript),
             source_signer=session.source_signer,
             source_document_id=session.source_document_id,
             note=note,

@@ -3,7 +3,8 @@
 """Session notes that are written and waiting to be reviewed and signed.
 
 One item per session in ``pending_review``: the note has finished
-generating and nobody has signed it. Signing finalizes the session, which
+generating and nobody has signed it. A type that is never signed (meeting
+minutes) has no item. Signing finalizes the session, which
 takes it out of that status and out of the Inbox.
 """
 
@@ -11,7 +12,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ...models.enums import SessionStatus
 from ...models.inbox import KIND_NOTE_TO_SIGN, InboxItem
 from ...repositories import get_patient_repository, get_session_repository
 from ._ids import uuids
@@ -60,9 +60,7 @@ class NoteToSignSource:
         ]
 
     def list_open(self, ctx: InboxContext) -> list[InboxItem]:
-        sessions = self._sessions().list_recent_by_status(
-            ctx.user_id, SessionStatus.PENDING_REVIEW, limit=AWAITING_LIMIT
-        )
+        sessions = self._sessions().list_awaiting_signature(ctx.user_id, limit=AWAITING_LIMIT)
         return self._items(ctx, sessions)
 
     def get_items(self, ctx: InboxContext, source_ids: Iterable[str]) -> list[InboxItem]:

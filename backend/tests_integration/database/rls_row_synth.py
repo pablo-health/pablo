@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
@@ -75,6 +76,10 @@ CHECK_OVERRIDES: dict[str, dict[str, object]] = {
     "client_ai_consent_events": {"recorded_by": OWNER_USER},
     # ck_contracted_rates_basis_fields (platform): a fixed rate carries an amount
     "contracted_rates": {"basis": "fixed", "amount_cents": 100},
+    # ck_group_memberships_left_at / _waitlist_position: a live member has neither
+    "group_memberships": {"status": "active"},
+    # ck_group_sessions_times: ends after it starts (start_at is now())
+    "group_sessions": {"end_at": datetime(2999, 1, 1, tzinfo=UTC)},
     # ck_credential_confirmations_corrected (platform): a correction or a confirmation
     "credential_confirmations": {"confirmed": True},
     # ck_llm_usage_period_yyyymm_shape
@@ -85,6 +90,14 @@ CHECK_OVERRIDES: dict[str, dict[str, object]] = {
     "patient_preferences": {"text": "rls proof"},
     # ck_remittance_holds_line_reason: a line_balance hold names its line
     "remittance_holds": {"reason": "line_balance", "line_control_number": "1"},
+}
+
+
+#: Rows a table's policy reads before the owner can write one: no foreign key
+#: leads there, so the parent walk would not make them.
+PREREQUISITES: dict[str, tuple[str, ...]] = {
+    # rls_group_session_access: the owner leads the group
+    "group_sessions": ("group_leaders",),
 }
 
 
@@ -216,6 +229,8 @@ class Synthesizer:
         if _depth > 8:
             msg = f"foreign-key chain too deep at {table_name}"
             raise RuntimeError(msg)
+        for prerequisite in PREREQUISITES.get(table_name, ()):
+            self.row_for(prerequisite, _depth + 1)
         table = self.catalog[table_name]
         exprs: list[str] = []
         names: list[str] = []

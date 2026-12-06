@@ -6,7 +6,8 @@
  * Cross-patient queue of sessions that still need clinician attention before
  * they are finalized (in-flight SOAP generation, pending review, or failed).
  * Finalized and cancelled sessions are archived under the patient chart, not
- * here. This is the end-of-day "what's left to sign off" view.
+ * here, and so is a note type that is never signed (a meeting summary).
+ * This is the end-of-day "what's left to sign off" view.
  */
 
 "use client"
@@ -40,7 +41,9 @@ export default function NotesToSignPage() {
       </div>
 
       <SessionsTable
-        filter={(session) => REVIEW_STATUSES.has(session.status)}
+        filter={(session) =>
+          REVIEW_STATUSES.has(session.status) && session.note?.requires_signature !== false
+        }
         emptyState={
           <div className="flex flex-col items-center gap-3">
             <CheckCircle2 className="h-10 w-10 text-secondary-500" />

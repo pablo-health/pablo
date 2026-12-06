@@ -12,6 +12,7 @@ import { SettingsCard } from "../ui"
 import { BaseSections } from "./BaseSections"
 import { FieldMessages, Labelled } from "./EditorParts"
 import { InputsEditor } from "./InputsEditor"
+import { NotePreview } from "./NotePreview"
 import { TryItPanel } from "./TryItPanel"
 import { shapeOf, specFromBasedDraft, type BasedDraft } from "./basedModel"
 import { errorsAt, fieldErrorsFrom, slugFor, type FieldErrors } from "./editorModel"
@@ -77,6 +78,10 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
 
   return (
     <>
+      <div className="mb-3 flex justify-end">
+        <NotePreview shape={shapeOf(spec, base)} errors={errors} />
+      </div>
+
       <SettingsCard title={draft.slug ? `Edit ${initial.label}` : "New note type"} description={`Based on ${base.label}`}>
         <div className="space-y-3">
           <Labelled label="Note type name" messages={errorsAt(errors, "label")}>

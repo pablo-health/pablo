@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 # Pydantic needs both at runtime: SOAPSection appears in a list[...] field
 # annotation it must validate, and Note is used by ``NoteResponse.from_note``.
+from ..notes.builtin import NEVER_SIGNED_NOTE_TYPES
 from .enums import SOAPSection  # noqa: TC001
 from .note import Note  # noqa: TC001
 from .note_signing import (
@@ -96,6 +97,8 @@ class NoteResponse(BaseModel):
     #: ``imported``, or it carries its ``source``. Never a draft, and never
     #: signed here.
     imported: bool = False
+    #: False for a type that is never signed (meeting minutes): no sign step.
+    requires_signature: bool = True
     #: Where an archive import brought the note from; ``None`` for a note
     #: written here or read from a single document.
     source: NoteSourceResponse | None = None
@@ -122,6 +125,7 @@ class NoteResponse(BaseModel):
             author_user_id=note.author_user_id,
             restricted=note.restricted,
             imported=imported or source is not None,
+            requires_signature=note.note_type not in NEVER_SIGNED_NOTE_TYPES,
             source=NoteSourceResponse.from_source(source) if source is not None else None,
             created_at=note.created_at,
             updated_at=note.updated_at,

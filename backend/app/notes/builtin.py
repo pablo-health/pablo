@@ -286,6 +286,15 @@ BUILTIN_NOTE_DEFINITIONS: tuple[NoteTypeDefinition, ...] = (
     MEDICATIONS_DEFINITION,
 )
 
+# Every type a practice defines is signed and shows clinical labels, so the
+# built-ins are the whole of each set.
+NEVER_SIGNED_NOTE_TYPES: frozenset[str] = frozenset(
+    d.key for d in BUILTIN_NOTE_DEFINITIONS if not d.requires_signature
+)
+NEUTRAL_SPEAKER_NOTE_TYPES: frozenset[str] = frozenset(
+    d.key for d in BUILTIN_NOTE_DEFINITIONS if d.neutral_speakers
+)
+
 
 def register_builtin_note_types(registry: NoteTypeRegistry) -> None:
     """Register the built-in note types on ``registry``.

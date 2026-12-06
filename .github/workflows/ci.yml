@@ -129,20 +129,28 @@ jobs:
         if: steps.classify.outputs.substantive != 'false'
         run: poetry install --no-interaction --no-ansi --with pentest
 
+      # The audits below run on a pull request only when it changes a
+      # dependency file (classify's `deps`; '' outside a pull request, so a
+      # push or workflow_call skips them). An advisory published against a pin
+      # already on main is not that pull request's finding:
+      # dependency-audit.yml audits main on every push and nightly, and opens
+      # an issue. A registry error gets one retry, a finding none.
+      - name: Audit retry selftest
+        if: steps.classify.outputs.deps == 'true'
+        run: bash scripts/ci_audit_retry_selftest.sh
+
       - name: Audit Python dependencies
-        if: steps.classify.outputs.substantive != 'false'
+        if: steps.classify.outputs.deps == 'true'
         run: |
           pipx inject poetry poetry-plugin-export
           poetry export --only=main --without-hashes -f requirements.txt -o /tmp/requirements-audit.txt
-          pipx run pip-audit -r /tmp/requirements-audit.txt --no-deps --disable-pip
+          scripts/ci_audit_retry.sh pipx run pip-audit -r /tmp/requirements-audit.txt --no-deps --disable-pip
 
       - name: Audit transcription worker lock
-        if: steps.classify.outputs.substantive != 'false'
+        if: steps.classify.outputs.deps == 'true'
         # The worker image installs this hashed lock, not the root project, so
-        # the step above never sees its pins. Runs on every pull request, not
-        # only ones that touch the lock: an advisory published against a pin
-        # we already ship should fail the next PR, not wait for a refresh.
-        run: pipx run pip-audit -r services/transcription/requirements.txt --no-deps --disable-pip
+        # the step above never sees its pins.
+        run: scripts/ci_audit_retry.sh pipx run pip-audit -r services/transcription/requirements.txt --no-deps --disable-pip
 
       - name: Lint (ruff + mypy)
         if: steps.classify.outputs.substantive != 'false'
@@ -483,11 +491,13 @@ jobs:
           npm_config_fetch_retries: 5
           npm_config_fetch_retry_mintimeout: 20000
 
+      # Signatures and advisories, on a pull request only when it changes a
+      # dependency file: see the note above the backend job's audits.
       - name: Verify dependency signatures and provenance
-        if: steps.classify.outputs.substantive != 'false'
+        if: steps.classify.outputs.deps == 'true'
         # Signature verification is an npm audit subcommand, not an npm ci
         # option. Keep it separate so an unsupported flag cannot be ignored.
-        run: npm audit signatures
+        run: ../scripts/ci_audit_retry.sh npm audit signatures
         env:
           npm_config_fetch_retries: 5
           npm_config_fetch_retry_mintimeout: 20000
@@ -497,36 +507,9 @@ jobs:
       # globbing, say) would otherwise block product changes while npm's only
       # suggested remedy is a --force major downgrade of the linter.
       # Dependabot still opens PRs for dev dependencies.
-      #
-      # Retried, because the advisory endpoint being down is not a finding.
-      # `npm audit` exits 1 for a 503 from registry.npmjs.org exactly as it
-      # does for a real high-severity advisory, so an npm outage blocks merges
-      # on changes that never touch the frontend — it took out two runs on
-      # 2026-09-04, one of them a one-line Python fix.
-      #
-      # Only "audit endpoint returned an error" is retried; a real advisory
-      # still fails the step on the first try. If the endpoint is still
-      # unreachable after the retries the step warns instead of failing: an
-      # audit that never ran is no evidence either way, and Dependabot watches
-      # the same dependency tree independently, so this is not the only place
-      # an advisory would surface.
       - name: Audit npm dependencies
-        if: steps.classify.outputs.substantive != 'false'
-        run: |
-          for attempt in 1 2 3; do
-            if out=$(npm audit --audit-level=high --omit=dev 2>&1); then
-              printf '%s\n' "$out"
-              exit 0
-            fi
-            if printf '%s' "$out" | grep -q 'audit endpoint returned an error'; then
-              echo "npm advisory endpoint unavailable (attempt ${attempt}/3)"
-              sleep $((attempt * 20))
-              continue
-            fi
-            printf '%s\n' "$out"
-            exit 1
-          done
-          echo "::warning::npm advisory endpoint unavailable after 3 attempts; audit did not run"
+        if: steps.classify.outputs.deps == 'true'
+        run: ../scripts/ci_audit_retry.sh npm audit --audit-level=high --omit=dev
 
       - name: Type check
         if: steps.classify.outputs.substantive != 'false'

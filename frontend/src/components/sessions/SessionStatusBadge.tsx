@@ -20,6 +20,8 @@ export interface SessionStatusBadgeProps {
   sessionId: string
   timestamp?: string | null
   className?: string
+  /** False when the session's note is never signed, so it is not "ready to sign". */
+  signable?: boolean
 }
 
 const statusConfig: Record<string, { label: string; className: string; icon: typeof Clock; animate?: boolean }> = {
@@ -87,6 +89,7 @@ export function SessionStatusBadge({
   sessionId,
   timestamp,
   className,
+  signable = true,
 }: SessionStatusBadgeProps) {
   // Auto-poll when status is "processing"
   const { data: session } = useSession(
@@ -98,7 +101,9 @@ export function SessionStatusBadge({
 
   // Use updated status from polling if available
   const currentStatus = session?.status ?? status
-  const config = statusConfig[currentStatus] ?? {
+  const config = (!signable && currentStatus === "pending_review"
+    ? { ...statusConfig.pending_review, label: "Ready" }
+    : statusConfig[currentStatus]) ?? {
     label: currentStatus,
     className: "bg-neutral-100 text-neutral-600 border-neutral-200",
     icon: Clock,

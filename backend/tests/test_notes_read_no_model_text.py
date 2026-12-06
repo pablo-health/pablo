@@ -35,6 +35,7 @@ NAMED_PATTERNS = {
     # A derived type's section names may come from a model; they are split into
     # words to match a reference's terms, and no value is read out of them.
     "references.py": "words of section names, for matching",
+    "speakers.py": "speaker labels in transcript lines as stored",
     "transcript_normalize.py": "transcripts from a transcription provider or an upload",
     # Recognises bounded statements that a visit did not cover a field so they
     # remain empty rather than becoming a finding. This disappears when every

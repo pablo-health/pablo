@@ -127,6 +127,11 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         # ``patient_id`` and are row-scoped.
         "eligibility_refresh_runs",
         "eligibility_refresh_passes",
+        # A group's name, time, place and leaders: no clinical text. Its sessions
+        # carry the shared summary and are row-scoped to these leaders, which a
+        # policy on ``group_leaders`` reading itself could not be.
+        "groups",
+        "group_leaders",
     }
 )
 

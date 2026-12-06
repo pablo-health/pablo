@@ -187,6 +187,7 @@ const baseGroups: SettingsGroup[] = [
         icon: Clock,
         page: AvailabilityPage,
         desc: "When you see {people}. Drives booking, reminders and your calendar view.",
+        keywords: "timezone time zone",
       },
       {
         id: "scheduling",

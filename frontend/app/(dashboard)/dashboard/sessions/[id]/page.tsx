@@ -234,8 +234,10 @@ export default function SessionDetailPage({ params }: PageProps) {
   const pendingEdited = localNoteEdited
   // A session with no note yet doesn't say which type it will be.
   const noteHeading = note ? noteHeadingFor(noteTypeLabel(note.note_type), note) : "Note"
+  // Meeting minutes are never signed: no sign step, and never "ready to sign".
+  const signable = note?.requires_signature !== false
   const canReview =
-    session.status === "pending_review" && note !== null
+    session.status === "pending_review" && note !== null && signable
   // A reference copy of a note signed where the visit happened: read-only,
   // never signed here, and its chart updates are decided on this page.
   const imported = session.status === "imported"
@@ -263,6 +265,7 @@ export default function SessionDetailPage({ params }: PageProps) {
         sessionNumber={session.session_number}
         status={session.status}
         sessionId={session.id}
+        signable={signable}
         editableSessionDate={session.status === "pending_review" || imported}
         savingSessionDate={updateMetadataMutation.isPending}
         onSessionDateChange={(value) =>

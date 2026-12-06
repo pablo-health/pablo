@@ -52,6 +52,8 @@ export interface Note {
   restricted: boolean
   /** A reference copy of a note signed where it was written; never signed here. */
   imported?: boolean
+  /** False for a type that is never signed (meeting minutes): no sign step. */
+  requires_signature?: boolean
   /** Where an archive import brought the note from; null for a note written here. */
   source?: NoteSource | null
   created_at: string

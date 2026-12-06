@@ -9,6 +9,7 @@ import type { AvailabilityRule } from "@/types/availability"
 const mutateCreate = vi.fn()
 const mutateUpdate = vi.fn()
 const mutateDelete = vi.fn()
+const mutatePreferences = vi.fn()
 
 let rulesData: AvailabilityRule[] = []
 
@@ -24,6 +25,7 @@ vi.mock("@/hooks/useAvailability", () => ({
 
 vi.mock("@/hooks/usePreferences", () => ({
   usePreferences: () => ({ data: { timezone: "America/New_York" } }),
+  useUpdatePreferences: () => ({ mutate: mutatePreferences, isPending: false }),
 }))
 
 function makeRule(overrides: Partial<AvailabilityRule> = {}): AvailabilityRule {
@@ -145,5 +147,20 @@ describe("WorkingHoursGrid", () => {
       expect(trigger.className).not.toMatch(/(^|\s)w-\[/)
     }
     expect(screen.getByRole("combobox", { name: "Monday start" })).toHaveTextContent("12:30 PM")
+  })
+
+  // Profile has no time zone control, so nothing here may send the clinician there.
+  it("changes the time zone in place, without sending the clinician elsewhere", async () => {
+    const user = userEvent.setup()
+    render(<WorkingHoursGrid />)
+
+    expect(screen.queryByRole("link", { name: /time ?zone/i })).not.toBeInTheDocument()
+    const zone = screen.getByRole("combobox", { name: "Time zone" })
+    expect(zone).toHaveTextContent("America/New York")
+
+    await user.click(zone)
+    await user.click(screen.getByRole("option", { name: "America/Los Angeles" }))
+
+    expect(mutatePreferences).toHaveBeenCalledWith({ timezone: "America/Los_Angeles" })
   })
 })

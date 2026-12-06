@@ -37,7 +37,7 @@ from app.inbox.sources import (
     register_builtin_sources,
 )
 from app.main import app
-from app.models import Patient, PatientMessage, PatientMessageThread, SessionStatus
+from app.models import Note, Patient, PatientMessage, PatientMessageThread, SessionStatus
 from app.models.audit import AuditAction
 from app.models.patient_message import SENDER_PATIENT
 from app.models.refill_request import REFILL_STATUS_REQUESTED, RefillRequest
@@ -46,6 +46,7 @@ from app.portal.delivery import CapturingNoticeDelivery
 from app.portal.factory import get_notice_delivery
 from app.repositories import (
     InMemoryInboxItemStateRepository,
+    InMemoryNotesRepository,
     InMemoryPatientIntakeAssignmentRepository,
     InMemoryPatientMessageRepository,
     InMemoryRefillRequestRepository,
@@ -362,6 +363,40 @@ class TestHandledAtItsSource:
         world.sessions.update(session)
 
         assert _open(client) == []
+
+    def test_meeting_minutes_are_never_a_note_to_sign(
+        self, world: World, client: TestClient
+    ) -> None:
+        notes = InMemoryNotesRepository(world.sessions)
+        notes.grant_access(_ADA, world.user_id)
+        for note_type in ("meeting_summary", "soap"):
+            session = world.sessions.create(
+                TherapySession(
+                    id=_id(),
+                    user_id=world.user_id,
+                    patient_id=_ADA,
+                    session_date=datetime(2026, 9, 29, 15, 0, tzinfo=UTC),
+                    session_number=1,
+                    status=SessionStatus.PENDING_REVIEW,
+                    transcript=Transcript(format="txt", content="x"),
+                    created_at=utc_now(),
+                )
+            )
+            notes.add(
+                Note(
+                    id=_id(),
+                    patient_id=_ADA,
+                    session_id=session.id,
+                    note_type=note_type,
+                    created_at=utc_now(),
+                    updated_at=utc_now(),
+                ),
+                world.user_id,
+            )
+
+        [item] = _open(client)
+        assert item["kind"] == "note_to_sign"
+        assert item["source_id"] == session.id
 
     def test_a_calendar_change_leaves_once_it_is_settled(
         self, world: World, client: TestClient

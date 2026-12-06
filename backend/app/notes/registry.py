@@ -179,6 +179,13 @@ class NoteTypeDefinition:
     other therapy formats, the psychotherapy note), which have no place for them.
     """
 
+    requires_signature: bool = field(default=True, compare=False)
+    """Whether a note of this type is signed. Off for meeting minutes: never
+    offered a sign step, never counted as a note waiting to be signed."""
+    neutral_speakers: bool = field(default=False, compare=False)
+    """Whether the recording's clinical speaker labels are shown as
+    "Speaker 1", "Speaker 2"... (see :mod:`app.notes.speakers`)."""
+
     required_fields: tuple[str, ...] = ()
     """Fields (``section.field``) a type based on this one cannot hide.
 

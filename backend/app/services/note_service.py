@@ -43,6 +43,7 @@ from .note_signing import (
     addendum_chain_link,
     clean_signer,
     current_signature,
+    refuse_never_signed,
     signature_digest,
 )
 
@@ -408,6 +409,7 @@ class NoteService:
         draft) carry no rating; session-derived notes do.
         """
         note = self.get_note(note_id, user_id)
+        refuse_never_signed(note)
         if note.finalized_at is not None:
             raise NoteAlreadyFinalizedError(
                 f"Note {note_id} is already finalized",
@@ -483,6 +485,7 @@ class NoteService:
         """
         name, credentials = clean_signer(signer_name, signer_credentials)
         note, signatures, _ = self.get_signing_record(note_id, user_id)
+        refuse_never_signed(note)
         if current_signature(note, signatures) is not None:
             raise NoteAlreadySignedError(
                 f"Note {note_id} is already signed",

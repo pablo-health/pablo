@@ -133,14 +133,12 @@ def get_dashboard_summary(
     transcription_pending_count = status_counts.get(SessionStatus.QUEUED, 0) + status_counts.get(
         SessionStatus.PROCESSING, 0
     )
-    awaiting_review_total = status_counts.get(SessionStatus.PENDING_REVIEW, 0)
+    awaiting_review_total = session_repo.count_awaiting_signature(user.id)
     notes_pending_count = notes_repo.count_unfinalized(user.id)
 
     # The handful of awaiting-review rows actually rendered — a real session
     # disclosure, so audit each one shown.
-    recent = session_repo.list_recent_by_status(
-        user.id, SessionStatus.PENDING_REVIEW, limit=AWAITING_REVIEW_LIMIT
-    )
+    recent = session_repo.list_awaiting_signature(user.id, limit=AWAITING_REVIEW_LIMIT)
     review_patients = patient_repo.get_multiple(list({s.patient_id for s in recent}), user.id)
     review_notes = notes_repo.get_by_session_ids([s.id for s in recent], user.id)
     awaiting_review: list[AwaitingReviewItem] = []
