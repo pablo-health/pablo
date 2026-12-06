@@ -1,0 +1,100 @@
+name: Dependency audit
+
+# The full vulnerability and signature audit of every lockfile CI reads, on
+# every push to main and nightly. A pull request audits only when it changes a
+# dependency file (ci.yml, classify's `deps`), so an advisory published against
+# a pin already on main turns this run red and opens an issue, instead of
+# turning every open pull request red.
+#
+# Network and registry errors get one retry, a finding none
+# (scripts/ci_audit_retry.sh); its selftest runs first, so the run log shows a
+# simulated registry error being retried.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 9 * * *" # daily 09:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  python:
+    name: Python dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Audit retry selftest
+        run: bash scripts/ci_audit_retry_selftest.sh
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Install Poetry
+        run: |
+          pipx install poetry
+          pipx inject poetry poetry-plugin-export
+
+      - name: Audit Python dependencies
+        run: |
+          poetry export --only=main --without-hashes -f requirements.txt -o /tmp/requirements-audit.txt
+          scripts/ci_audit_retry.sh pipx run pip-audit -r /tmp/requirements-audit.txt --no-deps --disable-pip
+
+      - name: Audit transcription worker lock
+        # Runs even when the step above found something, so one run reports both.
+        if: success() || failure()
+        run: scripts/ci_audit_retry.sh pipx run pip-audit -r services/transcription/requirements.txt --no-deps --disable-pip
+
+  npm:
+    name: npm dependency audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # `npm audit signatures` checks installed packages, so it needs the tree.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+        env:
+          npm_config_fetch_retries: 5
+          npm_config_fetch_retry_mintimeout: 20000
+
+      - name: Verify dependency signatures and provenance
+        run: ../scripts/ci_audit_retry.sh npm audit signatures
+        env:
+          npm_config_fetch_retries: 5
+          npm_config_fetch_retry_mintimeout: 20000
+
+      - name: Audit npm dependencies
+        if: success() || failure()
+        # Production dependencies only, as in ci.yml.
+        run: ../scripts/ci_audit_retry.sh npm audit --audit-level=high --omit=dev
+
+  alert:
+    name: Alert on an audit failure
+    needs: [python, npm]
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/notify-scheduled-failure
+        with:
+          workflow: "Dependency audit"
