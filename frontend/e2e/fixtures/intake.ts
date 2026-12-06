@@ -47,9 +47,12 @@ export function everyItemScoredOne(items: number): Record<string, number> {
   return Object.fromEntries(Array.from({ length: items }, (_, i) => [`${i + 1}`, 1]))
 }
 
-/** The seeded form's questions, as the progress line numbers them. */
+/**
+ * The seeded form's questions, as the progress line numbers them. Exact, so a
+ * follow-up screen ("Question 2 of 4 · Follow-up") is not taken for its question.
+ */
 export async function atQuestion(page: Page, index: number): Promise<void> {
-  await expect(page.getByTestId("forms-progress")).toContainText(
+  await expect(page.getByTestId("forms-progress")).toHaveText(
     `Question ${index} of ${SEEDED_FORM_QUESTIONS}`,
   )
 }
