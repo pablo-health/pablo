@@ -11,7 +11,6 @@ import { PatientExport } from "@/components/patients/PatientExport"
 import { PatientSummary } from "@/components/patients/PatientSummary"
 import { PatientChartSection } from "@/components/patients/PatientChartSection"
 import { PatientChatDialog } from "@/components/patients/PatientChatDialog"
-import { PatientChartExtras } from "@/components/patients/PatientChartExtras"
 import { RecordActivity } from "@/components/patients/RecordActivity"
 import { NewNoteButton } from "@/components/notes/NewNoteButton"
 import { ClientWaitlistAction } from "@/components/waitlist/ClientWaitlistAction"
@@ -92,8 +91,6 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
       <ChartClinicians patientId={patient.id} />
 
       <PatientChartSection patientId={patient.id} tab={tab} />
-
-      <PatientChartExtras patientId={patient.id} />
     </div>
   )
 }

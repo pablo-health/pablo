@@ -44,6 +44,19 @@ vi.mock("@/components/billing/billingSlots.extensions", async (importOriginal) =
   useFilesClaims: () => claimsWork.files,
 }))
 vi.mock("@/lib/api/sessions")
+vi.mock("@/components/patients/PatientChartExtras", () => ({
+  PatientChartExtras: ({ section }: { section: string }) => (
+    <p data-testid="chart-extras">{section}</p>
+  ),
+}))
+vi.mock("@/components/patients/chartSections.extensions", async () => {
+  const { Bell } = await import("lucide-react")
+  return {
+    chartSectionExtensions: [
+      { key: "contact", label: "Contact", icon: Bell, group: "Intake & documents" },
+    ],
+  }
+})
 
 const createWrapper = () => {
   const queryClient = new QueryClient({
@@ -337,5 +350,21 @@ describe("PatientChartSection", () => {
       expect(screen.getByRole("heading", { level: 2, name: "Billing" })).toBeInTheDocument()
       expect(scrolledTo).toEqual([])
     })
+  })
+
+  it.each([
+    [undefined, "notes"],
+    ["medications", "medications"],
+    ["insurance", "billing"],
+    ["contact", "contact"],
+  ])("tells the extension slot that ?tab=%s opened %s", (tab, section) => {
+    render(<PatientChartSection patientId="p1" tab={tab} />, { wrapper: createWrapper() })
+    expect(screen.getByTestId("chart-extras")).toHaveTextContent(section)
+  })
+
+  it("opens a section a deployment added, under its own heading", () => {
+    render(<PatientChartSection patientId="p1" tab="contact" />, { wrapper: createWrapper() })
+    expect(screen.getByRole("heading", { level: 2, name: "Contact" })).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: /view all notes/i })).not.toBeInTheDocument()
   })
 })

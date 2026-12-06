@@ -2,12 +2,16 @@
 
 "use client"
 
+import type { ChartSectionKey } from "@/components/patients/chartSections"
+
 interface PatientChartExtrasProps {
   patientId: string
+  /** The open chart section; render only what belongs to it. */
+  section: ChartSectionKey
 }
 
 /**
- * Extension slot rendered at the bottom of the patient detail page.
+ * Extension slot rendered at the end of the open chart section.
  * Returns null by default; downstream callers may provide an alternate
  * implementation to render additional content.
  */

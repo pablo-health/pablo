@@ -103,7 +103,7 @@ export function ChartMenu({ patientId }: { patientId: string }) {
             </h2>
             <ul className="mt-1 space-y-0.5">
               {group.sections.map((key: ChartSectionKey) => {
-                const { label, icon: Icon } = CHART_SECTIONS[key]
+                const { label, icon: Icon, useMarker } = CHART_SECTIONS[key]
                 const isOpen = key === open
                 const count = counts[key] ?? 0
                 return (
@@ -119,6 +119,7 @@ export function ChartMenu({ patientId }: { patientId: string }) {
                     >
                       <Icon className="h-4 w-4" />
                       {label}
+                      {useMarker && <SectionMarker useMarker={useMarker} patientId={patientId} />}
                       {count > 0 && (
                         <span className="ml-auto rounded-full bg-neutral-200 px-1.5 py-0.5 text-xs font-medium text-neutral-700">
                           {count}
@@ -136,6 +137,26 @@ export function ChartMenu({ patientId }: { patientId: string }) {
       {edges.above && <ScrollFade edge="top" />}
       {edges.below && <ScrollFade edge="bottom" />}
     </div>
+  )
+}
+
+function SectionMarker({
+  useMarker,
+  patientId,
+}: {
+  useMarker: (patientId: string) => string | null
+  patientId: string
+}) {
+  const marker = useMarker(patientId)
+  if (!marker) return null
+  return (
+    <span
+      role="img"
+      aria-label={marker}
+      title={marker}
+      data-testid="chart-menu-marker"
+      className="ml-auto h-2 w-2 shrink-0 rounded-full bg-amber-500"
+    />
   )
 }
 

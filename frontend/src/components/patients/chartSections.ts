@@ -19,8 +19,9 @@ import {
   Stethoscope,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
+import { chartSectionExtensions } from "./chartSections.extensions"
 
-export const CHART_SECTION_GROUPS = [
+const BASE_SECTION_GROUPS = [
   { name: "Notes", sections: ["notes"] },
   {
     name: "Clinical",
@@ -30,9 +31,28 @@ export const CHART_SECTION_GROUPS = [
   { name: "Billing", sections: ["billing"] },
 ] as const
 
-export type ChartSectionKey = (typeof CHART_SECTION_GROUPS)[number]["sections"][number]
+type BaseChartSectionKey = (typeof BASE_SECTION_GROUPS)[number]["sections"][number]
+export type ChartGroupName = (typeof BASE_SECTION_GROUPS)[number]["name"]
+/** A base section, or one a deployment adds through `chartSections.extensions.ts`. */
+export type ChartSectionKey = BaseChartSectionKey | (string & {})
 
-export const CHART_SECTIONS: Record<ChartSectionKey, { label: string; icon: LucideIcon }> = {
+export interface ChartSection {
+  label: string
+  icon: LucideIcon
+  /**
+   * A hook the chart menu calls with the client's id: a short note it shows as
+   * a marker on the item (a setting worth finding), or null for none.
+   */
+  useMarker?: (patientId: string) => string | null
+}
+
+/** A section a deployment adds to the end of one of the base groups. */
+export interface ChartSectionExtension extends ChartSection {
+  key: string
+  group: ChartGroupName
+}
+
+const BASE_SECTIONS: Record<BaseChartSectionKey, ChartSection> = {
   notes: { label: "Notes", icon: FileText },
   problems: { label: "Problems", icon: ListChecks },
   diagnoses: { label: "Diagnoses", icon: Stethoscope },
@@ -43,6 +63,23 @@ export const CHART_SECTIONS: Record<ChartSectionKey, { label: string; icon: Luci
   intake: { label: "Intake", icon: ClipboardList },
   documents: { label: "Documents", icon: Folder },
   billing: { label: "Billing", icon: CreditCard },
+}
+
+// A deployment adds sections; it cannot replace a base one.
+const EXTRA_SECTIONS = chartSectionExtensions.filter((extra) => !Object.hasOwn(BASE_SECTIONS, extra.key))
+
+export const CHART_SECTION_GROUPS: { name: ChartGroupName; sections: ChartSectionKey[] }[] =
+  BASE_SECTION_GROUPS.map((group) => ({
+    name: group.name,
+    sections: [
+      ...group.sections,
+      ...EXTRA_SECTIONS.filter((extra) => extra.group === group.name).map((extra) => extra.key),
+    ],
+  }))
+
+export const CHART_SECTIONS: Record<ChartSectionKey, ChartSection> = {
+  ...BASE_SECTIONS,
+  ...Object.fromEntries(EXTRA_SECTIONS.map((extra) => [extra.key, extra])),
 }
 
 /**

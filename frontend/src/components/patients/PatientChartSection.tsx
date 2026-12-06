@@ -21,6 +21,7 @@ import { BalanceTab } from "@/components/payments/BalanceTab"
 import { ClientRateSection } from "@/components/payments/ClientRateSection"
 import { InsuranceCard } from "@/components/insurance/InsuranceCard"
 import { IntakeCard } from "@/components/patients/IntakeCard"
+import { PatientChartExtras } from "@/components/patients/PatientChartExtras"
 import { RecentlyDeletedSessions } from "@/components/sessions/RecentlyDeletedSessions"
 import { usePatientNotes } from "@/hooks/useNotes"
 import { useNoteTypeLabel } from "@/hooks/useNoteTypes"
@@ -219,6 +220,7 @@ export function PatientChartSection({ patientId, tab }: PatientChartSectionProps
           )}
         </div>
       )}
+      <PatientChartExtras patientId={patientId} section={section} />
     </section>
   )
 }
