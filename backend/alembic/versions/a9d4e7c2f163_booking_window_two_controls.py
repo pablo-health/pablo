@@ -22,7 +22,7 @@ when they have none. The RLS snapshot / suspend / restore is written out here,
 as in ``b8e3f1a6d924``, so this revision keeps its meaning when the app moves.
 
 Revision ID: a9d4e7c2f163
-Revises: 361800c1a06c
+Revises: 56ef301fe4ee
 Create Date: 2026-12-05
 """
 
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "a9d4e7c2f163"
-down_revision: str | Sequence[str] | None = "361800c1a06c"
+down_revision: str | Sequence[str] | None = "56ef301fe4ee"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
