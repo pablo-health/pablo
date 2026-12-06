@@ -67,7 +67,7 @@ describe("the booking window", () => {
     const { onChange, savedAs } = renderRow()
 
     await user.click(soonUnit())
-    await user.click(screen.getByRole("option", { name: "hours" }))
+    await user.click(screen.getByRole("option", { name: "hour" }))
     expect(onChange).toHaveBeenLastCalledWith({ min_notice_hours: 1 })
     await user.clear(soonNumber())
     await user.type(soonNumber(), "4")

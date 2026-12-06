@@ -22,8 +22,8 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from app.db import PLATFORM_SCHEMA
 from app.db.migrate_tenants import TenantStatus, _alembic_config_for, upgrade_tenant_schema
-from app.db.provisioning import _ALEMBIC_INI_PATH, create_practice_schema, ensure_schemas
-from sqlalchemy import create_engine, text
+from app.db.provisioning import _ALEMBIC_INI_PATH, create_practice_schema
+from sqlalchemy import text
 
 _db_url = os.environ.get("DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -46,13 +46,6 @@ _CASES = {
     "week notice": ((_NO_RULES, 168, 3, 21, "days"), (168, 21)),
     "day notice": ((_NO_RULES, 24, 3, 21, "days"), (121, 21)),
 }
-
-
-@pytest.fixture
-def engine():
-    eng = create_engine(_db_url, pool_pre_ping=True)
-    ensure_schemas(eng)
-    return eng
 
 
 def _forced(conn) -> dict[str, bool]:
@@ -84,7 +77,12 @@ def tenant(engine):
                     "INSERT INTO availability_rules (id, user_id, rule_type, enforcement, params,"
                     " created_at) VALUES (:id, :u, 'working_hours', 'hard', :p, :ts)"
                 ),
-                {"id": str(uuid.uuid4()), "u": _MWF, "p": json.dumps({"day_of_week": day}), "ts": _T0},
+                {
+                    "id": str(uuid.uuid4()),
+                    "u": _MWF,
+                    "p": json.dumps({"day_of_week": day}),
+                    "ts": _T0,
+                },
             )
         for name, ((user, notice, earliest, horizon, unit), _) in _CASES.items():
             conn.execute(
@@ -93,8 +91,15 @@ def tenant(engine):
                     " earliest_offer_business_days, horizon, horizon_unit)"
                     " VALUES (:id, :u, :n, :notice, :e, :h, :unit)"
                 ),
-                {"id": str(uuid.uuid4()), "u": user, "n": name, "notice": notice, "e": earliest}
-                | {"h": horizon, "unit": unit},
+                {
+                    "id": str(uuid.uuid4()),
+                    "u": user,
+                    "n": name,
+                    "notice": notice,
+                    "e": earliest,
+                    "h": horizon,
+                    "unit": unit,
+                },
             )
         for table in _TABLES:
             conn.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
@@ -104,14 +109,11 @@ def tenant(engine):
         conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
 
 
-def test_parent_revision_is_still_the_one_this_fixture_assumes() -> None:
-    script = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI_PATH)))
-
-    assert script.get_revision(_UNDER_TEST).down_revision == _PARENT
-
-
 def test_each_type_keeps_its_window_as_notice_and_calendar_days(engine, tenant) -> None:
     schema, forced_before = tenant
+    # If the chain is re-pointed, the fixture must walk back to the new parent.
+    script = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI_PATH)))
+    assert script.get_revision(_UNDER_TEST).down_revision == _PARENT
 
     result = upgrade_tenant_schema(engine, schema)
     assert result.status is TenantStatus.SUCCESS, result.detail

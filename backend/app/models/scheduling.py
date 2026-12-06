@@ -512,9 +512,7 @@ class CreateAppointmentTypeRequest(BaseModel):
     audience: Literal["new", "existing", "both"] = "existing"
     #: None means "use the practice default"; 0 means "no notice needed".
     min_notice_hours: int | None = Field(None, ge=0)
-    #: No longer a control: the notice covers it. Accepted for older clients.
     earliest_offer_business_days: int = Field(0, ge=0)
-    #: Calendar days ahead. ``business`` is accepted for older clients.
     horizon: int = Field(10, gt=0)
     horizon_unit: Literal["business", "days"] = "days"
     self_bookable: bool = False
