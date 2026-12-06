@@ -31,7 +31,7 @@ pytestmark = pytest.mark.skipif(
     reason="PostgreSQL not configured. Set DATABASE_URL and DATABASE_BACKEND=postgres.",
 )
 
-_PARENT = "361800c1a06c"
+_PARENT = "56ef301fe4ee"
 _UNDER_TEST = "a9d4e7c2f163"
 _MWF = str(uuid.UUID(int=1))
 _NO_RULES = str(uuid.UUID(int=2))
