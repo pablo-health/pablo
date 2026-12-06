@@ -8,7 +8,7 @@
  * with "Therapist"/"Client" speakers.
  */
 
-import { ApiError } from "../fixtures/api"
+import { ApiError, type ApiClient } from "../fixtures/api"
 import { expect, test } from "../fixtures/auth"
 import { givePatient } from "../fixtures/scenarios"
 
@@ -26,17 +26,13 @@ type Session = {
 }
 type InboxList = { data: { source_id: string }[] }
 
-test("meeting minutes are never signed and show neutral speakers", async ({
-  api,
-  signedInPage: page,
-}) => {
-  const patient = await givePatient(api)
+async function draftedSession(api: ApiClient, patientId: string, noteType: string) {
   const scheduled = await api.post<Session>("/api/sessions/schedule", {
-    patient_id: patient.id,
+    patient_id: patientId,
     scheduled_at: new Date().toISOString(),
     source: "companion",
     video_platform: "zoom",
-    note_type: "meeting_summary",
+    note_type: noteType,
   })
   await api.patch(`/api/sessions/${scheduled.id}/status`, { status: "in_progress" })
   await api.patch(`/api/sessions/${scheduled.id}/status`, { status: "recording_complete" })
@@ -46,8 +42,15 @@ test("meeting minutes are never signed and show neutral speakers", async ({
       timeout: 30_000,
     })
     .toBe("pending_review")
+  return api.get<Session>(`/api/sessions/${scheduled.id}`)
+}
 
-  const session = await api.get<Session>(`/api/sessions/${scheduled.id}`)
+test("meeting minutes are never signed and show neutral speakers", async ({
+  api,
+  signedInPage: page,
+}) => {
+  const patient = await givePatient(api)
+  const session = await draftedSession(api, patient.id, "meeting_summary")
   expect(session.note.requires_signature).toBe(false)
   expect(session.transcript.content).toContain("Speaker 1: Thanks for making time")
   expect(session.transcript.content).not.toMatch(/Therapist|Client/)
@@ -71,4 +74,13 @@ test("meeting minutes are never signed and show neutral speakers", async ({
   ).toBeVisible()
   await expect(page.getByRole("heading", { name: "Sign this note" })).toHaveCount(0)
   await expect(page.getByRole("button", { name: /Sign and lock/ })).toHaveCount(0)
+
+  // A SOAP note drafted after the meeting must show, so the queue has loaded.
+  const control = await givePatient(api)
+  await draftedSession(api, control.id, "soap")
+  await page.goto("/dashboard/sessions")
+  const row = (first: string) =>
+    page.getByRole("button", { name: new RegExp(`View session for .*\\b${first}\\b`) })
+  await expect(row(control.first_name)).toHaveCount(1, { timeout: 15_000 })
+  await expect(row(patient.first_name)).toHaveCount(0)
 })

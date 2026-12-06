@@ -12,10 +12,6 @@ never rewritten: relabel what is shown or sent, never what is saved.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from re import Match
 
 # A role label at the start of a line, after an optional "[MM:SS]" stamp.
 _ROLE_LABEL = re.compile(
@@ -28,7 +24,7 @@ def neutral_speakers(content: str) -> str:
     """``content`` with each clinical role label replaced by "Speaker N"."""
     numbers: dict[str, str] = {}
 
-    def relabel(match: Match[str]) -> str:
+    def relabel(match: re.Match[str]) -> str:
         label = numbers.setdefault(match["label"], f"Speaker {len(numbers) + 1}")
         return f"{match['lead']}{label}:"
 
