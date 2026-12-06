@@ -45,8 +45,10 @@ vi.mock("@/hooks/usePreferences", () => ({
   useUserTimeZone: () => "America/New_York",
 }))
 
+const mockUseAiConsent = vi.fn()
+
 vi.mock("@/hooks/useAiConsent", () => ({
-  useAiConsent: () => ({ data: { current: null, history: [] } }),
+  useAiConsent: (...args: unknown[]) => mockUseAiConsent(...args),
   useRecordAiConsent: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 
@@ -100,6 +102,21 @@ const PATIENT = {
   next_session_date: null,
 } as unknown as PatientResponse // the header reads only these fields
 
+function answered(decision: "consented" | "declined") {
+  const entry = {
+    id: "consent-1",
+    decision,
+    effective_on: "2026-10-06",
+    source: "clinician",
+    recorded_by_name: null,
+    recorded_at: "2026-10-06T15:00:00Z",
+    modality: null,
+    client_stated_location: null,
+    consented_by: null,
+  }
+  return { data: { current: entry, history: [entry] } }
+}
+
 const toggle = () => screen.getByTestId("chart-details-toggle")
 const pinned = () => screen.getByTestId("chart-pinned")
 
@@ -110,6 +127,7 @@ describe("the pinned line and the details card", () => {
     mockUsePatientCoverage.mockReturnValue({ data: null })
     mockUsePatientBalance.mockReturnValue(balanceOf(6200))
     mockUseImportOrigin.mockReturnValue({ data: undefined })
+    mockUseAiConsent.mockReturnValue({ data: { current: null, history: [] } })
   })
 
   it("starts folded to one line: name, status and allergies, with the details closed", () => {
@@ -173,6 +191,33 @@ describe("the pinned line and the details card", () => {
     expect(screen.queryByTestId("chart-details")).toBeNull()
   })
 
+  it("puts a declined AI-notes answer on the folded line, and only there", () => {
+    mockUseAiConsent.mockReturnValue(answered("declined"))
+    render(<PatientSummary patient={PATIENT} />)
+
+    expect(toggle()).toHaveAttribute("aria-expanded", "false")
+    expect(within(pinned()).getByTestId("ai-consent-line")).toHaveTextContent(
+      "AI notes: declined Oct 6, 2026",
+    )
+
+    fireEvent.click(toggle())
+    expect(screen.getAllByTestId("ai-consent-line")).toHaveLength(1)
+    expect(within(screen.getByTestId("chart-details")).queryByTestId("ai-consent-line")).toBeNull()
+  })
+
+  it.each([
+    ["agreed", answered("consented")],
+    ["not asked yet", { data: { current: null, history: [] } }],
+  ])("keeps an AI-notes answer of %s inside the details", (_word, answer) => {
+    mockUseAiConsent.mockReturnValue(answer)
+    render(<PatientSummary patient={PATIENT} />)
+
+    expect(within(pinned()).queryByTestId("ai-consent-line")).toBeNull()
+    fireEvent.click(toggle())
+    expect(within(screen.getByTestId("chart-details")).getByTestId("ai-consent-line")).toBeVisible()
+    expect(screen.getAllByTestId("ai-consent-line")).toHaveLength(1)
+  })
+
   it("keeps the line pinned to the top while the section scrolls, open or folded", () => {
     render(<PatientSummary patient={PATIENT} />)
     expect(pinned()).toHaveClass("sticky", "-top-6")
@@ -210,6 +255,7 @@ describe("PatientSummary", () => {
     window.localStorage.setItem(CHART_DETAILS_KEY, "1")
     mockUsePatientBalance.mockReturnValue({ data: undefined })
     mockUseImportOrigin.mockReturnValue({ data: undefined })
+    mockUseAiConsent.mockReturnValue({ data: { current: null, history: [] } })
   })
 
   describe("where the client came from", () => {

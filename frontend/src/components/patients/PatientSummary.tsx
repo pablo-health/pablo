@@ -9,6 +9,7 @@ import { AiConsentLine } from "@/components/patients/AiConsentLine"
 import { AllergiesFact, ChartFacts } from "@/components/patients/ChartFacts"
 import { useChartDetailsOpen } from "@/components/patients/chartDetailsPreference"
 import { ImportOriginLine } from "@/components/patients/ImportOriginLine"
+import { useAiConsent } from "@/hooks/useAiConsent"
 import { usePatientCoverage } from "@/hooks/useCoverage"
 import { usePatientBalance } from "@/hooks/usePayments"
 import { formatBalanceLine } from "@/lib/paymentDisplay"
@@ -77,6 +78,11 @@ export function PatientSummary({ patient }: PatientSummaryProps) {
     ? formatBalanceLine(balance.balance_cents, "usd", balance.outcome_known)
     : null
 
+  // A decline goes on the pinned line: the session dialog's "Open chart" link
+  // lands here folded, and the reason the session was refused must be in view.
+  const { data: aiConsent } = useAiConsent(patient.id)
+  const aiNotesDeclined = aiConsent?.current?.decision === "declined"
+
   const [open, toggleOpen] = useChartDetailsOpen()
 
   return (
@@ -91,6 +97,7 @@ export function PatientSummary({ patient }: PatientSummaryProps) {
           <StatusBadge status={patient.status} />
           {patient.needs_name ? <NeedsNameBadge /> : null}
           <AllergiesFact patient={patient} />
+          {aiNotesDeclined && <AiConsentLine patientId={patient.id} />}
           {patient.emergency_contact && (
             <div className="flex items-center gap-2" data-testid="chart-emergency-contact">
               <Phone className="w-4 h-4" />
@@ -119,7 +126,7 @@ export function PatientSummary({ patient }: PatientSummaryProps) {
           <div className="mb-4 flex flex-wrap items-center gap-4">
             {coverage && <EligibilityBadge summary={coverage.eligibility} />}
             {balanceLine && <BalanceBadge line={balanceLine} />}
-            <AiConsentLine patientId={patient.id} />
+            {!aiNotesDeclined && <AiConsentLine patientId={patient.id} />}
           </div>
           {(patient.preferred_name || patient.pronouns) && (
             <p className="mb-4 text-neutral-700" data-testid="chart-name-and-pronouns">
