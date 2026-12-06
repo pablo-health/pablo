@@ -20,6 +20,7 @@ import { randomBytes } from "node:crypto"
 import { readFile } from "node:fs/promises"
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import type { ApiClient } from "../fixtures/api"
 import { givePatient } from "../fixtures/scenarios"
 
@@ -86,7 +87,7 @@ test("an imported note's chart updates are reviewed from the client's chart", as
     await expect.poll(() => historyText(api, patient.id, "work_school")).toBe("Teaches fourth grade.")
     // Nothing left waiting: the strip goes, the tabs stay.
     await expect(strip).toHaveCount(0)
-    await expect(page.getByRole("tab", { name: /Notes/ })).toBeVisible()
+    await expect(chartMenuLink(page, /Notes/)).toBeVisible()
 
     // On the note's page, the decided rows read as such, and a mark lights
     // the paragraph it cites in the original document.

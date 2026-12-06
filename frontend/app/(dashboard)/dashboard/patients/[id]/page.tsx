@@ -3,15 +3,13 @@
 "use client"
 
 import { use } from "react"
-import { ArrowLeft } from "lucide-react"
-import Link from "next/link"
 import { ChartClinicians } from "@/components/patients/ChartClinicians"
 import { ClientTasks } from "@/components/patients/ClientTasks"
 import { ClientPreferences } from "@/components/patients/preferences/ClientPreferences"
 import { EditPatientButton } from "@/components/patients/EditPatientButton"
 import { PatientExport } from "@/components/patients/PatientExport"
 import { PatientSummary } from "@/components/patients/PatientSummary"
-import { PatientChartTabs } from "@/components/patients/PatientChartTabs"
+import { PatientChartSection } from "@/components/patients/PatientChartSection"
 import { PatientChatDialog } from "@/components/patients/PatientChatDialog"
 import { PatientChartExtras } from "@/components/patients/PatientChartExtras"
 import { RecordActivity } from "@/components/patients/RecordActivity"
@@ -24,8 +22,7 @@ interface PatientDetailPageProps {
   params: Promise<{
     id: string
   }>
-  /** `?tab=intake` opens the chart on that tab — a link from elsewhere in
-   * the app can land somebody on the part of the chart it is about. */
+  /** `?tab=intake` opens that section of the chart, so a link can land on the part it is about. */
   searchParams?: Promise<{ tab?: string }>
 }
 
@@ -40,15 +37,6 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div className="flex items-center gap-4">
-          <Link
-            href="/dashboard/patients"
-            className="flex items-center gap-2 text-neutral-600 hover:text-neutral-900 transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            <span>Back to {people.Many}</span>
-          </Link>
-        </div>
         <div className="card text-center py-12">
           <p className="text-neutral-500">Loading {people.one} details...</p>
         </div>
@@ -59,15 +47,6 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
   if (error || !patient) {
     return (
       <div className="space-y-6">
-        <div className="flex items-center gap-4">
-          <Link
-            href="/dashboard/patients"
-            className="flex items-center gap-2 text-neutral-600 hover:text-neutral-900 transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" />
-            <span>Back to {people.Many}</span>
-          </Link>
-        </div>
         <div className="card text-center py-12">
           <p className="text-red-500">
             {error ? `Failed to load ${people.one} details.` : `${people.One} not found`}
@@ -79,15 +58,8 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
 
   return (
     <div className="space-y-6">
-      {/* Header with back button */}
-      <div className="flex items-center justify-between">
-        <Link
-          href="/dashboard/patients"
-          className="flex items-center gap-2 text-neutral-600 hover:text-neutral-900 transition-colors"
-        >
-          <ArrowLeft className="w-5 h-5" />
-          <span>Back to {people.Many}</span>
-        </Link>
+      {/* The way back to the list is the sidebar's chart menu. */}
+      <div className="flex items-center justify-end">
         <div className="flex items-center gap-2">
           <RecordActivity patientId={patient.id} />
           <EditPatientButton patient={patient} />
@@ -119,7 +91,7 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
 
       <ChartClinicians patientId={patient.id} />
 
-      <PatientChartTabs patientId={patient.id} initialTab={tab} />
+      <PatientChartSection patientId={patient.id} tab={tab} />
 
       <PatientChartExtras patientId={patient.id} />
     </div>

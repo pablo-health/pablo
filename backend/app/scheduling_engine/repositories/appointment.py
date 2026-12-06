@@ -241,6 +241,10 @@ class AppointmentRepository(ABC):
         """
 
     @abstractmethod
+    def get_by_manage_token_hash(self, user_id: str, token_hash: str) -> Appointment | None:
+        """Find the appointment this manage token views and cancels, any status."""
+
+    @abstractmethod
     def delete(self, appointment_id: str, user_id: str) -> bool:
         """Delete an appointment. Returns True if deleted."""
 
@@ -468,6 +472,12 @@ class InMemoryAppointmentRepository(AppointmentRepository):
     def get_by_confirmation_token_hash(self, user_id: str, token_hash: str) -> Appointment | None:
         for appt in self._appointments.values():
             if appt.user_id == user_id and appt.confirmation_token_hash == token_hash:
+                return copy.deepcopy(appt)
+        return None
+
+    def get_by_manage_token_hash(self, user_id: str, token_hash: str) -> Appointment | None:
+        for appt in self._appointments.values():
+            if appt.user_id == user_id and appt.manage_token_hash == token_hash:
                 return copy.deepcopy(appt)
         return None
 

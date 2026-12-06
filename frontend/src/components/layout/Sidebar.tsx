@@ -6,13 +6,15 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { sayPeople } from "@/lib/peopleTerm"
+import { chartPatientId } from "@/components/patients/chartSections"
 import { AdminNav } from "./AdminNav"
+import { ChartMenu } from "./ChartMenu"
 import { HelpNavItem } from "./HelpNavItem"
 import { NavBadge } from "./NavBadge"
 import { PabloNote } from "./PabloNote"
 import { SidebarCard } from "./SidebarCard"
 import { SidebarFooter } from "./SidebarFooter"
-import { clinicianNavigation, settingsItem } from "./sidebarExtensions"
+import { clinicianNavigation, settingsItem, type NavItem } from "./sidebarExtensions"
 import { useNavVisibility } from "./sidebarVisibility"
 
 interface SidebarProps {
@@ -28,8 +30,9 @@ interface SidebarProps {
 export function Sidebar({ isAdmin = false, hideClinicianMenus = false }: SidebarProps) {
   const pathname = usePathname()
   const isVisible = useNavVisibility()
-  const people = usePeopleTerm()
 
+  // Inside a client's chart the sidebar is the chart's menu, with a way back to the list.
+  const chartId = hideClinicianMenus ? null : chartPatientId(pathname)
   const items = (
     hideClinicianMenus ? [settingsItem] : [...clinicianNavigation, settingsItem]
   ).filter(isVisible)
@@ -42,38 +45,50 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus = false }: Sidebar
         </h1>
       </div>
 
-      <nav aria-label="Main navigation" className="flex-1 space-y-1 px-3 py-4">
-        {items.map((item) => {
-          const isActive = pathname === item.href
-          return (
-            <Link
-              key={item.name}
-              href={item.href}
-              aria-current={isActive ? "page" : undefined}
-              className={`
-                group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium
-                transition-all duration-200
-                ${isActive
-                  ? "bg-primary-50 text-primary-700 shadow-sm"
-                  : "text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900"
-                }
-              `}
-            >
-              <item.icon className={`h-5 w-5 transition-transform duration-200 ${isActive ? "" : "group-hover:scale-110"}`} />
-              {sayPeople(item.name, people)}
-              {item.badge && <NavBadge kind={item.badge} />}
-            </Link>
-          )
-        })}
-
-        <HelpNavItem />
-
-        {isAdmin && <AdminNav />}
-      </nav>
+      {chartId ? (
+        <ChartMenu patientId={chartId} />
+      ) : (
+        <MainMenu items={items} isAdmin={isAdmin} />
+      )}
 
       <SidebarCard />
       <PabloNote />
       <SidebarFooter />
     </div>
+  )
+}
+
+function MainMenu({ items, isAdmin }: { items: NavItem[]; isAdmin: boolean }) {
+  const pathname = usePathname()
+  const people = usePeopleTerm()
+  return (
+    <nav aria-label="Main navigation" className="flex-1 space-y-1 px-3 py-4">
+      {items.map((item) => {
+        const isActive = pathname === item.href
+        return (
+          <Link
+            key={item.name}
+            href={item.href}
+            aria-current={isActive ? "page" : undefined}
+            className={`
+              group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium
+              transition-all duration-200
+              ${isActive
+                ? "bg-primary-50 text-primary-700 shadow-sm"
+                : "text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900"
+              }
+            `}
+          >
+            <item.icon className={`h-5 w-5 transition-transform duration-200 ${isActive ? "" : "group-hover:scale-110"}`} />
+            {sayPeople(item.name, people)}
+            {item.badge && <NavBadge kind={item.badge} />}
+          </Link>
+        )
+      })}
+
+      <HelpNavItem />
+
+      {isAdmin && <AdminNav />}
+    </nav>
   )
 }

@@ -20,7 +20,7 @@ import type { AnswerValue, ItemRenderer, ItemRendererProps } from "./types"
 export const REASON_MAX = 4_000
 
 /** The heading when the server's prompt has not arrived. */
-const FALLBACK_PROMPT = "What brings you in?"
+export const FALLBACK_PROMPT = "What brings you in?"
 
 function textIn(value: AnswerValue | null): string {
   const text = value?.text

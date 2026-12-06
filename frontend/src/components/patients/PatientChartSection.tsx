@@ -4,19 +4,7 @@
 
 import { useEffect, type ReactNode } from "react"
 import Link from "next/link"
-import {
-  Activity,
-  ClipboardCheck,
-  ClipboardList,
-  CreditCard,
-  FileText,
-  History as HistoryIcon,
-  ListChecks,
-  Folder,
-  Pill,
-  Stethoscope,
-} from "lucide-react"
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { FileText } from "lucide-react"
 import { ChartUpdatesWaiting } from "@/components/notes/chartUpdates/ChartUpdatesWaiting"
 import { Skeleton } from "@/components/ui/skeleton"
 import { NewNoteButton } from "@/components/notes/NewNoteButton"
@@ -39,13 +27,13 @@ import { useNoteTypeLabel } from "@/hooks/useNoteTypes"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
-import { usePatientDocuments } from "@/hooks/usePatientDocuments"
-import { usePatientOutcomeMeasures } from "@/hooks/useOutcomeMeasures"
-import { usePatientDiagnoses } from "@/hooks/useDiagnoses"
-import { usePatientProblems } from "@/hooks/useProblems"
-import { usePatientMedications } from "@/hooks/useMedications"
 import { usePatientAbility } from "@/hooks/usePatients"
-import { usePatientCharges } from "@/hooks/usePayments"
+import {
+  BILLING_SECTIONS,
+  CHART_SECTIONS,
+  chartSectionFor,
+  type BillingSectionKey,
+} from "@/components/patients/chartSections"
 import {
   formatNoteDateTime,
   noteHref,
@@ -56,32 +44,11 @@ import {
 
 const PREVIEW_LIMIT = 3
 
-interface PatientChartTabsProps {
+interface PatientChartSectionProps {
   patientId: string
-  /** Which tab to open on; anything that is not a tab here opens Notes. */
-  initialTab?: string
+  /** The `?tab=` value; see `chartSectionFor`. */
+  tab?: string
 }
-
-const TABS = [
-  "notes",
-  "intake",
-  "documents",
-  "measures",
-  "homework",
-  "problems",
-  "history",
-  "diagnoses",
-  "medications",
-  "billing",
-] as const
-
-/**
- * Balance, Payments and Insurance were tabs of their own before they became
- * sections of Billing. A link that still names one opens Billing and scrolls
- * to that section; `?tab=rate` does the same for Rate.
- */
-const BILLING_SECTIONS = ["balance", "rate", "payments", "insurance"] as const
-type BillingSectionKey = (typeof BILLING_SECTIONS)[number]
 
 const billingSectionId = (section: BillingSectionKey) => `billing-${section}`
 
@@ -102,15 +69,6 @@ function BillingSection({
       </h3>
       {children}
     </section>
-  )
-}
-
-function CountBadge({ count }: { count: number }) {
-  if (count === 0) return null
-  return (
-    <span className="ml-1 rounded-full bg-neutral-200 px-1.5 py-0.5 text-xs font-medium text-neutral-700">
-      {count}
-    </span>
   )
 }
 
@@ -201,25 +159,10 @@ function NotesTab({ patientId }: { patientId: string }) {
   )
 }
 
-export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProps) {
-  const openSection = BILLING_SECTIONS.find((section) => section === initialTab)
-  const openOn = openSection ? "billing" : (TABS.find((tab) => tab === initialTab) ?? "notes")
-  const { data: notes } = usePatientNotes(patientId)
-  const { data: documents } = usePatientDocuments(patientId)
-  const { data: measures } = usePatientOutcomeMeasures(patientId)
-  const { data: problems } = usePatientProblems(patientId)
-  const { data: diagnoses } = usePatientDiagnoses(patientId)
-  const { data: medications } = usePatientMedications(patientId)
-  const { data: charges } = usePatientCharges(patientId)
-
-  const noteCount = notes?.total ?? 0
-  const documentCount = documents?.total ?? 0
-  const measureCount = measures?.total ?? 0
-  const problemCount = problems?.data.filter((p) => p.status === "active").length ?? 0
-  const diagnosisCount = diagnoses?.total ?? 0
-  const medicationCount =
-    medications?.data.filter((m) => m.status === "active").length ?? 0
-  const chargeCount = charges?.length ?? 0
+/** The open section of a client's chart; the sidebar's chart menu moves between them. */
+export function PatientChartSection({ patientId, tab }: PatientChartSectionProps) {
+  const section = chartSectionFor(tab)
+  const openSection = BILLING_SECTIONS.find((key) => key === tab)
   // Hidden only for a claims-filing build whose practice answered self-pay
   // only; a practice that files no claims keeps the section.
   const showsClaims = useShowsClaimsWork()
@@ -233,94 +176,31 @@ export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProp
   }, [openSection])
 
   return (
-    <div className="card">
-      <h2 className="mb-4 text-xl font-display font-bold text-neutral-900">
-        Chart
+    <section className="card" aria-labelledby="chart-section-heading">
+      <h2 id="chart-section-heading" className="mb-4 text-xl font-display font-bold text-neutral-900">
+        {CHART_SECTIONS[section].label}
       </h2>
       {/* What the client's notes and intake forms would change on the chart, decided here
           before the next visit; nothing when nothing is waiting. */}
       <ChartUpdatesWaiting patientId={patientId} />
-      <Tabs defaultValue={openOn}>
-        <TabsList>
-          <TabsTrigger value="notes">
-            <FileText className="h-4 w-4" />
-            Notes
-            <CountBadge count={noteCount} />
-          </TabsTrigger>
-          <TabsTrigger value="intake">
-            <ClipboardList className="h-4 w-4" />
-            Intake
-          </TabsTrigger>
-          <TabsTrigger value="documents">
-            <Folder className="h-4 w-4" />
-            Documents
-            <CountBadge count={documentCount} />
-          </TabsTrigger>
-          <TabsTrigger value="measures">
-            <Activity className="h-4 w-4" />
-            Measures
-            <CountBadge count={measureCount} />
-          </TabsTrigger>
-          <TabsTrigger value="homework">
-            <ClipboardCheck className="h-4 w-4" />
-            Homework
-          </TabsTrigger>
-          <TabsTrigger value="problems">
-            <ListChecks className="h-4 w-4" />
-            Problems
-            <CountBadge count={problemCount} />
-          </TabsTrigger>
-          <TabsTrigger value="history">
-            <HistoryIcon className="h-4 w-4" />
-            History
-          </TabsTrigger>
-          <TabsTrigger value="diagnoses">
-            <Stethoscope className="h-4 w-4" />
-            Diagnoses
-            <CountBadge count={diagnosisCount} />
-          </TabsTrigger>
-          <TabsTrigger value="medications">
-            <Pill className="h-4 w-4" />
-            Medications
-            <CountBadge count={medicationCount} />
-          </TabsTrigger>
-          <TabsTrigger value="billing">
-            <CreditCard className="h-4 w-4" />
-            Billing
-            <CountBadge count={chargeCount} />
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="notes" className="pt-4">
+      {section === "notes" && (
+        <>
           <NotesTab patientId={patientId} />
           {/* Outside NotesTab so a chart whose only session was deleted
               shows the undo beneath the empty state too. */}
           <RecentlyDeletedSessions patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="intake" className="pt-4">
-          <IntakeCard patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="documents" className="pt-4">
-          <PatientDocuments patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="measures" className="pt-4">
-          <OutcomeMeasuresTab patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="homework" className="pt-4">
-          <HomeworkTab patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="problems" className="pt-4">
-          <ProblemListTab patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="history" className="pt-4">
-          <ChartHistoryTab patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="diagnoses" className="pt-4">
-          <DiagnosesTab patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="medications" className="pt-4">
-          <MedicationsTab patientId={patientId} />
-        </TabsContent>
-        <TabsContent value="billing" className="space-y-8 pt-4">
+        </>
+      )}
+      {section === "intake" && <IntakeCard patientId={patientId} />}
+      {section === "documents" && <PatientDocuments patientId={patientId} />}
+      {section === "measures" && <OutcomeMeasuresTab patientId={patientId} />}
+      {section === "homework" && <HomeworkTab patientId={patientId} />}
+      {section === "problems" && <ProblemListTab patientId={patientId} />}
+      {section === "history" && <ChartHistoryTab patientId={patientId} />}
+      {section === "diagnoses" && <DiagnosesTab patientId={patientId} />}
+      {section === "medications" && <MedicationsTab patientId={patientId} />}
+      {section === "billing" && (
+        <div className="space-y-8">
           <BillingSection section="balance" title="Balance">
             <BalanceTab patientId={patientId} />
           </BillingSection>
@@ -337,8 +217,8 @@ export function PatientChartTabs({ patientId, initialTab }: PatientChartTabsProp
               <InsuranceCard patientId={patientId} />
             </BillingSection>
           )}
-        </TabsContent>
-      </Tabs>
-    </div>
+        </div>
+      )}
+    </section>
   )
 }

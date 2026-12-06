@@ -158,11 +158,11 @@ describe("PatientChartPage composition", () => {
    */
   const source = readFileSync(join(__dirname, "..", "page.tsx"), "utf8")
 
-  it("opens the chart on the tab the URL names", () => {
-    expect(source).toContain("<PatientChartTabs patientId={patient.id} initialTab={tab} />")
+  it("opens the chart on the section the URL names", () => {
+    expect(source).toContain("<PatientChartSection patientId={patient.id} tab={tab} />")
   })
 
-  it("keeps intake inside the chart's tabs rather than below them", () => {
+  it("keeps intake inside the chart's sections rather than below them", () => {
     expect(source).not.toContain("<IntakeCard")
   })
 })

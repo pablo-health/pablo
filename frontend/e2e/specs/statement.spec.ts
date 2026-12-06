@@ -18,6 +18,7 @@
 import { readFile } from "node:fs/promises"
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { givePatient } from "../fixtures/scenarios"
 
 test("the Statement button downloads the client's statement, with what they have paid", async ({
@@ -27,7 +28,7 @@ test("the Statement button downloads the client's statement, with what they have
   const patient = await givePatient(api)
 
   await page.goto(`/dashboard/patients/${patient.id}`)
-  await page.getByRole("tab", { name: /Billing/ }).click()
+  await chartMenuLink(page, /Billing/).click()
 
   await page.getByRole("button", { name: "Record payment" }).click()
   await page.getByLabel("Amount").fill("80.00")

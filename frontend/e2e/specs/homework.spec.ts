@@ -21,6 +21,7 @@
 
 import type { Page } from "@playwright/test"
 import { expect, test } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import type { ApiClient } from "../fixtures/api"
 import {
   givePortalContactDetails,
@@ -107,7 +108,7 @@ async function giveSignedSoapNote(
 
 async function openHomeworkTab(page: Page, patientId: string): Promise<void> {
   await page.goto(`/dashboard/patients/${patientId}`)
-  await page.getByRole("tab", { name: /Homework/ }).click()
+  await chartMenuLink(page, /Homework/).click()
 }
 
 test("a signed note suggests homework, the clinician assigns it, the client marks it done @portal", async ({
@@ -148,7 +149,7 @@ test("a signed note suggests homework, the clinician assigns it, the client mark
   await suggestions.getByRole("button", { name: "Discard" }).click()
   await expect(waiting).toHaveCount(0)
 
-  await page.getByRole("tab", { name: /Homework/ }).click()
+  await chartMenuLink(page, /Homework/).click()
   await expect(page.getByTestId("homework-assignment")).toHaveCount(2)
   await page.getByLabel("Add homework").fill("Write down one thing that went well each day")
   await page.getByRole("button", { name: "Add homework" }).click()
