@@ -210,6 +210,7 @@ test.describe("What is in a client's chart", () => {
     await dialog.getByLabel(/phone/i).fill("(555) 010-0123")
     await dialog.getByRole("button", { name: "Update Client" }).click()
     await expect(dialog).not.toBeVisible({ timeout: 5000 })
+    await openChartDetails(page)
     await expect(page.getByText("+15550100123")).toBeVisible()
   })
 })
