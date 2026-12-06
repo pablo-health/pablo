@@ -29,6 +29,7 @@
 import type { Page, Route } from "@playwright/test"
 import { ApiError, type ApiClient } from "../fixtures/api"
 import { test, expect } from "../fixtures/auth"
+import { openChartDetails } from "../fixtures/chart"
 import { BROWSER_TIME_ZONE } from "../fixtures/clock"
 import { signInToFreshPractice, type FreshPractice } from "../fixtures/freshPractice"
 import { givePatient, type Appointment, type Patient } from "../fixtures/scenarios"
@@ -187,6 +188,7 @@ test("a client who declined is not recorded, and the chart says when", async () 
 
     await dialog.getByRole("link", { name: "Open chart" }).click()
     await expect(page).toHaveURL(new RegExp(`/dashboard/patients/${patient.id}`))
+    await openChartDetails(page)
     await expect(page.getByTestId("ai-consent-line")).toHaveText(
       `AI notes: declined ${shown(declinedOn)}`,
     )

@@ -18,6 +18,7 @@ import * as usePayments from "@/hooks/usePayments"
 import { renderWithProviders } from "@/test/renderWithProviders"
 import { createMockPatient } from "@/test/factories"
 import { PatientSummary } from "@/components/patients/PatientSummary"
+import { CHART_DETAILS_KEY } from "@/components/patients/chartDetailsPreference"
 
 vi.mock("@/hooks/useCoverage", () => ({
   usePatientCoverage: vi.fn(),
@@ -53,6 +54,8 @@ function TestPatientChartPage({ patientId }: { patientId: string }) {
 describe("PatientChartPage Integration", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // The demographics are in the chart's details card, so it starts open here.
+    window.localStorage.setItem(CHART_DETAILS_KEY, "1")
     vi.spyOn(useCoverage, "usePatientCoverage").mockReturnValue({
       data: undefined,
     } as any)

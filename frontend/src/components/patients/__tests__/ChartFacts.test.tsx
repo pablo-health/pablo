@@ -3,14 +3,14 @@
 /**
  * ChartFacts Component Tests
  *
- * The chart header's diagnoses and allergies: each reads "none recorded"
+ * The chart's diagnoses and allergies: each reads "none recorded"
  * rather than vanishing, NKDA is its own answer, and the allergy dialog sends
  * the whole record in one of its three states.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { ChartFacts, allergiesSummary } from "../ChartFacts"
+import { AllergiesFact, ChartFacts, allergiesSummary } from "../ChartFacts"
 import { createMockPatient } from "@/test/factories"
 
 const updateAllergies = vi.fn()
@@ -30,7 +30,13 @@ describe("ChartFacts", () => {
   })
 
   it("reads none recorded and not recorded on an empty chart", () => {
-    render(<ChartFacts patient={createMockPatient({ diagnosis: null })} />)
+    const patient = createMockPatient({ diagnosis: null })
+    render(
+      <>
+        <ChartFacts patient={patient} />
+        <AllergiesFact patient={patient} />
+      </>,
+    )
     expect(screen.getByTestId("chart-diagnoses")).toHaveTextContent("Diagnoses:None recorded")
     expect(screen.getByTestId("chart-allergies")).toHaveTextContent("Allergies:Not recorded")
   })
@@ -58,19 +64,21 @@ describe("ChartFacts", () => {
   })
 
   it("shows what has been said about an allergy under it, the allergy unchanged", () => {
+    const patient = createMockPatient({
+      allergy_status: "recorded",
+      allergies: [
+        {
+          substance: "Codeine",
+          reaction: "Nausea",
+          note: "Took it in February without a reaction.",
+        },
+      ],
+    })
     render(
-      <ChartFacts
-        patient={createMockPatient({
-          allergy_status: "recorded",
-          allergies: [
-            {
-              substance: "Codeine",
-              reaction: "Nausea",
-              note: "Took it in February without a reaction.",
-            },
-          ],
-        })}
-      />,
+      <>
+        <AllergiesFact patient={patient} />
+        <ChartFacts patient={patient} />
+      </>,
     )
     expect(screen.getByTestId("chart-allergies")).toHaveTextContent("Codeine (Nausea)")
     expect(screen.getByTestId("allergy-note")).toHaveTextContent(
@@ -79,7 +87,7 @@ describe("ChartFacts", () => {
   })
 
   it("records no known drug allergies as its own state", async () => {
-    render(<ChartFacts patient={createMockPatient({ id: "patient_1" })} />)
+    render(<AllergiesFact patient={createMockPatient({ id: "patient_1" })} />)
 
     fireEvent.click(screen.getByRole("button", { name: "Edit allergies" }))
     fireEvent.click(screen.getByLabelText("No known drug allergies"))
@@ -94,7 +102,7 @@ describe("ChartFacts", () => {
   })
 
   it("needs at least one allergy before a list can be saved", async () => {
-    render(<ChartFacts patient={createMockPatient({ id: "patient_1" })} />)
+    render(<AllergiesFact patient={createMockPatient({ id: "patient_1" })} />)
 
     fireEvent.click(screen.getByRole("button", { name: "Edit allergies" }))
     fireEvent.click(screen.getByRole("radio", { name: "Allergies" }))

@@ -2,10 +2,12 @@
 
 "use client"
 
-import { Users, Calendar, Phone, Mail } from "lucide-react"
+import { Calendar, ChevronDown, Phone, Mail } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { EligibilityBadge } from "@/components/insurance/EligibilityBadge"
 import { AiConsentLine } from "@/components/patients/AiConsentLine"
-import { ChartFacts } from "@/components/patients/ChartFacts"
+import { AllergiesFact, ChartFacts } from "@/components/patients/ChartFacts"
+import { useChartDetailsOpen } from "@/components/patients/chartDetailsPreference"
 import { ImportOriginLine } from "@/components/patients/ImportOriginLine"
 import { usePatientCoverage } from "@/hooks/useCoverage"
 import { usePatientBalance } from "@/hooks/usePayments"
@@ -64,40 +66,63 @@ function BalanceBadge({ line }: { line: string }) {
 }
 
 export function PatientSummary({ patient }: PatientSummaryProps) {
-  // The plan's last eligibility answer rides in the header so it is seen
-  // before the first session, not only on the Insurance tab. Nothing on
-  // file renders nothing: an absent plan is not a coverage status.
+  // The plan's last eligibility answer is on the chart itself, not only on the
+  // Insurance tab. Nothing on file renders nothing: no plan is not a status.
   const { data: coverage } = usePatientCoverage(patient.id)
 
-  // What the client owes rides here for the same reason: it is the thing a
-  // clinician needs to know BEFORE the session, not after hunting for it on
-  // a tab. A settled client shows no line at all — see `formatBalanceLine`,
-  // which also decides what to say when the payer settles somewhere else and
-  // the total is only a floor.
+  // What the client owes, for the same reason. A settled client shows no line;
+  // `formatBalanceLine` also words the floor when the payer settles elsewhere.
   const { data: balance } = usePatientBalance(patient.id)
   const balanceLine = balance
     ? formatBalanceLine(balance.balance_cents, "usd", balance.outcome_known)
     : null
 
+  const [open, toggleOpen] = useChartDetailsOpen()
+
   return (
-    <div className="card">
-      <div className="flex items-start gap-6">
-        <div className="w-20 h-20 rounded-full bg-primary-100 flex items-center justify-center flex-shrink-0">
-          <Users className="w-10 h-10 text-primary-600" />
+    <>
+      {/* Pinned while the section scrolls, so the client's name never leaves the screen.
+          -top-6 cancels main's p-6: sticky top counts from the padding edge. */}
+      <div className="sticky -top-6 z-20 -mx-6 bg-neutral-50 px-6 py-2" data-testid="chart-pinned">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-border bg-card px-4 py-2 text-sm text-neutral-700 shadow-sm">
+          <h1 className="text-xl font-display font-bold text-neutral-900">
+            {patient.first_name} {patient.last_name}
+          </h1>
+          <StatusBadge status={patient.status} />
+          {patient.needs_name ? <NeedsNameBadge /> : null}
+          <AllergiesFact patient={patient} />
+          {patient.emergency_contact && (
+            <div className="flex items-center gap-2" data-testid="chart-emergency-contact">
+              <Phone className="w-4 h-4" />
+              <span>
+                <span className="font-semibold">Emergency contact:</span> {patient.emergency_contact}
+              </span>
+            </div>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            aria-expanded={open}
+            aria-controls="chart-details"
+            onClick={toggleOpen}
+            data-testid="chart-details-toggle"
+          >
+            Details
+            <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
+          </Button>
         </div>
-        <div className="flex-1">
-          <div className="flex flex-wrap items-center gap-4 mb-4">
-            <h1 className="text-3xl font-display font-bold text-neutral-900">
-              {patient.first_name} {patient.last_name}
-            </h1>
-            <StatusBadge status={patient.status} />
-            {patient.needs_name ? <NeedsNameBadge /> : null}
+      </div>
+
+      {open && (
+        <div id="chart-details" className="card" data-testid="chart-details">
+          <div className="mb-4 flex flex-wrap items-center gap-4">
             {coverage && <EligibilityBadge summary={coverage.eligibility} />}
             {balanceLine && <BalanceBadge line={balanceLine} />}
             <AiConsentLine patientId={patient.id} />
           </div>
           {(patient.preferred_name || patient.pronouns) && (
-            <p className="-mt-2 mb-4 text-neutral-700" data-testid="chart-name-and-pronouns">
+            <p className="mb-4 text-neutral-700" data-testid="chart-name-and-pronouns">
               {[
                 patient.preferred_name ? `Goes by ${patient.preferred_name}` : null,
                 patient.pronouns,
@@ -125,14 +150,6 @@ export function PatientSummary({ patient }: PatientSummaryProps) {
               <span>Total Sessions: {patient.session_count}</span>
             </div>
             <ChartFacts patient={patient} />
-            {patient.emergency_contact && (
-              <div className="flex items-center gap-2 md:col-span-2" data-testid="chart-emergency-contact">
-                <Phone className="w-4 h-4" />
-                <span>
-                  <span className="font-semibold">Emergency contact:</span> {patient.emergency_contact}
-                </span>
-              </div>
-            )}
             {patient.last_session_date && (
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4" />
@@ -148,7 +165,7 @@ export function PatientSummary({ patient }: PatientSummaryProps) {
             )}
           </div>
         </div>
-      </div>
-    </div>
+      )}
+    </>
   )
 }
