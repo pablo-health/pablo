@@ -21,6 +21,7 @@ import {
   BACK,
   CONTINUE,
   SAVING,
+  followUpPosition,
   partPosition,
   positionInPart,
   questionPosition,
@@ -156,6 +157,14 @@ export function ItemScreen({
  */
 function PartHeader({ place }: { place: PartPlace }) {
   const { title, question } = place
+  let progress: string | null = null
+  if (question !== null) {
+    const position =
+      title !== null
+        ? positionInPart(question.index, question.total)
+        : questionPosition(question.index, question.total)
+    progress = question.followUp ? followUpPosition(position) : position
+  }
   return (
     <div data-testid="forms-part-header" className="flex flex-col gap-0.5">
       {place.parts > 1 && (
@@ -174,11 +183,9 @@ function PartHeader({ place }: { place: PartPlace }) {
               {" · "}
             </span>
           )}
-          {question !== null && (
+          {progress !== null && (
             <span data-testid="forms-progress" className="font-normal text-neutral-500">
-              {title !== null
-                ? positionInPart(question.index, question.total)
-                : questionPosition(question.index, question.total)}
+              {progress}
             </span>
           )}
         </p>

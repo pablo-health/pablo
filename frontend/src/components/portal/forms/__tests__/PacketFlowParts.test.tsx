@@ -274,6 +274,9 @@ describe("a follow-up a rule opens inside a part", () => {
     smoke: "b0000000-0000-4000-8000-000000000004",
     intro: "b0000000-0000-4000-8000-000000000005",
     other: "b0000000-0000-4000-8000-000000000006",
+    worried: "b0000000-0000-4000-8000-000000000007",
+    sleep: "b0000000-0000-4000-8000-000000000008",
+    work: "b0000000-0000-4000-8000-000000000009",
   }
   const ITEMS: IntakeAssignmentItem[] = [
     row(FOLLOW.intro, "intro", 0, "free_text", {}, "Anything to tell us first?"),
@@ -306,7 +309,11 @@ describe("a follow-up a rule opens inside a part", () => {
     await user.click(screen.getByTestId("forms-continue"))
 
     await screen.findByText("How much in a week?")
-    expect(header()).toEqual({ count: "Part 2 of 2", title: "Substances", progress: "1 of 2" })
+    expect(header()).toEqual({
+      count: "Part 2 of 2",
+      title: "Substances",
+      progress: "1 of 2 · Follow-up",
+    })
     await typeAndContinue(user, "forms-free-text", "Two glasses.")
 
     await screen.findByText("Do you smoke?")
@@ -328,8 +335,40 @@ describe("a follow-up a rule opens inside a part", () => {
       row(FOLLOW.smoke, "smoke", 3, "free_text", {}, "Do you smoke?"),
     ]
     const parts = partsOf(items)
-    expect(placeOf(parts, items[2])?.question).toEqual({ index: 1, total: 2 })
-    expect(placeOf(parts, items[3])?.question).toEqual({ index: 2, total: 2 })
+    expect(placeOf(parts, items[2])?.question).toEqual({ index: 1, total: 2, followUp: false })
+    expect(placeOf(parts, items[3])?.question).toEqual({ index: 2, total: 2, followUp: false })
+  })
+
+  const shownWhenYes = (key: string) => ({ visible_when: { item_key: key, op: "eq", value: true } })
+
+  it("numbers every follow-up, nested ones too, with the question they hang from", () => {
+    const items = [
+      row(FOLLOW.intro, "intro", 0, "free_text", {}, "Anything to tell us first?"),
+      row(FOLLOW.drinks, "drinks", 1, "yes_no", {}, "Do you drink alcohol?"),
+      row(FOLLOW.howMuch, "how_much", 2, "yes_no", shownWhenYes("drinks"), "Most days?"),
+      row(FOLLOW.worried, "worried", 3, "free_text", shownWhenYes("how_much"), "Has it worried you?"),
+      row(FOLLOW.other, "kind", 4, "free_text", shownWhenYes("drinks"), "What do you drink?"),
+      row(FOLLOW.smoke, "smoke", 5, "free_text", {}, "Do you smoke?"),
+      row(FOLLOW.sleep, "sleep", 6, "free_text", {}, "How do you sleep?"),
+      row(FOLLOW.work, "work", 7, "free_text", {}, "How is work?"),
+    ]
+    const parts = partsOf(items)
+    const at = (index: number) => placeOf(parts, items[index])?.question
+    expect(at(1)).toEqual({ index: 2, total: 5, followUp: false })
+    for (const followUp of [2, 3, 4]) {
+      expect(at(followUp)).toEqual({ index: 2, total: 5, followUp: true })
+    }
+    expect(at(5)).toEqual({ index: 3, total: 5, followUp: false })
+  })
+
+  it("reads a two-question form whose second follows the first as one question", () => {
+    const items = [
+      row(FOLLOW.drinks, "drinks", 0, "yes_no", {}, "Do you drink alcohol?"),
+      row(FOLLOW.howMuch, "how_much", 1, "free_text", shownWhenYes("drinks"), "How often?"),
+    ]
+    const parts = partsOf(items)
+    expect(placeOf(parts, items[0])?.question).toEqual({ index: 1, total: 1, followUp: false })
+    expect(placeOf(parts, items[1])?.question).toEqual({ index: 1, total: 1, followUp: true })
   })
 })
 
@@ -392,7 +431,7 @@ describe("partsOf", () => {
       verb: "Answer",
       part: 1,
       parts: 1,
-      question: { index: 1, total: 1 },
+      question: { index: 1, total: 1, followUp: false },
     })
   })
 
@@ -433,7 +472,7 @@ describe("ItemScreen header", () => {
   }
 
   it("names the part and counts within it", () => {
-    renderItem({ title: "Consent to telehealth", verb: null, part: 3, parts: 8, question: { index: 2, total: 3 } })
+    renderItem({ title: "Consent to telehealth", verb: null, part: 3, parts: 8, question: { index: 2, total: 3, followUp: false } })
     expect(header()).toEqual({
       count: "Part 3 of 8",
       title: "Consent to telehealth",
@@ -443,9 +482,14 @@ describe("ItemScreen header", () => {
   })
 
   it("says what the part asks them to do before its name", () => {
-    renderItem({ title: "Informed consent", verb: "Read and sign", part: 2, parts: 4, question: { index: 1, total: 1 } })
+    renderItem({ title: "Informed consent", verb: "Read and sign", part: 2, parts: 4, question: { index: 1, total: 1, followUp: false } })
     expect(screen.getByTestId("forms-part-verb")).toHaveTextContent("Read and sign:")
     expect(screen.getByTestId("forms-part-title")).toHaveTextContent("Informed consent")
+  })
+
+  it("says a follow-up is one, beside the number of the question it follows", () => {
+    renderItem({ title: null, verb: null, part: 1, parts: 1, question: { index: 2, total: 5, followUp: true } })
+    expect(header()).toEqual({ count: null, title: null, progress: "Question 2 of 5 · Follow-up" })
   })
 
   it("shows nothing when it has no place", () => {

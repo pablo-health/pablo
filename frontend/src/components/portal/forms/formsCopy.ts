@@ -94,6 +94,14 @@ export function questionPosition(index: number, total: number): string {
   return `Question ${index} of ${total}`
 }
 
+/**
+ * A follow-up keeps the number of the question it follows, so the total does
+ * not grow under them; the label says why the number did not move.
+ */
+export function followUpPosition(position: string): string {
+  return `${position} · Follow-up`
+}
+
 /** The count inside a named part, which already says what it is counting. */
 export function positionInPart(index: number, total: number): string {
   return `${index} of ${total}`

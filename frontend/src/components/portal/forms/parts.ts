@@ -174,9 +174,10 @@ export interface PartPlace {
   parts: number
   /**
    * 1-based among the part's questions that collect something; null
-   * otherwise. A follow-up shares the number of the question it follows.
+   * otherwise. A follow-up shares the number of the question it follows,
+   * and says it is one.
    */
-  question: { index: number; total: number } | null
+  question: { index: number; total: number; followUp: boolean } | null
 }
 
 /**
@@ -187,7 +188,7 @@ export interface PartPlace {
  * otherwise grow the total under the patient's feet — "1 of 7" becoming "2
  * of 8" one press later. So the total counts only the questions the part
  * asks whatever the answers, and a follow-up carries the number of the
- * question it follows from. A rule pointing at an earlier part does not
+ * question it follows from, marked as a follow-up. A rule pointing at an earlier part does not
  * move this part's count, so a question it shows is counted normally.
  */
 export function placeOf(parts: FormPart[], item: IntakeAssignmentItem): PartPlace | null {
@@ -203,7 +204,10 @@ export function placeOf(parts: FormPart[], item: IntakeAssignmentItem): PartPlac
     verb: verbOf(part),
     part: partIndex + 1,
     parts: parts.length,
-    question: index < 0 ? null : { index: index + 1, total: counted.length },
+    question:
+      index < 0
+        ? null
+        : { index: index + 1, total: counted.length, followUp: triggerIn(part, item) !== null },
   }
 }
 

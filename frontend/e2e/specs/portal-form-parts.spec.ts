@@ -138,10 +138,10 @@ test("a form's sections are walked as named parts", async ({ api, page }) => {
     await page.getByTestId("forms-continue").click()
   })
 
-  await test.step("a follow-up keeps the part's total and its question's number", async () => {
+  await test.step("a follow-up keeps the part's total and its question's number, and says it is one", async () => {
     await expect(page.getByRole("heading", { name: HOW_MUCH })).toBeVisible()
     await expect(page.getByTestId("forms-part-title")).toHaveText(SUBSTANCE)
-    await expect(page.getByTestId("forms-progress")).toHaveText("1 of 2")
+    await expect(page.getByTestId("forms-progress")).toHaveText("1 of 2 · Follow-up")
     await page.getByTestId("forms-free-text").fill("Three or four.")
     await page.getByTestId("forms-continue").click()
 
