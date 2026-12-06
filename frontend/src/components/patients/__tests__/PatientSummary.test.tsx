@@ -175,11 +175,11 @@ describe("the pinned line and the details card", () => {
 
   it("keeps the line pinned to the top while the section scrolls, open or folded", () => {
     render(<PatientSummary patient={PATIENT} />)
-    expect(pinned()).toHaveClass("sticky", "top-0")
+    expect(pinned()).toHaveClass("sticky", "-top-6")
     expect(within(pinned()).getByRole("heading", { name: "Jane Roe" })).toBeInTheDocument()
 
     fireEvent.click(toggle())
-    expect(pinned()).toHaveClass("sticky", "top-0")
+    expect(pinned()).toHaveClass("sticky", "-top-6")
     // The card scrolls away under the line; only the line is pinned.
     expect(pinned()).not.toContainElement(screen.getByTestId("chart-details"))
   })

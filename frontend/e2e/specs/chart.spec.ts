@@ -86,6 +86,32 @@ test.describe("What is in a client's chart", () => {
     await expect(notes.getByRole("button", { name: /new note/i })).toBeVisible()
   })
 
+  test("the line with the client's name stays flush under the header while the chart scrolls", async ({
+    signedInPage: page,
+    api,
+  }) => {
+    const patient = await givePatient(api)
+    // A short window, so the chart with its card open is taller than the scroll area.
+    await page.setViewportSize({ width: 1280, height: 480 })
+    await page.goto(`/dashboard/patients/${patient.id}`)
+    await openChartDetails(page)
+
+    const main = page.locator("#main-content")
+    const scrolled = await main.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      return el.scrollTop
+    })
+    expect(scrolled).toBeGreaterThan(0)
+
+    const mainTop = (await main.boundingBox())?.y
+    await expect
+      .poll(async () => (await page.getByTestId("chart-pinned").boundingBox())?.y)
+      .toBeCloseTo(mainTop ?? -1, 0)
+    await expect(
+      page.getByRole("heading", { name: `${patient.first_name} ${patient.last_name}` }),
+    ).toBeInViewport()
+  })
+
   test("Edit allergies changes what the header says", async ({ signedInPage: page, api }) => {
     const patient = await givePatient(api)
     await page.goto(`/dashboard/patients/${patient.id}`)
