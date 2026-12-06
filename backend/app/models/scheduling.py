@@ -512,9 +512,9 @@ class CreateAppointmentTypeRequest(BaseModel):
     audience: Literal["new", "existing", "both"] = "existing"
     #: None means "use the practice default"; 0 means "no notice needed".
     min_notice_hours: int | None = Field(None, ge=0)
-    earliest_offer_business_days: int = Field(1, ge=0)
+    earliest_offer_business_days: int = Field(0, ge=0)
     horizon: int = Field(10, gt=0)
-    horizon_unit: Literal["business", "days"] = "business"
+    horizon_unit: Literal["business", "days"] = "days"
     self_bookable: bool = False
     offerable: bool = True
 
@@ -564,9 +564,9 @@ class AppointmentTypeResponse(BaseModel):
     cpt: str | None = None
     audience: str = "existing"
     min_notice_hours: int | None = None
-    earliest_offer_business_days: int = 1
+    earliest_offer_business_days: int = 0
     horizon: int = 10
-    horizon_unit: str = "business"
+    horizon_unit: str = "days"
     self_bookable: bool = False
     offerable: bool = True
     #: Where this type was last booked, ``in_person`` or ``video``, read from
