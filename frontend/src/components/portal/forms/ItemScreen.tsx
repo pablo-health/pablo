@@ -28,7 +28,7 @@ import {
 import type { PartPlace } from "./parts"
 import { Instructions } from "./renderers/DisplayItem"
 import { rendererFor } from "./renderers/registry"
-import type { AnswerValue } from "./renderers/types"
+import type { AnswerValue, ReadOnlySource } from "./renderers/types"
 
 interface ItemScreenProps {
   item: IntakeAssignmentItem
@@ -52,6 +52,11 @@ interface ItemScreenProps {
   place: PartPlace | null
   /** Instructions that lead into this question, shown above it. */
   notes?: IntakeAssignmentItem[]
+  /**
+   * Set in a preview for a question whose renderer would call a route:
+   * drawn read-only, with the note saying why it cannot be answered here.
+   */
+  offline?: { readOnly: ReadOnlySource; note: string } | null
 }
 
 export function ItemScreen({
@@ -70,6 +75,7 @@ export function ItemScreen({
   error,
   place,
   notes = [],
+  offline = null,
 }: ItemScreenProps) {
   const renderer = rendererFor(item.item_type)
 
@@ -84,17 +90,32 @@ export function ItemScreen({
       ))}
 
       <div className="mt-3">
-        <renderer.Component
-          item={item}
-          value={value}
-          onChange={onChange}
-          form={form}
-          assignmentId={assignmentId}
-          sessionToken={sessionToken}
-          artifacts={artifacts}
-          onWrote={onWrote}
-          onSessionLost={onSessionLost}
-        />
+        {offline ? (
+          <>
+            <renderer.Component
+              item={item}
+              value={value}
+              form={form}
+              artifacts={artifacts}
+              readOnly={offline.readOnly}
+            />
+            <p data-testid="forms-item-offline" className="mt-3 text-sm text-neutral-500">
+              {offline.note}
+            </p>
+          </>
+        ) : (
+          <renderer.Component
+            item={item}
+            value={value}
+            onChange={onChange}
+            form={form}
+            assignmentId={assignmentId}
+            sessionToken={sessionToken}
+            artifacts={artifacts}
+            onWrote={onWrote}
+            onSessionLost={onSessionLost}
+          />
+        )}
       </div>
 
       {renderer.crisisFooter && <CrisisFooter />}

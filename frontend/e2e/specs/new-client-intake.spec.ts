@@ -18,6 +18,7 @@
 
 import type { Page } from "@playwright/test"
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import type { ApiClient } from "../fixtures/api"
 import { firstLink, mail } from "../fixtures/mail"
 import { givePortalContactDetails, requestStepUpCode } from "../fixtures/portal"
@@ -151,7 +152,7 @@ test.describe("A new client's intake", () => {
     const client = await givePatient(api)
 
     await page.goto(`/dashboard/patients/${client.id}`)
-    await page.getByRole("tab", { name: "Intake" }).click()
+    await chartMenuLink(page, "Intake").click()
     await expect(page.getByTestId("intake-empty")).toHaveText(
       "No packets have been sent to this client yet.",
     )

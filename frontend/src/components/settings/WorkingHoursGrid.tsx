@@ -3,7 +3,6 @@
 "use client"
 
 import { Fragment } from "react"
-import Link from "next/link"
 import {
   Select,
   SelectContent,
@@ -12,6 +11,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
+import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   useAvailabilityRules,
@@ -19,9 +19,10 @@ import {
   useUpdateAvailabilityRule,
   useDeleteAvailabilityRule,
 } from "@/hooks/useAvailability"
-import { usePreferences } from "@/hooks/usePreferences"
+import { usePreferences, useUpdatePreferences } from "@/hooks/usePreferences"
 import { isPracticeWide, type AvailabilityRule } from "@/types/availability"
-import { deriveWorkingHoursWindow, formatClockTime, timezoneAbbreviation } from "@/lib/workingHours"
+import { deriveWorkingHoursWindow, formatClockTime } from "@/lib/workingHours"
+import { TimezoneSelect } from "./TimezoneSelect"
 import { Toggle } from "./ui"
 import { cn } from "@/lib/utils"
 
@@ -78,6 +79,7 @@ interface DayRuleMap {
 export function WorkingHoursGrid() {
   const { data, isLoading } = useAvailabilityRules()
   const { data: preferences } = usePreferences()
+  const updatePreferences = useUpdatePreferences()
   const createMutation = useCreateAvailabilityRule()
   const updateMutation = useUpdateAvailabilityRule()
   const deleteMutation = useDeleteAvailabilityRule()
@@ -247,15 +249,24 @@ export function WorkingHoursGrid() {
             <span className="font-semibold text-foreground">
               {formatClockTime(window.earliestStart)} – {formatClockTime(window.latestEnd)}
             </span>
-            {preferences && <>, in {timezoneAbbreviation(preferences.timezone)}</>}.{" "}
+            .
           </>
         ) : (
-          <>No working hours set yet. </>
+          <>No working hours set yet.</>
         )}
-        <Link href="/dashboard/settings/profile" className="font-semibold text-foreground underline">
-          Change timezone
-        </Link>
       </p>
+
+      {preferences && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Label htmlFor="working-hours-timezone">Time zone</Label>
+          <TimezoneSelect
+            id="working-hours-timezone"
+            value={preferences.timezone}
+            onChange={(timezone) => updatePreferences.mutate({ timezone })}
+            disabled={updatePreferences.isPending}
+          />
+        </div>
+      )}
     </div>
   )
 }

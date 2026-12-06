@@ -14,7 +14,9 @@ confirming the different address. Then, with the practice-resolution cache on:
 And every refusal writes nothing: a link used twice, expired or withdrawn
 (410), a different address without confirmation (409 ``EMAIL_MISMATCH``), and
 an account or address that already belongs to a practice (409
-``ALREADY_IN_PRACTICE``).
+``ALREADY_IN_PRACTICE``), a fresh sign-in for an address another account
+holds (409 ``ACCOUNT_CONFLICT``) and a disabled account (403
+``USER_DISABLED``).
 
 Nothing on the redeem path is stubbed except the identity provider (the
 sign-in token is taken as verified for the address the test names) and Redis
@@ -578,6 +580,94 @@ def test_the_practice_owner_cannot_redeem_into_a_second_practice(harness: _Harne
     assert response.status_code == 409
     assert _code(response) == "ALREADY_IN_PRACTICE"
     assert harness.footprint() == before
+
+
+# --- AC5: no account is taken over through an invitation --------------------
+
+
+def _existing_account(harness: _Harness, email: str, *, status: str) -> str:
+    """An account that holds ``email`` and belongs to no practice. Its id."""
+    user_id = str(uuid.uuid4())
+    with harness.engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO platform.users (id, email, name, created_at, status,"
+                " is_platform_admin, chat_quality_review_opt_in,"
+                " session_notes_quality_review_opt_in, inbox_quality_review_opt_in)"
+                " VALUES (CAST(:i AS uuid), :e, 'Existing Account', now(), :s, false,"
+                " false, false, false)"
+            ),
+            {"i": user_id, "e": email, "s": status},
+        )
+    return user_id
+
+
+def _remove_account(harness: _Harness, user_id: str) -> None:
+    harness.session.rollback()
+    with harness.engine.begin() as conn:
+        conn.execute(
+            text("DELETE FROM platform.user_identities WHERE user_id = CAST(:u AS uuid)"),
+            {"u": user_id},
+        )
+        conn.execute(text("DELETE FROM platform.users WHERE id = CAST(:u AS uuid)"), {"u": user_id})
+
+
+def test_a_new_sign_in_is_never_attached_to_another_account_by_its_address(
+    harness: _Harness,
+) -> None:
+    """Someone who signs in with a fresh sign-in for an address an existing
+    account holds, and holds an invitation for that address, must not end up
+    signed in as that account."""
+    address = _address("held")
+    existing_id = _existing_account(harness, address, status="approved")
+    try:
+        _id, token = harness.invite(address)
+        newcomer = harness.sign_in(address)
+        before = harness.footprint()
+
+        response = harness.redeem(token)
+        assert response.status_code == 409
+        assert _code(response) == "ACCOUNT_CONFLICT"
+        assert harness.footprint() == before
+        assert harness.account_id(newcomer) is None, "the sign-in is linked to no account"
+        linked = harness.scalar(
+            "SELECT count(*) FROM platform.user_identities WHERE user_id = CAST(:u AS uuid)",
+            u=existing_id,
+        )
+        assert linked == 0, "nothing was linked to the existing account"
+        assert harness.hook_calls == []
+        assert harness.preview(token).status_code == 200, "still open"
+    finally:
+        _remove_account(harness, existing_id)
+
+
+def test_a_disabled_account_cannot_rejoin_through_an_invitation(harness: _Harness) -> None:
+    address = _address("disabled")
+    disabled_id = _existing_account(harness, address, status="disabled")
+    try:
+        _id, token = harness.invite(address)
+        identity = harness.sign_in(address)
+        with harness.engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO platform.user_identities (provider, subject_id, user_id,"
+                    " linked_at) VALUES ('firebase', :s, CAST(:u AS uuid), now())"
+                ),
+                {"s": identity.subject_id, "u": disabled_id},
+            )
+        before = harness.footprint()
+
+        response = harness.redeem(token)
+        assert response.status_code == 403
+        assert _code(response) == "USER_DISABLED"
+        assert harness.footprint() == before
+        status = harness.scalar(
+            "SELECT status FROM platform.users WHERE id = CAST(:u AS uuid)", u=disabled_id
+        )
+        assert status == "disabled"
+        assert harness.hook_calls == []
+    finally:
+        _remove_account(harness, disabled_id)
 
 
 # --- AC7: audited with ids only ----------------------------------------------

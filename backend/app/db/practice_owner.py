@@ -182,15 +182,22 @@ def is_recorded_owner(practice: PracticeRow | None, user_id: str) -> bool:
     )
 
 
-def is_owner_or_admin(practice: PracticeRow, user: User) -> bool:
-    """Whether ``user`` is ``practice``'s owner or one of its practice admins.
+def is_owner(practice: PracticeRow, user: User) -> bool:
+    """Whether ``user`` is the recorded owner, or matches a non-blank ``owner_email``.
 
-    A blank ``owner_email`` names nobody, unlike the settings gate, so only the
-    recorded owner counts then. Reads ``practice_admins`` in the request's schema.
+    A blank ``owner_email`` names nobody, unlike the settings gate.
+    """
+    owner_email = practice.owner_email.strip().lower()
+    return is_recorded_owner(practice, user.id) or bool(
+        owner_email and owner_email == user.email.lower()
+    )
+
+
+def is_owner_or_admin(practice: PracticeRow, user: User) -> bool:
+    """Whether ``user`` is ``practice``'s owner (:func:`is_owner`) or one of its admins.
+
+    Reads ``practice_admins`` in the request's schema.
     """
     from ..repositories import get_practice_admin_repository
 
-    owner_email = practice.owner_email.strip().lower()
-    if is_recorded_owner(practice, user.id) or (owner_email and owner_email == user.email.lower()):
-        return True
-    return get_practice_admin_repository().is_admin(user.id)
+    return is_owner(practice, user) or get_practice_admin_repository().is_admin(user.id)

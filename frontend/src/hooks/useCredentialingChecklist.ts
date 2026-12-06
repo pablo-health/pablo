@@ -34,10 +34,12 @@ import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
 export function useChecklist(
   branch?: { supervised?: boolean; prescriber?: boolean },
   token?: string,
+  options: { enabled?: boolean } = {},
 ) {
   return useAuthQuery({
     queryKey: queryKeys.credentialing.checklist(branch),
     queryFn: () => getChecklist(branch ?? {}, token),
+    enabled: options.enabled,
   })
 }
 

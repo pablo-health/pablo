@@ -4,8 +4,9 @@
  * ClinicianCard
  *
  * The practice owner or an admin inviting colleagues and withdrawing open
- * invitations. Only the owner sees who has already joined, because the
- * clinicians list (`/api/practice/admins`) is the owner's alone.
+ * invitations. Only the owner sees who has already joined, and removes them
+ * from there, because the clinicians list (`/api/practice/admins`) is the
+ * owner's alone.
  */
 
 "use client"
@@ -23,6 +24,7 @@ import {
 } from "@/hooks/usePracticeInvites"
 import { ApiError } from "@/lib/api/client"
 import { formatDate } from "@/lib/dates"
+import { RemoveClinicianDialog } from "./RemoveClinicianDialog"
 import { ClinicianCardExtras } from "./settingsSlots.extensions"
 import { ListRow, SettingsCard } from "./ui"
 
@@ -44,6 +46,7 @@ export function ClinicianCard({ isOwner }: { isOwner: boolean }) {
   const revoke = useRevokePracticeInvite()
   const [email, setEmail] = useState("")
   const [notice, setNotice] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<{ user_id: string; name: string } | null>(null)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -81,7 +84,23 @@ export function ClinicianCard({ isOwner }: { isOwner: boolean }) {
                   icon={User}
                   title={clinician.name?.trim() || clinician.email}
                   subtitle={clinician.is_owner ? "Owner" : clinician.email}
-                />
+                >
+                  {!clinician.is_owner && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setRemoving({
+                          user_id: clinician.user_id,
+                          name: clinician.name?.trim() || clinician.email,
+                        })
+                      }
+                      aria-label={`Remove ${clinician.name?.trim() || clinician.email} from the practice`}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </ListRow>
               ))}
             </ul>
           </section>
@@ -115,6 +134,10 @@ export function ClinicianCard({ isOwner }: { isOwner: boolean }) {
               ))}
             </ul>
           </section>
+        )}
+
+        {removing && (
+          <RemoveClinicianDialog clinician={removing} onClose={() => setRemoving(null)} />
         )}
 
         <ClinicianCardExtras />

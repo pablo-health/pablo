@@ -274,6 +274,15 @@ describe("a note unlocked and signed again", () => {
     expect(screen.getByTestId("version-body")).toHaveTextContent('{"plan":"first"}')
   })
 
+  it("shows nothing for a note that is never signed", () => {
+    given({ versions: [] })
+    const { container } = render(
+      <NoteSignaturePanel note={createMockNote({ requires_signature: false })} canSign />,
+    )
+
+    expect(container).toBeEmptyDOMElement()
+  })
+
   it("offers Sign and lock while unlocked where the page allows it", async () => {
     const user = userEvent.setup()
     mutations.sign.mockResolvedValue({})

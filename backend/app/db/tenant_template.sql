@@ -270,7 +270,8 @@ CREATE TABLE __TENANT_SCHEMA__.appointments (
     auto_booked_at timestamp with time zone,
     auto_booked_acknowledged_at timestamp with time zone,
     skipped boolean DEFAULT false NOT NULL,
-    client_link_notice character varying(64)
+    client_link_notice character varying(64),
+    manage_token_hash character varying(64)
 );
 
 
@@ -2734,6 +2735,10 @@ CREATE INDEX ix_appointments_confirmation_token_hash ON __TENANT_SCHEMA__.appoin
 
 
 CREATE INDEX ix_appointments_ical_source ON __TENANT_SCHEMA__.appointments USING btree (ical_source);
+
+
+
+CREATE INDEX ix_appointments_manage_token_hash ON __TENANT_SCHEMA__.appointments USING btree (manage_token_hash) WHERE (manage_token_hash IS NOT NULL);
 
 
 

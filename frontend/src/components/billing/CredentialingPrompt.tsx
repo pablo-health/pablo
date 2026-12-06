@@ -7,6 +7,7 @@ import Link from "next/link"
 import { useState } from "react"
 import { useChecklist } from "@/hooks/useCredentialingChecklist"
 import { usePreferences } from "@/hooks/usePreferences"
+import { useFilesClaims } from "./billingSlots.extensions"
 
 /**
  * The way into billing setup, for a practice that has not been through it.
@@ -32,17 +33,31 @@ import { usePreferences } from "@/hooks/usePreferences"
  * A card above the tabs rather than a gate in front of them. She clicked
  * Billing with work in mind; intercepting her would be a speed bump on the way
  * to it.
+ *
+ * A practice that files no claims has no panels to read, and the checklist is
+ * refused to it, so for that practice the wizard having run is the only test.
  */
 export function CredentialingPrompt() {
   const [dismissed, setDismissed] = useState(false)
-  const { data: checklist } = useChecklist()
+  const filesClaims = useFilesClaims()
+  const { data: checklist } = useChecklist(undefined, undefined, {
+    enabled: filesClaims === true,
+  })
   const { data: preferences } = usePreferences()
   const setupComplete = preferences?.billing_setup_complete ?? false
 
-  const panels = checklist?.fields.find((f) => f.key === "payer_participation")
-  // Absent means the question does not apply to her at all; answered means we
-  // already know. Either way there is nothing to ask.
-  if (dismissed || !panels || panels.answered) return null
+  if (dismissed || filesClaims === undefined) return null
+  if (filesClaims) {
+    const panels = checklist?.fields.find(
+      (f) => f.key === "payer_participation",
+    )
+    // Absent means the question does not apply to her at all; answered means
+    // we already know. Either way there is nothing to ask.
+    if (!panels || panels.answered) return null
+  } else if (!preferences) {
+    // Setup is the only test here, so wait for it rather than flash the card.
+    return null
+  }
   // And she may have been through setup and answered it as "nobody" — which a
   // payer row cannot record, because there is no row to write. A practice paid
   // in cash never adds a payer, so gating on the payer record alone left this

@@ -1,0 +1,198 @@
+// Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+/**
+ * Inside a client's chart the sidebar is the chart's menu: back to the list,
+ * the client's name and one line, and the chart's sections in four groups,
+ * with the one `?tab=` names marked current. Everywhere else it is the main menu.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { Sidebar } from "../Sidebar"
+import { ageOn } from "../ChartMenu"
+import { chartPatientId, chartSectionFor } from "@/components/patients/chartSections"
+
+const route = vi.hoisted(() => ({ pathname: "/dashboard", search: "" }))
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => route.pathname,
+  useSearchParams: () => new URLSearchParams(route.search),
+}))
+vi.mock("@/hooks/usePeopleTerm", () => ({
+  usePeopleTerm: () => ({ one: "client", many: "clients", One: "Client", Many: "Clients" }),
+}))
+vi.mock("../sidebarVisibility", () => ({ useNavVisibility: () => () => true }))
+vi.mock("../HelpNavItem", () => ({ HelpNavItem: () => null }))
+vi.mock("../NavBadge", () => ({ NavBadge: () => null }))
+vi.mock("../SidebarFooter", () => ({ SidebarFooter: () => null }))
+vi.mock("../PabloNote", () => ({ PabloNote: () => null }))
+vi.mock("@/hooks/usePatients", () => ({
+  usePatient: () => ({
+    data: {
+      id: "p1",
+      first_name: "Dana",
+      last_name: "Reyes",
+      date_of_birth: "1990-01-01",
+      next_session_date: "2030-03-04T15:00:00Z",
+    },
+  }),
+}))
+vi.mock("@/hooks/useNotes", () => ({ usePatientNotes: () => ({ data: { total: 4 } }) }))
+vi.mock("@/hooks/usePatientDocuments", () => ({
+  usePatientDocuments: () => ({ data: { total: 1 } }),
+}))
+vi.mock("@/hooks/useOutcomeMeasures", () => ({
+  usePatientOutcomeMeasures: () => ({ data: { total: 0 } }),
+}))
+vi.mock("@/hooks/useDiagnoses", () => ({ usePatientDiagnoses: () => ({ data: undefined }) }))
+vi.mock("@/hooks/useProblems", () => ({
+  usePatientProblems: () => ({
+    data: { data: [{ status: "active" }, { status: "resolved" }] },
+  }),
+}))
+vi.mock("@/hooks/useMedications", () => ({ usePatientMedications: () => ({ data: undefined }) }))
+vi.mock("@/hooks/usePayments", () => ({ usePatientCharges: () => ({ data: [] }) }))
+
+const SECTIONS: [string, string][] = [
+  ["notes", "Notes"],
+  ["problems", "Problems"],
+  ["diagnoses", "Diagnoses"],
+  ["medications", "Medications"],
+  ["history", "History"],
+  ["measures", "Measures"],
+  ["homework", "Homework"],
+  ["intake", "Intake"],
+  ["documents", "Documents"],
+  ["billing", "Billing"],
+]
+
+const chartMenu = () => screen.getByRole("navigation", { name: "Chart" })
+const current = () =>
+  within(chartMenu())
+    .getAllByRole("link")
+    .filter((link) => link.getAttribute("aria-current") === "page")
+    .map((link) => link.textContent)
+
+function openChart(pathname = "/dashboard/patients/p1", search = "") {
+  route.pathname = pathname
+  route.search = search
+  render(<Sidebar />)
+}
+
+describe("the chart menu", () => {
+  beforeEach(() => {
+    route.pathname = "/dashboard"
+    route.search = ""
+  })
+
+  it("replaces the main menu with the way back, the client and the grouped sections", () => {
+    openChart()
+
+    expect(screen.queryByRole("navigation", { name: "Main navigation" })).toBeNull()
+    const menu = within(chartMenu())
+    expect(menu.getByRole("link", { name: "All clients" })).toHaveAttribute(
+      "href",
+      "/dashboard/patients",
+    )
+    expect(menu.getByText("Dana Reyes")).toBeInTheDocument()
+    expect(menu.getByText(/^Age \d+ · Next /)).toBeInTheDocument()
+    expect(menu.getAllByRole("heading").map((h) => h.textContent)).toEqual([
+      "Notes",
+      "Clinical",
+      "Intake & documents",
+      "Billing",
+    ])
+    const sections = menu
+      .getAllByRole("link")
+      .slice(1)
+      .map((link) => link.getAttribute("href"))
+    expect(sections).toEqual(SECTIONS.map(([key]) => `/dashboard/patients/p1?tab=${key}`))
+  })
+
+  it.each(SECTIONS)("marks ?tab=%s as the open section", (key, label) => {
+    openChart("/dashboard/patients/p1", `tab=${key}`)
+    expect(current()).toEqual([expect.stringMatching(new RegExp(`^${label}`))])
+  })
+
+  it.each(["balance", "rate", "payments", "insurance"])(
+    "marks Billing for ?tab=%s, a part of Billing",
+    (key) => {
+      openChart("/dashboard/patients/p1", `tab=${key}`)
+      expect(current()).toEqual(["Billing"])
+    },
+  )
+
+  it("marks Notes for a tab it does not know", () => {
+    openChart("/dashboard/patients/p1", "tab=nonsense")
+    expect(current()).toEqual(["Notes4"])
+  })
+
+  it("stays the chart menu on a note page, with Notes open", () => {
+    openChart("/dashboard/patients/p1/notes/n2")
+    expect(current()).toEqual(["Notes4"])
+  })
+
+  it("shows the counts the sections had as tabs, and none at zero", () => {
+    openChart()
+    const menu = within(chartMenu())
+    expect(menu.getByRole("link", { name: "Notes 4" })).toBeInTheDocument()
+    expect(menu.getByRole("link", { name: "Documents 1" })).toBeInTheDocument()
+    expect(menu.getByRole("link", { name: "Problems 1" })).toBeInTheDocument()
+    expect(menu.getByRole("link", { name: "Measures" })).toBeInTheDocument()
+    expect(menu.getByRole("link", { name: "Billing" })).toBeInTheDocument()
+  })
+
+  it("reaches every section from the keyboard, with a visible focus ring", async () => {
+    openChart()
+    const user = userEvent.setup()
+    const links = within(chartMenu()).getAllByRole("link").slice(1)
+    await user.tab() // All clients
+    for (const link of links) {
+      await user.tab()
+      expect(link).toHaveFocus()
+      expect(link.className).toContain("focus-visible:ring-2")
+    }
+  })
+
+  it("is the main menu everywhere outside a chart", () => {
+    for (const pathname of ["/dashboard", "/dashboard/patients", "/dashboard/calendar"]) {
+      route.pathname = pathname
+      const { unmount } = render(<Sidebar />)
+      expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument()
+      expect(screen.queryByRole("navigation", { name: "Chart" })).toBeNull()
+      unmount()
+    }
+  })
+
+  it("keeps the main menu when the clinician menus are hidden", () => {
+    route.pathname = "/dashboard/patients/p1"
+    render(<Sidebar hideClinicianMenus />)
+    expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument()
+    expect(screen.queryByRole("navigation", { name: "Chart" })).toBeNull()
+  })
+})
+
+describe("chart routes and sections", () => {
+  it("finds the client on the chart and its notes, and nowhere else", () => {
+    expect(chartPatientId("/dashboard/patients/p1")).toBe("p1")
+    expect(chartPatientId("/dashboard/patients/p1/notes/n2")).toBe("p1")
+    expect(chartPatientId("/dashboard/patients")).toBeNull()
+    expect(chartPatientId("/dashboard/sessions/s1")).toBeNull()
+    expect(chartPatientId(null)).toBeNull()
+  })
+
+  it("opens Notes for a missing or unknown tab", () => {
+    expect(chartSectionFor(undefined)).toBe("notes")
+    expect(chartSectionFor("constructor")).toBe("notes")
+    expect(chartSectionFor("payments")).toBe("billing")
+  })
+})
+
+describe("ageOn", () => {
+  it("counts a year only once the birthday has come", () => {
+    expect(ageOn("1990-03-04", new Date(2026, 2, 3))).toBe(35)
+    expect(ageOn("1990-03-04", new Date(2026, 2, 4))).toBe(36)
+    expect(ageOn("not a date", new Date(2026, 2, 4))).toBeNull()
+  })
+})

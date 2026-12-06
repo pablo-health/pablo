@@ -18,9 +18,14 @@ import { CredentialingPrompt } from "../CredentialingPrompt"
 
 const useChecklist = vi.hoisted(() => vi.fn())
 const usePreferences = vi.hoisted(() => vi.fn())
+const useFilesClaims = vi.hoisted(() => vi.fn())
 
 vi.mock("@/hooks/useCredentialingChecklist", () => ({
   useChecklist: (...args: unknown[]) => useChecklist(...args),
+}))
+
+vi.mock("../billingSlots.extensions", () => ({
+  useFilesClaims: () => useFilesClaims(),
 }))
 
 vi.mock("@/hooks/usePreferences", () => ({
@@ -56,6 +61,7 @@ function surface(fields: ChecklistField[]): ChecklistSurface {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  useFilesClaims.mockReturnValue(true)
   useChecklist.mockReturnValue({ data: surface([panelsField(false)]) })
   usePreferences.mockReturnValue({ data: { billing_setup_complete: false } })
 })
@@ -137,5 +143,60 @@ describe("CredentialingPrompt", () => {
     expect(
       screen.queryByText("Set up how you get paid."),
     ).not.toBeInTheDocument()
+  })
+
+  it("fetches the checklist for a practice that files claims", () => {
+    render(<CredentialingPrompt />)
+
+    expect(useChecklist).toHaveBeenCalledWith(undefined, undefined, {
+      enabled: true,
+    })
+  })
+})
+
+describe("CredentialingPrompt, for a practice that files no claims", () => {
+  // The checklist is refused to this practice, so asking for it is a 403 on
+  // every visit to Billing. Setup having run is the only test.
+  beforeEach(() => {
+    useFilesClaims.mockReturnValue(false)
+    useChecklist.mockReturnValue({ data: undefined })
+  })
+
+  it("offers setup without asking for the checklist", () => {
+    render(<CredentialingPrompt />)
+
+    expect(screen.getByText("Set up how you get paid.")).toBeInTheDocument()
+    expect(useChecklist).toHaveBeenCalledWith(undefined, undefined, {
+      enabled: false,
+    })
+  })
+
+  it("says nothing once setup has run", () => {
+    usePreferences.mockReturnValue({ data: { billing_setup_complete: true } })
+
+    const { container } = render(<CredentialingPrompt />)
+
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it("says nothing until preferences have loaded", () => {
+    usePreferences.mockReturnValue({ data: undefined })
+
+    const { container } = render(<CredentialingPrompt />)
+
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe("CredentialingPrompt, before the practice's billing is known", () => {
+  it("says nothing and asks for nothing", () => {
+    useFilesClaims.mockReturnValue(undefined)
+
+    const { container } = render(<CredentialingPrompt />)
+
+    expect(container).toBeEmptyDOMElement()
+    expect(useChecklist).toHaveBeenCalledWith(undefined, undefined, {
+      enabled: false,
+    })
   })
 })

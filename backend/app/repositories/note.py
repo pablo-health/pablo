@@ -17,6 +17,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
 from ..models.enums import SessionStatus
+from ..notes.builtin import NEVER_SIGNED_NOTE_TYPES
 
 if TYPE_CHECKING:
     from ..models import Note
@@ -107,7 +108,8 @@ class NotesRepository(ABC):
         Session-attached means ``session_id IS NOT NULL`` — these are the
         "notes awaiting your signature" the dashboard surfaces. An imported
         note is never signed here, so its session's ``imported`` status
-        leaves it out. Counts over the full set, not a page.
+        leaves it out, as does a type that is never signed (meeting minutes).
+        Counts over the full set, not a page.
         """
 
     @abstractmethod
@@ -175,6 +177,8 @@ class InMemoryNotesRepository(NotesRepository):
         # Sessions, when given, so a count can leave out an imported note the
         # way the Postgres query's join does.
         self._session_repo = session_repo
+        if session_repo is not None:
+            session_repo._note_type_of = self._note_type_of_session
         self._notes: dict[str, Note] = {}
         self._signatures: dict[str, NoteSignature] = {}
         self._addenda: list[NoteAddendum] = []
@@ -246,9 +250,13 @@ class InMemoryNotesRepository(NotesRepository):
             for n in self._notes.values()
             if n.session_id is not None
             and n.finalized_at is None
+            and n.note_type not in NEVER_SIGNED_NOTE_TYPES
             and not self._imported(n.session_id)
             and self._can_access(n.patient_id, user_id)
         )
+
+    def _note_type_of_session(self, session_id: str) -> str | None:
+        return next((n.note_type for n in self._notes.values() if n.session_id == session_id), None)
 
     def _imported(self, session_id: str) -> bool:
         # Read past the session repo's own access set, as the SQL join does:

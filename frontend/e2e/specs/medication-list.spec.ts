@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto"
 import type { Page } from "@playwright/test"
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { givePatient } from "../fixtures/scenarios"
 
 type Session = { id: string; status: string }
@@ -24,9 +25,9 @@ type Medication = { drug_name: string; dose: string; frequency: string | null; c
 
 async function openMedications(page: Page, patientId: string): Promise<void> {
   await page.goto(`/dashboard/patients/${patientId}?tab=medications`)
-  await expect(page.getByRole("tab", { name: /Medications/ })).toHaveAttribute(
-    "data-state",
-    "active",
+  await expect(chartMenuLink(page, /Medications/)).toHaveAttribute(
+    "aria-current",
+    "page",
   )
 }
 

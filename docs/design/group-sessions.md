@@ -146,7 +146,7 @@ Paths are relative to the repository root.
 | The one-client sheet that says "Group" today | `frontend/src/components/calendar/AppointmentModal.tsx:65` |
 | Today row | `frontend/src/components/dashboard/TodayPanel.tsx` (`AppointmentRow`) |
 | Review page, sign button | `frontend/app/(dashboard)/dashboard/sessions/[id]/page.tsx`, `frontend/src/components/sessions/FinalizeButton.tsx`, `NoteViewer.tsx` |
-| Chart tabs and notes list | `frontend/src/components/patients/PatientChartTabs.tsx`, `PatientSummary.tsx` |
+| Chart sections and notes list | `frontend/src/components/patients/PatientChartSection.tsx`, `PatientSummary.tsx` |
 | Portal appointments | `frontend/src/components/portal/appointments/` (`PortalAppointments.tsx`, `AppointmentsList.tsx`), `frontend/src/components/portal-shell/modules.tsx`, `backend/app/routes/patient_appointments.py`, `backend/app/portal/modules.py` |
 | Supervision and co-signing, if a registered counselor leads | `backend/app/routes/supervision.py` |
 

@@ -21,6 +21,7 @@ import { readFile } from "node:fs/promises"
 import type { Locator, Page } from "@playwright/test"
 
 import { test, expect } from "../fixtures/auth"
+import { chartMenuLink } from "../fixtures/chart"
 import { givePatient, givePracticeReadyToBill, giveSessionWithCodes } from "../fixtures/scenarios"
 
 /**
@@ -48,7 +49,7 @@ function periodAround(visit: Date): { from: string; to: string } {
 /** Opens the chart's Superbill dialog on a period around ``visit``, and returns it. */
 async function openSuperbill(page: Page, patientId: string, visit: Date): Promise<Locator> {
   await page.goto(`/dashboard/patients/${patientId}`)
-  await page.getByRole("tab", { name: /Billing/ }).click()
+  await chartMenuLink(page, /Billing/).click()
   await page.getByRole("button", { name: "Superbill", exact: true }).click()
   const dialog = page.getByRole("dialog")
   const { from, to } = periodAround(visit)
@@ -117,7 +118,7 @@ test("a rate set on the Billing tab is what the superbill prints, until it is cl
   await giveSessionWithCodes(api, patient.id, { service_code: "90837", diagnosis_codes: [] }, visit)
 
   await page.goto(`/dashboard/patients/${patient.id}`)
-  await page.getByRole("tab", { name: /Billing/ }).click()
+  await chartMenuLink(page, /Billing/).click()
   const rate = page.getByRole("region", { name: "Rate" })
   await rate.getByLabel(/pays$/).fill("95")
   await rate.getByLabel("Sliding-scale note").fill("Reduced for now")

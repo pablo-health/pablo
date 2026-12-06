@@ -59,6 +59,11 @@ interface ReviewScreenProps {
   onSubmit: () => void
   submitting: boolean
   error: string | null
+  /**
+   * Set in a preview: the send button is inert and says this, and no row
+   * reads its label from the server.
+   */
+  sendOff?: string
 }
 
 export function ReviewScreen({
@@ -72,6 +77,7 @@ export function ReviewScreen({
   onSubmit,
   submitting,
   error,
+  sendOff,
 }: ReviewScreenProps) {
   // Every question that collects something, including the ones whose
   // renderer wrote through a route of its own — a consent document belongs
@@ -119,6 +125,7 @@ export function ReviewScreen({
                   sessionToken={sessionToken}
                   heading={onlyDocument(rows, item) ? part.title : null}
                   onEdit={onEdit}
+                  plainLabel={sendOff !== undefined}
                 />
               ))}
             </ul>
@@ -147,10 +154,10 @@ export function ReviewScreen({
           className="flex-1"
           size="lg"
           data-testid="forms-submit"
-          disabled={submitting}
+          disabled={submitting || sendOff !== undefined}
           onClick={onSubmit}
         >
-          {submitting ? SUBMITTING : correction ? CORRECTION_SUBMIT : SUBMIT}
+          {sendOff ?? (submitting ? SUBMITTING : correction ? CORRECTION_SUBMIT : SUBMIT)}
         </Button>
       </div>
     </div>
@@ -175,6 +182,7 @@ function ReviewRow({
   sessionToken,
   heading,
   onEdit,
+  plainLabel,
 }: {
   item: IntakeAssignmentItem
   value: AnswerValue | null
@@ -183,10 +191,12 @@ function ReviewRow({
   /** The part's heading, when this row is its only document. */
   heading: string | null
   onEdit: (itemId: string) => void
+  /** Read the label off the item rather than from the server. */
+  plainLabel: boolean
 }) {
   const renderer = rendererFor(item.item_type)
   const summary = renderer.summary(value, item, form)
-  const ReviewLabel = renderer.ReviewLabel
+  const ReviewLabel = plainLabel ? undefined : renderer.ReviewLabel
   return (
     <li data-testid={`forms-review-row-${item.id}`} className="flex gap-3 py-3">
       <div className="flex-1">
