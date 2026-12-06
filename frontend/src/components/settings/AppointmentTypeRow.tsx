@@ -128,21 +128,32 @@ function useSavedDraft<T>(saved: T, format: (value: T) => string) {
     setSent(saved)
     if (!dirty) setText(format(saved))
   }
+  /** Shows `next`, or the last saved value for `undefined`; true when it is a change to save. */
+  function commit(parsed: T | undefined): parsed is T {
+    // Skip no-op updates: React keeps them queued, and a later render's resync would be undone.
+    const shown = format(parsed === undefined ? sent : parsed)
+    if (shown !== text) setText(shown)
+    if (dirty) setDirty(false)
+    if (parsed === undefined || parsed === sent) return false
+    setSent(parsed)
+    return true
+  }
   return {
     text,
     edit(next: string) {
       setText(next)
       setDirty(true)
     },
-    /** Shows `next`, or the last saved value for `undefined`; true when it is a change to save. */
-    commit(parsed: T | undefined): parsed is T {
-      // Skip no-op updates: React keeps them queued, and a later render's resync would be undone.
-      const shown = format(parsed === undefined ? sent : parsed)
-      if (shown !== text) setText(shown)
-      if (dirty) setDirty(false)
-      if (parsed === undefined || parsed === sent) return false
-      setSent(parsed)
-      return true
+    /** Commits, then sends a change. A failed send shows the last saved value again, so a retry goes out. */
+    save(parsed: T | undefined, send: (value: T) => Promise<boolean>) {
+      if (!commit(parsed)) return
+      // The value the server last confirmed, not `sent`: that may be an earlier save still in flight.
+      const before = saved
+      void send(parsed).then((ok) => {
+        if (ok) return
+        setSent((cur) => (cur === parsed ? before : cur))
+        setText((cur) => (cur === format(parsed) ? format(before) : cur))
+      })
     },
   }
 }
@@ -167,7 +178,8 @@ export function AppointmentTypeRow({
   appointmentType: AppointmentTypeResponse
   open: boolean
   onToggle: () => void
-  onChange: (patch: UpdateAppointmentTypeRequest) => void
+  /** Resolves false when the save failed. */
+  onChange: (patch: UpdateAppointmentTypeRequest) => Promise<boolean>
   onDelete: () => void
   /** The per-type self-book switch. Only where the practice lets clients book at all. */
   showSelfBook: boolean
@@ -176,7 +188,7 @@ export function AppointmentTypeRow({
   defaultNoticeHours: number
 }) {
   const people = usePeopleTerm()
-  const [nameDraft, setNameDraft] = useState(appointmentType.name)
+  const name = useSavedDraft(appointmentType.name, String)
   const cpt = useSavedDraft(appointmentType.cpt, cptInputValue)
   // Fee and length save on blur: a save per keystroke raced its own refetch,
   // and the field dropped the digits typed in between.
@@ -249,9 +261,10 @@ export function AppointmentTypeRow({
             <label className="grid gap-1 text-[12.5px] font-semibold text-foreground">
               Name
               <Input
-                value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
-                onBlur={() => nameDraft.trim() && onChange({ name: nameDraft })}
+                value={name.text}
+                onChange={(e) => name.edit(e.target.value)}
+                onKeyDown={blurOnEnter}
+                onBlur={() => name.save(name.text.trim() ? name.text : undefined, (next) => onChange({ name: next }))}
               />
             </label>
             <label className="grid gap-1 text-[12.5px] font-semibold text-foreground">
@@ -267,7 +280,7 @@ export function AppointmentTypeRow({
                   onKeyDown={blurOnEnter}
                   onBlur={(e) => {
                     const next = e.currentTarget.validity.badInput ? undefined : parseDurationInput(durationDraft.text)
-                    if (durationDraft.commit(next)) onChange({ duration_minutes: next })
+                    durationDraft.save(next, (minutes) => onChange({ duration_minutes: minutes }))
                   }}
                 />
                 <span className="font-normal text-muted-foreground">min</span>
@@ -286,7 +299,7 @@ export function AppointmentTypeRow({
                   onBlur={(e) => {
                     // A number input reports "" for text it can't parse; that is not an emptied fee.
                     const next = e.currentTarget.validity.badInput ? undefined : parseFeeInput(feeDraft.text)
-                    if (feeDraft.commit(next)) onChange({ default_fee_cents: next })
+                    feeDraft.save(next, (cents) => onChange({ default_fee_cents: cents }))
                   }}
                 />
               </span>
@@ -303,7 +316,7 @@ export function AppointmentTypeRow({
                   // Only on a real change: tabbing through a settings field
                   // should not write to the chart's billing setup.
                   const next = normalizeServiceCode(cpt.text)
-                  if (cpt.commit(next)) onChange({ cpt: next })
+                  cpt.save(next, (code) => onChange({ cpt: code }))
                 }}
               />
               {/* A datalist rather than a select: the common codes are there to

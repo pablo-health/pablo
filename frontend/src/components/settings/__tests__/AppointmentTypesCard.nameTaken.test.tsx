@@ -84,6 +84,12 @@ describe("AppointmentTypesCard — names already in use", () => {
     await user.tab()
 
     expect(await screen.findByRole("alert")).toHaveTextContent(NAME_TAKEN)
+    await waitFor(() => expect(name).toHaveValue("Session"))
+
+    await user.clear(name)
+    await user.type(name, "Intake")
+    await user.tab()
+    await waitFor(() => expect(mockUpdateType).toHaveBeenCalledTimes(2))
   })
 
   it("gives a new type a name that is not taken yet", async () => {

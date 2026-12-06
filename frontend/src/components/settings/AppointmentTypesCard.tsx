@@ -123,9 +123,15 @@ export function AppointmentTypesCard({
     )
   }
 
-  function handleChange(id: string, patch: UpdateAppointmentTypeRequest) {
+  function handleChange(id: string, patch: UpdateAppointmentTypeRequest): Promise<boolean> {
     setSaveError(null)
-    updateType.mutate({ id, data: patch }, { onError: (err) => setSaveError(saveErrorMessage(err)) })
+    return updateType.mutateAsync({ id, data: patch }).then(
+      () => true,
+      (err: unknown) => {
+        setSaveError(saveErrorMessage(err))
+        return false
+      },
+    )
   }
 
   function handleConfirmDelete() {
