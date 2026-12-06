@@ -14,6 +14,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
+import { REFRESH_TOKEN_HEADER_NAME } from "next-firebase-auth-edge/next/cookies"
 import { signInWithCustomToken } from "firebase/auth"
 import { startAuthentication, WebAuthnError } from "@simplewebauthn/browser"
 import { Fingerprint } from "lucide-react"
@@ -43,7 +44,7 @@ export function PasskeyStepUpForm() {
         method: "POST",
         headers: {
           Authorization: `Bearer ${idToken}`,
-          "X-Refresh-Token": credential.user.refreshToken,
+          [REFRESH_TOKEN_HEADER_NAME]: credential.user.refreshToken,
         },
       })
 

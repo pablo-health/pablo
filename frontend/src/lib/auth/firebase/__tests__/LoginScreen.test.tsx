@@ -21,7 +21,10 @@ const { authState, getFirebaseAuth, clearStaleSession, push, blockProps } = vi.h
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push }) }))
 vi.mock("next/image", () => ({ default: () => null }))
 vi.mock("@/lib/firebase", () => ({ getFirebaseAuth }))
-vi.mock("../client", () => ({ clearStaleSession }))
+vi.mock("../client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../client")>()),
+  clearStaleSession,
+}))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => authState }))
 vi.mock("@/lib/firebaseAuthRecovery", () => ({
   installAuthRecovery: vi.fn(),
@@ -119,6 +122,10 @@ describe("FirebaseLoginScreen destination", () => {
 
     await (blockProps.onCredential as (c: unknown) => Promise<void>)(credential)
 
+    expect(fetch).toHaveBeenCalledWith("/api/login", {
+      method: "POST",
+      headers: { Authorization: "Bearer id-token", "X-Firebase-Refresh-Token": "r" },
+    })
     expect(push).toHaveBeenLastCalledWith("/invite")
   })
 

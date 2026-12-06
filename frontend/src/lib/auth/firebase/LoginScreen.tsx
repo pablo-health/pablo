@@ -17,7 +17,7 @@ import Image from "next/image"
 import { useRouter } from "next/navigation"
 import type { UserCredential } from "firebase/auth"
 import { getFirebaseAuth } from "@/lib/firebase"
-import { clearStaleSession } from "./client"
+import { clearStaleSession, sessionSyncHeaders } from "./client"
 import { useAuth } from "@/lib/auth-context"
 import { safeReturnTo } from "@/lib/auth/returnTo"
 import {
@@ -171,19 +171,11 @@ export function FirebaseLoginScreen() {
 
   const finishLogin = async (credential: UserCredential) => {
     const idToken = await credential.user.getIdToken()
-    // Send the refresh token so the server can seed the session cookie
-    // directly, without minting a service-account-signed custom token to
-    // exchange for one. That SA-signing path needs the GCP metadata server,
-    // which isn't reachable on non-GCP hosts (e.g. AWS); the server verifies
-    // the idToken and confirms this refresh token resolves to the same uid
-    // before trusting it.
-    const refreshToken = credential.user.refreshToken
+    // With the refresh token the server starts the session without
+    // service-account signing, so login works on any host.
     await fetch("/api/login", {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        "X-Refresh-Token": refreshToken,
-      },
+      headers: sessionSyncHeaders(idToken, credential.user.refreshToken),
     })
     // Back to the page the logout interrupted, not unconditionally to the
     // dashboard. Safe even when we arrived here from a forced logout: unlike

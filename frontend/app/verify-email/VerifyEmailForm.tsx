@@ -13,6 +13,7 @@
 
 import { useState } from "react"
 import { useRouter } from "next/navigation"
+import { REFRESH_TOKEN_HEADER_NAME } from "next-firebase-auth-edge/next/cookies"
 import { sendEmailVerification } from "firebase/auth"
 import { MailCheck } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
@@ -54,7 +55,7 @@ export function VerifyEmailForm({ email }: { email: string }) {
         method: "POST",
         headers: {
           Authorization: `Bearer ${idToken}`,
-          "X-Refresh-Token": user.refreshToken,
+          [REFRESH_TOKEN_HEADER_NAME]: user.refreshToken,
         },
       })
       queryClient.clear()
