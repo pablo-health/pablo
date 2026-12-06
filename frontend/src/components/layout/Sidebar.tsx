@@ -51,8 +51,9 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus = false }: Sidebar
         <MainMenu items={items} isAdmin={isAdmin} />
       )}
 
-      <SidebarCard />
-      <PabloNote />
+      {/* The chart menu needs the room; the tip and card belong to the main menu. */}
+      {!chartId && <SidebarCard />}
+      {!chartId && <PabloNote />}
       <SidebarFooter />
     </div>
   )
