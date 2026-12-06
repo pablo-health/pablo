@@ -29,13 +29,6 @@ import { useCallback, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { SetupStepHead } from "@/components/setup"
 import {
   DEFAULT_WORKING_HOURS,
@@ -45,7 +38,8 @@ import {
   workingHoursRules,
   type WorkingHoursSelection,
 } from "@/components/availability/WorkingHoursGrid"
-import { echoLines, timezoneOptions, type EchoLine } from "./hoursCapture"
+import { TimezoneSelect } from "@/components/settings/TimezoneSelect"
+import { echoLines, type EchoLine } from "./hoursCapture"
 import { useHoursFromTextAvailable } from "./calendarHours.extensions"
 import { useCreateAvailabilityRule, useParseAvailabilityRules } from "@/hooks/useAvailability"
 import { detectBrowserTimezone, usePreferences, useUpdatePreferences } from "@/hooks/usePreferences"
@@ -263,18 +257,7 @@ export function CalendarHoursStep({ step, onSaved, onSkip }: CalendarHoursStepPr
   const timezoneField = (
     <div className="grid gap-2">
       <Label htmlFor="hours-timezone">Time zone</Label>
-      <Select value={chosenTimezone} onValueChange={setTimezone} disabled={locked}>
-        <SelectTrigger id="hours-timezone" className="w-72">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent className="max-h-72">
-          {timezoneOptions(chosenTimezone).map((zone) => (
-            <SelectItem key={zone} value={zone}>
-              {zone.replace(/_/g, " ")}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <TimezoneSelect id="hours-timezone" value={chosenTimezone} onChange={setTimezone} disabled={locked} />
       <p className="text-xs text-muted-foreground">
         {fromSettings ? "From your settings." : "Detected from your browser."}
       </p>

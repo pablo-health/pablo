@@ -47,16 +47,3 @@ export function formatClockTime(time: string): string {
   const hour12 = h % 12 === 0 ? 12 : h % 12
   return `${hour12}:${String(m).padStart(2, "0")} ${period}`
 }
-
-/** Short zone abbreviation (e.g. "EST") for an IANA timezone name. */
-export function timezoneAbbreviation(timezone: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      timeZoneName: "short",
-    }).formatToParts(new Date())
-    return parts.find((p) => p.type === "timeZoneName")?.value ?? timezone
-  } catch {
-    return timezone
-  }
-}
