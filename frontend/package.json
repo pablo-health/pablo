@@ -13,8 +13,7 @@
     "test:coverage": "vitest --coverage",
     "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "test:e2e:a11y": "playwright test --config e2e/playwright.mobile.config.ts",
-    "test:mutation": "mkdir -p .stryker-tmp/frontend && ln -sfn ../../backend .stryker-tmp/backend && ln -sfn ../../public .stryker-tmp/frontend/public && TZ=UTC stryker run",
-    "postinstall": "patch-package"
+    "test:mutation": "mkdir -p .stryker-tmp/frontend && ln -sfn ../../backend .stryker-tmp/backend && ln -sfn ../../public .stryker-tmp/frontend/public && TZ=UTC stryker run"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.10",
@@ -42,7 +41,7 @@
     "lucide-react": "^1.84.0",
     "next": "^16.4.6",
     "next-auth": "^5.0.0-beta.32",
-    "next-firebase-auth-edge": "^1.12.1",
+    "next-firebase-auth-edge": "^1.13.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -74,7 +73,6 @@
     "happy-dom": "^21.0.4",
     "jsdom": "^31.0.1",
     "jszip": "^3.10.2",
-    "patch-package": "^8.0.1",
     "postcss": "^8.5.23",
     "postcss-load-config": "^6.0.1",
     "tailwindcss": "^4.1.18",

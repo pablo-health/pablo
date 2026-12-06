@@ -13,10 +13,8 @@ WORKDIR /app
 # shell to create that link, so build it here and copy it across.
 RUN mkdir -p /out/nodejs/bin && ln -s /usr/bin/node /out/nodejs/bin/node
 
-# Copy dependency files (patches/ must land before `npm ci` so the
-# patch-package postinstall hook can apply them during install).
+# Copy dependency files
 COPY package.json package-lock.json ./
-COPY patches ./patches
 
 # Install dependencies
 RUN npm ci

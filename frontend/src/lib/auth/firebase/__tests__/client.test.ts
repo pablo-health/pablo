@@ -190,13 +190,13 @@ describe("syncAuthTick", () => {
   })
 
   it("sends the refresh token with the sync, as the login screen does", async () => {
-    // A host without the GCP metadata server seeds the session from it; this
-    // sync fires before the login screen's own call, so it must carry it too.
+    // The server starts the session from it; this sync fires before the
+    // login screen's own call, so it must carry it too.
     await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
     expect(global.fetch).toHaveBeenCalledWith(
       "/api/login",
       expect.objectContaining({
-        headers: { Authorization: "Bearer tok", "X-Refresh-Token": "rt-1" },
+        headers: { Authorization: "Bearer tok", "X-Firebase-Refresh-Token": "rt-1" },
       }),
     )
   })

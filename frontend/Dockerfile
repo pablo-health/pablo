@@ -5,10 +5,8 @@ FROM node:26-slim
 
 WORKDIR /app
 
-# Install dependencies first (for better caching). patches/ must land
-# before `npm ci` so the patch-package postinstall hook can apply them.
+# Install dependencies first (for better caching).
 COPY package.json package-lock.json ./
-COPY patches ./patches
 
 RUN npm ci
 
