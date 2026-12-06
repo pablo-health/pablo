@@ -1,0 +1,158 @@
+name: Python Base Images
+
+# Builds the backend's two base images from images/python/*.apko.yaml,
+# gates them on Trivy and on a real build of backend/Dockerfile.production,
+# and only then publishes them to ghcr.io/pablo-health/python-base. The
+# package is public: the images are built from open-source Wolfi packages.
+#
+# Nothing is committed. Moving Dockerfile.production to a new digest is a
+# separate pull request. A pull request that touches the inputs runs every
+# gate and publishes nothing.
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"  # Monday 04:00 UTC, before base-image-bump.yml
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - images/python/**
+      - backend/Dockerfile.production
+      - .github/workflows/python-base-images.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-base-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/pablo-health/python-base
+  APKO_VERSION: 1.5.7
+  APKO_SHA256: dcc9939ed8d7385483d93b1e2170e17cc7c591a45e6594cd53c79a5b4acf1b5d
+
+jobs:
+  build:
+    name: Build, gate and publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install apko
+        run: |
+          set -euo pipefail
+          tarball="apko_${APKO_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "https://github.com/chainguard-dev/apko/releases/download/v${APKO_VERSION}/${tarball}"
+          echo "${APKO_SHA256}  ${tarball}" | sha256sum -c -
+          tar -xzf "$tarball"
+          sudo install -m 0755 "apko_${APKO_VERSION}_linux_amd64/apko" /usr/local/bin/apko
+
+      # Both configs must name the same python-3.X stream (images/python/README.md).
+      # A stream Wolfi no longer resolves fails `apko lock` below.
+      - name: Read the Python stream
+        id: stream
+        run: |
+          set -euo pipefail
+          runtime=$(grep -oE '^ *- python-3\.[0-9]+$' images/python/runtime.apko.yaml | grep -oE '3\.[0-9]+')
+          builder=$(grep -oE '^ *- python-3\.[0-9]+$' images/python/builder.apko.yaml | grep -oE '3\.[0-9]+')
+          [[ -n "$runtime" && "$runtime" == "$builder" ]] || { echo "::error::runtime stream '$runtime' and builder stream '$builder' differ"; exit 1; }
+          echo "minor=$runtime" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      # The lock records the exact package set of each image, and the build is
+      # held to it. Keeping the .apk files themselves: TODO(PABLO-d5r8).
+      - name: Lock and build with apko
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for role in runtime builder; do
+            apko lock "images/python/${role}.apko.yaml" --arch x86_64 --output "out/${role}.lock.json"
+            apko build --lockfile "out/${role}.lock.json" --arch x86_64 --sbom=false \
+              --annotations "org.opencontainers.image.source:https://github.com/${GITHUB_REPOSITORY}" \
+              "images/python/${role}.apko.yaml" "pablo-python:${role}" "out/${role}.tar"
+            docker load < "out/${role}.tar"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: apko-locks
+          path: out/*.lock.json
+          if-no-files-found: error
+
+      - name: Trivy scan runtime
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: pablo-python:runtime-amd64
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Trivy scan builder
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: pablo-python:builder-amd64
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+
+      # The plain docker builder sees the images loaded above; a buildx
+      # container builder would not.
+      - name: Smoke-build the backend on them
+        env:
+          MINOR: ${{ steps.stream.outputs.minor }}
+        run: |
+          set -euo pipefail
+          docker build -f backend/Dockerfile.production \
+            --build-arg BUILDER_IMAGE=pablo-python:builder-amd64 \
+            --build-arg RUNTIME_IMAGE=pablo-python:runtime-amd64 \
+            -t pablo-backend:smoke .
+          version=$(docker run --rm pablo-backend:smoke -c 'import sys, backend.app.main; print(sys.version)' | tail -n 1)
+          echo "Backend imports on Python $version"
+          [[ "$version" == "$MINOR".* ]] || { echo "::error::expected Python $MINOR, got '$version'"; exit 1; }
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        env:
+          MINOR: ${{ steps.stream.outputs.minor }}
+          DATE: ${{ steps.stream.outputs.date }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Published to \`${IMAGE}\`"
+            echo
+            echo "| Tag | Digest |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for role in runtime builder; do
+            tag="${IMAGE}:${MINOR}-${role}-${DATE}"
+            docker tag "pablo-python:${role}-amd64" "$tag"
+            digest=$(docker push "$tag" | grep -oE 'digest: sha256:[0-9a-f]{64}' | cut -d' ' -f2 || true)
+            [[ -n "$digest" ]] || { echo "::error::no digest from pushing $tag"; exit 1; }
+            echo "${role}: ${IMAGE}@${digest}"
+            echo "| \`${tag##*:}\` | \`${IMAGE}@${digest}\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  notify-failure:
+    name: Notify on scheduled failure
+    needs: [build]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/notify-scheduled-failure
+        with:
+          workflow: "Python Base Images"
