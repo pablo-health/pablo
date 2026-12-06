@@ -21,6 +21,7 @@ import type { Page } from "@playwright/test"
 import type { ApiClient } from "../fixtures/api"
 import { givePortalInvitation, openPortalSection, signInToPortal } from "../fixtures/portal"
 import { givePatient } from "../fixtures/scenarios"
+import { openChartDetails } from "../fixtures/chart"
 
 interface IntakeTemplate {
   id: string
@@ -169,6 +170,7 @@ test("an accepted intake proposes chart updates the clinician decides", async ({
       .getByRole("listitem", { name: "Name and pronouns: Pronouns" })
       .getByRole("button", { name: "Accept" })
       .click()
+    await openChartDetails(chartPage)
     await expect(chartPage.getByTestId("chart-name-and-pronouns")).toContainText("they/them")
 
     await strip

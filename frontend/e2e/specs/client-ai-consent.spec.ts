@@ -10,6 +10,7 @@
  */
 
 import { test, expect } from "../fixtures/auth"
+import { openChartDetails } from "../fixtures/chart"
 import { BROWSER_TIME_ZONE } from "../fixtures/clock"
 import { givePatient } from "../fixtures/scenarios"
 
@@ -40,6 +41,7 @@ test("a clinician records a client's AI-notes answer and changes it", async ({
   const declinedOn = daysAgo(2)
 
   await page.goto(`/dashboard/patients/${patient.id}`)
+  await openChartDetails(page)
   const line = page.getByTestId("ai-consent-line")
   await expect(line).toHaveText("AI notes: not asked yet")
 
@@ -79,6 +81,7 @@ test("an answer keeps how it was given: telehealth, where the client was, and wh
   const today = daysAgo(0)
 
   await page.goto(`/dashboard/patients/${patient.id}`)
+  await openChartDetails(page)
   const line = page.getByTestId("ai-consent-line")
   await line.click()
   const dialog = page.getByRole("dialog", { name: "AI notes" })

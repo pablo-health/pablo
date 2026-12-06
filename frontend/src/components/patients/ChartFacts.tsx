@@ -28,24 +28,32 @@ export function allergiesSummary(patient: PatientResponse): string {
   return "Not recorded"
 }
 
-export function ChartFacts({ patient }: { patient: PatientResponse }) {
+/** The allergies line, with its edit button. It sits on the chart's pinned line. */
+export function AllergiesFact({ patient }: { patient: PatientResponse }) {
   const [editing, setEditing] = useState(false)
   const { readOnly } = useReadOnlyMode()
 
+  return (
+    <div className="flex items-center gap-2" data-testid="chart-allergies">
+      <span className="font-semibold">Allergies:</span>
+      <span>{allergiesSummary(patient)}</span>
+      {!readOnly && (
+        <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
+          Edit allergies
+        </Button>
+      )}
+      {editing && <AllergiesDialog patient={patient} open onOpenChange={setEditing} />}
+    </div>
+  )
+}
+
+/** The diagnoses line and what has been said about each allergy, for the details card. */
+export function ChartFacts({ patient }: { patient: PatientResponse }) {
   return (
     <>
       <div className="flex items-center gap-2 md:col-span-2" data-testid="chart-diagnoses">
         <span className="font-semibold">Diagnoses:</span>
         <span>{patient.diagnosis || "None recorded"}</span>
-      </div>
-      <div className="flex items-center gap-2 md:col-span-2" data-testid="chart-allergies">
-        <span className="font-semibold">Allergies:</span>
-        <span>{allergiesSummary(patient)}</span>
-        {!readOnly && (
-          <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
-            Edit allergies
-          </Button>
-        )}
       </div>
       {patient.allergy_status === "recorded" &&
         patient.allergies
@@ -59,7 +67,6 @@ export function ChartFacts({ patient }: { patient: PatientResponse }) {
               {a.substance}: {a.note}
             </p>
           ))}
-      {editing && <AllergiesDialog patient={patient} open onOpenChange={setEditing} />}
     </>
   )
 }

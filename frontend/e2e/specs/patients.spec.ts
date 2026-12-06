@@ -8,7 +8,7 @@
 
 import type { Page } from "@playwright/test"
 import { test, expect } from "../fixtures/auth"
-import { chartMenuLink } from "../fixtures/chart"
+import { chartMenuLink, openChartDetails } from "../fixtures/chart"
 import { givePatient } from "../fixtures/scenarios"
 
 async function openPatients(page: Page): Promise<void> {
@@ -274,6 +274,7 @@ test.describe("Patient Management", () => {
     await skipNextStep(page)
 
     await page.getByText(`Dx-${timestamp} Client`).click()
+    await openChartDetails(page)
     await expect(page.getByTestId("chart-diagnoses")).toHaveText("Diagnoses:Adjustment disorder")
     await chartMenuLink(page, /Problems/).click()
     await expect(

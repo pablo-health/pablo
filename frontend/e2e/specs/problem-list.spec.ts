@@ -17,7 +17,7 @@ import { randomBytes } from "node:crypto"
 import type { Page } from "@playwright/test"
 
 import { test, expect } from "../fixtures/auth"
-import { chartMenuLink } from "../fixtures/chart"
+import { chartMenuLink, openChartDetails } from "../fixtures/chart"
 import { givePatient } from "../fixtures/scenarios"
 
 type Session = { id: string; status: string }
@@ -47,6 +47,7 @@ test.describe("the problem list and allergies", () => {
 
     // An empty list is a valid list, and the header says so.
     await expect(page.getByText("No diagnoses recorded.")).toBeVisible()
+    await openChartDetails(page)
     await expect(page.getByTestId("chart-diagnoses")).toHaveText("Diagnoses:None recorded")
     await expect(page.getByTestId("chart-allergies")).toContainText("Allergies:Not recorded")
 

@@ -26,6 +26,7 @@
 
 import type { Page } from "@playwright/test"
 import { expect, test } from "../fixtures/auth"
+import { openChartDetails } from "../fixtures/chart"
 import type { ApiClient } from "../fixtures/api"
 import { BROWSER_TIME_ZONE } from "../fixtures/clock"
 import { firstLink, mail } from "../fixtures/mail"
@@ -223,8 +224,9 @@ test.describe("AI-tools consent", () => {
       expect(record.current?.decision).toBe(client.decision)
       expect(record.current?.source).toBe("intake_form")
 
-      // ...and the chart header says so.
+      // ...and the chart's details card says so.
       await page.goto(`/dashboard/patients/${patient.id}`)
+      await openChartDetails(page)
       await expect(page.getByTestId("ai-consent-line")).toHaveText(
         `AI notes: ${client.word} ${shown(record.current?.effective_on ?? "")}`,
       )

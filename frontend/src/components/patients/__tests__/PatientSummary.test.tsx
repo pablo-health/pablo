@@ -1,10 +1,8 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * PatientSummary tests — the badges in the chart header.
- *
- * Both are things a clinician needs BEFORE the session rather than after
- * hunting for them on a tab, so both live beside the name.
+ * PatientSummary tests: the pinned line, the details card it opens, and the
+ * badges in that card.
  *
  * The eligibility badge is present when a plan is on file, absent when there
  * is none (no plan is not a coverage status), and never worded as a payment
@@ -16,9 +14,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 
 import { PatientSummary } from "../PatientSummary"
+import { CHART_DETAILS_KEY } from "../chartDetailsPreference"
 import type { PatientResponse } from "@/types/patients"
 
 const mockUsePatientCoverage = vi.fn()
@@ -101,9 +100,114 @@ const PATIENT = {
   next_session_date: null,
 } as unknown as PatientResponse // the header reads only these fields
 
+const toggle = () => screen.getByTestId("chart-details-toggle")
+const pinned = () => screen.getByTestId("chart-pinned")
+
+describe("the pinned line and the details card", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    window.localStorage.clear()
+    mockUsePatientCoverage.mockReturnValue({ data: null })
+    mockUsePatientBalance.mockReturnValue(balanceOf(6200))
+    mockUseImportOrigin.mockReturnValue({ data: undefined })
+  })
+
+  it("starts folded to one line: name, status and allergies, with the details closed", () => {
+    render(<PatientSummary patient={PATIENT} />)
+
+    const line = within(pinned())
+    expect(line.getByRole("heading", { name: "Jane Roe" })).toBeInTheDocument()
+    expect(line.getByText("active")).toBeInTheDocument()
+    expect(line.getByTestId("chart-allergies")).toHaveTextContent("Allergies:Not recorded")
+    expect(toggle()).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByTestId("chart-details")).toBeNull()
+    expect(screen.queryByTestId("chart-diagnoses")).toBeNull()
+    expect(screen.queryByTestId("chart-balance")).toBeNull()
+  })
+
+  it("puts the emergency contact on the line when there is one, and nothing when there is not", () => {
+    const { rerender } = render(
+      <PatientSummary patient={{ ...PATIENT, emergency_contact: "Sam Roe, 555-0100" }} />,
+    )
+    expect(within(pinned()).getByTestId("chart-emergency-contact")).toHaveTextContent(
+      "Emergency contact: Sam Roe, 555-0100",
+    )
+
+    rerender(<PatientSummary patient={{ ...PATIENT, emergency_contact: null }} />)
+    expect(screen.queryByTestId("chart-emergency-contact")).toBeNull()
+    expect(pinned()).not.toHaveTextContent(/emergency/i)
+  })
+
+  it("opens to the full card in one click, the line still in place, and folds again", () => {
+    render(<PatientSummary patient={PATIENT} />)
+
+    fireEvent.click(toggle())
+    expect(toggle()).toHaveAttribute("aria-expanded", "true")
+    const details = screen.getByTestId("chart-details")
+    expect(toggle()).toHaveAttribute("aria-controls", details.id)
+    expect(within(details).getByTestId("chart-diagnoses")).toHaveTextContent("None recorded")
+    expect(within(details).getByText("Total Sessions: 0")).toBeInTheDocument()
+    expect(within(details).getByTestId("chart-balance")).toHaveTextContent("Owes $62.00")
+    expect(within(pinned()).getByRole("heading", { name: "Jane Roe" })).toBeInTheDocument()
+    // The allergies are on the line, so the card does not say them twice.
+    expect(screen.getAllByTestId("chart-allergies")).toHaveLength(1)
+
+    fireEvent.click(toggle())
+    expect(toggle()).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByTestId("chart-details")).toBeNull()
+  })
+
+  it("remembers the choice for the next chart and the next visit", () => {
+    const first = render(<PatientSummary patient={PATIENT} />)
+    fireEvent.click(toggle())
+    first.unmount()
+
+    const second = render(<PatientSummary patient={{ ...PATIENT, id: "patient-2" }} />)
+    expect(toggle()).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByTestId("chart-details")).toBeInTheDocument()
+    fireEvent.click(toggle())
+    second.unmount()
+
+    render(<PatientSummary patient={PATIENT} />)
+    expect(toggle()).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByTestId("chart-details")).toBeNull()
+  })
+
+  it("keeps the line pinned to the top while the section scrolls, open or folded", () => {
+    render(<PatientSummary patient={PATIENT} />)
+    expect(pinned()).toHaveClass("sticky", "top-0")
+    expect(within(pinned()).getByRole("heading", { name: "Jane Roe" })).toBeInTheDocument()
+
+    fireEvent.click(toggle())
+    expect(pinned()).toHaveClass("sticky", "top-0")
+    // The card scrolls away under the line; only the line is pinned.
+    expect(pinned()).not.toContainElement(screen.getByTestId("chart-details"))
+  })
+
+  it("starts folded and still opens when the browser keeps no site data", () => {
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked")
+    })
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked")
+    })
+    try {
+      render(<PatientSummary patient={PATIENT} />)
+      expect(toggle()).toHaveAttribute("aria-expanded", "false")
+      fireEvent.click(toggle())
+      expect(screen.getByTestId("chart-details")).toBeInTheDocument()
+    } finally {
+      getItem.mockRestore()
+      setItem.mockRestore()
+    }
+  })
+})
+
 describe("PatientSummary", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // These read the details card, so they start with it open.
+    window.localStorage.setItem(CHART_DETAILS_KEY, "1")
     mockUsePatientBalance.mockReturnValue({ data: undefined })
     mockUseImportOrigin.mockReturnValue({ data: undefined })
   })

@@ -14,6 +14,7 @@
 
 import type { Page } from "@playwright/test"
 import { test, expect } from "../fixtures/auth"
+import { openChartDetails } from "../fixtures/chart"
 import { givePatient, giveTranscribedSession } from "../fixtures/scenarios"
 
 const SETTING = "/api/users/me/practice/ai-notes-consent"
@@ -106,6 +107,7 @@ test("the practice asks clients about AI-assisted notes, and can stop asking", a
 
     // The answer itself is still on the chart.
     await page.goto(`/dashboard/patients/${patient.id}`)
+    await openChartDetails(page)
     await expect(page.getByTestId("ai-consent-line")).toHaveText(`AI notes: agreed ${await todayShown(page)}`)
   } finally {
     await api.put<Setting>(SETTING, { ask_clients_about_ai_notes: true })

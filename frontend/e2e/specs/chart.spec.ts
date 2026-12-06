@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { test, expect } from "../fixtures/auth"
-import { chartMenuLink } from "../fixtures/chart"
+import { chartMenuLink, openChartDetails } from "../fixtures/chart"
 import {
   givePatient,
   giveTranscribedSession,
@@ -51,7 +51,8 @@ test.describe("What is in a client's chart", () => {
       page.getByRole("navigation", { name: "Chart" }).getByRole("link", { name: "All clients" }),
     ).toBeVisible()
 
-    // The header: contact details, date of birth and the session count.
+    // The details card: contact details, date of birth and the session count.
+    await openChartDetails(page)
     await expect(page.getByText(patient.email ?? "")).toBeVisible()
     // The number is kept in +1 form, and the header shows it that way.
     await expect(page.getByText("+15550100199")).toBeVisible()
@@ -129,6 +130,7 @@ test.describe("What is in a client's chart", () => {
     await expect(
       page.getByTestId("problem-row").filter({ hasText: "Generalized anxiety disorder" }),
     ).toBeVisible()
+    await openChartDetails(page)
     await expect(page.getByTestId("chart-diagnoses")).toHaveText(
       "Diagnoses:Generalized anxiety disorder (F41.1)",
     )
@@ -184,6 +186,7 @@ test.describe("What is in a client's chart", () => {
   }) => {
     const patient = await givePatient(api)
     await page.goto(`/dashboard/patients/${patient.id}`)
+    await openChartDetails(page)
     await expect(page.getByText(/^Last Session:/)).toHaveCount(0)
 
     await giveTranscribedSession(api, patient.id, "Client reports a steady week.")

@@ -21,6 +21,7 @@
  */
 
 import { expect, test } from "../fixtures/auth"
+import { openChartDetails } from "../fixtures/chart"
 import {
   MAIN_EXPORT,
   deletePatient,
@@ -123,6 +124,7 @@ test("a SimplePractice export is imported, re-imported without duplicates, and u
   // Lulu was here first and the import was merged into her, so her chart
   // carries the line too. The system and the day, nothing about runs.
   await page.goto(`/dashboard/patients/${existing.id}`)
+  await openChartDetails(page)
   const origin = page.getByTestId("import-origin")
   await expect(origin).toHaveText(/^Imported from SimplePractice on [A-Z][a-z]+ \d{1,2}, \d{4}$/)
   const originLink = origin.getByRole("link")
