@@ -7,7 +7,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Sidebar } from "../Sidebar"
 import { ageOn } from "../ChartMenu"
@@ -26,7 +26,8 @@ vi.mock("../sidebarVisibility", () => ({ useNavVisibility: () => () => true }))
 vi.mock("../HelpNavItem", () => ({ HelpNavItem: () => null }))
 vi.mock("../NavBadge", () => ({ NavBadge: () => null }))
 vi.mock("../SidebarFooter", () => ({ SidebarFooter: () => null }))
-vi.mock("../PabloNote", () => ({ PabloNote: () => null }))
+vi.mock("../PabloNote", () => ({ PabloNote: () => <div data-testid="pablo-note" /> }))
+vi.mock("../SidebarCard", () => ({ SidebarCard: () => <div data-testid="sidebar-card" /> }))
 vi.mock("@/hooks/usePatients", () => ({
   usePatient: () => ({
     data: {
@@ -170,6 +171,86 @@ describe("the chart menu", () => {
     render(<Sidebar hideClinicianMenus />)
     expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument()
     expect(screen.queryByRole("navigation", { name: "Chart" })).toBeNull()
+  })
+})
+
+describe("the chart menu's room", () => {
+  beforeEach(() => {
+    route.pathname = "/dashboard"
+    route.search = ""
+  })
+
+  it.each([
+    ["/dashboard/patients/p1", ""],
+    ["/dashboard/patients/p1", "tab=billing"],
+    ["/dashboard/patients/p1/notes/n2", ""],
+  ])("leaves out Pablo's tip and the sidebar card on %s?%s", (pathname, search) => {
+    openChart(pathname, search)
+    expect(chartMenu()).toBeInTheDocument()
+    expect(screen.queryByTestId("pablo-note")).toBeNull()
+    expect(screen.queryByTestId("sidebar-card")).toBeNull()
+  })
+
+  it("keeps Pablo's tip and the sidebar card on the main menu", () => {
+    for (const pathname of ["/dashboard", "/dashboard/patients"]) {
+      route.pathname = pathname
+      const { unmount } = render(<Sidebar />)
+      expect(screen.getByTestId("pablo-note")).toBeInTheDocument()
+      expect(screen.getByTestId("sidebar-card")).toBeInTheDocument()
+      unmount()
+    }
+  })
+})
+
+describe("the chart menu's scroll fade", () => {
+  // jsdom lays nothing out, so the menu's scroll geometry is set by hand.
+  function scrollable(nav: HTMLElement, clientHeight: number, scrollHeight: number) {
+    Object.defineProperty(nav, "clientHeight", { configurable: true, value: clientHeight })
+    Object.defineProperty(nav, "scrollHeight", { configurable: true, value: scrollHeight })
+  }
+  function scrollTo(nav: HTMLElement, top: number) {
+    Object.defineProperty(nav, "scrollTop", { configurable: true, value: top })
+    fireEvent.scroll(nav)
+  }
+  const fade = (edge: "top" | "bottom") => screen.queryByTestId(`chart-menu-fade-${edge}`)
+
+  it("shows no fade when the whole menu fits", () => {
+    openChart()
+    scrollable(chartMenu(), 600, 600)
+    scrollTo(chartMenu(), 0)
+    expect(fade("top")).toBeNull()
+    expect(fade("bottom")).toBeNull()
+  })
+
+  it("fades the bottom while more is below, the top once scrolled, and neither edge it has reached", () => {
+    openChart()
+    const nav = chartMenu()
+    scrollable(nav, 400, 700)
+
+    scrollTo(nav, 0)
+    expect(fade("top")).toBeNull()
+    expect(fade("bottom")).toBeInTheDocument()
+
+    scrollTo(nav, 150)
+    expect(fade("top")).toBeInTheDocument()
+    expect(fade("bottom")).toBeInTheDocument()
+
+    scrollTo(nav, 300)
+    expect(fade("top")).toBeInTheDocument()
+    expect(fade("bottom")).toBeNull()
+
+    scrollTo(nav, 0)
+    expect(fade("top")).toBeNull()
+    expect(fade("bottom")).toBeInTheDocument()
+  })
+
+  it("keeps the fade out of the way of clicks and screen readers", () => {
+    openChart()
+    scrollable(chartMenu(), 400, 700)
+    scrollTo(chartMenu(), 0)
+    const bottom = fade("bottom")!
+    expect(bottom).toHaveAttribute("aria-hidden", "true")
+    expect(bottom.className).toContain("pointer-events-none")
   })
 })
 
