@@ -8,7 +8,7 @@ Additive, and a no-op over a schema built from the template. Row-level
 security comes from the template pass after the chain.
 
 Revision ID: 56ef301fe4ee
-Revises: c3f8a1d6e924
+Revises: 361800c1a06c
 Create Date: 2026-12-04
 """
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "56ef301fe4ee"
-down_revision: str | Sequence[str] | None = "c3f8a1d6e924"
+down_revision: str | Sequence[str] | None = "361800c1a06c"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
