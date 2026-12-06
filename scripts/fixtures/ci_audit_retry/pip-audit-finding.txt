@@ -1,0 +1,8 @@
+WARNING:pip_audit._cli:--no-deps is supported, but users are encouraged to fully hash their pinned dependencies
+WARNING:pip_audit._cli:Consider using a tool like `pip-compile`: https://pip-tools.readthedocs.io/en/latest/#using-hashes
+Found 30 known vulnerabilities in 1 package
+Name     Version ID              Fix Versions
+-------- ------- --------------- ------------
+filelock 4.2.12  CVE-2026-144352 4.3.0
+filelock 4.2.12  CVE-2026-144336 4.3.0
+filelock 4.2.12  CVE-2026-144404 4.3.0

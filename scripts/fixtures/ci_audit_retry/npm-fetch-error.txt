@@ -1,0 +1,5 @@
+npm error code FETCH_ERROR
+npm error errno FETCH_ERROR
+npm error invalid json response body at https://registry.npmjs.org/-/npm/v1/attestations/@tanstack%2freact-query-devtools@5.108.4 reason: Unexpected token 'O', "OK
+npm error " is not valid JSON
+npm error A complete log of this run can be found in: /home/runner/.npm/_logs/2026-12-06T00_02_27_617Z-debug-0.log
