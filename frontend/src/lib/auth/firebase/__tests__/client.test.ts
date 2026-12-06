@@ -180,13 +180,21 @@ describe("syncAuthTick", () => {
   })
 
   it("syncs the cookie and surfaces the user on the happy path", async () => {
-    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok")), setUser)
-    expect(global.fetch).toHaveBeenCalledWith(
-      "/api/login",
-      expect.objectContaining({ headers: { Authorization: "Bearer tok" } }),
-    )
+    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
+    expect(global.fetch).toHaveBeenCalledWith("/api/login", expect.anything())
     expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))
     expect(clearFirebaseAuthStorage).not.toHaveBeenCalled()
+  })
+
+  it("treats a restored session with no refresh token as expired", async () => {
+    // /api/login refuses a sync without one, so the session could never reach the server.
+    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok")), setUser)
+    expect(global.fetch).not.toHaveBeenCalledWith("/api/login", expect.anything())
+    expect(setUser).toHaveBeenCalledWith(null)
+    expect(setUser).not.toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))
+    expect(signOut).toHaveBeenCalledOnce()
+    expect(clearFirebaseAuthStorage).toHaveBeenCalledOnce()
+    expect(console.error).not.toHaveBeenCalled()
   })
 
   it("sends the refresh token with the sync, as the login screen does", async () => {
@@ -214,7 +222,7 @@ describe("syncAuthTick", () => {
 
   it("keeps the session when only the cookie sync fails (transient abort)", async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))
-    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok")), setUser)
+    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
     // The user is still surfaced and the session is NOT torn down — this is
     // the regression that signed users out and tripped the smoke guard.
     expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))

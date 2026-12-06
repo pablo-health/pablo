@@ -158,8 +158,18 @@ describe("the login route", () => {
     await expectPlainUnauthorized(await login({ "X-Firebase-Refresh-Token": "rt-uid-1" }))
   })
 
-  it("answers a plain 401 when no refresh token is sent and nothing can sign a custom token", async () => {
-    await expectPlainUnauthorized(await login({ Authorization: `Bearer ${await idToken("uid-1")}` }))
+  it.each([
+    ["is missing", {}],
+    ["is empty", { "X-Firebase-Refresh-Token": "" }],
+  ])("answers a plain 401 without verifying anything when the refresh token %s", async (_case, refresh) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    await expectPlainUnauthorized(
+      await login({ Authorization: `Bearer ${await idToken("uid-1")}`, ...refresh }),
+    )
+    // Refused before the library runs: no certificate fetch, no exchange.
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith("login refused: no refresh token")
+    warn.mockRestore()
   })
 
   it.each([
