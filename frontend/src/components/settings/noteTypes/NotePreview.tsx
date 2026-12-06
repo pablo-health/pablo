@@ -34,7 +34,7 @@ export function NotePreview({ shape, errors }: NotePreviewProps) {
       </Button>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Preview: {shape.label || "New note type"}</DialogTitle>
+          <DialogTitle>Preview</DialogTitle>
           <DialogDescription>The blank note as you will fill it in. Try typing; nothing here is saved.</DialogDescription>
         </DialogHeader>
         {messages.length > 0 ? (

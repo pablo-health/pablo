@@ -44,7 +44,7 @@ test("a new note type previews as a blank note to type into, and nothing is save
   const writes = await writesDuring(page, async () => {
     await page.getByRole("button", { name: "Preview", exact: true }).click()
     const panel = page.getByRole("dialog")
-    await expect(panel.getByRole("heading", { name: "Check-in" })).toBeVisible()
+    await expect(panel.getByRole("heading", { name: "Check-in", exact: true })).toBeVisible()
     const box = panel.getByRole("textbox", { name: "What they brought" })
     await box.fill("Felt stuck at work")
     await expect(box).toHaveValue("Felt stuck at work")
