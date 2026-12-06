@@ -37,6 +37,10 @@ export interface GoogleEvent {
   recurrence?: string[]
   recurringEventId?: string
   extendedProperties?: { private?: Record<string, string> }
+  /** Who made the event; `self` when it is the calendar's owner. */
+  organizer?: { email: string; self?: boolean }
+  /** The owner's own entry carries `self`, and their answer in `responseStatus`. */
+  attendees?: { email: string; self?: boolean; organizer?: boolean; responseStatus?: string }[]
 }
 
 export interface GoogleCalendarEntry {
