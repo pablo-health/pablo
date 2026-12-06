@@ -21,13 +21,15 @@ records it on the audit row.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..models import Patient, PatientResponse
 from ..models.export import Practitioner
 from ..notes import get_default_registry
+from ..problems.models import Problem, derived_diagnosis
 from .export_archive import (
     ArchiveFile,
     build_archive,
@@ -95,6 +97,7 @@ class ExportService:
         intake_forms: IntakeFormFiles | None = None,
         clinical_record: ClinicalRecordReader | None = None,
         billing_record: BillingRecordReader | None = None,
+        problems: Callable[[str], Iterable[Problem]] | None = None,
     ) -> None:
         """``practitioner`` loads who the archive says the record comes from,
         given the exporting clinician's user id. ``documents`` reads the
@@ -104,6 +107,7 @@ class ExportService:
         medications and diagnoses, and ``billing_record`` the ledger,
         coverage and claims with the statement and superbill, for ``zip``
         and ``pdf``. ``note_types`` labels note fields in the PDF.
+        ``problems`` reads a client's problem list, where the diagnosis comes from.
         """
         self.patient_repo = patient_repo
         self.session_repo = session_repo
@@ -114,6 +118,7 @@ class ExportService:
         self._intake_forms = intake_forms or (lambda _patient, _user_id, _at: [])
         self._clinical_record = clinical_record or (lambda _patient_id, _user_id: ClinicalRecord())
         self._billing_record = billing_record or (lambda _patient, _user_id, _at: BillingRecord())
+        self._problems = problems or (lambda _patient_id: ())
 
     def get_patient_export_data(
         self,
@@ -145,6 +150,7 @@ class ExportService:
         patient = self.patient_repo.get(patient_id, user_id)
         if not patient:
             raise ValueError(f"Patient {patient_id} not found")
+        patient = replace(patient, diagnosis=derived_diagnosis(self._problems(patient_id)))
 
         if export_format not in EXPORT_FORMATS:
             raise ValueError(f"Unsupported export format: {export_format}")

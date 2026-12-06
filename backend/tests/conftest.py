@@ -622,5 +622,4 @@ def sample_patient_data() -> dict[str, Any]:
         "phone": "(555) 123-4567",
         "status": "active",
         "date_of_birth": "1980-05-15T00:00:00Z",
-        "diagnosis": "Anxiety disorder",
     }

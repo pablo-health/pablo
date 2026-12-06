@@ -2,11 +2,15 @@
 
 """Tests for ExportService."""
 
+import io
+import json
+import zipfile
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
 import pytest
 from app.models import Note, Patient, TherapySession, Transcript
+from app.problems.models import Problem, ProblemStatus
 from app.services import ExportService
 
 
@@ -187,6 +191,49 @@ def test_export_pdf_format(export_service, mock_patient_repo, mock_session_repo)
     assert len(result["content"]) > 0
     # PDF files start with %PDF
     assert result["content"].startswith(b"%PDF")
+
+
+def _problem(label: str, code: str | None, problem_status: str) -> Problem:
+    at = datetime(2024, 1, 2, tzinfo=UTC)
+    return Problem(
+        id=f"problem-{label}",
+        patient_id="patient-123",
+        label=label,
+        icd10_code=code,
+        status=problem_status,
+        position=0,
+        added_at=at,
+        updated_at=at,
+    )
+
+
+def test_the_diagnosis_comes_from_the_problem_list_not_the_patient_row(
+    mock_patient, mock_patient_repo, mock_session_repo, mock_notes_repo
+):
+    """The JSON and the archive both read the list, so a row with no line still exports it."""
+    mock_patient.diagnosis = None
+    listed = [
+        _problem("Generalized anxiety disorder", "F41.1", ProblemStatus.ACTIVE),
+        _problem("Insomnia", None, ProblemStatus.RESOLVED),
+    ]
+    service = ExportService(
+        mock_patient_repo, mock_session_repo, mock_notes_repo, problems=lambda _id: listed
+    )
+
+    as_json = service.get_patient_export_data("patient-123", "user-456", "json")
+    as_zip = service.get_patient_export_data("patient-123", "user-456", "zip")
+    with zipfile.ZipFile(io.BytesIO(as_zip["content"])) as archive:
+        archived = json.loads(archive.read("patient.json"))
+
+    expected = "Generalized anxiety disorder (F41.1)"
+    assert as_json["patient"]["diagnosis"] == expected
+    assert archived["patient"]["diagnosis"] == expected
+
+
+def test_a_line_left_on_the_patient_row_with_an_empty_list_is_not_exported(export_service):
+    result = export_service.get_patient_export_data("patient-123", "user-456", "json")
+
+    assert result["patient"]["diagnosis"] is None
 
 
 def test_export_patient_not_found(export_service, mock_patient_repo):

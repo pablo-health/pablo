@@ -29,7 +29,6 @@ export interface PatientSeed {
   phone?: string | null
   status?: "active" | "inactive" | "on_hold"
   date_of_birth?: string | null
-  diagnosis?: string | null
   rate_cents?: number | null
   /** X12 DMG03 administrative sex: M, F or U. On the claim's subscriber loop. */
   sex?: "M" | "F" | "U"

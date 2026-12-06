@@ -123,8 +123,7 @@ def seed_problem_from_free_text(
 ) -> None:
     """Start a new chart's problem list from a diagnosis typed as text.
 
-    The way a diagnosis arrives with a new patient — the create form of an
-    older client, an imported client list. It becomes one active problem
+    The way a diagnosis arrives with an imported client list. It becomes one active problem
     (with its code when the text names exactly one), and the diagnosis line
     is derived from the list like every other time.
     """

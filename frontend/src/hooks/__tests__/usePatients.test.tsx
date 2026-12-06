@@ -229,7 +229,6 @@ describe("usePatients hooks", () => {
         first_name: "Jane",
         last_name: "Doe",
         date_of_birth: "1985-03-15",
-        diagnosis: "Anxiety",
       })
 
       expect(created).toEqual(newPatient)

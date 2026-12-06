@@ -103,7 +103,6 @@ export interface CreatePatientRequest {
   phone?: string
   status?: string
   date_of_birth?: string
-  diagnosis?: string
   address_line1?: string
   address_line2?: string
   city?: string
