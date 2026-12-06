@@ -272,14 +272,20 @@ async function forgetClients(api: ApiClient, names: string[]): Promise<void> {
   }
 }
 
-async function upcomingFor(api: ApiClient, patientId: string): Promise<Appointment[]> {
+async function upcomingFor(
+  api: ApiClient,
+  patientId: string,
+  { withCancelled = false }: { withCancelled?: boolean } = {},
+): Promise<Appointment[]> {
   const year = 365 * 24 * 60 * 60 * 1000
   const from = new Date().toISOString()
   const until = new Date(Date.now() + year).toISOString()
   const diary = await api.get<{ data: Appointment[] }>(
     `/api/appointments?start=${encodeURIComponent(from)}&end=${encodeURIComponent(until)}`,
   )
-  return diary.data.filter((a) => a.patient_id === patientId && a.status !== "cancelled")
+  return diary.data.filter(
+    (a) => a.patient_id === patientId && (withCancelled || a.status !== "cancelled"),
+  )
 }
 
 /** A sync status that says the session was moved, removed or held rather than left alone. */
@@ -345,6 +351,7 @@ const CLIENTS = [
   "Jamie Ortiz",
   "Quinlan Okafor",
   "Marlowe Adeyemi",
+  "Robin Achebe",
 ]
 
 let addedRules: string[] = []
@@ -874,6 +881,62 @@ test("a session named for one client books by default, and is asked once that is
   await expect(
     review.getByRole("combobox", { name: "Which client is Jamie Ortiz?" }),
   ).toHaveValue(jamie.id)
+})
+
+test("an invitation the clinician hasn't accepted is asked about, and books once accepted", async ({
+  signedInPage: page,
+  api,
+}) => {
+  const account = await freshGoogle(api)
+  await forgetClients(api, ["Robin Achebe"])
+  const robin = await givePatient(api, { first_name: "Robin", last_name: "Achebe" })
+  await connectThroughSetup(page, { follow: true })
+
+  // Someone else invites the clinician to a weekly series titled with
+  // Robin's full name. Names book by default, so only the unanswered
+  // invitation stands between this and two booked sessions.
+  const outsider = "someone@elsewhere.example"
+  const invitedAs = (responseStatus: string) => [
+    { email: outsider, organizer: true, responseStatus: "accepted" },
+    { email: account, self: true, responseStatus },
+  ]
+  const start = localDateTime(1, "11:00")
+  const invitation = await google.seed("primary", {
+    summary: "Robin Achebe",
+    start,
+    end: plusMinutes(start, SESSION_MINUTES),
+    recurrence: ["RRULE:FREQ=WEEKLY;COUNT=2"],
+    organizer: { email: outsider },
+    attendees: invitedAs("needsAction"),
+  })
+  await readCalendarsNow(api)
+
+  // No session from it, in any status: reminders are sent for sessions, so
+  // with none there is nothing to remind Robin of.
+  expect(await upcomingFor(api, robin.id, { withCancelled: true })).toEqual([])
+  const [asked] = (await questions(api)).filter((q) => q.title === "Robin Achebe")
+  expect(asked.sessions).toBe(2)
+
+  // The clinician sees it as a question, with Robin offered, and nothing
+  // in the list of what Pablo added.
+  await showTomorrow(page)
+  // The line counts questions; the series is one.
+  await expect(page.getByText("1 session from your Google Calendar needs a client")).toBeVisible()
+  await expect(page.getByTestId("auto-booked")).toHaveCount(0)
+  await page.getByRole("button", { name: "Review", exact: true }).click()
+  const review = page.getByRole("dialog")
+  await expect(review.getByRole("checkbox", { name: "Robin Achebe", exact: true })).toBeVisible()
+  await expect(
+    review.getByRole("combobox", { name: "Which client is Robin Achebe?" }),
+  ).toHaveValue(robin.id)
+
+  // The clinician accepts the invitation in Google: the next read books it
+  // as it would have before, and the question goes.
+  await google.change("primary", invitation.id, { attendees: invitedAs("accepted") })
+  await readCalendarsNow(api)
+  const booked = await upcomingFor(api, robin.id)
+  expect(booked.map((a) => a.status)).toEqual(["confirmed", "confirmed"])
+  expect((await questions(api)).filter((q) => q.title === "Robin Achebe")).toEqual([])
 })
 
 test("what Pablo booked from titles is listed, and an undo stays undone", async ({
