@@ -30,6 +30,8 @@ export interface SessionDetailHeaderProps {
   sessionNumber: number
   status: SessionStatus
   sessionId: string
+  /** False when the session's note is never signed. */
+  signable?: boolean
   /** When true, the session date shows an inline edit affordance. */
   editableSessionDate?: boolean
   /** Called with the new ``datetime-local`` value when the clinician saves. */
@@ -47,6 +49,7 @@ export function SessionDetailHeader({
   sessionNumber,
   status,
   sessionId,
+  signable,
   editableSessionDate = false,
   onSessionDateChange,
   savingSessionDate = false,
@@ -130,7 +133,7 @@ export function SessionDetailHeader({
             <span>Session #{sessionNumber}</span>
           </div>
         </div>
-        <SessionStatusBadge status={status} sessionId={sessionId} />
+        <SessionStatusBadge status={status} sessionId={sessionId} signable={signable} />
       </div>
     </div>
   )

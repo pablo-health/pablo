@@ -68,5 +68,20 @@ describe("NotesToSignPage", () => {
       expect(capturedFilter!(sessionWithStatus("cancelled"))).toBe(false)
       expect(capturedFilter!(sessionWithStatus("scheduled"))).toBe(false)
     })
+
+    it("excludes a note that is never signed, such as a meeting summary", () => {
+      render(<NotesToSignPage />)
+
+      const meeting = {
+        status: "pending_review",
+        note: { requires_signature: false },
+      } as SessionResponse
+      const soap = {
+        status: "pending_review",
+        note: { requires_signature: true },
+      } as SessionResponse
+      expect(capturedFilter!(meeting)).toBe(false)
+      expect(capturedFilter!(soap)).toBe(true)
+    })
   })
 })

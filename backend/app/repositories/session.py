@@ -3,11 +3,13 @@
 """Therapy session repository implementations."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from ..models import TherapySession
+from ..models.enums import SessionStatus
+from ..notes.builtin import NEVER_SIGNED_NOTE_TYPES
 from ..utcnow import utc_now
 
 
@@ -84,10 +86,17 @@ class TherapySessionRepository(ABC):
         pass
 
     @abstractmethod
-    def list_recent_by_status(
-        self, user_id: str, status: str, *, limit: int
-    ) -> list[TherapySession]:
-        """Most-recent accessible sessions (session_date desc) in one status."""
+    def list_awaiting_signature(self, user_id: str, *, limit: int) -> list[TherapySession]:
+        """Most-recent accessible sessions (session_date desc) whose note waits to be signed.
+
+        A session in ``pending_review`` whose note type is never signed
+        (meeting minutes) is left out.
+        """
+        pass
+
+    @abstractmethod
+    def count_awaiting_signature(self, user_id: str) -> int:
+        """How many sessions :meth:`list_awaiting_signature` would list without a limit."""
         pass
 
     @abstractmethod
@@ -201,6 +210,9 @@ class InMemoryTherapySessionRepository(TherapySessionRepository):
         # hides them without a filter of its own, matching the Postgres
         # ``deleted_at IS NULL`` contract.
         self._deleted: dict[str, tuple[TherapySession, datetime]] = {}
+        # Set by an InMemoryNotesRepository built on this repo, as the SQL
+        # reads join the notes table.
+        self._note_type_of: Callable[[str], str | None] = lambda _session_id: None
 
     def grant_access(self, patient_id: str, user_id: str) -> None:
         """Test helper: record that ``user_id`` can access ``patient_id``'s sessions."""
@@ -296,16 +308,22 @@ class InMemoryTherapySessionRepository(TherapySessionRepository):
                 counts[key] = counts.get(key, 0) + 1
         return counts
 
-    def list_recent_by_status(
-        self, user_id: str, status: str, *, limit: int
-    ) -> list[TherapySession]:
-        sessions = [
+    def _awaiting_signature(self, user_id: str) -> list[TherapySession]:
+        return [
             s
             for s in self._sessions.values()
-            if s.status == status and self._can_access(s.patient_id, user_id)
+            if s.status == SessionStatus.PENDING_REVIEW
+            and self._note_type_of(s.id) not in NEVER_SIGNED_NOTE_TYPES
+            and self._can_access(s.patient_id, user_id)
         ]
+
+    def list_awaiting_signature(self, user_id: str, *, limit: int) -> list[TherapySession]:
+        sessions = self._awaiting_signature(user_id)
         sessions.sort(key=lambda s: s.session_date, reverse=True)
         return sessions[:limit]
+
+    def count_awaiting_signature(self, user_id: str) -> int:
+        return len(self._awaiting_signature(user_id))
 
     def get_next_session_date(
         self,

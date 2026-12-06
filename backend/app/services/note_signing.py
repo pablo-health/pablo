@@ -31,6 +31,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 from ..api_errors import BadRequestError, ConflictError
+from ..notes.builtin import NEVER_SIGNED_NOTE_TYPES
 from ..prescribing.integrity import chain_digest, content_digest
 
 if TYPE_CHECKING:
@@ -51,6 +52,12 @@ class NoteAlreadySignedError(ConflictError):
     """Raised when signing a note that already carries a current signature."""
 
     code = "NOTE_ALREADY_SIGNED"
+
+
+class NoteNeverSignedError(ConflictError):
+    """Raised when signing or finalizing a note whose type is never signed."""
+
+    code = "NOTE_NEVER_SIGNED"
 
 
 class NoteNotLockedError(ConflictError):
@@ -90,6 +97,12 @@ def clean_signer(name: str, credentials: str | None) -> tuple[str, str | None]:
         raise SignatureNameRequiredError("A signature needs a name")
     cleaned_credentials = (credentials or "").strip() or None
     return cleaned_name, cleaned_credentials
+
+
+def refuse_never_signed(note: Note) -> None:
+    """Refuse to sign or lock a note whose type is never signed (meeting minutes)."""
+    if note.note_type in NEVER_SIGNED_NOTE_TYPES:
+        raise NoteNeverSignedError(f"A {note.note_type} note is never signed", {"note_id": note.id})
 
 
 def current_signature(note: Note, signatures: Sequence[NoteSignature]) -> NoteSignature | None:
