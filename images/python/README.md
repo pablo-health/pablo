@@ -23,6 +23,18 @@ application's dependencies into its site-packages and the runtime stage
 receives a copy of them, so the two interpreters have to agree on the
 version.
 
+## Published images
+
+`.github/workflows/python-base-images.yml` builds both images every
+Monday (and on manual dispatch) and publishes them, public, to
+`ghcr.io/pablo-health/python-base` as `3.14-runtime-<YYYYMMDD>` and
+`3.14-builder-<YYYYMMDD>`. Before anything is pushed, each image must
+pass a Trivy CRITICAL/HIGH scan, and `backend/Dockerfile.production`
+must build on the pair and import the app on the expected Python minor.
+Each run keeps the `apko lock` output for both images as an artifact,
+the exact package set behind the digests it printed. A pull request
+that changes these files runs the same gates and publishes nothing.
+
 ## Building locally
 
 apko needs no Docker daemon:
