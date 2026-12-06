@@ -28,8 +28,7 @@ import { del, get, getFile, patch, post, put } from "./client"
  * const patient = await createPatient({
  *   first_name: "Jane",
  *   last_name: "Doe",
- *   date_of_birth: "1985-03-15",
- *   diagnosis: "Anxiety"
+ *   date_of_birth: "1985-03-15"
  * })
  */
 export async function createPatient(

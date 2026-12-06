@@ -200,10 +200,9 @@ test("the profile carries the patient's own details and no staff notes @portal",
   request,
 }) => {
   const { email, phone } = contactDetails()
-  // The diagnosis starts the chart's problem list; the line the chart shows
-  // is derived from it, so the check below looks for the label itself.
   const diagnosis = "seeded for the portal profile e2e"
-  const patient = await givePatient(api, { email, phone, diagnosis: `F41.1 ${diagnosis}` })
+  const patient = await givePatient(api, { email, phone })
+  await api.post(`/api/patients/${patient.id}/problems`, { label: diagnosis, icd10_code: "F41.1" })
   await api.patch(`/api/patients/${patient.id}`, { sliding_scale_note: "60 a session" })
 
   const { slug } = await api.post<{ slug: string }>("/api/portal/practice-slug")

@@ -31,7 +31,7 @@ def test_create_patient_success(client: TestClient, sample_patient_data: dict[st
     assert data["first_name"] == "John"
     assert data["last_name"] == "Doe"
     assert data["date_of_birth"] == "1980-05-15T00:00:00Z"
-    assert data["diagnosis"] == "Anxiety disorder"
+    assert data["diagnosis"] is None
     assert "id" in data
     assert data["session_count"] == 0
     assert "created_at" in data
@@ -40,6 +40,17 @@ def test_create_patient_success(client: TestClient, sample_patient_data: dict[st
     # Ensure internal fields are excluded
     assert "first_name_lower" not in data
     assert "last_name_lower" not in data
+
+
+def test_create_refuses_a_diagnosis(client: TestClient) -> None:
+    """Diagnoses are added on the chart's problem list, with a code, not at intake."""
+    response = client.post(
+        "/api/patients", json={"first_name": "Jane", "last_name": "Doe", "diagnosis": "Anxiety"}
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["error"]["code"] == "DIAGNOSIS_FROM_PROBLEM_LIST"
+    assert client.get("/api/patients").json()["total"] == 0
 
 
 def test_list_patients_empty(client: TestClient) -> None:

@@ -92,6 +92,11 @@ class ChartContext:
     ``emergency_contact``), each with its text. What an intake's proposals are measured
     against; no prompt reads them."""
 
+    @property
+    def active_diagnoses(self) -> str | None:
+        """The active problems' labels as one line; ``None`` when there are none."""
+        return "; ".join(p.label for p in self.problems if p.status == ProblemStatus.ACTIVE) or None
+
 
 def chart_context_for(
     patient: Patient,

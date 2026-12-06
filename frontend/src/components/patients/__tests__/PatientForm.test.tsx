@@ -139,6 +139,8 @@ describe("PatientForm", () => {
       expect(screen.getByLabelText(/last name/i)).toHaveValue("")
       expect(screen.getByLabelText(/email/i)).toHaveValue("")
       expect(screen.getByLabelText(/phone/i)).toHaveValue("")
+      // Diagnoses are added on the chart's list, with a code, not at intake.
+      expect(screen.queryByLabelText(/diagnosis/i)).not.toBeInTheDocument()
     })
 
     it("creates patient successfully with all fields", async () => {
@@ -170,7 +172,6 @@ describe("PatientForm", () => {
       await user.type(screen.getByLabelText(/email/i), "jane.doe@example.com")
       await user.type(screen.getByLabelText(/phone/i), "(555) 123-4567")
       await user.type(screen.getByLabelText(/date of birth/i), "1985-03-15")
-      await user.type(screen.getByLabelText(/diagnosis/i), "Anxiety")
 
       // Submit form
       await user.click(screen.getByRole("button", { name: /create client/i }))
@@ -183,7 +184,6 @@ describe("PatientForm", () => {
           phone: "(555) 123-4567",
           status: "active",
           date_of_birth: "1985-03-15",
-          diagnosis: "Anxiety",
         }, undefined)
       })
 
@@ -231,7 +231,6 @@ describe("PatientForm", () => {
           phone: undefined,
           status: "active",
           date_of_birth: undefined,
-          diagnosis: undefined,
         }, undefined)
       })
 

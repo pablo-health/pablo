@@ -1047,32 +1047,32 @@ class MockNoteGenerationService(NoteGenerationService):
         self,
         note_type: str,
         transcript: Transcript,  # noqa: ARG002  # deterministic mock ignores transcript
-        patient: Patient,
+        patient: Patient,  # noqa: ARG002  # the diagnoses come from the chart's list
         session_date: datetime,  # noqa: ARG002  # deterministic mock ignores date
         inputs: Mapping[str, str] | None = None,  # noqa: ARG002  # mock ignores inputs
         definition: NoteTypeDefinition | None = None,
         client_present_end_seconds: float | None = None,  # noqa: ARG002  # mock ignores it
-        chart: ChartContext | None = None,  # noqa: ARG002  # mock ignores the chart
+        chart: ChartContext | None = None,
         current_note: Mapping[str, Any] | None = None,  # noqa: ARG002  # mock ignores it
     ) -> GeneratedNote:
         definition = definition or self.registry.get(note_type)
         _refuse_restricted(definition)
         if note_type == SOAP_KEY:
-            soap_note = _mock_soap_note(patient)
+            soap_note = _mock_soap_note(chart.active_diagnoses if chart else None)
             return GeneratedNote(
                 note_type=SOAP_KEY,
                 content=soap_note.to_dict(),
                 soap_note=soap_note,
             )
-        content = _mock_registry_content(definition, patient)
+        content = _mock_registry_content(definition, chart.active_diagnoses if chart else None)
         return GeneratedNote(
             note_type=note_type, content=content, note_type_version=definition.version
         )
 
 
-def _mock_soap_note(patient: Patient) -> SOAPNote:
+def _mock_soap_note(listed: str | None) -> SOAPNote:
     """Deterministic SOAP note used by :class:`MockNoteGenerationService`."""
-    diagnosis = patient.diagnosis or "General mental health concerns"
+    diagnosis = listed or "General mental health concerns"
 
     def _s(text: str, ids: list[int] | None = None) -> SOAPSentence:
         return SOAPSentence(text=text, source_segment_ids=ids or [])
@@ -1144,9 +1144,9 @@ def _mock_soap_note(patient: Patient) -> SOAPNote:
     )
 
 
-def _mock_registry_content(definition: NoteTypeDefinition, patient: Patient) -> dict[str, Any]:
+def _mock_registry_content(definition: NoteTypeDefinition, listed: str | None) -> dict[str, Any]:
     """Deterministic registry-shaped content for non-SOAP note types."""
-    diagnosis = patient.diagnosis or "general concerns"
+    diagnosis = listed or "general concerns"
     content: dict[str, Any] = {}
     for section in definition.sections:
         section_content: dict[str, Any] = {}

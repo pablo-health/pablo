@@ -139,7 +139,6 @@ test.describe("Patient Management", () => {
       await page.getByLabel(/email/i).fill(`john${timestamp}@example.com`)
       await page.getByLabel(/phone/i).fill("(555) 123-4567")
       await page.getByLabel(/date of birth/i).fill("1985-03-15")
-      await page.getByLabel(/diagnosis/i).fill("Anxiety Disorder")
 
       await page.getByRole("combobox", { name: /status/i }).click()
       await page.getByRole("option", { name: "Active", exact: true }).click()
@@ -262,24 +261,32 @@ test.describe("Patient Management", () => {
     await expect(page.getByLabel(/first name/i)).toHaveValue(patient.first_name)
   })
 
-  test("a diagnosis typed when adding a client starts the problem list and the chart header", async ({
+  test("adding a client asks for no diagnosis; one is added on the chart's list", async ({
     signedInPage: page,
   }) => {
     const timestamp = Date.now()
     await page.getByRole("button", { name: /add client/i }).click()
+    await expect(page.getByRole("dialog").getByLabel(/diagnosis/i)).toHaveCount(0)
     await page.getByLabel(/first name/i).fill(`Dx-${timestamp}`)
     await page.getByLabel(/last name/i).fill("Client")
-    await page.getByLabel(/diagnosis/i).fill("Adjustment disorder")
     await page.getByRole("button", { name: /create client/i }).click()
     await skipNextStep(page)
 
     await page.getByText(`Dx-${timestamp} Client`).click()
     await openChartDetails(page)
-    await expect(page.getByTestId("chart-diagnoses")).toHaveText("Diagnoses:Adjustment disorder")
+    await expect(page.getByTestId("chart-diagnoses")).toHaveText("Diagnoses:None recorded")
+
     await chartMenuLink(page, /Problems/).click()
+    const form = page.getByRole("form", { name: "Add a diagnosis" })
+    await form.getByLabel("Diagnosis").fill("Adjustment disorder")
+    await form.getByLabel("ICD-10 code").fill("F43.20")
+    await form.getByRole("button", { name: "Add" }).click()
     await expect(
       page.getByTestId("problem-row").filter({ hasText: "Adjustment disorder" }),
-    ).toBeVisible()
+    ).toContainText("F43.20Active")
+    await expect(page.getByTestId("chart-diagnoses")).toHaveText(
+      "Diagnoses:Adjustment disorder (F43.20)",
+    )
   })
 
   test.describe("Delete Patient Flow", () => {

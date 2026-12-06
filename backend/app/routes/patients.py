@@ -40,8 +40,10 @@ from ..permissions.clinician_roles import (
     for_client,
     for_clients,
 )
+from ..problems.dependencies import get_problem_repository, refuse_diagnosis
 from ..repositories import (
     NotesRepository,
+    PatientProblemRepository,
     PatientRepository,
     TherapySessionRepository,
 )
@@ -278,6 +280,7 @@ def get_export_service(
     intake_forms: IntakeFormFiles = Depends(get_intake_form_files),
     clinical: ClinicalRecordSource = Depends(get_clinical_record_source),
     billing: BillingRecordSource = Depends(get_billing_record_source),
+    problems: PatientProblemRepository = Depends(get_problem_repository),
 ) -> ExportService:
     """Get export service instance, scoped to the tenant like its repositories."""
     db = get_db_session()
@@ -295,6 +298,7 @@ def get_export_service(
         intake_forms=intake_forms,
         clinical_record=clinical.read,
         billing_record=billing.read,
+        problems=problems.list_by_patient,
     )
 
 
@@ -315,13 +319,12 @@ def create_patient(
     - **phone**: Patient's phone number (optional)
     - **status**: Patient status - active, inactive, or on_hold (defaults to active)
     - **date_of_birth**: Date of birth in ISO format (optional)
-    - **diagnosis**: A diagnosis as text (optional); it becomes the first
-      entry on the problem list, and the returned ``diagnosis`` is derived from that list
     - **rate_cents**: Per-patient rate override, in cents (optional)
     - **sliding_scale_note**: Free-text note on a sliding-scale arrangement (optional)
     - **address_line1/address_line2/city/state/postal_code**: Mailing address (optional)
     - **sex**: Sex on insurance card, the X12 DMG03 code set - M, F, or U (optional)
     """
+    refuse_diagnosis(request.diagnosis)
     now = utc_now()
 
     patient = Patient(
@@ -332,7 +335,6 @@ def create_patient(
         phone=request.phone,
         status=request.status,
         date_of_birth=request.date_of_birth,
-        diagnosis=request.diagnosis,
         rate_cents=request.rate_cents,
         sliding_scale_note=request.sliding_scale_note,
         superbill_includes_diagnosis=bool(request.superbill_includes_diagnosis),
@@ -500,12 +502,7 @@ def update_patient(
     Only provided fields will be updated. ``diagnosis`` is refused: it is
     derived from the problem list (``/api/patients/{id}/problems``).
     """
-    if request.diagnosis is not None:
-        raise BadRequestError(
-            "Diagnoses are kept on the problem list.",
-            {"field": "diagnosis"},
-            code="DIAGNOSIS_FROM_PROBLEM_LIST",
-        )
+    refuse_diagnosis(request.diagnosis)
 
     patient = repo.get(patient_id, user.id)
 

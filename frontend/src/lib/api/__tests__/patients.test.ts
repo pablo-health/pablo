@@ -40,7 +40,6 @@ describe("Patient API Functions", () => {
         first_name: "Jane",
         last_name: "Doe",
         date_of_birth: "1985-03-15",
-        diagnosis: "Anxiety",
       }
 
       const result = await createPatient(data)

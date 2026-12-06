@@ -13,6 +13,7 @@ import pytest
 from app.models import Patient, SOAPNote, Transcript
 from app.notes import NoteTypeRegistry, register_builtin_note_types
 from app.notes.builtin import NARRATIVE_DEFINITION
+from app.notes.chart_context import ChartContext, ChartProblem
 from app.notes.prompts.soap import SOAP_SYSTEM_PROMPT
 from app.notes.registry import (
     NoteFieldDef,
@@ -335,7 +336,7 @@ class TestMockNoteGenerationService:
         assert "**Next Steps:**" in narrative["plan"]
         assert "**Next Session:**" in narrative["plan"]
 
-    def test_mock_includes_diagnosis_in_output(self) -> None:
+    def test_mock_takes_the_diagnosis_from_the_chart_list(self) -> None:
         mock_service = MockNoteGenerationService()
         patient = Patient(
             id="p1",
@@ -343,17 +344,28 @@ class TestMockNoteGenerationService:
             last_name="Doe",
             created_at=datetime.fromisoformat("2024-01-01T00:00:00+00:00"),
             updated_at=datetime.fromisoformat("2024-01-01T00:00:00+00:00"),
-            diagnosis="PTSD",
+            diagnosis=None,
+        )
+        chart = ChartContext(
+            problems=(
+                ChartProblem(label="PTSD", icd10_code="F43.10", status="active"),
+                ChartProblem(label="Panic disorder", icd10_code=None, status="rule_out"),
+            )
         )
         transcript = Transcript(format="txt", content="Sample.")
         result = mock_service.generate_note(
-            "soap", transcript, patient, datetime.fromisoformat("2024-06-01T00:00:00+00:00")
+            "soap",
+            transcript,
+            patient,
+            datetime.fromisoformat("2024-06-01T00:00:00+00:00"),
+            chart=chart,
         )
         assert result.soap_note is not None
         narrative = result.soap_note.to_narrative()
 
         assert "PTSD" in narrative["subjective"]
         assert "PTSD" in narrative["assessment"]
+        assert "Panic disorder" not in narrative["assessment"]
 
     def test_mock_risk_assessment_present(self) -> None:
         mock_service = MockNoteGenerationService()
