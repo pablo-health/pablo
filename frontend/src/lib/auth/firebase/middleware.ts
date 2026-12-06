@@ -24,6 +24,7 @@ import {
   STRIPE_SCRIPT_SRC,
 } from "@/lib/auth/csp"
 import { IS_DEV_MODE } from "@/lib/devMode"
+import { errorCode } from "@/lib/errors/errorCode"
 
 const PUBLIC_PATHS = ["/login", "/native-auth", "/baa-acceptance", "/mfa-enrollment", "/api/config", "/api/auth/native", "/api/auth/exchange-setup-token", ...builtInPublicPaths(), ...extraPublicPaths()]
 
@@ -79,6 +80,15 @@ function addSecurityHeaders(response: NextResponse, nonce: string): NextResponse
   return response
 }
 
+// Any refused login gets the same answer. The library names some refusals
+// (revoked, disabled, not found) and throws on the rest, which would be a 500.
+function unauthorizedLogin(nonce: string): NextResponse {
+  return addSecurityHeaders(
+    NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 }),
+    nonce
+  )
+}
+
 export default async function firebaseAuthMiddleware(request: NextRequest) {
   const nonce = generateNonce()
 
@@ -98,7 +108,7 @@ export default async function firebaseAuthMiddleware(request: NextRequest) {
     return addSecurityHeaders(NextResponse.next({ request: { headers } }), nonce)
   }
 
-  const response = await authMiddleware(request, {
+  const runAuthMiddleware = () => authMiddleware(request, {
     loginPath,
     logoutPath,
     ...authConfig,
@@ -148,6 +158,22 @@ export default async function firebaseAuthMiddleware(request: NextRequest) {
       )
     },
   })
+
+  if (request.nextUrl.pathname.replace(/\/+$/, "") === loginPath) {
+    // The client always gets the same 401; the log line is what tells a
+    // wrong credential apart from login being broken for everyone.
+    try {
+      const login = await runAuthMiddleware()
+      if (login.ok) return login
+      console.warn("login refused: status", login.status)
+    } catch (err) {
+      // Code and name only: an INVALID_CREDENTIAL message embeds securetoken's body.
+      console.warn("login refused:", errorCode(err), err instanceof Error ? err.name : typeof err)
+    }
+    return unauthorizedLogin(nonce)
+  }
+
+  const response = await runAuthMiddleware()
 
   // The library answers the logout path before verifying anything, with the
   // cookie-expiry headers on a JSON 200. Those headers are carried onto the

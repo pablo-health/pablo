@@ -18,6 +18,7 @@ import {
   type Auth,
   type User,
 } from "firebase/auth"
+import { REFRESH_TOKEN_HEADER_NAME } from "next-firebase-auth-edge/next/cookies"
 
 import { getFirebaseAuth, initFirebase } from "@/lib/firebase"
 import { useConfig, type RuntimeConfig } from "@/lib/config"
@@ -137,10 +138,10 @@ export async function clearStaleSession(auth: Auth): Promise<void> {
 }
 
 /** Headers for the ``/api/login`` cookie sync: the ID token, plus the
- * refresh token when the SDK has one. */
+ * refresh token the server starts the session from when the SDK has one. */
 export function sessionSyncHeaders(idToken: string, refreshToken: string | undefined): Record<string, string> {
   const headers: Record<string, string> = { Authorization: `Bearer ${idToken}` }
-  if (refreshToken) headers["X-Refresh-Token"] = refreshToken
+  if (refreshToken) headers[REFRESH_TOKEN_HEADER_NAME] = refreshToken
   return headers
 }
 
@@ -188,11 +189,9 @@ export async function syncAuthTick(
       fetch("/api/login", {
         method: "POST",
         // The refresh token as well, as the login screen and passkey step-up
-        // send it: on a host without the GCP metadata server the server
-        // seeds the session from it instead of minting a service-account
-        // custom token (NFAE_ALLOW_CLIENT_REFRESH_TOKEN). Ignored otherwise.
-        // Without it this sync, which fires first, fails there and the user
-        // is sent to /dashboard before any session cookie exists.
+        // send it: the server starts the session from it, with no
+        // service-account signing. This sync fires first, so without it the
+        // user reaches /dashboard before any session cookie exists.
         headers: sessionSyncHeaders(idToken, firebaseUser.refreshToken),
       }),
       AUTH_SYNC_TIMEOUT_MS,
