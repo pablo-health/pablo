@@ -161,4 +161,18 @@ describe("the login route", () => {
   it("answers a plain 401 when no refresh token is sent and nothing can sign a custom token", async () => {
     await expectPlainUnauthorized(await login({ Authorization: `Bearer ${await idToken("uid-1")}` }))
   })
+
+  it.each([
+    ["securetoken refuses the user", "rt-disabled", ["login refused:", "INVALID_CREDENTIAL", expect.any(String)], "USER_DISABLED"],
+    ["the library answers a coded 401", "rt-deleted", ["login refused: status", 401], "USER_NOT_FOUND"],
+    ["the refresh exchange cannot reach Google", "rt-offline", ["login refused:", "unknown", "TypeError"], "fetch failed"],
+  ])("logs why when %s, without the error's message", async (_case, refreshToken, expected, secret) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    await expectPlainUnauthorized(
+      await login({ Authorization: `Bearer ${await idToken("uid-1")}`, "X-Firebase-Refresh-Token": refreshToken }),
+    )
+    expect(warn).toHaveBeenCalledWith(...expected)
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(secret)
+    warn.mockRestore()
+  })
 })

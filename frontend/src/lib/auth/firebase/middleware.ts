@@ -24,6 +24,7 @@ import {
   STRIPE_SCRIPT_SRC,
 } from "@/lib/auth/csp"
 import { IS_DEV_MODE } from "@/lib/devMode"
+import { errorCode } from "@/lib/errors/errorCode"
 
 const PUBLIC_PATHS = ["/login", "/native-auth", "/baa-acceptance", "/mfa-enrollment", "/api/config", "/api/auth/native", "/api/auth/exchange-setup-token", ...builtInPublicPaths(), ...extraPublicPaths()]
 
@@ -159,12 +160,17 @@ export default async function firebaseAuthMiddleware(request: NextRequest) {
   })
 
   if (request.nextUrl.pathname.replace(/\/+$/, "") === loginPath) {
+    // The client always gets the same 401; the log line is what tells a
+    // wrong credential apart from login being broken for everyone.
     try {
       const login = await runAuthMiddleware()
-      return login.ok ? login : unauthorizedLogin(nonce)
-    } catch {
-      return unauthorizedLogin(nonce)
+      if (login.ok) return login
+      console.warn("login refused: status", login.status)
+    } catch (err) {
+      // Code and name only: an INVALID_CREDENTIAL message embeds securetoken's body.
+      console.warn("login refused:", errorCode(err), err instanceof Error ? err.name : typeof err)
     }
+    return unauthorizedLogin(nonce)
   }
 
   const response = await runAuthMiddleware()
