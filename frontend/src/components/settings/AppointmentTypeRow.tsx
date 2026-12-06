@@ -4,7 +4,7 @@
 
 import { Calendar, ChevronDown, ChevronUp, UserPlus } from "lucide-react"
 import Link from "next/link"
-import { useId, useState } from "react"
+import { type KeyboardEvent, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -103,11 +103,55 @@ function feeInputValue(cents: number | null): string {
   return cents == null ? "" : String(cents / 100)
 }
 
-function parseFeeInput(raw: string): number | null {
+/** `undefined` when the text is not a fee, so the caller keeps the saved one. */
+function parseFeeInput(raw: string): number | null | undefined {
   if (raw.trim() === "") return null
   const dollars = Number(raw)
-  if (!Number.isFinite(dollars) || dollars < 0) return null
+  if (!Number.isFinite(dollars) || dollars < 0) return undefined
   return Math.round(dollars * 100)
+}
+
+function parseDurationInput(raw: string): number | undefined {
+  const minutes = Number(raw)
+  return raw.trim() !== "" && Number.isInteger(minutes) && minutes >= 5 && minutes <= 480 ? minutes : undefined
+}
+
+// A field's text, saved on blur. It follows the saved value until someone types,
+// and a commit is compared with what was last saved, so a stale prop never wins.
+function useSavedDraft<T>(saved: T, format: (value: T) => string) {
+  const [text, setText] = useState(() => format(saved))
+  const [dirty, setDirty] = useState(false)
+  const [seen, setSeen] = useState(saved)
+  const [sent, setSent] = useState(saved)
+  if (saved !== seen) {
+    setSeen(saved)
+    setSent(saved)
+    if (!dirty) setText(format(saved))
+  }
+  return {
+    text,
+    edit(next: string) {
+      setText(next)
+      setDirty(true)
+    },
+    /** Shows `next`, or the last saved value for `undefined`; true when it is a change to save. */
+    commit(parsed: T | undefined): parsed is T {
+      // Skip no-op updates: React keeps them queued, and a later render's resync would be undone.
+      const shown = format(parsed === undefined ? sent : parsed)
+      if (shown !== text) setText(shown)
+      if (dirty) setDirty(false)
+      if (parsed === undefined || parsed === sent) return false
+      setSent(parsed)
+      return true
+    },
+  }
+}
+
+const cptInputValue = (cpt: string | null) => cpt ?? ""
+
+// Enter commits a draft the same way leaving the field does.
+function blurOnEnter(e: KeyboardEvent<HTMLInputElement>) {
+  if (e.key === "Enter") e.currentTarget.blur()
 }
 
 export function AppointmentTypeRow({
@@ -133,12 +177,16 @@ export function AppointmentTypeRow({
 }) {
   const people = usePeopleTerm()
   const [nameDraft, setNameDraft] = useState(appointmentType.name)
-  const [cptDraft, setCptDraft] = useState(appointmentType.cpt ?? "")
+  const cpt = useSavedDraft(appointmentType.cpt, cptInputValue)
+  // Fee and length save on blur: a save per keystroke raced its own refetch,
+  // and the field dropped the digits typed in between.
+  const feeDraft = useSavedDraft(appointmentType.default_fee_cents, feeInputValue)
+  const durationDraft = useSavedDraft(appointmentType.duration_minutes, String)
   const serviceCodeListId = useId()
   const isNewPatientType = appointmentType.audience === "new"
   const notice = appointmentType.min_notice_hours ?? defaultNoticeHours
   const fee = appointmentType.default_fee_cents
-  const knownCode = describeServiceCode(cptDraft)
+  const knownCode = describeServiceCode(cpt.text)
 
   return (
     <li className="block p-0">
@@ -214,8 +262,13 @@ export function AppointmentTypeRow({
                   step={5}
                   min={5}
                   max={480}
-                  value={appointmentType.duration_minutes}
-                  onChange={(e) => onChange({ duration_minutes: Number(e.target.value) })}
+                  value={durationDraft.text}
+                  onChange={(e) => durationDraft.edit(e.target.value)}
+                  onKeyDown={blurOnEnter}
+                  onBlur={(e) => {
+                    const next = e.currentTarget.validity.badInput ? undefined : parseDurationInput(durationDraft.text)
+                    if (durationDraft.commit(next)) onChange({ duration_minutes: next })
+                  }}
                 />
                 <span className="font-normal text-muted-foreground">min</span>
               </span>
@@ -227,8 +280,14 @@ export function AppointmentTypeRow({
                 <Input
                   type="number"
                   min={0}
-                  value={feeInputValue(fee)}
-                  onChange={(e) => onChange({ default_fee_cents: parseFeeInput(e.target.value) })}
+                  value={feeDraft.text}
+                  onChange={(e) => feeDraft.edit(e.target.value)}
+                  onKeyDown={blurOnEnter}
+                  onBlur={(e) => {
+                    // A number input reports "" for text it can't parse; that is not an emptied fee.
+                    const next = e.currentTarget.validity.badInput ? undefined : parseFeeInput(feeDraft.text)
+                    if (feeDraft.commit(next)) onChange({ default_fee_cents: next })
+                  }}
                 />
               </span>
             </label>
@@ -236,16 +295,15 @@ export function AppointmentTypeRow({
               Service code
               <Input
                 list={serviceCodeListId}
-                value={cptDraft}
+                value={cpt.text}
                 placeholder="Optional"
                 maxLength={10}
-                onChange={(e) => setCptDraft(e.target.value)}
+                onChange={(e) => cpt.edit(e.target.value)}
                 onBlur={() => {
                   // Only on a real change: tabbing through a settings field
                   // should not write to the chart's billing setup.
-                  const next = normalizeServiceCode(cptDraft)
-                  setCptDraft(next ?? "")
-                  if (next !== appointmentType.cpt) onChange({ cpt: next })
+                  const next = normalizeServiceCode(cpt.text)
+                  if (cpt.commit(next)) onChange({ cpt: next })
                 }}
               />
               {/* A datalist rather than a select: the common codes are there to
