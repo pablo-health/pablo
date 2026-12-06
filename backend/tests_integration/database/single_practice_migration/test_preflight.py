@@ -57,6 +57,7 @@ _POLICY_NAME_BY_SHAPE = {
     Shape.NOTE_CHILD: "rls_note_child_access",
     Shape.CHAT_MESSAGES: "rls_chat_message_access",
     Shape.PRACTICE_ANSWERS: "rls_practice_answers",
+    Shape.GROUP_SESSION: "rls_group_session_access",
 }
 
 
