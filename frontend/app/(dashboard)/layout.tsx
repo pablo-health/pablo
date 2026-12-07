@@ -152,7 +152,7 @@ export default async function DashboardLayout({
           Skip to main content
         </a>
         <Sidebar isAdmin={isAdmin} user={user} />
-        <div className="flex flex-1 flex-col">
+        <div className="flex min-w-72 flex-1 flex-col">
           <main id="main-content" className="flex-1 overflow-y-auto p-6 bg-neutral-50">
             <UpdateNotice isPracticeAdmin={isPracticeAdmin} />
             <DashboardErrorBoundary>{children}</DashboardErrorBoundary>
