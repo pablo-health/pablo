@@ -534,7 +534,11 @@ def _exchange_code(flow: Any, code: str, requested_scopes: Sequence[str]) -> Non
     finally:
         session.scope = expected
 
-    granted = session.token.get("scope")
+    _require_granted(session.token.get("scope"), requested_scopes)
+
+
+def _require_granted(granted: object, requested_scopes: Sequence[str]) -> None:
+    """Refuse a grant from Google that lacks a scope asked for."""
     if isinstance(granted, str):
         granted_set = set(granted.split())
     elif isinstance(granted, list | tuple | set | frozenset):
@@ -620,6 +624,7 @@ def _make_credentials(
     token_uri: str,
     client_id: str,
     client_secret: str,
+    scopes: Sequence[str] | None = None,
 ) -> Credentials:
     """Lazily import and construct google.oauth2 Credentials."""
     from google.oauth2.credentials import Credentials as CredentialsCls
@@ -630,6 +635,7 @@ def _make_credentials(
         token_uri=token_uri,
         client_id=client_id,
         client_secret=client_secret,
+        scopes=scopes,
     )
 
 
@@ -964,22 +970,27 @@ class GoogleCalendarService:
 
         For a grant made outside the consent screen. It is stored exactly as a
         completed connect would store it, with the connect-time capabilities and
-        write target, after Google has accepted the token.
+        write target, after Google has accepted the token and the scopes those need.
         """
         requested = self._resolve_request(None)
+        declarations = google_capabilities(DEFAULT_WRITE_TARGET)
+        scopes = scopes_for(declarations, requested)
+        # google-auth keeps the refresh answer's scope only when scopes were passed.
         credentials = _make_credentials(
             None,
             refresh_token,
             _token_uri(self._surface.base_url),
             self._surface.client_id,
             self._surface.client_secret,
+            scopes=scopes,
         )
         _refresh_credentials(credentials)
+        _require_granted(credentials.granted_scopes, scopes)
         self._store_connection(
             user_id,
             credentials,
             requested,
-            google_capabilities(DEFAULT_WRITE_TARGET),
+            declarations,
             DEFAULT_WRITE_TARGET,
             DEFAULT_EVENT_TITLING,
         )

@@ -34,6 +34,7 @@ from app.scheduling_engine.models.appointment import Appointment
 from app.services.google_calendar_service import (
     APP_CALENDAR_MARKER,
     CalendarGoneError,
+    CalendarScopeNotGrantedError,
     GoogleCalendarService,
     ReadErrorKind,
     _build_flow,
@@ -904,6 +905,41 @@ class TestConnectWithRefreshToken:
             service.connect_with_refresh_token("user-001", "1//refresh")
 
         assert refresh.call_args.args[0].token_uri == "http://stand-in.local/token"
+
+    @staticmethod
+    def _token_endpoint(scope: str) -> Mock:
+        """A google-auth transport whose token endpoint grants ``scope``."""
+        body = {"access_token": "ya29.refreshed", "expires_in": 3599, "scope": scope}
+        return Mock(return_value=Mock(status=200, data=json.dumps(body).encode()))
+
+    @patch("app.services.google_calendar_service._build_calendar_service")
+    def test_a_grant_with_every_scope_is_stored(
+        self, mock_build_svc: Mock, calendar_service: GoogleCalendarService, token_repo: MagicMock
+    ) -> None:
+        token_repo.get.return_value = None
+        mock_build_svc.return_value.calendars().insert().execute.return_value = {"id": "made"}
+        endpoint = self._token_endpoint(
+            "https://www.googleapis.com/auth/calendar.app.created "
+            "https://www.googleapis.com/auth/calendar.freebusy"
+        )
+        with patch("google.auth.transport.requests.Request", return_value=endpoint):
+            calendar_service.connect_with_refresh_token("user-001", "1//refresh")
+
+        assert token_repo.save.call_args.args[0].granted_capabilities == "busy,push"
+
+    @patch("app.services.google_calendar_service._build_calendar_service")
+    def test_a_narrower_grant_stores_nothing(
+        self, mock_build_svc: Mock, calendar_service: GoogleCalendarService, token_repo: MagicMock
+    ) -> None:
+        endpoint = self._token_endpoint("https://www.googleapis.com/auth/calendar.app.created")
+        with (
+            patch("google.auth.transport.requests.Request", return_value=endpoint),
+            pytest.raises(CalendarScopeNotGrantedError, match=r"calendar\.freebusy"),
+        ):
+            calendar_service.connect_with_refresh_token("user-001", "1//refresh")
+
+        token_repo.save.assert_not_called()
+        mock_build_svc.assert_not_called()
 
 
 class TestStatusDisplayName:
