@@ -165,6 +165,14 @@ describe("PatientChartPage composition", () => {
     expect(source).toContain("<PatientChartSection patientId={patient.id} tab={tab} />")
   })
 
+  it("folds preferences, tasks and clinicians into the overview strip", () => {
+    const strip = source.slice(source.indexOf("<PatientSummary"), source.indexOf("</PatientSummary>"))
+    for (const block of ["<ClientPreferences", "<ClientTasks", "<ChartClinicians", "<NewNoteButton"]) {
+      expect(strip).toContain(block)
+      expect(source.split(block)).toHaveLength(2)
+    }
+  })
+
   it("keeps intake inside the chart's sections rather than below them", () => {
     expect(source).not.toContain("<IntakeCard")
   })

@@ -18,6 +18,7 @@ import { expect, test } from "../fixtures/auth"
 import { ApiError, type ApiClient } from "../fixtures/api"
 import { signInAs, signInToFreshPractice, type FreshPractice } from "../fixtures/freshPractice"
 import { givePatient } from "../fixtures/scenarios"
+import { openChartDetails } from "../fixtures/chart"
 
 const OWNER_NAME = "Dana Owner"
 const COLLEAGUE_NAME = "Blair Bose"
@@ -58,6 +59,9 @@ test("the owner transfers a client and the colleague opens it", async () => {
 
   const page = owner.page
   await page.goto(`/dashboard/patients/${client.id}`)
+  await expect(page.getByRole("region", { name: "Notes", exact: true })).toBeVisible()
+  await expect(page.getByTestId("chart-clinicians"), "folded under the overview strip").toHaveCount(0)
+  await openChartDetails(page)
   const section = page.getByTestId("chart-clinicians")
   await expect(section).toContainText(OWNER_NAME)
   await section.getByRole("button", { name: "Transfer" }).click()
@@ -69,6 +73,7 @@ test("the owner transfers a client and the colleague opens it", async () => {
   expect(await chartStatus(owner.api, client.id), "the owner let the client go").toBe(404)
 
   await colleague.page.goto(`/dashboard/patients/${client.id}`)
+  await openChartDetails(colleague.page)
   await expect(colleague.page.getByText("Moving Client").first()).toBeVisible()
   const theirs = colleague.page.getByTestId("chart-clinicians")
   await expect(theirs).toContainText(`${COLLEAGUE_NAME}Primary`)

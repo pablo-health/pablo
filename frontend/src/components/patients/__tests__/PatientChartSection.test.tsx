@@ -315,6 +315,24 @@ describe("PatientChartSection", () => {
     })
   })
 
+  it("starts a newly chosen section at its top", () => {
+    const main = document.createElement("main")
+    main.id = "main-content"
+    main.scrollTo = vi.fn() as typeof main.scrollTo
+    document.body.appendChild(main)
+    try {
+      const { rerender } = render(<PatientChartSection patientId="p1" tab="problems" />, {
+        wrapper: createWrapper(),
+      })
+      vi.mocked(main.scrollTo).mockClear()
+
+      rerender(<PatientChartSection patientId="p1" tab="medications" />)
+      expect(main.scrollTo).toHaveBeenCalledWith({ top: 0 })
+    } finally {
+      main.remove()
+    }
+  })
+
   describe("links to the sections Billing replaced", () => {
     const scrolledTo: string[] = []
 

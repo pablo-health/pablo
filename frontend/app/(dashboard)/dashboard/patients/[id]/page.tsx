@@ -55,40 +55,37 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
     )
   }
 
+  const fullName = `${patient.first_name} ${patient.last_name}`
   return (
     <div className="space-y-6">
-      {/* The way back to the list is the sidebar's chart menu. */}
-      <div className="flex items-center justify-end">
-        <div className="flex items-center gap-2">
-          <RecordActivity patientId={patient.id} />
-          <EditPatientButton patient={patient} />
-          <PatientChatDialog patientId={patient.id} />
-          <ClientWaitlistAction
-            patientId={patient.id}
-            patientName={`${patient.first_name} ${patient.last_name}`}
-            shortName={patient.preferred_name || patient.first_name}
-            patientStatus={patient.status}
-          />
-          <NewNoteButton patientId={patient.id} />
-          <PatientExport
-            patientId={patient.id}
-            patientName={`${patient.first_name} ${patient.last_name}`}
-          />
-        </div>
-      </div>
-
-      <PatientSummary patient={patient} />
-
-      <ClientPreferences
-        patientId={patient.id}
-        name={patient.preferred_name || patient.first_name}
-        preferredName={patient.preferred_name}
-        pronouns={patient.pronouns}
-      />
-
-      <ClientTasks patientId={patient.id} patientName={`${patient.first_name} ${patient.last_name}`} />
-
-      <ChartClinicians patientId={patient.id} />
+      {/* One overview strip over whichever section is open; the sidebar's chart menu picks it. */}
+      <PatientSummary
+        patient={patient}
+        actions={
+          <>
+            <RecordActivity patientId={patient.id} />
+            <EditPatientButton patient={patient} />
+            <PatientChatDialog patientId={patient.id} />
+            <ClientWaitlistAction
+              patientId={patient.id}
+              patientName={fullName}
+              shortName={patient.preferred_name || patient.first_name}
+              patientStatus={patient.status}
+            />
+            <NewNoteButton patientId={patient.id} />
+            <PatientExport patientId={patient.id} patientName={fullName} />
+          </>
+        }
+      >
+        <ClientPreferences
+          patientId={patient.id}
+          name={patient.preferred_name || patient.first_name}
+          preferredName={patient.preferred_name}
+          pronouns={patient.pronouns}
+        />
+        <ClientTasks patientId={patient.id} patientName={fullName} />
+        <ChartClinicians patientId={patient.id} />
+      </PatientSummary>
 
       <PatientChartSection patientId={patient.id} tab={tab} />
     </div>

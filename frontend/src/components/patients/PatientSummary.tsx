@@ -2,6 +2,7 @@
 
 "use client"
 
+import type { ReactNode } from "react"
 import { Calendar, ChevronDown, Phone, Mail } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { EligibilityBadge } from "@/components/insurance/EligibilityBadge"
@@ -18,6 +19,10 @@ import { NUMERIC_DATE, formatDate } from "@/lib/dates"
 
 interface PatientSummaryProps {
   patient: PatientResponse
+  /** The chart's actions, at the end of the pinned line. */
+  actions?: ReactNode
+  /** The rest of the overview, shown under the details card when it is open. */
+  children?: ReactNode
 }
 
 const STATUS_BADGE_STYLES: Record<string, string> = {
@@ -66,7 +71,7 @@ function BalanceBadge({ line }: { line: string }) {
   )
 }
 
-export function PatientSummary({ patient }: PatientSummaryProps) {
+export function PatientSummary({ patient, actions, children }: PatientSummaryProps) {
   // The plan's last eligibility answer is on the chart itself, not only on the
   // Insurance tab. Nothing on file renders nothing: no plan is not a status.
   const { data: coverage } = usePatientCoverage(patient.id)
@@ -118,59 +123,67 @@ export function PatientSummary({ patient }: PatientSummaryProps) {
             Details
             <ChevronDown className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`} />
           </Button>
+          {actions && (
+            <div className="flex flex-wrap items-center gap-2" data-testid="chart-actions">
+              {actions}
+            </div>
+          )}
         </div>
       </div>
 
       {open && (
-        <div id="chart-details" className="card" data-testid="chart-details">
-          <div className="mb-4 flex flex-wrap items-center gap-4">
-            {coverage && <EligibilityBadge summary={coverage.eligibility} />}
-            {balanceLine && <BalanceBadge line={balanceLine} />}
-            {!aiNotesDeclined && <AiConsentLine patientId={patient.id} />}
-          </div>
-          {(patient.preferred_name || patient.pronouns) && (
-            <p className="mb-4 text-neutral-700" data-testid="chart-name-and-pronouns">
-              {[
-                patient.preferred_name ? `Goes by ${patient.preferred_name}` : null,
-                patient.pronouns,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          )}
+        <div id="chart-details" className="space-y-6" data-testid="chart-details">
+          <div className="card">
+            <div className="mb-4 flex flex-wrap items-center gap-4">
+              {coverage && <EligibilityBadge summary={coverage.eligibility} />}
+              {balanceLine && <BalanceBadge line={balanceLine} />}
+              {!aiNotesDeclined && <AiConsentLine patientId={patient.id} />}
+            </div>
+            {(patient.preferred_name || patient.pronouns) && (
+              <p className="mb-4 text-neutral-700" data-testid="chart-name-and-pronouns">
+                {[
+                  patient.preferred_name ? `Goes by ${patient.preferred_name}` : null,
+                  patient.pronouns,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-neutral-600">
-            <div className="flex items-center gap-2">
-              <Mail className="w-4 h-4" />
-              <span>{patient.email || "No email provided"}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Phone className="w-4 h-4" />
-              <span>{patient.phone || "No phone provided"}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Calendar className="w-4 h-4" />
-              <span>DOB: {formatSummaryDate(patient.date_of_birth)}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <Calendar className="w-4 h-4" />
-              <span>Total Sessions: {patient.session_count}</span>
-            </div>
-            <ChartFacts patient={patient} />
-            {patient.last_session_date && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-neutral-600">
+              <div className="flex items-center gap-2">
+                <Mail className="w-4 h-4" />
+                <span>{patient.email || "No email provided"}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Phone className="w-4 h-4" />
+                <span>{patient.phone || "No phone provided"}</span>
+              </div>
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4" />
-                <span>Last Session: {formatSummaryDate(patient.last_session_date)}</span>
+                <span>DOB: {formatSummaryDate(patient.date_of_birth)}</span>
               </div>
-            )}
-            <ImportOriginLine patientId={patient.id} />
-            {patient.next_session_date && (
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4" />
-                <span>Next Session: {formatSummaryDate(patient.next_session_date)}</span>
+                <span>Total Sessions: {patient.session_count}</span>
               </div>
-            )}
+              <ChartFacts patient={patient} />
+              {patient.last_session_date && (
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4" />
+                  <span>Last Session: {formatSummaryDate(patient.last_session_date)}</span>
+                </div>
+              )}
+              <ImportOriginLine patientId={patient.id} />
+              {patient.next_session_date && (
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4" />
+                  <span>Next Session: {formatSummaryDate(patient.next_session_date)}</span>
+                </div>
+              )}
+            </div>
           </div>
+          {children}
         </div>
       )}
     </>
