@@ -132,4 +132,32 @@ describe("the booking window", () => {
     expect(onChange).not.toHaveBeenCalled()
     expect(aheadNumber()).toHaveValue(10)
   })
+
+  it("keeps the saved value past a year of notice or two years ahead", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange } = renderRow({ min_notice_hours: 336, horizon: 60 })
+
+    await user.clear(soonNumber())
+    await user.type(soonNumber(), "53")
+    await user.tab()
+    await user.clear(aheadNumber())
+    await user.type(aheadNumber(), "25")
+    await user.tab()
+
+    expect(onChange).not.toHaveBeenCalled()
+    expect(soonNumber()).toHaveValue(2)
+    expect(soonNumber()).toHaveAttribute("max", "52")
+    expect(aheadNumber()).toHaveValue(2)
+    expect(aheadNumber()).toHaveAttribute("max", "24")
+  })
+
+  it("caps the number at the new unit's limit when the unit changes", async () => {
+    const user = userEvent.setup({ delay: null })
+    const { onChange } = renderRow({ horizon: 30 })
+
+    await user.click(aheadUnit())
+    await user.click(screen.getByRole("option", { name: "months" }))
+
+    expect(onChange).toHaveBeenLastCalledWith({ horizon: 720, horizon_unit: "days" })
+  })
 })

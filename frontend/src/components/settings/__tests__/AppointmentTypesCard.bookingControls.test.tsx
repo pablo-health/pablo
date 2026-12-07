@@ -34,6 +34,7 @@ vi.mock("@/hooks/usePeopleTerm", async (orig) => ({
 const mockTypes = vi.fn()
 const mockPolicy = vi.fn()
 const mockUpdateType = vi.fn()
+const mockUpdatePolicy = vi.fn()
 
 vi.mock("@/lib/api/appointmentTypes", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/appointmentTypes")>()),
@@ -44,6 +45,7 @@ vi.mock("@/lib/api/appointmentTypes", async (importOriginal) => ({
 vi.mock("@/lib/api/schedulingPolicy", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/schedulingPolicy")>()),
   getSchedulingPolicy: (...a: unknown[]) => mockPolicy(...a),
+  updateSchedulingPolicy: (...a: unknown[]) => mockUpdatePolicy(...a),
 }))
 
 let isPracticeAdmin = true
@@ -124,6 +126,21 @@ describe("AppointmentTypesCard — booking controls", () => {
     expect(await screen.findByText("How much warning before any new booking")).toBeInTheDocument()
     expect(screen.queryByText("Clients may cancel until")).not.toBeInTheDocument()
     expect(screen.queryByText("Clients may reschedule until")).not.toBeInTheDocument()
+  })
+
+  it("keeps the default notice when the typed one is past a year", async () => {
+    mockPolicy.mockResolvedValue(policy(false))
+    renderWithProviders(<AppointmentTypesCard />)
+
+    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all types/ }))
+    const notice = await screen.findByRole("spinbutton", { name: "Default notice: number" })
+    await userEvent.clear(notice)
+    await userEvent.type(notice, "366")
+    await userEvent.tab()
+
+    expect(mockUpdatePolicy).not.toHaveBeenCalled()
+    expect(notice).toHaveValue(1)
+    expect(notice).toHaveAttribute("max", "365")
   })
 
   it("shows the cutoffs once clients can book", async () => {

@@ -132,7 +132,9 @@ class TestRequestValidation:
         ("field", "value"),
         [
             ("min_notice_hours", -1),
+            ("min_notice_hours", 8761),
             ("max_horizon_days", 0),
+            ("max_horizon_days", 731),
             ("pending_hold_hours", 0),
             ("intake_forms_due_hours", -1),
         ],
@@ -140,6 +142,9 @@ class TestRequestValidation:
     def test_a_nonsensical_window_is_rejected(self, field: str, value: int) -> None:
         with pytest.raises(ValidationError):
             UpdateSchedulingPolicyRequest(**{field: value})
+
+    def test_a_year_of_notice_and_two_years_ahead_are_allowed(self) -> None:
+        assert UpdateSchedulingPolicyRequest(min_notice_hours=8760, max_horizon_days=730)
 
     @pytest.mark.parametrize(
         ("field", "value"),
