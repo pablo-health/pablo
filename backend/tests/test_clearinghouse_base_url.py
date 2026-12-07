@@ -35,6 +35,7 @@ from app.claims.stedi import (
     DEFAULT_API_BASES,
     ENROLLMENTS_API_BASE,
     HEALTHCARE_API_BASE,
+    MANAGER_API_BASE,
     PAYERS_API_BASE,
     ApiBases,
     StediClearinghouseClient,
@@ -70,6 +71,7 @@ class TestDefaultBases:
         assert PAYERS_API_BASE == "https://payers.us.stedi.com/2024-04-01"
         assert CORE_API_BASE == "https://core.us.stedi.com/2023-08-01"
         assert ENROLLMENTS_API_BASE == "https://enrollments.us.stedi.com/2024-09-01"
+        assert MANAGER_API_BASE == "https://manager.us.stedi.com/2024-04-01"
 
     def test_no_configured_base_url_resolves_to_the_defaults(self) -> None:
         assert ApiBases.resolve(None) == DEFAULT_API_BASES
@@ -83,6 +85,7 @@ class TestDefaultBases:
             payers="http://fake-clearinghouse:8080/2024-04-01",
             core="http://fake-clearinghouse:8080/2023-08-01",
             enrollments="http://fake-clearinghouse:8080/2024-09-01",
+            manager="http://fake-clearinghouse:8080/2024-04-01",
         )
 
 

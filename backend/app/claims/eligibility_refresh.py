@@ -46,7 +46,7 @@ from ..models.eligibility_refresh import (
     RefreshPassResponse,
     RefreshRunResponse,
 )
-from .clearinghouse import ClearinghouseError, describe_error
+from .clearinghouse import ClearinghouseBatchNotAcceptedError, ClearinghouseError, describe_error
 from .eligibility import EligibilityNotPossibleError, build_270, reject_disposition, summarize_271
 from .eligibility_refresh_plan import (
     PRIMARY_SERVICE_TYPE,
@@ -77,6 +77,12 @@ STALL_AFTER = timedelta(hours=24)
 INVALID_REQUEST = "invalid_request"
 _STALLED = "No answer within 24 hours."
 NO_ANSWER = "no_answer"
+#: A check whose batch the vendor may or may not have taken. Never sent again.
+UNCONFIRMED = "unconfirmed"
+_UNCONFIRMED_TEXT = "The clearinghouse never confirmed it received this check."
+_NO_ANSWER_TEXT = "No answer from the payer."
+#: Submits of one pass the vendor refused whole, before the run fails.
+_SUBMIT_ATTEMPTS = 3
 _PRIMARY: PassKind = "primary"
 #: Passes whose answer is the client's answer, whatever it says.
 _ANSWERING = ("primary", "recheck")
@@ -289,24 +295,25 @@ def _submit(
     pass_row.status = "submitted"
     for start in range(0, len(ready), BATCH_LIMIT):
         chunk = ready[start : start + BATCH_LIMIT]
-        name = f"{run.id}-{pass_row.ordinal}-{len(pass_row.vendor_batch_ids)}"
+        # Unique per pass, and unchanged when a refused chunk is sent again.
+        name = f"{run.id}-{pass_row.ordinal}-{pass_row.submitted}"
         try:
             batch_id = deps.client.submit_eligibility_batch([c for _, c, _ in chunk], name=name)
-        except ClearinghouseError as exc:
-            logger.warning(
-                "eligibility_refresh_submit_failed run_id=%s pass=%s %s",
-                run.id,
-                pass_row.pass_kind,
-                describe_error(exc),
-            )
-            _finish(run, pass_row, "failed", now)
+        except ClearinghouseBatchNotAcceptedError as exc:
+            _log_submit_failure(run, pass_row, exc)
+            _submit_again_later(run, pass_row, now)
             return disclosed
+        except ClearinghouseError as exc:
+            _log_submit_failure(run, pass_row, exc)
+            batch_id = UNCONFIRMED
         for check, _, sent in chunk:
             check.batch_id = batch_id
             disclosed.append(sent)
-        pass_row.vendor_batch_ids = [*pass_row.vendor_batch_ids, batch_id]
+        if batch_id != UNCONFIRMED:
+            pass_row.vendor_batch_ids = [*pass_row.vendor_batch_ids, batch_id]
         pass_row.submitted += len(chunk)
         run.check_count += len(chunk)
+    pass_row.poll_attempts = 0
     pass_row.next_poll_at = now + timedelta(seconds=poll_delay_seconds(0))
     logger.info(
         "eligibility_refresh_submitted run_id=%s pass=%s service_type=%s checks=%d invalid=%d",
@@ -317,6 +324,29 @@ def _submit(
         pass_row.failed_count,
     )
     return disclosed
+
+
+def _log_submit_failure(
+    run: EligibilityRefreshRunRow, pass_row: EligibilityRefreshPassRow, exc: ClearinghouseError
+) -> None:
+    logger.warning(
+        "eligibility_refresh_submit_failed run_id=%s pass=%s %s",
+        run.id,
+        pass_row.pass_kind,
+        describe_error(exc),
+    )
+
+
+def _submit_again_later(
+    run: EligibilityRefreshRunRow, pass_row: EligibilityRefreshPassRow, now: datetime
+) -> None:
+    """Nothing of the refused chunk went out: queue the pass's unsent checks again."""
+    pass_row.poll_attempts += 1
+    if pass_row.poll_attempts >= _SUBMIT_ATTEMPTS:
+        _finish(run, pass_row, "failed", now)
+        return
+    pass_row.status = "planned"
+    pass_row.next_poll_at = now + timedelta(seconds=poll_delay_seconds(pass_row.poll_attempts))
 
 
 def _finish(
@@ -357,7 +387,7 @@ def _run_plans(ctx: _Ctx, run: EligibilityRefreshRunRow, plan: PassPlan | None) 
         )
         session.flush()
         disclosed += _submit(ctx, run, pass_row)
-        if pass_row.status == "failed" or pass_row.submitted:
+        if pass_row.status != "submitted" or pass_row.submitted:
             return disclosed
         pass_row.status, pass_row.finished_at = "complete", now
         plan = _plan(session, run.id)
@@ -500,7 +530,7 @@ def _record(
     deps, now = ctx.deps, ctx.now
     response = result.response
     if response is None:
-        _fail_check(check, item, pass_row, result.failure or NO_ANSWER, "No answer from the payer.")
+        _fail_check(check, item, pass_row, result.failure or NO_ANSWER, _NO_ANSWER_TEXT)
         return
     summary = summarize_271(response, checked_at=now)
     if response.errors:
@@ -619,7 +649,9 @@ def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this 
         )
         return "failed", []
     for check in pending.values():
-        _fail_check(check, items[check.item_id], pass_row, NO_ANSWER, "No answer from the payer.")
+        unsure = check.batch_id == UNCONFIRMED
+        code, text = (UNCONFIRMED, _UNCONFIRMED_TEXT) if unsure else (NO_ANSWER, _NO_ANSWER_TEXT)
+        _fail_check(check, items[check.item_id], pass_row, code, text)
     pass_row.status, pass_row.finished_at = "complete", now
     logger.info(
         "eligibility_refresh_pass_complete run_id=%s pass=%s completed=%d failed=%d",

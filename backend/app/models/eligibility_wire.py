@@ -174,6 +174,7 @@ class EligibilityPlanDates(BaseModel):
     planEnd: str | None = None
     eligibilityBegin: str | None = None
     eligibilityEnd: str | None = None
+    premiumPaidToDateEnd: str | None = None
 
 
 class EligibilityError(BaseModel):
@@ -197,6 +198,18 @@ class EligibilityError(BaseModel):
     possibleResolutions: str | None = None
 
 
+class EligibilityReturnedSubscriber(BaseModel):
+    """The subscriber as the payer has them, which can differ from what was sent."""
+
+    model_config = WIRE_MODEL_CONFIG
+
+    memberId: str | None = None
+    firstName: str | None = None
+    lastName: str | None = None
+    dateOfBirth: str | None = None
+    groupNumber: str | None = None
+
+
 class EligibilityResponse(BaseModel):
     """A 271 response.
 
@@ -205,11 +218,13 @@ class EligibilityResponse(BaseModel):
     limits and "somebody else administers this" all live), and the payer's
     own name and id. An empty ``planStatus`` alone does not mean "no
     coverage": when ``errors`` is non-empty the payer rejected the inquiry
-    and never answered the coverage question.
+    and never answered the coverage question. ``id`` is the vendor's id for
+    this one check; ``meta`` is optional because a batch item need not carry it.
     """
 
     model_config = WIRE_MODEL_CONFIG
 
+    id: str | None = None
     controlNumber: str | None = None
     tradingPartnerServiceId: str | None = None
     planStatus: list[EligibilityPlanStatus] = []
@@ -217,4 +232,5 @@ class EligibilityResponse(BaseModel):
     planDateInformation: EligibilityPlanDates | None = None
     errors: list[EligibilityError] = []
     payer: EligibilityPayer | None = None
-    meta: SubmissionMeta
+    subscriber: EligibilityReturnedSubscriber | None = None
+    meta: SubmissionMeta | None = None

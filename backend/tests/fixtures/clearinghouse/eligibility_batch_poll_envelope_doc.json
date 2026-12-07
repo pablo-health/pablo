@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "batchId": "01932c61-2d4f-7d22-85fa-c7db2e13e771",
+      "submitterTransactionIdentifier": "ABC123456789"
+    },
+    {
+      "batchId": "01932c61-2d4f-7d22-85fa-c7db2e13e771",
+      "submitterTransactionIdentifier": "DEF123456799",
+      "status": "ERROR"
+    }
+  ],
+  "nextPageToken": "01932c61-2d4f-7d22-85fa-c7db2e13e771"
+}

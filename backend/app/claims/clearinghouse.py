@@ -146,6 +146,13 @@ class ClearinghouseReportUnreadableError(ClearinghouseError):
     """
 
 
+class ClearinghouseBatchNotAcceptedError(ClearinghouseError):
+    """A batch submit the vendor's reference says was refused whole: nothing was sent.
+
+    Safe to submit again. Any other submit failure may have been accepted.
+    """
+
+
 class ClearinghouseUnavailableError(ClearinghouseError):
     """The call could not be completed: a network failure, a timeout, or a
     5xx that survived the retry budget."""
@@ -203,8 +210,9 @@ class ClearinghouseClient(Protocol):
     def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
         """Queue up to ``BATCH_LIMIT`` checks; returns the vendor's batch id.
 
-        Never retried: a replay is a second batch, and a second charge. One
-        malformed check refuses the whole batch (:class:`ClearinghouseValidationError`).
+        Never retried here: a replay is a second batch, and a second charge.
+        Raises :class:`ClearinghouseBatchNotAcceptedError` only when the batch
+        is known unsent; any other error leaves it unknown.
         """
         ...
 

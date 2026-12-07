@@ -7,7 +7,7 @@ JSON-in/JSON-out API does that translation for us. ``app.claims.clearinghouse``
 exists as a ``Protocol`` for portability, not because a second vendor is
 planned; this module is the only implementation.
 
-Three hosts, because Stedi splits its healthcare API across them:
+Five hosts, because Stedi splits its healthcare API across them:
 
 * ``healthcare.us.stedi.com`` — eligibility.
 * ``payers.us.stedi.com`` — the payer directory search.
@@ -15,12 +15,13 @@ Three hosts, because Stedi splits its healthcare API across them:
   the inbound 277CA/835 that follow a submission); the 277CA itself is read
   as JSON from the healthcare host's report endpoint.
 * ``enrollments.us.stedi.com`` — provider registration and payer enrollment.
+* ``manager.us.stedi.com`` — batch eligibility: submit, batch status, results.
 
-Those four are the default and are what every real deployment talks to. A
+Those five are the default and are what every real deployment talks to. A
 deployment that has to be answered by something else — the end-to-end
 harness and its stand-in clearinghouse, a recording proxy — says so once, in
 the credentials the adapter is constructed with
-(``ClearinghouseCredentials.base_url``), and all four are then served from
+(``ClearinghouseCredentials.base_url``), and all five are then served from
 that one origin under the same version paths. Where to point the adapter is
 a property of the deployment's clearinghouse account, which is why it rides
 with the credentials rather than on a second configuration path of its own.
@@ -44,7 +45,8 @@ original is still in flight surfaces as ``ClearinghouseInFlightError`` and is
 deliberately not retried here; the caller decides when to resend. Provider
 registration and enrollment creation carry no such key and stay
 ``Idempotency.UNSAFE``: only a failure that never reached the network (DNS,
-connection refused) is retried automatically.
+connection refused) is retried automatically. A batch eligibility submit is
+not retried at all: it carries no key, and a replay is a second batch.
 
 Logging here is limited to what the module docstring for ``app.claims``
 allows: claim control numbers, claim/transaction state, payer id, trace id,
@@ -61,12 +63,13 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from urllib.parse import urlsplit
 
 import httpx
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
-    from ..models.eligibility_refresh import BatchCheck, BatchPoll
+    from ..models.eligibility_refresh import BatchCheck
     from .credentials import ClearinghouseCredentials
 
 from ..models.claims_transport import (
@@ -85,10 +88,12 @@ from ..models.claims_transport import (
     TransactionDocument,
     TransactionPage,
 )
+from ..models.eligibility_refresh import BatchCheckResult, BatchPoll
 from ..models.eligibility_wire import EligibilityRequest, EligibilityResponse
 from ..reliability import HTTP_REQUEST, Idempotency, RetryExhaustedError, call_with_retry
 from .clearinghouse import (
     ClearinghouseAccessDeniedError,
+    ClearinghouseBatchNotAcceptedError,
     ClearinghouseError,
     ClearinghouseInFlightError,
     ClearinghouseNotFoundError,
@@ -114,24 +119,26 @@ HEALTHCARE_API_BASE = "https://healthcare.us.stedi.com/2024-04-01"
 PAYERS_API_BASE = "https://payers.us.stedi.com/2024-04-01"
 CORE_API_BASE = "https://core.us.stedi.com/2023-08-01"
 ENROLLMENTS_API_BASE = "https://enrollments.us.stedi.com/2024-09-01"
+MANAGER_API_BASE = "https://manager.us.stedi.com/2024-04-01"
 
 
 @dataclass(frozen=True, slots=True)
 class ApiBases:
-    """The four bases one adapter instance sends to, one per vendor host."""
+    """The bases one adapter instance sends to, one per vendor host."""
 
     healthcare: str
     payers: str
     core: str
     enrollments: str
+    manager: str
 
     @classmethod
     def resolve(cls, base_url: str | None) -> ApiBases:
-        """The vendor's own hosts, or all four served from ``base_url``.
+        """The vendor's own hosts, or all five served from ``base_url``.
 
         A configured base URL replaces the hostname only: the version
         segment is part of the API's identity rather than of the host, so a
-        stand-in that answers for all four (as the end-to-end harness's
+        stand-in that answers for all five (as the end-to-end harness's
         does) is still addressed at ``/2024-04-01/payers/search`` and
         friends.
         """
@@ -143,6 +150,7 @@ class ApiBases:
             payers=root + urlsplit(PAYERS_API_BASE).path,
             core=root + urlsplit(CORE_API_BASE).path,
             enrollments=root + urlsplit(ENROLLMENTS_API_BASE).path,
+            manager=root + urlsplit(MANAGER_API_BASE).path,
         )
 
 
@@ -152,6 +160,7 @@ DEFAULT_API_BASES = ApiBases(
     payers=PAYERS_API_BASE,
     core=CORE_API_BASE,
     enrollments=ENROLLMENTS_API_BASE,
+    manager=MANAGER_API_BASE,
 )
 
 _REQUEST_TIMEOUT_SECONDS = 20.0
@@ -171,8 +180,12 @@ _HTTP_UNPROCESSABLE = 422
 
 #: The feed's page size; the vendor allows up to 500.
 _TRANSACTION_PAGE_SIZE = 100
-#: The engine drives batch eligibility; this adapter does not speak it yet.
-_BATCH_NOT_WIRED = "Batch eligibility is not available through this clearinghouse yet."
+#: Above 20 the vendor wants gzip asked for; 20 keeps a page well under its 6 MB cap.
+_BATCH_PAGE_SIZE = 20
+#: Batch states after which no check of the batch will change.
+_BATCH_SETTLED = frozenset({"COMPLETED", "COMPLETED_WITH_ERRORS", "VALIDATION_FAILED"})
+#: ``BatchCheckResult.failure`` for a poll item that carries no 271 to read.
+BATCH_ITEM_UNREADABLE = "vendor_error"
 
 #: Error codes the vendor's JSON error envelope (``{"code": ..., "message": ...}``)
 #: uses for the failure modes this adapter has typed exceptions for.
@@ -254,6 +267,18 @@ def _raise_for_error_envelope(response: httpx.Response) -> NoReturn:
     )
 
 
+def _batch_result(item: dict[str, Any]) -> BatchCheckResult:
+    """One poll item: a 271 with the batch's fields beside it, or the vendor's error."""
+    check_id = str(item.get("submitterTransactionIdentifier") or "")
+    if item.get("status") and not item.get("errors") and not item.get("planStatus"):
+        return BatchCheckResult(check_id=check_id, failure=BATCH_ITEM_UNREADABLE)
+    try:
+        response = EligibilityResponse.model_validate(item)
+    except ValidationError:
+        return BatchCheckResult(check_id=check_id, failure=BATCH_ITEM_UNREADABLE)
+    return BatchCheckResult(check_id=check_id, response=response)
+
+
 class StediClearinghouseClient:
     """``ClearinghouseClient`` backed by Stedi's JSON healthcare API.
 
@@ -263,7 +288,7 @@ class StediClearinghouseClient:
     connection reuse works the same way it would in production.
 
     Where the calls go is read off ``credentials.base_url`` once here: unset
-    (the ordinary case) means the vendor's own four hosts.
+    (the ordinary case) means the vendor's own five hosts.
     """
 
     def __init__(
@@ -357,19 +382,77 @@ class StediClearinghouseClient:
         )
         return EligibilityResponse.model_validate(response.json())
 
-    def submit_eligibility_batch(
-        self,
-        checks: list[BatchCheck],  # noqa: ARG002 — argument documents the protocol's shape
-        *,
-        name: str,  # noqa: ARG002
-    ) -> str:
-        raise ClearinghouseError(_BATCH_NOT_WIRED)
+    def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        """POST the batch once, outside the retry engine: a replay would be a second batch.
 
-    def poll_eligibility_batch(
-        self,
-        batch_id: str,  # noqa: ARG002 — argument documents the protocol's shape
-    ) -> BatchPoll:
-        raise ClearinghouseError(_BATCH_NOT_WIRED)
+        The vendor's reference says a 400 refuses the whole batch, and a
+        connection that never opened sent nothing; those two are
+        :class:`ClearinghouseBatchNotAcceptedError`. It says nothing of a 429
+        or any other answer, so those may have been taken.
+        """
+        url = f"{self._bases.manager}/eligibility-manager/batch-eligibility"
+        body = {
+            "name": name,
+            "items": [
+                {
+                    "submitterTransactionIdentifier": c.check_id,
+                    **c.request.model_dump(exclude_none=True),
+                }
+                for c in checks
+            ],
+        }
+        try:
+            response = self._client.post(url, json=body, headers=self._headers())
+        except httpx.ConnectError as exc:
+            raise ClearinghouseBatchNotAcceptedError("could not connect") from exc
+        except httpx.RequestError as exc:
+            raise ClearinghouseUnavailableError(type(exc).__name__) from exc
+        if response.status_code == _HTTP_BAD_REQUEST:
+            raise ClearinghouseBatchNotAcceptedError("the vendor refused the batch")
+        if response.status_code != httpx.codes.OK:
+            _raise_for_error_envelope(response)
+        batch_id = response.json().get("batchId")
+        if not isinstance(batch_id, str) or not batch_id:
+            raise ClearinghouseUnavailableError("the batch answer carried no batchId")
+        logger.info("clearinghouse_batch_submitted batch_id=%s checks=%d", batch_id, len(checks))
+        return batch_id
+
+    def poll_eligibility_batch(self, batch_id: str) -> BatchPoll:
+        """The batch's results once the vendor says it is settled; nothing before.
+
+        Results are read only when the batch status is settled, so a pass is
+        not paged through again on every poll. Finished also needs every
+        check's result to have appeared, which the vendor says can lag.
+        """
+        response = self._get(f"{self._bases.manager}/eligibility-manager/batch/{batch_id}")
+        if response.status_code != httpx.codes.OK:
+            _raise_for_error_envelope(response)
+        status = response.json()
+        if status.get("status") not in _BATCH_SETTLED:
+            return BatchPoll(results=[], finished=False)
+        results: list[BatchCheckResult] = []
+        params: dict[str, Any] = {"batchId": batch_id, "pageSize": _BATCH_PAGE_SIZE}
+        while True:
+            page = self._get(
+                f"{self._bases.manager}/eligibility-manager/polling/batch-eligibility",
+                params=params,
+            )
+            if page.status_code != httpx.codes.OK:
+                _raise_for_error_envelope(page)
+            body = page.json()
+            results += [_batch_result(item) for item in body.get("items", [])]
+            token = body.get("nextPageToken")
+            if not token:
+                break
+            params = {**params, "pageToken": token}
+        finished = len(results) >= int(status.get("totalCount") or 0)
+        logger.info(
+            "clearinghouse_batch_polled batch_id=%s status=%s results=%d",
+            batch_id,
+            status.get("status"),
+            len(results),
+        )
+        return BatchPoll(results=results, finished=finished)
 
     def submit_claim(
         self, req: ClaimSubmissionRequest, *, idempotency_key: str
