@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Header's account menu sign-out. It must end on a navigation to the logout
+ * The account menu's sign-out. It must end on a navigation to the logout
  * path whatever the provider sign-out does: a session that has gone stale
  * cannot complete an API call, and the click is the only way out the user
  * has. The query cache is still cleared first, so a page restored by Back
@@ -23,7 +23,7 @@ vi.mock("@/components/theme/ThemeMenu", () => ({
   ThemeMenu: () => null,
 }))
 
-import { Header } from "../Header"
+import { UserMenu } from "../UserMenu"
 
 let assignSpy: ReturnType<typeof vi.fn>
 
@@ -47,9 +47,9 @@ function clickSignOut() {
   fireEvent.click(screen.getByText("Sign out"))
 }
 
-describe("Header sign-out", () => {
+describe("UserMenu sign-out", () => {
   it("signs the provider out, then navigates to the logout path", async () => {
-    renderWithProviders(<Header user={{ name: "Ann" }} />)
+    renderWithProviders(<UserMenu user={{ name: "Ann" }} />)
 
     clickSignOut()
 
@@ -58,7 +58,7 @@ describe("Header sign-out", () => {
   })
 
   it("clears the query cache before navigating", async () => {
-    const { queryClient } = renderWithProviders(<Header user={{ name: "Ann" }} />)
+    const { queryClient } = renderWithProviders(<UserMenu user={{ name: "Ann" }} />)
     queryClient.setQueryData(["patients"], [{ id: "1" }])
     expect(queryClient.getQueryCache().getAll()).toHaveLength(1)
 
@@ -70,7 +70,7 @@ describe("Header sign-out", () => {
 
   it("still navigates when the provider sign-out fails", async () => {
     signOut.mockRejectedValue(new Error("network down"))
-    renderWithProviders(<Header user={{ name: "Ann" }} />)
+    renderWithProviders(<UserMenu user={{ name: "Ann" }} />)
 
     clickSignOut()
 
@@ -80,7 +80,7 @@ describe("Header sign-out", () => {
   it("still navigates when the provider sign-out never settles", async () => {
     vi.useFakeTimers()
     signOut.mockReturnValue(new Promise<void>(() => {}))
-    renderWithProviders(<Header user={{ name: "Ann" }} />)
+    renderWithProviders(<UserMenu user={{ name: "Ann" }} />)
 
     clickSignOut()
     await vi.advanceTimersByTimeAsync(HARD_SIGN_OUT_BUDGET_MS - 1)

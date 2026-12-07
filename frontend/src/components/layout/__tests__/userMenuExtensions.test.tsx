@@ -3,7 +3,7 @@
 /**
  * The user-menu merge slot. The base build ships it empty, so the account
  * menu is exactly what it was before the slot existed — an item appearing
- * here would appear in every downstream build's header.
+ * here would appear in every downstream build's account menu.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { fireEvent, screen } from "@testing-library/react"
@@ -20,7 +20,7 @@ vi.mock("@/components/theme/ThemeMenu", () => ({
   ThemeMenu: () => null,
 }))
 
-import { Header } from "../Header"
+import { UserMenu } from "../UserMenu"
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -32,7 +32,7 @@ describe("user-menu merge slot", () => {
   })
 
   it("leaves Sign out as the only action in the menu", () => {
-    renderWithProviders(<Header user={{ name: "Ann" }} />)
+    renderWithProviders(<UserMenu user={{ name: "Ann" }} />)
     fireEvent.click(screen.getByLabelText("Open user menu"))
 
     expect(screen.getByText("Sign out")).toBeInTheDocument()

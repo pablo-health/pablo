@@ -14,6 +14,7 @@ import { NavBadge } from "./NavBadge"
 import { PabloNote } from "./PabloNote"
 import { SidebarCard } from "./SidebarCard"
 import { SidebarFooter } from "./SidebarFooter"
+import type { MenuUser } from "./UserMenu"
 import { clinicianNavigation, settingsItem, type NavItem } from "./sidebarExtensions"
 import { useNavVisibility } from "./sidebarVisibility"
 
@@ -25,9 +26,11 @@ interface SidebarProps {
    * Honoured here; consumed by the SaaS overlay via `sidebarExtensions.ts`.
    */
   hideClinicianMenus?: boolean
+  /** The signed-in account; its menu sits in the footer. */
+  user?: MenuUser
 }
 
-export function Sidebar({ isAdmin = false, hideClinicianMenus = false }: SidebarProps) {
+export function Sidebar({ isAdmin = false, hideClinicianMenus = false, user }: SidebarProps) {
   const pathname = usePathname()
   const isVisible = useNavVisibility()
 
@@ -54,7 +57,7 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus = false }: Sidebar
       {/* The chart menu needs the room; the tip and card belong to the main menu. */}
       {!chartId && <SidebarCard />}
       {!chartId && <PabloNote />}
-      <SidebarFooter />
+      <SidebarFooter user={user} />
     </div>
   )
 }
@@ -63,7 +66,7 @@ function MainMenu({ items, isAdmin }: { items: NavItem[]; isAdmin: boolean }) {
   const pathname = usePathname()
   const people = usePeopleTerm()
   return (
-    <nav aria-label="Main navigation" className="flex-1 space-y-1 px-3 py-4">
+    <nav aria-label="Main navigation" className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">
       {items.map((item) => {
         const isActive = pathname === item.href
         return (
