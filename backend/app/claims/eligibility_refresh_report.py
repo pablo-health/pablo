@@ -29,7 +29,7 @@ from ..models.eligibility_refresh import (
     RefreshReportRow,
     ReportGroup,
 )
-from .eligibility_refresh import RefreshRunOpenError
+from .eligibility_refresh import _ANSWERING, RefreshRunOpenError
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -77,10 +77,16 @@ def _groups(
 
 
 def _error_code(
-    item: EligibilityRefreshItemRow, summary: EligibilitySummary | None, sent: bool
+    item: EligibilityRefreshItemRow,
+    summary: EligibilitySummary | None,
+    asked: EligibilityRefreshCheckRow | None,
 ) -> str | None:
-    # A run that stops fails its unsent checks as unanswered; the payer was never asked.
-    if summary is None and not sent and item.error_code in (None, _NO_ANSWER):
+    """``asked`` is the item's check in its latest primary or recheck pass."""
+    # A stopped run fails its unsent checks as unanswered, and a refused recheck keeps
+    # the older answer's code; either way the payer was never asked this time.
+    if (asked is None or asked.batch_id is None) and (
+        item.error_code in (None, _NO_ANSWER) or (asked is not None and asked.status == "pending")
+    ):
         return _NOT_SENT
     if item.error_code:
         return item.error_code
@@ -96,7 +102,7 @@ def _row(
     patient: PatientRow,
     plan_on_file: str | None,
     answered: EligibilityRefreshPassRow | None,
-    sent: bool,
+    asked: EligibilityRefreshCheckRow | None,
 ) -> RefreshReportRow:
     summary = EligibilitySummary.model_validate(item.summary) if item.summary else None
     kind: PassKind | None = answered.pass_kind if answered else None  # type: ignore[assignment]  # CHECK constraint
@@ -119,7 +125,7 @@ def _row(
         coinsurance_pct=summary.coinsurance_pct if summary else None,
         deductible_remaining_cents=summary.deductible_remaining_cents if summary else None,
         carveout_name=carveout,
-        error_code=_error_code(item, summary, sent),
+        error_code=_error_code(item, summary, asked),
         error_detail=item.error_text,
     )
 
@@ -146,20 +152,20 @@ def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
         .where(EligibilityRefreshItemRow.run_id == run_id)
         .order_by(PatientRow.last_name_lower, PatientRow.first_name_lower, PatientRow.id)
     ).all()
-    sent = session.scalars(
-        select(EligibilityRefreshCheckRow.item_id)
+    checks = session.scalars(
+        select(EligibilityRefreshCheckRow)
         .join(
             EligibilityRefreshItemRow,
             EligibilityRefreshItemRow.id == EligibilityRefreshCheckRow.item_id,
         )
-        .where(
-            EligibilityRefreshItemRow.run_id == run_id,
-            EligibilityRefreshCheckRow.batch_id.is_not(None),
-        )
+        .where(EligibilityRefreshItemRow.run_id == run_id)
     ).all()
-    sent_items = set(sent)
+    asked: dict[str, EligibilityRefreshCheckRow] = {}
+    for check in sorted(checks, key=lambda c: passes[c.pass_id].ordinal):
+        if passes[check.pass_id].pass_kind in _ANSWERING:
+            asked[check.item_id] = check
     rows = [
-        _row(item, patient, plan, passes.get(item.answered_by_pass_id or ""), item.id in sent_items)
+        _row(item, patient, plan, passes.get(item.answered_by_pass_id or ""), asked.get(item.id))
         for item, patient, plan in found
     ]
     rows.sort(key=lambda r: _ORDER.index(r.group))
@@ -168,7 +174,7 @@ def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
         started_at=run.started_at,
         finished_at=run.finished_at,
         clients_checked=len(rows),
-        check_count=len(sent),
+        check_count=sum(1 for c in checks if c.batch_id is not None),
         needs_action=sum(1 for r in rows if r.group != "active"),
         rows=rows,
     )

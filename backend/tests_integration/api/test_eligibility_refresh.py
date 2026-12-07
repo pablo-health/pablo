@@ -641,6 +641,36 @@ def test_a_check_a_stopped_run_never_sent_is_reported_not_sent(session: Session)
     assert report.check_count == 1
 
 
+def test_a_recheck_a_stopped_run_never_sent_is_reported_not_sent(session: Session) -> None:
+    client = _Batches()
+    deps = _deps(session, client)
+    cov = _seed(session, "ACTIVE", "BADID")
+    run, _ = start_run(session, deps, _USER, _START)
+    assert _collect_until_settled(session, deps, run.id, _START) == "complete"
+    session.get(PatientCoverageRow, cov["BADID"]).member_id = "FIXED"  # type: ignore[union-attr]
+    later = _START + timedelta(days=1)
+    recheck(session, deps, _USER, run.id, later)
+    # The recheck stops before its check goes out; the item still holds the 72 answer.
+    recheck_pass = session.scalars(
+        select(EligibilityRefreshPassRow).where(
+            EligibilityRefreshPassRow.run_id == run.id,
+            EligibilityRefreshPassRow.pass_kind == "recheck",
+        )
+    ).one()
+    session.scalars(
+        select(EligibilityRefreshCheckRow).where(
+            EligibilityRefreshCheckRow.pass_id == recheck_pass.id
+        )
+    ).one().batch_id = None
+    fail_run(session, run.id, later, "The admin who started this refresh left.")
+    report = report_view(session, run.id)
+    assert report is not None
+    patients = {m: session.get(PatientCoverageRow, c).patient_id for m, c in cov.items()}  # type: ignore[union-attr]
+    codes = {r.patient_id: r.error_code for r in report.rows}
+    assert codes == {patients["ACTIVE"]: None, patients["BADID"]: "not_sent"}
+    assert report.check_count == 2
+
+
 def test_a_client_in_two_groups_is_listed_once_with_the_other_noted(session: Session) -> None:
     run_id, patients = _report_run(session, "CARVE")
     item = session.scalars(
