@@ -494,6 +494,10 @@ class FloatingBlockExceptionRequest(BaseModel):
 
 # --- Appointment type models ---
 
+# Past these the booking-window arithmetic overflows a datetime or the column.
+MAX_NOTICE_HOURS = 8760  # one year
+MAX_HORIZON_DAYS = 730  # two years
+
 
 class CreateAppointmentTypeRequest(BaseModel):
     """Request to create an appointment type.
@@ -511,9 +515,9 @@ class CreateAppointmentTypeRequest(BaseModel):
     cpt: str | None = Field(None, max_length=10)
     audience: Literal["new", "existing", "both"] = "existing"
     #: None means "use the practice default"; 0 means "no notice needed".
-    min_notice_hours: int | None = Field(None, ge=0)
+    min_notice_hours: int | None = Field(None, ge=0, le=MAX_NOTICE_HOURS)
     earliest_offer_business_days: int = Field(0, ge=0)
-    horizon: int = Field(10, gt=0)
+    horizon: int = Field(10, gt=0, le=MAX_HORIZON_DAYS)
     horizon_unit: Literal["business", "days"] = "days"
     self_bookable: bool = False
     offerable: bool = True
@@ -525,13 +529,8 @@ class CreateAppointmentTypeRequest(BaseModel):
 
 
 class UpdateAppointmentTypeRequest(BaseModel):
-    """Request to update an appointment type.
-
-    Every field is optional; an omitted field is left alone. Note this makes
-    ``min_notice_hours`` ambiguous between "unchanged" and "clear it back to
-    the practice default" — callers clear it by sending ``null`` explicitly,
-    which the route distinguishes via ``exclude_unset``.
-    """
+    """Every field is optional and an omitted one is left alone; an explicit
+    ``null`` ``min_notice_hours`` clears it back to the practice default."""
 
     name: str | None = Field(None, min_length=1, max_length=100)
     default_fee_cents: int | None = Field(None, ge=0)
@@ -540,9 +539,9 @@ class UpdateAppointmentTypeRequest(BaseModel):
     #: Changing the duration never touches it.
     cpt: str | None = Field(None, max_length=10)
     audience: Literal["new", "existing", "both"] | None = None
-    min_notice_hours: int | None = Field(None, ge=0)
+    min_notice_hours: int | None = Field(None, ge=0, le=MAX_NOTICE_HOURS)
     earliest_offer_business_days: int | None = Field(None, ge=0)
-    horizon: int | None = Field(None, gt=0)
+    horizon: int | None = Field(None, gt=0, le=MAX_HORIZON_DAYS)
     horizon_unit: Literal["business", "days"] | None = None
     self_bookable: bool | None = None
     offerable: bool | None = None
@@ -613,8 +612,8 @@ class SchedulingPolicyResponse(BaseModel):
 class UpdateSchedulingPolicyRequest(BaseModel):
     """Partial update. An omitted field keeps its current value."""
 
-    min_notice_hours: int | None = Field(None, ge=0)
-    max_horizon_days: int | None = Field(None, gt=0)
+    min_notice_hours: int | None = Field(None, ge=0, le=MAX_NOTICE_HOURS)
+    max_horizon_days: int | None = Field(None, gt=0, le=MAX_HORIZON_DAYS)
     cancel_cutoff_hours: int | None = Field(None, ge=0)
     reschedule_cutoff_hours: int | None = Field(None, ge=0)
     pending_hold_hours: int | None = Field(None, gt=0)

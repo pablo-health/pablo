@@ -138,6 +138,17 @@ class TestRequestValidation:
         with pytest.raises(ValidationError):
             CreateAppointmentTypeRequest(name="X", min_notice_hours=-1)
 
+    @pytest.mark.parametrize("model", [CreateAppointmentTypeRequest, UpdateAppointmentTypeRequest])
+    def test_a_year_of_notice_and_two_years_ahead_are_the_limits(
+        self, model: type[CreateAppointmentTypeRequest] | type[UpdateAppointmentTypeRequest]
+    ) -> None:
+        # Past these, the portal's now + notice overflows and every booking fails.
+        assert model(name="X", min_notice_hours=8760, horizon=730)
+        with pytest.raises(ValidationError):
+            model(name="X", min_notice_hours=8761)
+        with pytest.raises(ValidationError):
+            model(name="X", horizon=731)
+
 
 class TestPartialUpdate:
     """PATCH touches only what the caller sent."""

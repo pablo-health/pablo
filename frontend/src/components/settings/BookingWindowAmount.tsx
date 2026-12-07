@@ -12,18 +12,20 @@ export interface WindowUnit {
   many: string
   /** How many stored units (hours or days) one of these is. */
   size: number
+  /** The largest count the API accepts in this unit (a year of notice, two years ahead). */
+  max: number
 }
 
 export const NOTICE_UNITS: WindowUnit[] = [
-  { value: "hours", one: "hour", many: "hours", size: 1 },
-  { value: "days", one: "day", many: "days", size: 24 },
-  { value: "weeks", one: "week", many: "weeks", size: 168 },
+  { value: "hours", one: "hour", many: "hours", size: 1, max: 8760 },
+  { value: "days", one: "day", many: "days", size: 24, max: 365 },
+  { value: "weeks", one: "week", many: "weeks", size: 168, max: 52 },
 ]
 
 export const HORIZON_UNITS: WindowUnit[] = [
-  { value: "days", one: "day", many: "days", size: 1 },
-  { value: "weeks", one: "week", many: "weeks", size: 7 },
-  { value: "months", one: "month", many: "months", size: 30 },
+  { value: "days", one: "day", many: "days", size: 1, max: 730 },
+  { value: "weeks", one: "week", many: "weeks", size: 7, max: 104 },
+  { value: "months", one: "month", many: "months", size: 30, max: 24 },
 ]
 
 /** The largest unit that divides `total` evenly: 60 days is 2 months, 10 is 10 days. */
@@ -82,13 +84,14 @@ export function BookingWindowAmount({
     })
   }
 
-  function typedCount(): number | undefined {
+  function typedCount(max = Infinity): number | undefined {
     const count = Number(text)
-    return text != null && text.trim() !== "" && Number.isInteger(count) && count >= min ? count : undefined
+    const valid = text != null && text.trim() !== "" && Number.isInteger(count)
+    return valid && count >= min && count <= max ? count : undefined
   }
 
   function commitText() {
-    const count = typedCount()
+    const count = typedCount(split?.unit.max)
     setText(null)
     if (split && count !== undefined) send(count * split.unit.size)
   }
@@ -99,7 +102,8 @@ export function BookingWindowAmount({
     // The number stays and the unit changes; from the default, its number.
     const count = typedCount() ?? (split ?? splitAmount(defaultTotal ?? 1, units)).count
     setText(null)
-    send(count * unit.size)
+    // 50 days becomes 24 months, not 50, rather than a save the API refuses.
+    send(Math.min(count, unit.max) * unit.size)
   }
 
   return (
@@ -109,6 +113,7 @@ export function BookingWindowAmount({
           type="number"
           inputMode="numeric"
           min={min}
+          max={split.unit.max}
           className="w-20"
           aria-label={`${label}: number`}
           value={text ?? String(split.count)}
