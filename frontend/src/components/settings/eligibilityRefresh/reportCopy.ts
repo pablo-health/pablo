@@ -64,6 +64,9 @@ const FAILURES: [codes: string[], text: string][] = [
   [["79"], "The payer ID on file may be wrong: check the payer on this plan."],
   [["42", "80", "no_answer", "no_payer_response"], NOT_ANSWERED],
   [["unknown_status"], "The payer answered without saying whether the plan is active. Check by phone."],
+  [["not_sent"], "Not sent: the refresh stopped before this check went out."],
+  // Never sent again on its own, so the next step is the phone.
+  [["unconfirmed"], "This check may not have reached the payer. Check by phone."],
 ]
 
 function failureText(row: RefreshReportRow): string {

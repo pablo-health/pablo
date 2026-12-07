@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, get_args
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from ..db.eligibility_refresh_models import (
     OPEN_RUN_STATUSES,
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 _ORDER: tuple[ReportGroup, ...] = get_args(ReportGroup)
 _NO_ANSWER = "no_answer"
+_NOT_SENT = "not_sent"
 _UNKNOWN_STATUS = "unknown_status"
 
 
@@ -75,7 +76,12 @@ def _groups(
     return [g for g in _ORDER if g in found]
 
 
-def _error_code(item: EligibilityRefreshItemRow, summary: EligibilitySummary | None) -> str | None:
+def _error_code(
+    item: EligibilityRefreshItemRow, summary: EligibilitySummary | None, sent: bool
+) -> str | None:
+    # A run that stops fails its unsent checks as unanswered; the payer was never asked.
+    if summary is None and not sent and item.error_code in (None, _NO_ANSWER):
+        return _NOT_SENT
     if item.error_code:
         return item.error_code
     if summary is None:
@@ -90,6 +96,7 @@ def _row(
     patient: PatientRow,
     plan_on_file: str | None,
     answered: EligibilityRefreshPassRow | None,
+    sent: bool,
 ) -> RefreshReportRow:
     summary = EligibilitySummary.model_validate(item.summary) if item.summary else None
     kind: PassKind | None = answered.pass_kind if answered else None  # type: ignore[assignment]  # CHECK constraint
@@ -112,7 +119,7 @@ def _row(
         coinsurance_pct=summary.coinsurance_pct if summary else None,
         deductible_remaining_cents=summary.deductible_remaining_cents if summary else None,
         carveout_name=carveout,
-        error_code=_error_code(item, summary),
+        error_code=_error_code(item, summary, sent),
         error_detail=item.error_text,
     )
 
@@ -139,14 +146,8 @@ def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
         .where(EligibilityRefreshItemRow.run_id == run_id)
         .order_by(PatientRow.last_name_lower, PatientRow.first_name_lower, PatientRow.id)
     ).all()
-    rows = [
-        _row(item, patient, plan, passes.get(item.answered_by_pass_id or ""))
-        for item, patient, plan in found
-    ]
-    rows.sort(key=lambda r: _ORDER.index(r.group))
-    sent = session.scalar(
-        select(func.count())
-        .select_from(EligibilityRefreshCheckRow)
+    sent = session.scalars(
+        select(EligibilityRefreshCheckRow.item_id)
         .join(
             EligibilityRefreshItemRow,
             EligibilityRefreshItemRow.id == EligibilityRefreshCheckRow.item_id,
@@ -155,13 +156,19 @@ def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
             EligibilityRefreshItemRow.run_id == run_id,
             EligibilityRefreshCheckRow.batch_id.is_not(None),
         )
-    )
+    ).all()
+    sent_items = set(sent)
+    rows = [
+        _row(item, patient, plan, passes.get(item.answered_by_pass_id or ""), item.id in sent_items)
+        for item, patient, plan in found
+    ]
+    rows.sort(key=lambda r: _ORDER.index(r.group))
     return RefreshReportResponse(
         run_id=run.id,
         started_at=run.started_at,
         finished_at=run.finished_at,
         clients_checked=len(rows),
-        check_count=sent or 0,
+        check_count=len(sent),
         needs_action=sum(1 for r in rows if r.group != "active"),
         rows=rows,
     )

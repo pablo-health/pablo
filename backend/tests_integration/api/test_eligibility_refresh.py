@@ -35,6 +35,7 @@ from app.claims.eligibility_refresh import (
 from app.claims.eligibility_refresh_report import report_view
 from app.db import arm_current_user_id, set_tenant_schema
 from app.db.eligibility_refresh_models import (
+    EligibilityRefreshCheckRow,
     EligibilityRefreshItemRow,
     EligibilityRefreshPassRow,
 )
@@ -620,6 +621,24 @@ def test_the_report_puts_each_client_in_the_first_group_that_applies(session: Se
     assert report.check_count == 11  # 8 primary, the carve-out, then CF and A6 for THIN
     assert rows["BADID"].first_name == "Client"
     assert latest_run_id(session) == run_id
+
+
+def test_a_check_a_stopped_run_never_sent_is_reported_not_sent(session: Session) -> None:
+    deps = _deps(session, _Batches())
+    cov = _seed(session, "ACTIVE", "INACTIVE")
+    run, _ = start_run(session, deps, _USER, _START)
+    # The run stops with one check out and one still waiting to go.
+    unsent = _items(session, run.id)[cov["INACTIVE"]]
+    session.scalars(
+        select(EligibilityRefreshCheckRow).where(EligibilityRefreshCheckRow.item_id == unsent.id)
+    ).one().batch_id = None
+    fail_run(session, run.id, _START, "The admin who started this refresh left.")
+    report = report_view(session, run.id)
+    assert report is not None
+    codes = {r.patient_id: r.error_code for r in report.rows}
+    patients = {m: session.get(PatientCoverageRow, c).patient_id for m, c in cov.items()}  # type: ignore[union-attr]
+    assert codes == {patients["ACTIVE"]: "no_answer", patients["INACTIVE"]: "not_sent"}
+    assert report.check_count == 1
 
 
 def test_a_client_in_two_groups_is_listed_once_with_the_other_noted(session: Session) -> None:
