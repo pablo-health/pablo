@@ -46,7 +46,12 @@ from ..models.eligibility_refresh import (
     RefreshPassResponse,
     RefreshRunResponse,
 )
-from .clearinghouse import ClearinghouseBatchNotAcceptedError, ClearinghouseError, describe_error
+from .clearinghouse import (
+    ClearinghouseAccessDeniedError,
+    ClearinghouseBatchNotAcceptedError,
+    ClearinghouseError,
+    describe_error,
+)
 from .eligibility import EligibilityNotPossibleError, build_270, reject_disposition, summarize_271
 from .eligibility_refresh_plan import (
     PRIMARY_SERVICE_TYPE,
@@ -302,6 +307,11 @@ def _submit(
         except ClearinghouseBatchNotAcceptedError as exc:
             _log_submit_failure(run, pass_row, exc)
             _submit_again_later(run, pass_row, now)
+            return disclosed
+        except ClearinghouseAccessDeniedError as exc:
+            # Nobody was asked, and a resend gets the same answer.
+            _log_submit_failure(run, pass_row, exc)
+            _finish(run, pass_row, "failed", now)
             return disclosed
         except ClearinghouseError as exc:
             _log_submit_failure(run, pass_row, exc)

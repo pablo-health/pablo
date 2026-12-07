@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from app.claims.clearinghouse import (
+    ClearinghouseAccessDeniedError,
     ClearinghouseBatchNotAcceptedError,
     ClearinghouseRateLimitedError,
     ClearinghouseUnavailableError,
@@ -144,6 +145,18 @@ class TestSubmit:
 
         with pytest.raises(ClearinghouseBatchNotAcceptedError):
             _client(handler).submit_eligibility_batch([_check("a")], name="n")
+
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_a_refused_key_is_access_denied_and_sent_once(self, status: int) -> None:
+        calls: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request)
+            return httpx.Response(status, json={"message": "nope"})
+
+        with pytest.raises(ClearinghouseAccessDeniedError):
+            _client(handler).submit_eligibility_batch([_check("a")], name="n")
+        assert len(calls) == 1
 
     def test_a_connection_that_never_opened_sent_nothing(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:

@@ -173,6 +173,7 @@ _DEFAULT_PAYER_SEARCH_PAGE_SIZE = 25
 
 _HTTP_TOO_MANY_REQUESTS = 429
 _HTTP_BAD_REQUEST = 400
+_HTTP_UNAUTHORIZED = 401
 _HTTP_FORBIDDEN = 403
 _HTTP_NOT_FOUND = 404
 _HTTP_CONFLICT = 409
@@ -387,8 +388,10 @@ class StediClearinghouseClient:
 
         The vendor's reference says a 400 refuses the whole batch, and a
         connection that never opened sent nothing; those two are
-        :class:`ClearinghouseBatchNotAcceptedError`. It says nothing of a 429
-        or any other answer, so those may have been taken.
+        :class:`ClearinghouseBatchNotAcceptedError`. A 401 or 403 never got past
+        authentication and will not change on a resend:
+        :class:`ClearinghouseAccessDeniedError`. It says nothing of a 429 or any
+        other answer, so those may have been taken.
         """
         url = f"{self._bases.manager}/eligibility-manager/batch-eligibility"
         body = {
@@ -409,6 +412,10 @@ class StediClearinghouseClient:
             raise ClearinghouseUnavailableError(type(exc).__name__) from exc
         if response.status_code == _HTTP_BAD_REQUEST:
             raise ClearinghouseBatchNotAcceptedError("the vendor refused the batch")
+        if response.status_code in (_HTTP_UNAUTHORIZED, _HTTP_FORBIDDEN):
+            raise ClearinghouseAccessDeniedError(
+                f"the vendor refused the key: {response.status_code}"
+            )
         if response.status_code != httpx.codes.OK:
             _raise_for_error_envelope(response)
         batch_id = response.json().get("batchId")

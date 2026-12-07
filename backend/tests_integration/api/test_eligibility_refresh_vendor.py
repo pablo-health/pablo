@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from app.claims.clearinghouse import (
+    ClearinghouseAccessDeniedError,
     ClearinghouseBatchNotAcceptedError,
     ClearinghouseError,
     ClearinghouseUnavailableError,
@@ -139,6 +140,28 @@ def test_a_submit_refused_every_time_fails_the_run(
     assert _collect_until_settled(session, deps, run.id, _START) == "failed"
     assert double.attempts == 3
     assert double.batches == {}
+
+
+class _KeyRefused(_Batches):
+    def __init__(self) -> None:
+        super().__init__()
+        self.attempts = 0
+
+    def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        self.attempts += 1
+        raise ClearinghouseAccessDeniedError("the vendor refused the key: 401")
+
+
+def test_a_refused_key_fails_the_run_at_once(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    double = _KeyRefused()
+    deps = _deps(session, double)
+    _seed(session, "ACTIVE")
+
+    run, disclosed = start_run(session, deps, _USER, _START)
+    assert (run.status, disclosed, run.check_count) == ("failed", [], 0)
+    assert double.attempts == 1
 
 
 class _Unconfirmed(_Batches):

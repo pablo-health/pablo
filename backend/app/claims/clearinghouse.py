@@ -106,7 +106,7 @@ class ClearinghouseRequestChangedError(ClearinghouseError):
 
 
 class ClearinghouseAccessDeniedError(ClearinghouseError):
-    """The account's key may not use this API at all (403 ``access_denied``).
+    """The account's key may not use this API at all (403, or a 401 on a batch submit).
 
     Neither transient nor a request-shape problem — the enrollment API, for
     one, refuses test-mode keys outright.
