@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { Sidebar } from "@/components/layout/Sidebar"
-import { Header } from "@/components/layout/Header"
 import { redirect } from "next/navigation"
 import { mockUser } from "@/lib/mockData"
 import { ApiError } from "@/lib/api/client"
@@ -152,9 +151,8 @@ export default async function DashboardLayout({
         >
           Skip to main content
         </a>
-        <Sidebar isAdmin={isAdmin} />
+        <Sidebar isAdmin={isAdmin} user={user} />
         <div className="flex flex-1 flex-col">
-          <Header user={user} />
           <main id="main-content" className="flex-1 overflow-y-auto p-6 bg-neutral-50">
             <UpdateNotice isPracticeAdmin={isPracticeAdmin} />
             <DashboardErrorBoundary>{children}</DashboardErrorBoundary>
