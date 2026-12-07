@@ -16,6 +16,7 @@
 
 import { test, expect } from "../fixtures/auth"
 import { givePatient } from "../fixtures/scenarios"
+import { openChartDetails } from "../fixtures/chart"
 
 type Task = { id: string; label: string; patient_id: string | null; patient_name: string | null }
 
@@ -29,6 +30,7 @@ test("a task added on a client's chart is theirs on the chart and on the Tasks p
   let taskId: string | null = null
   try {
     await page.goto(`/dashboard/patients/${client.id}`)
+    await openChartDetails(page)
     const tasks = page.getByTestId("client-tasks")
     await tasks.getByRole("button", { name: "Add a task" }).click()
 
@@ -55,6 +57,7 @@ test("a task added on a client's chart is theirs on the chart and on the Tasks p
     // Done: off the chart.
     await api.post(`/api/tasks/${task.id}/complete`, {})
     await page.goto(`/dashboard/patients/${client.id}`)
+    await openChartDetails(page)
     await expect(page.getByTestId("client-tasks")).toBeVisible()
     await expect(page.getByText(label)).toHaveCount(0)
   } finally {
@@ -90,6 +93,7 @@ test("a task tied to a client by name on the Tasks page shows on their chart", a
     expect(task.patient_id).toBe(client.id)
 
     await page.goto(`/dashboard/patients/${client.id}`)
+    await openChartDetails(page)
     await expect(
       page.getByTestId("client-tasks").getByTestId(`compliance-item-${task.id}`),
     ).toContainText(label)

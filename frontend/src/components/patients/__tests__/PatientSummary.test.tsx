@@ -229,6 +229,22 @@ describe("the pinned line and the details card", () => {
     expect(pinned()).not.toContainElement(screen.getByTestId("chart-details"))
   })
 
+  it("keeps the actions on the line and the rest of the overview behind the fold", () => {
+    render(
+      <PatientSummary patient={PATIENT} actions={<button>New note</button>}>
+        <section aria-label="Tasks" />
+      </PatientSummary>,
+    )
+    expect(within(pinned()).getByRole("button", { name: "New note" })).toBeVisible()
+    expect(screen.queryByRole("region", { name: "Tasks" })).toBeNull()
+
+    fireEvent.click(toggle())
+    const tasks = screen.getByRole("region", { name: "Tasks" })
+    expect(screen.getByTestId("chart-details")).toContainElement(tasks)
+    expect(pinned()).not.toContainElement(tasks)
+    expect(within(pinned()).getByRole("button", { name: "New note" })).toBeVisible()
+  })
+
   it("starts folded and still opens when the browser keeps no site data", () => {
     const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked")

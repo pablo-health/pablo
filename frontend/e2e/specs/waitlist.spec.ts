@@ -21,6 +21,7 @@
 import { expect, test } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
 import { givePatient } from "../fixtures/scenarios"
+import { openChartDetails } from "../fixtures/chart"
 
 interface Entry {
   id: string
@@ -207,6 +208,7 @@ test("a client's usual times start the entry, and new ones are saved back with o
         { days: ["tue", "thu"], times: ["afternoon", "evening"], modality: "in_person" },
       ],
     ])
+    await openChartDetails(page)
     await expect(page.getByTestId(`preference-${usual.id}`)).toContainText(
       "Prefers: Tue, Thu · Afternoon, evening · In person",
     )

@@ -18,6 +18,7 @@
 import { test, expect } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
 import { givePatient } from "../fixtures/scenarios"
+import { openChartDetails } from "../fixtures/chart"
 
 type Session = { id: string; status: string }
 type Appointment = { id: string }
@@ -122,6 +123,7 @@ test("a commitment from the session, added at sign, is the clinician's task for 
 
     // On the client's chart, and named on the Tasks page.
     await page.goto(`/dashboard/patients/${patient.id}`)
+    await openChartDetails(page)
     await expect(
       page.getByTestId("client-tasks").getByTestId(`compliance-item-${taskId}`),
     ).toContainText("Fax the psychiatry referral")

@@ -171,6 +171,12 @@ export function PatientChartSection({ patientId, tab }: PatientChartSectionProps
   const filesClaims = useFilesClaims()
   const showsInsurance = showsClaims !== false || filesClaims === false
 
+  // A newly chosen section starts at its top; main scrolls, not the window. Runs
+  // before the billing jump below, so a billing deep link still lands on its part.
+  useEffect(() => {
+    document.getElementById("main-content")?.scrollTo?.({ top: 0 })
+  }, [section])
+
   useEffect(() => {
     if (!openSection) return
     document.getElementById(billingSectionId(openSection))?.scrollIntoView?.({ block: "start" })

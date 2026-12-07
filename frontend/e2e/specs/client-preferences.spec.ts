@@ -15,6 +15,7 @@
 
 import { test, expect } from "../fixtures/auth"
 import { givePatient } from "../fixtures/scenarios"
+import { openChartDetails } from "../fixtures/chart"
 
 type Preference = {
   id: string
@@ -32,6 +33,7 @@ test("a client's preferred times are added, edited and removed on their chart", 
   const base = `/api/patients/${client.id}/preferences`
 
   await page.goto(`/dashboard/patients/${client.id}`)
+  await openChartDetails(page)
   const card = page.getByTestId("client-preferences")
   await expect(card.getByRole("heading", { name: `How to work with ${client.first_name}` })).toBeVisible()
   await expect(card).toContainText("Nothing added yet.")
