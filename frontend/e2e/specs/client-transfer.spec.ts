@@ -59,6 +59,8 @@ test("the owner transfers a client and the colleague opens it", async () => {
 
   const page = owner.page
   await page.goto(`/dashboard/patients/${client.id}`)
+  await expect(page.getByRole("region", { name: "Notes", exact: true })).toBeVisible()
+  await expect(page.getByTestId("chart-clinicians"), "folded under the overview strip").toHaveCount(0)
   await openChartDetails(page)
   const section = page.getByTestId("chart-clinicians")
   await expect(section).toContainText(OWNER_NAME)

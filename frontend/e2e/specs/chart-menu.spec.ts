@@ -54,7 +54,8 @@ test("a chosen section is all that sits under the folded overview strip", async 
   api,
 }) => {
   const patient = await givePatient(api)
-  const overview = ["client-preferences", "client-tasks", "chart-clinicians"]
+  // A solo practice has no Clinicians card; client-transfer covers it in the strip.
+  const overview = ["client-preferences", "client-tasks"]
 
   await page.goto(`/dashboard/patients/${patient.id}`)
   const toggle = page.getByTestId("chart-details-toggle")
