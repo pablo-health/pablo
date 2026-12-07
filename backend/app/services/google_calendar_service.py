@@ -561,6 +561,11 @@ _REVOKE_TIMEOUT_SECONDS = 10.0
 _STAND_IN_API_PATH = "/calendar/v3/"
 
 
+def _token_uri(base_url: str | None) -> str:
+    """Where tokens are issued and refreshed: Google, or the stand-in."""
+    return f"{base_url.rstrip('/')}{_STAND_IN_TOKEN_PATH}" if base_url else _GOOGLE_TOKEN_URI
+
+
 def _build_flow(
     client_id: str,
     client_secret: str,
@@ -584,7 +589,7 @@ def _build_flow(
                 "client_id": client_id,
                 "client_secret": client_secret,
                 "auth_uri": f"{origin}{_STAND_IN_AUTH_PATH}" if origin else _GOOGLE_AUTH_URI,
-                "token_uri": f"{origin}{_STAND_IN_TOKEN_PATH}" if origin else _GOOGLE_TOKEN_URI,
+                "token_uri": _token_uri(base_url),
             }
         },
         scopes=list(scopes),
@@ -950,8 +955,45 @@ class GoogleCalendarService:
         )
         flow.code_verifier = verifier
         _exchange_code(flow, code, scopes)
-        credentials = flow.credentials
+        self._store_connection(
+            user_id, flow.credentials, requested, declarations, write_target, event_titling
+        )
 
+    def connect_with_refresh_token(self, user_id: str, refresh_token: str) -> None:
+        """Store a connection from a refresh token this deployment's client already issued.
+
+        For a grant made outside the consent screen. It is stored exactly as a
+        completed connect would store it, with the connect-time capabilities and
+        write target, after Google has accepted the token.
+        """
+        requested = self._resolve_request(None)
+        credentials = _make_credentials(
+            None,
+            refresh_token,
+            _token_uri(self._surface.base_url),
+            self._surface.client_id,
+            self._surface.client_secret,
+        )
+        _refresh_credentials(credentials)
+        self._store_connection(
+            user_id,
+            credentials,
+            requested,
+            google_capabilities(DEFAULT_WRITE_TARGET),
+            DEFAULT_WRITE_TARGET,
+            DEFAULT_EVENT_TITLING,
+        )
+
+    def _store_connection(
+        self,
+        user_id: str,
+        credentials: Credentials,
+        requested: frozenset[CalendarCapability],
+        declarations: Mapping[CalendarCapability, ProviderCapability],
+        write_target: CalendarWriteTarget,
+        event_titling: EventTitleStyle,
+    ) -> None:
+        """Encrypt the granted credentials and save the connection they make."""
         token_data = {
             "token": credentials.token or "",
             "refresh_token": credentials.refresh_token or "",
