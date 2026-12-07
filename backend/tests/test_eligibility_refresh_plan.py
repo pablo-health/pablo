@@ -16,14 +16,14 @@ from app.claims.eligibility_refresh_plan import (
     plan_next_pass,
     poll_delay_seconds,
 )
-from app.models.claims_transport import (
+from app.models.eligibility import CarveoutAdministrator, EligibilitySummary
+from app.models.eligibility_wire import (
     EligibilityDependent,
     EligibilityEncounter,
     EligibilityProvider,
     EligibilityRequest,
     EligibilitySubscriber,
 )
-from app.models.eligibility import CarveoutAdministrator, EligibilitySummary
 
 _NOW = datetime(2027, 1, 4, tzinfo=UTC)
 

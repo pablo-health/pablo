@@ -32,8 +32,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.claims.clearinghouse import ClearinghouseError
 from app.claims.credentials import ClearinghouseCredentials
 from app.claims.stedi import StediClearinghouseClient
-from app.models.claims_transport import (
-    ClaimSubmissionRequest,
+from app.models.claims_transport import ClaimSubmissionRequest
+from app.models.eligibility_wire import (
     EligibilityProvider,
     EligibilityRequest,
     EligibilitySubscriber,

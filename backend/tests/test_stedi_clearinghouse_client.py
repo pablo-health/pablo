@@ -30,9 +30,6 @@ from app.claims.credentials import ClearinghouseCredentials
 from app.claims.stedi import StediClearinghouseClient
 from app.models.claims_transport import (
     ClaimSubmissionRequest,
-    EligibilityProvider,
-    EligibilityRequest,
-    EligibilitySubscriber,
     EnrollmentFilters,
     EnrollmentPayerRef,
     EnrollmentProviderRef,
@@ -46,6 +43,11 @@ from app.models.claims_transport import (
     TaskFieldAnswer,
     TaskFieldValue,
     TaskResponseData,
+)
+from app.models.eligibility_wire import (
+    EligibilityProvider,
+    EligibilityRequest,
+    EligibilitySubscriber,
 )
 from stedi.models import (
     ClaimRejectionError,

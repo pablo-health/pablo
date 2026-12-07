@@ -21,8 +21,6 @@ if TYPE_CHECKING:
         ClaimSubmissionResult,
         DocumentDownload,
         DocumentUpload,
-        EligibilityRequest,
-        EligibilityResponse,
         Enrollment,
         EnrollmentFilters,
         EnrollmentPage,
@@ -35,6 +33,7 @@ if TYPE_CHECKING:
         TransactionPage,
     )
     from ..models.eligibility_refresh import BatchCheck, BatchPoll
+    from ..models.eligibility_wire import EligibilityRequest, EligibilityResponse
 
 
 class ClearinghouseError(Exception):

@@ -47,12 +47,7 @@ from ..models.eligibility_refresh import (
     RefreshRunResponse,
 )
 from .clearinghouse import ClearinghouseError, describe_error
-from .eligibility import (
-    EligibilityNotPossibleError,
-    build_270,
-    reject_disposition,
-    summarize_271,
-)
+from .eligibility import EligibilityNotPossibleError, build_270, reject_disposition, summarize_271
 from .eligibility_refresh_plan import (
     PRIMARY_SERVICE_TYPE,
     ItemState,
@@ -71,8 +66,8 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from ..models import User
-    from ..models.claims_transport import EligibilityRequest, EligibilityResponse
     from ..models.coverage import PatientCoverage, Payer
+    from ..models.eligibility_wire import EligibilityRequest, EligibilityResponse
     from .eligibility import EligibilityDeps
 
 logger = logging.getLogger(__name__)

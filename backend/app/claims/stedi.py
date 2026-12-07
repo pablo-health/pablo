@@ -74,8 +74,6 @@ from ..models.claims_transport import (
     ClaimSubmissionResult,
     DocumentDownload,
     DocumentUpload,
-    EligibilityRequest,
-    EligibilityResponse,
     Enrollment,
     EnrollmentFilters,
     EnrollmentPage,
@@ -87,6 +85,7 @@ from ..models.claims_transport import (
     TransactionDocument,
     TransactionPage,
 )
+from ..models.eligibility_wire import EligibilityRequest, EligibilityResponse
 from ..reliability import HTTP_REQUEST, Idempotency, RetryExhaustedError, call_with_retry
 from .clearinghouse import (
     ClearinghouseAccessDeniedError,

@@ -34,14 +34,12 @@ from app.claims.eligibility_refresh import (
 )
 from app.claims.eligibility_refresh_report import report_view
 from app.db import arm_current_user_id, set_tenant_schema
-from app.db.eligibility_refresh_models import (
-    EligibilityRefreshItemRow,
-    EligibilityRefreshPassRow,
-)
+from app.db.eligibility_refresh_models import EligibilityRefreshItemRow, EligibilityRefreshPassRow
 from app.db.models import PatientClinicianRow, PatientCoverageRow, PatientRow, PayerRow
 from app.models import User
-from app.models.claims_transport import EligibilityResponse, Payer
+from app.models.claims_transport import Payer
 from app.models.eligibility_refresh import BatchCheck, BatchCheckResult, BatchPoll
+from app.models.eligibility_wire import EligibilityResponse
 from app.repositories.postgres.coverage import (
     PostgresPatientCoverageRepository,
     PostgresPayerRepository,
