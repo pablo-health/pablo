@@ -22,6 +22,8 @@ import {
 import { usePreferences, useUpdatePreferences } from "@/hooks/usePreferences"
 import { isPracticeWide, type AvailabilityRule } from "@/types/availability"
 import { deriveWorkingHoursWindow, formatClockTime } from "@/lib/workingHours"
+import { weekdayFloatingWindows, weekdayRanges } from "@/components/calendar/editorial/schedule"
+import { summarize } from "./AvailabilitySettings"
 import { TimezoneSelect } from "./TimezoneSelect"
 import { Toggle } from "./ui"
 import { cn } from "@/lib/utils"
@@ -58,9 +60,12 @@ const DEFAULT_END = "17:00"
  */
 const TIME_TRIGGER_CLASS = "h-8 w-fit min-w-[calc(9ch+3rem)] text-xs"
 
-function barPercent(time: string): number {
-  const [h, m] = time.split(":").map(Number)
-  const hours = h + m / 60
+/** Floating blocks are hatched over their window, lighter than the hours. */
+const FLOATING_BAND_CLASS =
+  "rounded-sm border border-dashed border-primary-600/60 bg-[repeating-linear-gradient(135deg,var(--color-primary-200)_0_3px,transparent_3px_6px)]"
+
+function barPercent(minute: number): number {
+  const hours = minute / 60
   return Math.max(0, Math.min(100, ((hours - AXIS_START_HOUR) / (AXIS_END_HOUR - AXIS_START_HOUR)) * 100))
 }
 
@@ -97,6 +102,7 @@ export function WorkingHoursGrid() {
   }
   const isSaving = createMutation.isPending || updateMutation.isPending || deleteMutation.isPending
   const window = deriveWorkingHoursWindow(rules)
+  const floatingRules = rules.filter((r) => r.rule_type === "floating_block" && isPracticeWide(r))
 
   function handleToggle(dayOfWeek: number, on: boolean) {
     const existing = ruleByDay[dayOfWeek]
@@ -162,6 +168,10 @@ export function WorkingHoursGrid() {
           const on = !!rule
           const start = rule ? String(rule.params.start) : DEFAULT_START
           const end = rule ? String(rule.params.end) : DEFAULT_END
+          // Drawn from the same ranges as the calendar, so blocked time shows here too.
+          const ranges = on ? weekdayRanges(rules, dayOfWeek) : []
+          const blockedAllDay = on && ranges.length === 0
+          const floating = on && !blockedAllDay ? weekdayFloatingWindows(rules, dayOfWeek) : []
 
           return (
             <Fragment key={dayOfWeek}>
@@ -174,17 +184,45 @@ export function WorkingHoursGrid() {
                 label={`${label} on`}
                 disabled={isSaving}
               />
-              <div
-                aria-hidden="true"
-                className={cn("relative h-2 rounded-full", on ? "bg-foreground/10" : "bg-foreground/5")}
-              >
-                {on && (
-                  <span
-                    className="absolute inset-y-0 rounded-full bg-primary-400"
-                    style={{ left: `${barPercent(start)}%`, width: `${barPercent(end) - barPercent(start)}%` }}
-                  />
-                )}
-              </div>
+              {blockedAllDay ? (
+                <span data-testid="working-hours-day-blocked" className="text-xs text-muted-foreground">
+                  Blocked all day
+                </span>
+              ) : (
+                <div
+                  data-testid={`working-hours-bar-${dayOfWeek}`}
+                  className={cn("relative h-2 rounded-full", on ? "bg-foreground/10" : "bg-foreground/5")}
+                >
+                  {ranges.map((range) => (
+                    <span
+                      key={range.startMin}
+                      aria-hidden="true"
+                      data-testid="working-hours-segment"
+                      data-start-min={range.startMin}
+                      data-end-min={range.endMin}
+                      className="absolute inset-y-0 rounded-full bg-primary-400"
+                      style={{
+                        left: `${barPercent(range.startMin)}%`,
+                        width: `${barPercent(range.endMin) - barPercent(range.startMin)}%`,
+                      }}
+                    />
+                  ))}
+                  {floating.map(({ rule: block, window: band }) => (
+                    <span
+                      key={block.id}
+                      role="img"
+                      aria-label={summarize(block)}
+                      title={summarize(block)}
+                      data-testid="working-hours-floating"
+                      className={cn("absolute -inset-y-1", FLOATING_BAND_CLASS)}
+                      style={{
+                        left: `${barPercent(band.startMin)}%`,
+                        width: `${barPercent(band.endMin) - barPercent(band.startMin)}%`,
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
               {on ? (
                 <div className="col-span-full flex flex-wrap items-center gap-1.5 sm:col-span-1">
                   <Select
@@ -241,6 +279,17 @@ export function WorkingHoursGrid() {
           <span>10 PM</span>
         </div>
       </div>
+
+      {floatingRules.length > 0 && (
+        <ul className="space-y-1 text-[13px] text-muted-foreground">
+          {floatingRules.map((block) => (
+            <li key={block.id} className="flex items-center gap-2">
+              <span aria-hidden="true" className={cn("inline-block h-3 w-5 shrink-0", FLOATING_BAND_CLASS)} />
+              {summarize(block)}
+            </li>
+          ))}
+        </ul>
+      )}
 
       <p data-testid="working-hours-footer" className="text-[13px] text-muted-foreground">
         {window ? (

@@ -40,6 +40,9 @@ export function ScheduleLayer({
         <div
           key={gap.startMin}
           aria-hidden
+          data-testid="off-hours"
+          data-start-min={gap.startMin}
+          data-end-min={gap.endMin}
           className="ed-unavailable pointer-events-none absolute left-0 right-0"
           style={{ top: top(gap.startMin), height: top(gap.endMin) - top(gap.startMin) }}
         />
