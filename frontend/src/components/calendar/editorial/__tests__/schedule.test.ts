@@ -8,6 +8,8 @@ import {
   openingAnchor,
   pastUntilMinute,
   practiceDayRanges,
+  weekdayFloatingWindows,
+  weekdayRanges,
   workingRangesForDay,
   zonedInstant,
 } from "../schedule"
@@ -72,6 +74,54 @@ describe("practiceDayRanges", () => {
       }),
     ]
     expect(practiceDayRanges(rules, "2026-09-28")).toEqual([{ startMin: 9 * 60, endMin: 17 * 60 }])
+  })
+})
+
+describe("weekdayRanges", () => {
+  it("cuts a practice-wide blocked range out of the weekday", () => {
+    const lunch = rule({ id: "lunch", rule_type: "block_time_range", params: { start: "12:00", end: "13:00" } })
+    expect(weekdayRanges([...MON_TO_THU_9_TO_5, lunch], 0)).toEqual([
+      { startMin: 9 * 60, endMin: 12 * 60 },
+      { startMin: 13 * 60, endMin: 17 * 60 },
+    ])
+  })
+
+  it("is empty on a weekday blocked all day, and only that weekday", () => {
+    const tuesdayOff = rule({ id: "tue-off", rule_type: "block_day_of_week", params: { day_of_week: 1 } })
+    const rules = [...MON_TO_THU_9_TO_5, tuesdayOff]
+    expect(weekdayRanges(rules, 1)).toEqual([])
+    expect(weekdayRanges(rules, 0)).toEqual([{ startMin: 9 * 60, endMin: 17 * 60 }])
+  })
+
+  it("is what practiceDayRanges gives for each date of a week", () => {
+    const rules = [
+      ...MON_TO_THU_9_TO_5,
+      rule({ id: "lunch", rule_type: "block_time_range", params: { start: "12:00", end: "13:00" } }),
+      rule({ id: "wed-off", rule_type: "block_day_of_week", params: { day_of_week: 2 } }),
+    ]
+    const week = ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04"]
+    week.forEach((dateStr, ruleDay) => {
+      expect(practiceDayRanges(rules, dateStr)).toEqual(weekdayRanges(rules, ruleDay))
+    })
+  })
+})
+
+describe("weekdayFloatingWindows", () => {
+  const lunch = rule({
+    id: "float-lunch",
+    rule_type: "floating_block",
+    params: { label: "Lunch", duration_minutes: 60, window_start: "11:30", window_end: "14:00", days_of_week: [0, 1, 2, 3, 4] },
+  })
+
+  it("gives the window on the days the block keeps", () => {
+    expect(weekdayFloatingWindows([lunch], 4)).toEqual([
+      { rule: lunch, window: { startMin: 11 * 60 + 30, endMin: 14 * 60 } },
+    ])
+    expect(weekdayFloatingWindows([lunch], 5)).toEqual([])
+  })
+
+  it("leaves out a block scoped to one appointment type", () => {
+    expect(weekdayFloatingWindows([{ ...lunch, appointment_type_id: "type-intake" }], 0)).toEqual([])
   })
 })
 

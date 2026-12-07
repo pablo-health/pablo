@@ -2,8 +2,8 @@
 
 /**
  * The practice's schedule as the week and day views draw it: the working
- * hours it set, less the time it blocked off — the same picture as the
- * Settings hours grid.
+ * hours it set, less the time it blocked off. The Settings hours grid draws
+ * its rows from `weekdayRanges`, so the two pictures agree.
  *
  * This is deliberately not "can a session start here". That answer (the
  * engine's free slots) also depends on session length, buffers, day caps and
@@ -64,13 +64,15 @@ function subtract(ranges: MinuteRange[], cut: MinuteRange): MinuteRange[] {
 }
 
 /**
- * The working time on one of the practice's own calendar dates, in minutes
- * since the practice's midnight.
+ * The working time on one weekday of the practice's week (Monday=0), in
+ * minutes since midnight: the row the Settings hours grid draws. Blocks tied
+ * to a date are left to `practiceDayRanges`.
  */
-export function practiceDayRanges(rules: AvailabilityRule[], dateStr: string): MinuteRange[] {
-  const date = localDate(dateStr)
-  if (matchWholeDayBlockRule(rules, date)) return []
-  const ruleDay = jsWeekdayToRuleDay(date.getDay())
+export function weekdayRanges(rules: AvailabilityRule[], ruleDay: number): MinuteRange[] {
+  const dayBlocked = rules.some(
+    (rule) => rule.rule_type === "block_day_of_week" && Number(rule.params.day_of_week) === ruleDay,
+  )
+  if (dayBlocked) return []
   let ranges: MinuteRange[] = []
   for (const rule of rules) {
     if (rule.rule_type !== "working_hours" || !isPracticeWide(rule)) continue
@@ -88,6 +90,32 @@ export function practiceDayRanges(rules: AvailabilityRule[], dateStr: string): M
     ranges = subtract(ranges, { startMin, endMin })
   }
   return ranges.sort((a, b) => a.startMin - b.startMin)
+}
+
+/**
+ * The working time on one of the practice's own calendar dates, in minutes
+ * since the practice's midnight.
+ */
+export function practiceDayRanges(rules: AvailabilityRule[], dateStr: string): MinuteRange[] {
+  const date = localDate(dateStr)
+  if (matchWholeDayBlockRule(rules, date)) return []
+  return weekdayRanges(rules, jsWeekdayToRuleDay(date.getDay()))
+}
+
+/** The practice-wide floating blocks on one weekday, each with its window. */
+export function weekdayFloatingWindows(
+  rules: AvailabilityRule[],
+  ruleDay: number,
+): { rule: AvailabilityRule; window: MinuteRange }[] {
+  return rules.flatMap((rule) => {
+    if (rule.rule_type !== "floating_block" || !isPracticeWide(rule)) return []
+    const days = Array.isArray(rule.params.days_of_week) ? rule.params.days_of_week.map(Number) : []
+    if (!days.includes(ruleDay)) return []
+    const startMin = clockToMinutes(rule.params.window_start)
+    const endMin = clockToMinutes(rule.params.window_end)
+    if (startMin === null || endMin === null || endMin <= startMin) return []
+    return [{ rule, window: { startMin, endMin } }]
+  })
 }
 
 /** The zone's offset from UTC at an instant, in ms (positive east of UTC). */

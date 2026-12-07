@@ -5,6 +5,7 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { WorkingHoursGrid } from "../WorkingHoursGrid"
 import type { AvailabilityRule } from "@/types/availability"
+import { practiceDayRanges } from "@/components/calendar/editorial/schedule"
 
 const mutateCreate = vi.fn()
 const mutateUpdate = vi.fn()
@@ -162,5 +163,67 @@ describe("WorkingHoursGrid", () => {
     await user.click(screen.getByRole("option", { name: "America/Los Angeles" }))
 
     expect(mutatePreferences).toHaveBeenCalledWith({ timezone: "America/Los_Angeles" })
+  })
+
+  describe("blocked time", () => {
+    const weekdays = [0, 1, 2, 3, 4].map((day) =>
+      makeRule({ id: `wh-${day}`, params: { day_of_week: day, start: "09:00", end: "17:00" } }),
+    )
+    const lunchBlock = makeRule({
+      id: "lunch",
+      rule_type: "block_time_range",
+      params: { start: "12:00", end: "13:00" },
+    })
+
+    function segments(day: number) {
+      return Array.from(
+        screen.getByTestId(`working-hours-bar-${day}`).querySelectorAll("[data-testid=working-hours-segment]"),
+      ).map((el) => ({
+        startMin: Number(el.getAttribute("data-start-min")),
+        endMin: Number(el.getAttribute("data-end-min")),
+      }))
+    }
+
+    it("draws each day from the same ranges as the calendar", () => {
+      rulesData = [...weekdays, lunchBlock]
+      render(<WorkingHoursGrid />)
+
+      // Monday Dec 7 2026 to Friday Dec 11, as the calendar reads them.
+      for (const day of [0, 1, 2, 3, 4]) {
+        expect(segments(day)).toEqual(practiceDayRanges(rulesData, `2026-12-${String(7 + day).padStart(2, "0")}`))
+      }
+      expect(segments(0)).toEqual([
+        { startMin: 540, endMin: 720 },
+        { startMin: 780, endMin: 1020 },
+      ])
+    })
+
+    it("shows a weekday blocked all day as off, and keeps its hours editable", () => {
+      rulesData = [...weekdays, makeRule({ id: "wed-off", rule_type: "block_day_of_week", params: { day_of_week: 2 } })]
+      render(<WorkingHoursGrid />)
+
+      expect(screen.getAllByTestId("working-hours-day-blocked")).toHaveLength(1)
+      expect(screen.queryByTestId("working-hours-bar-2")).not.toBeInTheDocument()
+      expect(screen.getByRole("combobox", { name: "Wednesday start" })).toHaveTextContent("9:00 AM")
+      expect(segments(3)).toEqual([{ startMin: 540, endMin: 1020 }])
+    })
+
+    it("labels time kept free inside a window on the days it applies", () => {
+      rulesData = [
+        ...weekdays,
+        makeRule({
+          id: "float-lunch",
+          rule_type: "floating_block",
+          params: { label: "Lunch", duration_minutes: 60, window_start: "11:30", window_end: "14:00", days_of_week: [0, 1, 2, 3, 4] },
+        }),
+      ]
+      render(<WorkingHoursGrid />)
+
+      const label = "Lunch: 60 min free between 11:30 AM – 2:00 PM, weekdays"
+      expect(screen.getAllByRole("img", { name: label })).toHaveLength(5)
+      expect(screen.getByText(label)).toBeInTheDocument()
+      // The time stays working time; the band only marks where it may go.
+      expect(segments(0)).toEqual([{ startMin: 540, endMin: 1020 }])
+    })
   })
 })
