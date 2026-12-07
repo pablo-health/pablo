@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from .claims_transport import (
+from .eligibility_wire import (
     EligibilityRequest,  # noqa: TC001 — Pydantic resolves field types at runtime
     EligibilityResponse,  # noqa: TC001
 )

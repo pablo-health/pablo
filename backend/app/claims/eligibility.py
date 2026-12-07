@@ -48,16 +48,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ..db.models import ClinicianProfileRow
 from ..models.audit import ACTOR_TYPE_CLINICIAN, ACTOR_TYPE_SYSTEM
-from ..models.claims_transport import (
-    EligibilityBenefit,
-    EligibilityDependent,
-    EligibilityEncounter,
-    EligibilityProvider,
-    EligibilityRelatedEntity,
-    EligibilityRequest,
-    EligibilityResponse,
-    EligibilitySubscriber,
-)
 from ..models.eligibility import (
     AaaError,
     CarveoutAdministrator,
@@ -66,6 +56,16 @@ from ..models.eligibility import (
     EligibilitySummary,
     EligibilityTrigger,
     VisitLimit,
+)
+from ..models.eligibility_wire import (
+    EligibilityBenefit,
+    EligibilityDependent,
+    EligibilityEncounter,
+    EligibilityProvider,
+    EligibilityRelatedEntity,
+    EligibilityRequest,
+    EligibilityResponse,
+    EligibilitySubscriber,
 )
 from ..money import dollars_to_cents
 from ..services.coverage_intake import UNKNOWN_PAYER_ID

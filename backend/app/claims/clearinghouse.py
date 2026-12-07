@@ -21,8 +21,6 @@ if TYPE_CHECKING:
         ClaimSubmissionResult,
         DocumentDownload,
         DocumentUpload,
-        EligibilityRequest,
-        EligibilityResponse,
         Enrollment,
         EnrollmentFilters,
         EnrollmentPage,
@@ -35,6 +33,7 @@ if TYPE_CHECKING:
         TransactionPage,
     )
     from ..models.eligibility_refresh import BatchCheck, BatchPoll
+    from ..models.eligibility_wire import EligibilityRequest, EligibilityResponse
 
 
 class ClearinghouseError(Exception):
@@ -107,7 +106,7 @@ class ClearinghouseRequestChangedError(ClearinghouseError):
 
 
 class ClearinghouseAccessDeniedError(ClearinghouseError):
-    """The account's key may not use this API at all (403 ``access_denied``).
+    """The account's key may not use this API at all (403, or a 401 on a batch submit).
 
     Neither transient nor a request-shape problem — the enrollment API, for
     one, refuses test-mode keys outright.
@@ -144,6 +143,13 @@ class ClearinghouseReportUnreadableError(ClearinghouseError):
     serves, a document not yet materialised, a permission on the report and
     not on the transaction), and moving on would file it under "no claim of
     ours" and lose it.
+    """
+
+
+class ClearinghouseBatchNotAcceptedError(ClearinghouseError):
+    """A batch submit the vendor's reference says was refused whole: nothing was sent.
+
+    Safe to submit again. Any other submit failure may have been accepted.
     """
 
 
@@ -204,8 +210,9 @@ class ClearinghouseClient(Protocol):
     def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
         """Queue up to ``BATCH_LIMIT`` checks; returns the vendor's batch id.
 
-        Never retried: a replay is a second batch, and a second charge. One
-        malformed check refuses the whole batch (:class:`ClearinghouseValidationError`).
+        Never retried here: a replay is a second batch, and a second charge.
+        Raises :class:`ClearinghouseBatchNotAcceptedError` only when the batch
+        is known unsent; any other error leaves it unknown.
         """
         ...
 

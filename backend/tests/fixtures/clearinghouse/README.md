@@ -50,3 +50,20 @@ The files below were NOT captured from a live call — the vendor's generic
 | `277ca_report_payer_accepted.json`, `277ca_report_payer_rejected.json` | the recorded 277CA re-sourced to the payer (`entityIdentifierCode: PR`): one accepting the claim into adjudication (`A2`/`20`, with a made-up `tradingPartnerClaimNumber`), one rejecting it for invalid subscriber information (`A7`/`21` and `A7`/`164`, action `U`). The test payer only ever sends a clearinghouse-sourced 277CA, so the payer's own acknowledgement is built from its shape |
 | `webhook_transaction_processed.json` | a `transaction.processed` event as the vendor's event destination posts it, built from the documented event schema |
 | `eligibility_271_carveout_behavioral.json` | a 271 whose behavioral benefit is administered by somebody other than the payer on the card. None of the vendor's mock members carries one, so this is `eligibility_271_active.json` with its recorded pharmacy carve-out line (`benefitsInformation[].code == "U"`, service type `88`, entity OPTUMRX — the shape the vendor's own mock uses for "contact this other entity") re-pointed at service types `MH`/`A4` and a made-up third-party administrator (`EXAMPLE BEHAVIORAL HEALTH`, payer id `EXBH1`). The vendor's per-call ids are blanked so nobody mistakes it for a capture |
+
+## Batch eligibility envelopes: shape from the vendor's API reference, not yet captured
+
+Replaced by captures from the first small production batch (PABLO-tzfh.13).
+Every field here appears in the vendor's API reference (Batch Eligibility
+Check, Retrieve Batch Status, Poll Batch Eligibility Checks); the values are
+the reference's own example ids or made up. Only the thin envelope is
+uncaptured: each poll item is a captured real-time 271 above, unchanged, with
+the item's batch fields from `eligibility_batch_poll_envelope_doc.json` beside
+it, because the reference documents batch results in the real-time check's
+shape.
+
+| File | What it is |
+|---|---|
+| `eligibility_batch_submit_envelope_doc.json` | the submit answer: `batchId`, `submittedAt` |
+| `eligibility_batch_status_envelope_doc.json` | the batch's status and counts, here still `IN_PROGRESS`; `COMPLETED` or `COMPLETED_WITH_ERRORS` once settled |
+| `eligibility_batch_poll_envelope_doc.json` | one results page: `items[]` and `nextPageToken`. Each item's `batchId` and `submitterTransactionIdentifier` sit beside a 271; the second item carries the `status: ERROR` the reference shows for a check the vendor could not send |

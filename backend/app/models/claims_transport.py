@@ -29,11 +29,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-_WIRE_MODEL_CONFIG = ConfigDict(extra="ignore")
+WIRE_MODEL_CONFIG = ConfigDict(extra="ignore")
 
 
 class Address(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     address1: str
     city: str
@@ -42,14 +42,14 @@ class Address(BaseModel):
 
 
 class ContactInformation(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     name: str
     phoneNumber: str
 
 
 class BillingProvider(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     npi: str
     employerId: str
@@ -61,7 +61,7 @@ class BillingProvider(BaseModel):
 
 
 class Submitter(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     organizationName: str
     contactInformation: ContactInformation
@@ -69,13 +69,13 @@ class Submitter(BaseModel):
 
 
 class Receiver(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     organizationName: str
 
 
 class Subscriber(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     memberId: str
     paymentResponsibilityLevelCode: Literal["P"] = "P"
@@ -101,7 +101,7 @@ class Dependent(BaseModel):
     out — hence ``memberId`` is optional and unset for the ordinary case.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     relationshipToSubscriberCode: DependentRelationshipCode
     firstName: str
@@ -113,20 +113,20 @@ class Dependent(BaseModel):
 
 
 class DiagnosisCode(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     diagnosisTypeCode: Literal["ABK", "ABF"]
     diagnosisCode: str
 
 
 class CompositeDiagnosisCodePointers(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     diagnosisCodePointers: list[str]
 
 
 class ProfessionalService(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     procedureIdentifier: Literal["HC"] = "HC"
     procedureCode: str
@@ -138,7 +138,7 @@ class ProfessionalService(BaseModel):
 
 
 class RenderingProvider(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     firstName: str
     lastName: str
@@ -148,7 +148,7 @@ class RenderingProvider(BaseModel):
 
 
 class ServiceLine(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     serviceDate: str
     providerControlNumber: str
@@ -161,13 +161,13 @@ class ClaimSupplementalInformation(BaseModel):
     number for the claim this one replaces or voids (REF*F8), which the
     vendor requires on a frequency ``7`` or ``8`` claim."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     claimControlNumber: str | None = None
 
 
 class ClaimInformation(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     claimFilingCode: Literal["CI"] = "CI"
     patientControlNumber: str
@@ -186,7 +186,7 @@ class ClaimInformation(BaseModel):
 class ClaimSubmissionRequest(BaseModel):
     """A professional (837P) claim, in the shape ``submit_claim`` accepts."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     tradingPartnerServiceId: str
     usageIndicator: Literal["T", "P"]
@@ -199,13 +199,13 @@ class ClaimSubmissionRequest(BaseModel):
 
 
 class ClaimReferenceServiceLine(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     lineItemControlNumber: str
 
 
 class ClaimReference(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     correlationId: str
     patientControlNumber: str
@@ -225,7 +225,7 @@ class ClaimSubmissionErrorDetail(BaseModel):
     remittance text rather than assuming that holds for every payer.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     code: str
     description: str
@@ -233,13 +233,13 @@ class ClaimSubmissionErrorDetail(BaseModel):
 
 
 class SubmissionMeta(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     traceId: str
 
 
 class SubmissionPayer(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     payerName: str
     payerId: str
@@ -254,7 +254,7 @@ class ClaimSubmissionResult(BaseModel):
     later, out of band, and is fetched with ``get_transaction``.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     status: Literal["SUCCESS", "ERROR"]
     controlNumber: str
@@ -286,7 +286,7 @@ class EnrollmentProcess(BaseModel):
     before it files.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     type: str | None = None
     timeframe: str | None = None
@@ -296,7 +296,7 @@ class EnrollmentProcess(BaseModel):
 class PayerEnrollment(BaseModel):
     """The directory's account of what enrolling with this payer involves."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     ptanRequired: bool = False
     #: Keyed by the vendor's transaction names — the same keys
@@ -320,7 +320,7 @@ class Payer(BaseModel):
     asking a question it already had the answer to.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     stediId: str
     primaryPayerId: str
@@ -330,210 +330,6 @@ class Payer(BaseModel):
     enrollment: PayerEnrollment = PayerEnrollment()
 
 
-class EligibilityProvider(BaseModel):
-    """The provider a 270 is asked on behalf of.
-
-    Either an organization (``organizationName`` with the practice's type-2
-    billing NPI) or a person (``firstName``/``lastName`` with the rendering
-    clinician's own NPI). Which one a practice sends is decided by
-    ``app.claims.eligibility``; the vendor accepts both shapes.
-    """
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    npi: str
-    organizationName: str | None = None
-    firstName: str | None = None
-    lastName: str | None = None
-
-
-class EligibilitySubscriber(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
-
-    memberId: str
-    firstName: str | None = None
-    lastName: str | None = None
-    #: ``YYYYMMDD``, the vendor's date format on this API.
-    dateOfBirth: str | None = None
-    groupNumber: str | None = None
-
-
-class EligibilityDependent(BaseModel):
-    """The client, when the plan's subscriber is somebody else.
-
-    Sent alongside the subscriber's own details; the payer answers about the
-    dependent. Only the fields the vendor needs to find the person.
-    """
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    firstName: str
-    lastName: str
-    dateOfBirth: str | None = None
-
-
-class EligibilityEncounter(BaseModel):
-    """What the inquiry is about: X12 service type codes (``MH`` is mental health).
-
-    Left out, the vendor asks for ``30`` (health benefit plan coverage) and
-    the answer is about the plan as a whole rather than the benefit a
-    behavioral-health visit is billed under.
-    """
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    serviceTypeCodes: list[str]
-
-
-class EligibilityRequest(BaseModel):
-    """A 270 eligibility inquiry, in the shape ``check_eligibility`` accepts."""
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    tradingPartnerServiceId: str
-    provider: EligibilityProvider
-    subscriber: EligibilitySubscriber
-    #: ``None`` rather than an empty list: the vendor rejects ``dependents: []``
-    #: outright ("the length of the items must be >= 1"), and the adapter
-    #: serialises with ``exclude_none`` so an absent list is simply not sent.
-    dependents: list[EligibilityDependent] | None = None
-    encounter: EligibilityEncounter | None = None
-
-
-class EligibilityPlanStatus(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
-
-    statusCode: str
-    status: str | None = None
-    planDetails: str | None = None
-    serviceTypeCodes: list[str] = []
-
-
-class EligibilityPayer(BaseModel):
-    """The payer that answered, as the 271's own ``payer`` loop names it.
-
-    ``payorIdentification`` is the electronic payer id (X12 ``PI``); it is
-    what a benefit line's related entity is compared against to tell "the
-    same payer" from "somebody else administers this".
-    """
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    name: str | None = None
-    payorIdentification: str | None = None
-
-
-class EligibilityRelatedEntity(BaseModel):
-    """An entity a benefit line points at (X12 2120 loop).
-
-    ``entityIdentifier`` is the role the vendor spells out from the NM1
-    qualifier ("Payer", "Third-Party Administrator", "Vendor", "Primary Care
-    Provider", ...). ``entityIdentification`` is the code set of
-    ``entityIdentificationValue``: ``PI`` is a payer id, ``XX`` an NPI.
-    """
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    entityIdentifier: str | None = None
-    entityType: str | None = None
-    entityName: str | None = None
-    entityFirstname: str | None = None
-    entityIdentification: str | None = None
-    entityIdentificationValue: str | None = None
-
-
-class EligibilityAdditionalInformation(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
-
-    description: str | None = None
-
-
-class EligibilityBenefit(BaseModel):
-    """One ``benefitsInformation`` line of a 271 (an X12 EB segment).
-
-    ``code`` is the EB01 benefit type: ``1``-``5`` active, ``6``-``8``
-    inactive, ``A`` co-insurance, ``B`` co-payment, ``C`` deductible, ``F``
-    limitations, ``U`` "contact the following entity". ``timeQualifierCode``
-    says what period an amount or quantity is for (``29`` remaining, ``23``
-    calendar year, ``27`` per visit). Amounts are the vendor's decimal
-    strings, not cents; ``app.claims.eligibility`` converts once.
-    """
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    code: str
-    name: str | None = None
-    serviceTypeCodes: list[str] = []
-    insuranceTypeCode: str | None = None
-    planCoverage: str | None = None
-    coverageLevelCode: str | None = None
-    timeQualifierCode: str | None = None
-    timeQualifier: str | None = None
-    benefitAmount: str | None = None
-    benefitPercent: str | None = None
-    benefitQuantity: str | None = None
-    quantityQualifierCode: str | None = None
-    quantityQualifier: str | None = None
-    inPlanNetworkIndicatorCode: str | None = None
-    authOrCertIndicator: str | None = None
-    benefitsRelatedEntity: EligibilityRelatedEntity | None = None
-    benefitsRelatedEntities: list[EligibilityRelatedEntity] = []
-    additionalInformation: list[EligibilityAdditionalInformation] = []
-
-
-class EligibilityPlanDates(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
-
-    planBegin: str | None = None
-    planEnd: str | None = None
-    eligibilityBegin: str | None = None
-    eligibilityEnd: str | None = None
-
-
-class EligibilityError(BaseModel):
-    """One entry of a 271's top-level ``errors`` array: the payer refused the inquiry.
-
-    These arrive with HTTP 200 and no ``planStatus`` at all — the payer
-    answered, but with an AAA rejection (72 "Invalid/Missing
-    Subscriber/Insured ID" is the common one) rather than a coverage answer.
-    ``code`` and ``followupAction`` are safe to log; ``description`` is the
-    vendor's own explanation of the code, but treat it as PHI-adjacent
-    rather than assuming that holds for every payer. ``possibleResolutions``
-    is the vendor's plain-language "what to do about it", rendered to the
-    practice as-is.
-    """
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    code: str
-    description: str
-    followupAction: str
-    possibleResolutions: str | None = None
-
-
-class EligibilityResponse(BaseModel):
-    """A 271 response.
-
-    Modeled to the depth ``app.claims.eligibility`` reads: the plan-level
-    status, every benefit line (that is where copays, deductibles, visit
-    limits and "somebody else administers this" all live), and the payer's
-    own name and id. An empty ``planStatus`` alone does not mean "no
-    coverage": when ``errors`` is non-empty the payer rejected the inquiry
-    and never answered the coverage question.
-    """
-
-    model_config = _WIRE_MODEL_CONFIG
-
-    controlNumber: str | None = None
-    tradingPartnerServiceId: str | None = None
-    planStatus: list[EligibilityPlanStatus] = []
-    benefitsInformation: list[EligibilityBenefit] = []
-    planDateInformation: EligibilityPlanDates | None = None
-    errors: list[EligibilityError] = []
-    payer: EligibilityPayer | None = None
-    meta: SubmissionMeta
-
-
 class TransactionBusinessIdentifier(BaseModel):
     """One correlation value the vendor lifted out of the X12 envelope.
 
@@ -541,7 +337,7 @@ class TransactionBusinessIdentifier(BaseModel):
     never subscriber or diagnosis data.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     element: str
     name: str
@@ -549,7 +345,7 @@ class TransactionBusinessIdentifier(BaseModel):
 
 
 class TransactionArtifact(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     artifactType: str
     usage: str
@@ -557,13 +353,13 @@ class TransactionArtifact(BaseModel):
 
 
 class TransactionSetMetadata(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     transactionSetIdentifier: str
 
 
 class TransactionX12Metadata(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     transaction: TransactionSetMetadata
 
@@ -571,7 +367,7 @@ class TransactionX12Metadata(BaseModel):
 class TransactionX12(BaseModel):
     """The X12 envelope metadata on a transaction: which transaction set it is."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     metadata: TransactionX12Metadata
 
@@ -580,7 +376,7 @@ class TransactionDocument(BaseModel):
     """One entry from the transaction-polling endpoint: an inbound/outbound
     X12 exchange (a submitted 837, an inbound 277CA or 835, ...)."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     transactionId: str
     direction: Literal["INBOUND", "OUTBOUND", "UNKNOWN"]
@@ -607,14 +403,14 @@ class TransactionDocument(BaseModel):
 class TransactionPage(BaseModel):
     """One page of the transaction feed, oldest first, with the token for the next."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     items: list[TransactionDocument] = []
     nextPageToken: str | None = None
 
 
 class ProviderContact(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     organizationName: str
     email: str
@@ -628,7 +424,7 @@ class ProviderContact(BaseModel):
 class ProviderRegistration(BaseModel):
     """A provider record, in the shape ``create_provider`` accepts."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     name: str
     npi: str
@@ -640,7 +436,7 @@ class ProviderRegistration(BaseModel):
 class ProviderRecord(BaseModel):
     """A registered provider, as the vendor echoes it back."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     id: str
     name: str
@@ -651,7 +447,7 @@ class ProviderRecord(BaseModel):
 
 
 class TransactionEnrollment(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     enroll: bool
 
@@ -665,7 +461,7 @@ class EnrollmentTransactions(BaseModel):
     most one of these is set on any request.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     claimPayment: TransactionEnrollment | None = None
     professionalClaimSubmission: TransactionEnrollment | None = None
@@ -673,13 +469,13 @@ class EnrollmentTransactions(BaseModel):
 
 
 class EnrollmentProviderRef(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     id: str
 
 
 class EnrollmentPayerRef(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     idOrAlias: str
 
@@ -692,7 +488,7 @@ class EnrollmentRequest(BaseModel):
     rather than parking it as a draft.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     provider: EnrollmentProviderRef
     payer: EnrollmentPayerRef
@@ -703,7 +499,7 @@ class EnrollmentRequest(BaseModel):
 
 
 class EnrollmentPayer(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     name: str
     stediPayerId: str
@@ -711,7 +507,7 @@ class EnrollmentPayer(BaseModel):
 
 
 class EnrollmentProvider(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     id: str
     name: str
@@ -721,7 +517,7 @@ class EnrollmentProvider(BaseModel):
 
 
 class EnrollmentTaskLink(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     label: str
     url: str
@@ -740,7 +536,7 @@ class EnrollmentTaskField(BaseModel):
     is carried through untouched rather than prettified.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     key: str
     label: str
@@ -757,7 +553,7 @@ class EnrollmentManualTask(BaseModel):
     them needs a value before the task can be completed.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     instructions: str | None = None
     links: list[EnrollmentTaskLink] = []
@@ -765,7 +561,7 @@ class EnrollmentManualTask(BaseModel):
 
 
 class EnrollmentTaskDefinition(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     manualTask: EnrollmentManualTask | None = None
 
@@ -777,7 +573,7 @@ class EnrollmentTask(BaseModel):
     form, attest, upload a document) and ``STEDI`` when the vendor does.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     id: str
     responsibleParty: str
@@ -807,7 +603,7 @@ class Enrollment(BaseModel):
     prose about the practice, never about a patient.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     id: str
     status: str
@@ -842,7 +638,7 @@ DocumentStatus = Literal["PENDING", "UPLOADED", "FAILED"]
 class EnrollmentDocument(BaseModel):
     """A PDF attached to an enrollment, by the practice or by the vendor."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     id: str
     name: str | None = None
@@ -858,7 +654,7 @@ class DocumentUpload(BaseModel):
     takes no ``Authorization`` header, and expires after 24 hours.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     enrollmentId: str
     uploadUrl: str
@@ -868,13 +664,13 @@ class DocumentUpload(BaseModel):
 class DocumentDownload(BaseModel):
     """A short-lived URL the practice can fetch a PDF from."""
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     downloadUrl: str
 
 
 class TaskDocumentRef(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     documentId: str
 
@@ -886,27 +682,27 @@ class TaskFieldValue(BaseModel):
     present rather than on a type tag.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     text: str | None = None
     document: TaskDocumentRef | None = None
 
 
 class TaskFieldAnswer(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     key: str
     value: TaskFieldValue
 
 
 class ManualTaskResponse(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     values: list[TaskFieldAnswer] = []
 
 
 class TaskResponseData(BaseModel):
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     manualTask: ManualTaskResponse
 
@@ -920,7 +716,7 @@ class TaskCompletion(BaseModel):
     was nothing to answer.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     completed: bool = True
     responseData: TaskResponseData | None = None
@@ -941,7 +737,7 @@ class EnrollmentFilters(BaseModel):
     before.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     providerIds: list[str] = []
     payerIds: list[str] = []
@@ -972,7 +768,7 @@ class EnrollmentPage(BaseModel):
     the page after this one; ``None`` means this was the last.
     """
 
-    model_config = _WIRE_MODEL_CONFIG
+    model_config = WIRE_MODEL_CONFIG
 
     items: list[Enrollment] = []
     nextPageToken: str | None = None

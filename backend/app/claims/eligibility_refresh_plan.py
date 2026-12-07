@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ..models.claims_transport import (
+    from ..models.eligibility import EligibilitySummary
+    from ..models.eligibility_refresh import PassKind
+    from ..models.eligibility_wire import (
         EligibilityDependent,
         EligibilityRequest,
         EligibilitySubscriber,
     )
-    from ..models.eligibility import EligibilitySummary
-    from ..models.eligibility_refresh import PassKind
 
 PRIMARY_SERVICE_TYPE = "MH"
 #: The passes after the primary one, in order; each runs only if an item qualifies.

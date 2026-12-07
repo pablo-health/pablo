@@ -41,8 +41,9 @@ from app.db.eligibility_refresh_models import (
 )
 from app.db.models import PatientClinicianRow, PatientCoverageRow, PatientRow, PayerRow
 from app.models import User
-from app.models.claims_transport import EligibilityResponse, Payer
+from app.models.claims_transport import Payer
 from app.models.eligibility_refresh import BatchCheck, BatchCheckResult, BatchPoll
+from app.models.eligibility_wire import EligibilityResponse
 from app.repositories.postgres.coverage import (
     PostgresPatientCoverageRepository,
     PostgresPayerRepository,
