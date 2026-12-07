@@ -15,7 +15,7 @@ import secrets
 from typing import TYPE_CHECKING
 
 from app.claims.eligibility import REQUESTED_SERVICE_TYPE_CODES, summarize_271
-from app.models.claims_transport import (
+from app.models.eligibility_wire import (
     EligibilityEncounter,
     EligibilityProvider,
     EligibilityRequest,

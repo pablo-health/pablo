@@ -30,9 +30,6 @@ from app.claims.credentials import ClearinghouseCredentials
 from app.claims.stedi import StediClearinghouseClient
 from app.models.claims_transport import (
     ClaimSubmissionRequest,
-    EligibilityProvider,
-    EligibilityRequest,
-    EligibilitySubscriber,
     EnrollmentFilters,
     EnrollmentPayerRef,
     EnrollmentProviderRef,
@@ -46,6 +43,11 @@ from app.models.claims_transport import (
     TaskFieldAnswer,
     TaskFieldValue,
     TaskResponseData,
+)
+from app.models.eligibility_wire import (
+    EligibilityProvider,
+    EligibilityRequest,
+    EligibilitySubscriber,
 )
 from stedi.models import (
     ClaimRejectionError,
@@ -117,6 +119,7 @@ class TestCheckEligibility:
 
         response = client.check_eligibility(req)
 
+        assert response.meta is not None
         assert response.meta.traceId == "01M1VJ4FKH9T82FWJFGHJ92WEM"
         assert response.planStatus[0].statusCode == "1"
         assert response.errors == []

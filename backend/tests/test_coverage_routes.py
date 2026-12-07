@@ -46,7 +46,7 @@ from app.auth.service import (
 from app.claims.clearinghouse import ClearinghouseUnavailableError, ClearinghouseValidationError
 from app.claims.eligibility import BillingIdentity, EligibilityAutoCheck, get_eligibility_auto_check
 from app.models import User
-from app.models.claims_transport import EligibilityRequest, EligibilityResponse
+from app.models.eligibility_wire import EligibilityRequest, EligibilityResponse
 from app.models.patient import Patient
 from app.repositories import (
     get_patient_coverage_repository,

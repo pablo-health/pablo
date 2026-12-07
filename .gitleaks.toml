@@ -23,4 +23,7 @@ paths = [
   # "<timestamp>|<uuid>" pagination cursor that trips generic-api-key;
   # nothing in these files is a credential.
   '''backend/tests/fixtures/clearinghouse/polling_transactions_[^/]*\.json''',
+  # The batch eligibility poll envelope, from the vendor's reference: the
+  # same kind of nextPageToken cursor, no credential.
+  '''backend/tests/fixtures/clearinghouse/eligibility_batch_poll_envelope_doc\.json''',
 ]

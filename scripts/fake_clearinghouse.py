@@ -91,6 +91,9 @@ headers, HMAC-SHA256 over ``"<id>.<timestamp>.<body>"``. A secret prefixed
 ``whsec_`` is base64-decoded first, as the scheme specifies; any other value
 is used as raw bytes.
 
+Payer search and eligibility checks, real-time and batch, are served from
+``fake_clearinghouse_eligibility.py``, which lists the member-id scenarios.
+
 Run locally with ``uvicorn scripts.fake_clearinghouse:app --port 8080``; the
 compose stack builds it from ``scripts/e2e/fake-clearinghouse.Dockerfile``.
 """
@@ -104,6 +107,7 @@ import hmac
 import json
 import logging
 import os
+import sys
 import time
 import uuid
 from datetime import UTC, datetime
@@ -114,6 +118,9 @@ from typing import Any, Literal
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the sibling module, however imported
+from fake_clearinghouse_eligibility import batches, eligibility_router
 
 logger = logging.getLogger("fake_clearinghouse")
 
@@ -138,7 +145,6 @@ DELAY_835_SECONDS = float(os.environ.get("FAKE_CLEARINGHOUSE_835_DELAY_SECONDS",
 # Vendor API version prefixes, one per host the adapter talks to. All are
 # served from this one process.
 HEALTHCARE = "/2024-04-01"
-PAYERS = "/2024-04-01"
 CORE = "/2023-08-01"
 ENROLLMENTS = "/2024-09-01"
 CLAIMS = "/2025-03-07"
@@ -335,21 +341,7 @@ def _vendor_error(status_code: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"code": code, "message": message}, status_code=status_code)
 
 
-# --- payers, eligibility ---------------------------------------------------
-
-
-@app.get(f"{PAYERS}/payers/search")
-async def search_payers(request: Request) -> Any:
-    await _record(request)
-    return _load("payer_search_test_payer.json")
-
-
-@app.post(f"{HEALTHCARE}/change/medicalnetwork/eligibility/v3")
-async def check_eligibility(request: Request) -> Any:
-    body = await _record(request)
-    if not isinstance(body, dict) or not body.get("subscriber", {}).get("memberId"):
-        return _vendor_error(400, "INVALID_REQUEST_BODY", "subscriber.memberId is required")
-    return _load("eligibility_271_active.json")
+app.include_router(eligibility_router(_record, _load))
 
 
 # --- claim submission ------------------------------------------------------
@@ -1177,6 +1169,7 @@ async def received() -> Any:
 @app.post("/_fake/reset")
 async def reset() -> Any:
     state.reset()
+    batches.reset()
     return {"ok": True}
 
 

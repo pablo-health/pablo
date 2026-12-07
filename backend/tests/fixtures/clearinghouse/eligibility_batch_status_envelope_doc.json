@@ -1,0 +1,15 @@
+{
+  "batchType": "ELIGIBILITY",
+  "id": "01932c61-2d4f-7d22-85fa-c7db2e13e771",
+  "name": "01932c61-2d4f-7d22-85fa-c7db2e13e771",
+  "status": "IN_PROGRESS",
+  "source": "API",
+  "totalCount": 2,
+  "successCount": 0,
+  "errorCount": 0,
+  "inProgressCount": 2,
+  "validatedCount": 2,
+  "maxRetryHours": 8,
+  "createdAt": "2027-01-04T14:00:00.000Z",
+  "updatedAt": "2027-01-04T14:00:05.000Z"
+}

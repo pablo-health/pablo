@@ -36,14 +36,14 @@ from app.claims.events import (
     compliance_reminder_listener,
     register_claim_event_listener,
 )
-from app.models.claims_transport import (
+from app.models.coverage import PatientCoverage, Payer
+from app.models.eligibility import AaaError, EligibilitySummary
+from app.models.eligibility_wire import (
     EligibilityBenefit,
     EligibilityRelatedEntity,
     EligibilityResponse,
     EligibilitySubscriber,
 )
-from app.models.coverage import PatientCoverage, Payer
-from app.models.eligibility import AaaError, EligibilitySummary
 from app.models.patient import Patient
 
 if TYPE_CHECKING:
