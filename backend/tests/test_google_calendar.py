@@ -11,7 +11,7 @@ import logging
 import os
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, Mock, patch
 
 if TYPE_CHECKING:
@@ -28,11 +28,13 @@ from app.calendar_providers.oauth_state import (
     verify_state,
 )
 from app.calendar_providers.pkce_store import PkceStoreUnavailableError
+from app.calendar_providers.provider import ConsentSurface
 from app.repositories.google_calendar_token import GoogleCalendarTokenDoc
 from app.scheduling_engine.models.appointment import Appointment
 from app.services.google_calendar_service import (
     APP_CALENDAR_MARKER,
     CalendarGoneError,
+    CalendarScopeNotGrantedError,
     GoogleCalendarService,
     ReadErrorKind,
     _build_flow,
@@ -815,6 +817,129 @@ class TestOAuthFlow:
             "user-001", "already-made@group.calendar.google.com"
         )
         assert events == ["remember", "delete"]
+
+
+class TestConnectWithRefreshToken:
+    """A connection made from a refresh token is stored as a completed connect is."""
+
+    @staticmethod
+    def _issue_access_token(credentials: Any) -> None:
+        credentials.token = "ya29.refreshed"
+
+    @patch("app.services.google_calendar_service._build_calendar_service")
+    @patch("app.services.google_calendar_service._build_flow")
+    def test_the_doc_matches_a_completed_connect(
+        self,
+        mock_build_flow: Mock,
+        mock_build_svc: Mock,
+        calendar_service: GoogleCalendarService,
+        token_repo: MagicMock,
+    ) -> None:
+        mock_build_flow.return_value.credentials = _oauth_credentials()
+        token_repo.get.return_value = None
+        mock_build_svc.return_value.calendars().insert().execute.return_value = {
+            "id": "pablo-made@group.calendar.google.com"
+        }
+        calendar_service.handle_callback(
+            "user-001", "auth-code", "http://localhost/callback", state=_state_for("user-001")
+        )
+        with patch(
+            "app.services.google_calendar_service._refresh_credentials",
+            side_effect=self._issue_access_token,
+        ):
+            calendar_service.connect_with_refresh_token("user-002", "1//refresh")
+
+        by_callback, by_token = (call.args[0] for call in token_repo.save.call_args_list)
+        assert by_token.user_id == "user-002"
+        for field in ("calendar_id", "provider", "write_target", "event_titling"):
+            assert getattr(by_token, field) == getattr(by_callback, field)
+        assert by_token.granted_capabilities == by_callback.granted_capabilities
+        stored = decrypt_tokens(by_token.encrypted_tokens)
+        assert stored.keys() == decrypt_tokens(by_callback.encrypted_tokens).keys()
+        assert stored == {
+            "token": "ya29.refreshed",
+            "refresh_token": "1//refresh",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "client_id": "test-client-id",
+            "client_secret": "test-client-secret",
+        }
+
+    @patch("app.services.google_calendar_service._build_calendar_service")
+    def test_a_token_google_refuses_stores_nothing(
+        self,
+        mock_build_svc: Mock,
+        calendar_service: GoogleCalendarService,
+        token_repo: MagicMock,
+    ) -> None:
+        with (
+            patch(
+                "app.services.google_calendar_service._refresh_credentials",
+                side_effect=RefreshError("invalid_grant"),
+            ),
+            pytest.raises(RefreshError),
+        ):
+            calendar_service.connect_with_refresh_token("user-001", "1//revoked")
+
+        token_repo.save.assert_not_called()
+        mock_build_svc.assert_not_called()
+
+    @patch("app.services.google_calendar_service._build_calendar_service")
+    def test_a_stand_in_issues_the_token(
+        self, mock_build_svc: Mock, token_repo: MagicMock, appointment_repo: MagicMock
+    ) -> None:
+        surface = ConsentSurface(
+            provider_id="google",
+            client_id="test-client-id",
+            client_secret="test-client-secret",  # noqa: S106
+            base_url="http://stand-in.local/",
+        )
+        service = GoogleCalendarService.from_surface(
+            surface, token_repo=token_repo, appointment_repo=appointment_repo
+        )
+        token_repo.get.return_value = None
+        mock_build_svc.return_value.calendars().insert().execute.return_value = {"id": "made"}
+        with patch(
+            "app.services.google_calendar_service._refresh_credentials",
+            side_effect=self._issue_access_token,
+        ) as refresh:
+            service.connect_with_refresh_token("user-001", "1//refresh")
+
+        assert refresh.call_args.args[0].token_uri == "http://stand-in.local/token"
+
+    @staticmethod
+    def _token_endpoint(scope: str) -> Mock:
+        """A google-auth transport whose token endpoint grants ``scope``."""
+        body = {"access_token": "ya29.refreshed", "expires_in": 3599, "scope": scope}
+        return Mock(return_value=Mock(status=200, data=json.dumps(body).encode()))
+
+    @patch("app.services.google_calendar_service._build_calendar_service")
+    def test_a_grant_with_every_scope_is_stored(
+        self, mock_build_svc: Mock, calendar_service: GoogleCalendarService, token_repo: MagicMock
+    ) -> None:
+        token_repo.get.return_value = None
+        mock_build_svc.return_value.calendars().insert().execute.return_value = {"id": "made"}
+        endpoint = self._token_endpoint(
+            "https://www.googleapis.com/auth/calendar.app.created "
+            "https://www.googleapis.com/auth/calendar.freebusy"
+        )
+        with patch("google.auth.transport.requests.Request", return_value=endpoint):
+            calendar_service.connect_with_refresh_token("user-001", "1//refresh")
+
+        assert token_repo.save.call_args.args[0].granted_capabilities == "busy,push"
+
+    @patch("app.services.google_calendar_service._build_calendar_service")
+    def test_a_narrower_grant_stores_nothing(
+        self, mock_build_svc: Mock, calendar_service: GoogleCalendarService, token_repo: MagicMock
+    ) -> None:
+        endpoint = self._token_endpoint("https://www.googleapis.com/auth/calendar.app.created")
+        with (
+            patch("google.auth.transport.requests.Request", return_value=endpoint),
+            pytest.raises(CalendarScopeNotGrantedError, match=r"calendar\.freebusy"),
+        ):
+            calendar_service.connect_with_refresh_token("user-001", "1//refresh")
+
+        token_repo.save.assert_not_called()
+        mock_build_svc.assert_not_called()
 
 
 class TestStatusDisplayName:
