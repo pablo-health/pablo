@@ -20,7 +20,7 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
 
   return (
     <SettingsSavedProvider saved={saved} flashSaved={flashSaved}>
-      <div className="-m-4 grid min-h-[calc(100vh-4rem)] grid-cols-1 md:-m-6 md:grid-cols-[252px_minmax(0,1fr)]">
+      <div className="-m-4 grid min-h-screen grid-cols-1 md:-m-6 md:grid-cols-[252px_minmax(0,1fr)]">
         <div className="hidden md:block">
           <SettingsNav />
         </div>

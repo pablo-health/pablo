@@ -72,7 +72,7 @@ HIPAA-compliant therapy documentation platform built with Next.js and Firebase A
 frontend/
 ├── app/
 │   ├── (dashboard)/         # Dashboard layout group
-│   │   ├── layout.tsx       # Dashboard shell (Sidebar + Header)
+│   │   ├── layout.tsx       # Dashboard shell (Sidebar, account menu in its footer)
 │   │   └── dashboard/       # Dashboard pages
 │   ├── login/               # Login page
 │   ├── layout.tsx           # Root layout
