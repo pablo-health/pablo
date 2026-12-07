@@ -268,6 +268,17 @@ FRESH_INVITES = SeededPractice(
     email="e2e-fresh-invites@example.com",
     name="Fresh Practice Invites",
 )
+# A practice for the eligibility refresh spec
+# (frontend/e2e/specs/eligibility-refresh.spec.ts): its owner imports
+# insurance for its clients and runs a refresh over every active client with
+# coverage. Its own, because a refresh reads the whole practice, so clients
+# other specs insure would land in its report.
+FRESH_REFRESH = SeededPractice(
+    id="e2e-fresh-refresh",
+    schema="practice_e2e_fresh_refresh",
+    email="e2e-fresh-refresh@example.com",
+    name="Fresh Practice Refresh",
+)
 SEEDED = (
     SECOND_PRACTICE,
     FRESH_YES,
@@ -288,6 +299,7 @@ SEEDED = (
     FRESH_MEMBERSHIP_TWO,
     FRESH_MEMBERSHIP_GONE,
     FRESH_INVITES,
+    FRESH_REFRESH,
 )
 
 # Kept for anything that still reads the second practice by its old names.
