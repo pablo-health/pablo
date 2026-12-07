@@ -153,7 +153,7 @@ describe("the booking window", () => {
 
   it("caps the number at the new unit's limit when the unit changes", async () => {
     const user = userEvent.setup({ delay: null })
-    const { onChange } = renderRow({ horizon: 30 })
+    const { onChange } = renderRow({ horizon: 50 })
 
     await user.click(aheadUnit())
     await user.click(screen.getByRole("option", { name: "months" }))

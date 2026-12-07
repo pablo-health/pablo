@@ -102,7 +102,7 @@ export function BookingWindowAmount({
     // The number stays and the unit changes; from the default, its number.
     const count = typedCount() ?? (split ?? splitAmount(defaultTotal ?? 1, units)).count
     setText(null)
-    // 30 days becomes 24 months, not 30, rather than a save the API refuses.
+    // 50 days becomes 24 months, not 50, rather than a save the API refuses.
     send(Math.min(count, unit.max) * unit.size)
   }
 
