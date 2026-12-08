@@ -1,0 +1,119 @@
+{
+  "meta": {
+    "applicationMode": "test",
+    "senderId": "STEDITEST",
+    "transactionId": "5f9d7dc6-fa7b-4b0d-bcfc-2efc1c892b93"
+  },
+  "transactions": [
+    {
+      "controlNumber": "1",
+      "detailInfo": [
+        {
+          "assignedNumber": "1",
+          "paymentInfo": [
+            {
+              "claimPaymentInfo": {
+                "claimFilingIndicatorCode": "ZZ",
+                "claimFrequencyCode": "1",
+                "claimPaymentAmount": "90",
+                "claimStatusCode": "1",
+                "facilityTypeCode": "10",
+                "patientControlNumber": "LIVEBCA5408771B6",
+                "patientResponsibilityAmount": "30",
+                "payerClaimControlNumber": "01M9B7G7E8G2F06QKTWPDX9RQC",
+                "totalClaimChargeAmount": "150"
+              },
+              "claimStatementPeriodStart": "2026-09-01",
+              "patientName": {
+                "firstName": "John",
+                "lastName": "Anon",
+                "memberId": "STEDI_PARTIALLY_PAID_123456789"
+              },
+              "serviceLines": [
+                {
+                  "lineItemControlNumber": "LIVEBCA5408771B6L1",
+                  "serviceAdjustments": [
+                    {
+                      "adjustmentAmount1": "30",
+                      "adjustmentReasonCode1": "45",
+                      "adjustmentReason1": "Charge exceeds fee schedule/maximum allowable or contracted/legislated fee arrangement. Usage: This adjustment amount cannot equal the total service or claim charge amount; and must not duplicate provider adjustment amounts (payments and contractual reductions) that have resulted from prior payer(s) adjudication. (Use only with Group Codes PR or CO depending upon liability)",
+                      "claimAdjustmentGroupCode": "CO",
+                      "claimAdjustmentGroupCodeValue": "Contractual Obligation"
+                    },
+                    {
+                      "adjustmentAmount1": "30",
+                      "adjustmentReasonCode1": "2",
+                      "adjustmentReason1": "Coinsurance Amount",
+                      "claimAdjustmentGroupCode": "PR",
+                      "claimAdjustmentGroupCodeValue": "Patient Responsibility"
+                    }
+                  ],
+                  "serviceDate": "20260901",
+                  "servicePaymentInformation": {
+                    "adjudicatedProcedureCode": "90837",
+                    "adjudicatedProcedureModifierCodes": [
+                      "95"
+                    ],
+                    "lineItemChargeAmount": "150",
+                    "lineItemProviderPaymentAmount": "90",
+                    "productOrServiceIDQualifier": "HC",
+                    "productOrServiceIDQualifierValue": "Health Care Financing Administration Common Procedural Coding System (HCPCS) Codes",
+                    "submittedAdjudicatedProcedureCode": "90837",
+                    "submittedAdjudicatedProcedureModifierCodes": [
+                      "95"
+                    ],
+                    "submittedProductOrServiceIDQualifier": "HC",
+                    "submittedProductOrServiceIDQualifierValue": "Health Care Financing Administration Common Procedural Coding System (HCPCS) Codes",
+                    "unitsOfServicePaidCount": "1"
+                  },
+                  "serviceSupplementalAmounts": {
+                    "allowedActual": "120"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "financialInformation": {
+        "checkIssueOrEFTEffectiveDate": "20261208",
+        "creditOrDebitFlagCode": "C",
+        "paymentMethodCode": "ACH",
+        "totalActualProviderPaymentAmount": "90",
+        "transactionHandlingCode": "I"
+      },
+      "payee": {
+        "address": {
+          "address1": "123 Some St",
+          "city": "Atlanta",
+          "postalCode": "303010000",
+          "state": "GA"
+        },
+        "federalTaxPayersIdentificationNumber": "844459714",
+        "name": "Pablo Test Practice",
+        "npi": "1999999984"
+      },
+      "payer": {
+        "address": {
+          "address1": "228 PARK AVE S",
+          "address2": "STE 58460",
+          "city": "NEW YORK",
+          "postalCode": "10003-1502",
+          "state": "NY"
+        },
+        "centersForMedicareAndMedicaidServicesPlanId": "STEDI",
+        "name": "Stedi Test Payer",
+        "submitterIdentificationNumber": "234567890",
+        "technicalContactInformation": [
+          {}
+        ]
+      },
+      "paymentAndRemitReassociationDetails": {
+        "checkOrEFTTraceNumber": "01M9B7G7E8G6M5WE7055K4WK8J",
+        "originatingCompanyIdentifier": "1234567890",
+        "traceTypeCode": "1"
+      },
+      "productionDate": "20261208"
+    }
+  ]
+}
