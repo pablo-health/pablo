@@ -25,6 +25,8 @@ Category = Literal[
     "eligibility",
     "needs_records",
     "duplicate",
+    "bundling",
+    "coordination_of_benefits",
     "other",
 ]
 
@@ -56,7 +58,6 @@ _CATEGORY_BY_ADJUSTMENT: dict[tuple[str, str], Category] = {
     ("CO", "11"): "coding",
     ("CO", "12"): "coding",
     ("CO", "16"): "coding",
-    ("CO", "97"): "coding",
     ("CO", "146"): "coding",
     ("CO", "181"): "coding",
     ("CO", "182"): "coding",
@@ -71,6 +72,9 @@ _CATEGORY_BY_ADJUSTMENT: dict[tuple[str, str], Category] = {
     ("CO", "140"): "eligibility",
     ("CO", "177"): "eligibility",
     ("CO", "200"): "eligibility",
+    ("CO", "96"): "eligibility",
+    ("CO", "109"): "eligibility",
+    ("CO", "204"): "eligibility",
     ("PR", "26"): "eligibility",
     ("PR", "27"): "eligibility",
     ("PR", "31"): "eligibility",
@@ -81,6 +85,10 @@ _CATEGORY_BY_ADJUSTMENT: dict[tuple[str, str], Category] = {
     ("CO", "198"): "needs_records",
     ("CO", "226"): "needs_records",
     ("CO", "252"): "needs_records",
+    # Paid as part of another service, or another plan pays first.
+    ("CO", "97"): "bundling",
+    ("CO", "234"): "bundling",
+    ("CO", "22"): "coordination_of_benefits",
     ("CO", "18"): "duplicate",
     ("OA", "18"): "duplicate",
     # The rendering or billing provider is not set up with this payer.
@@ -116,6 +124,11 @@ def describe_claim_status(code: str) -> str:
     """Description of an 835 CLP02 claim status code, or an "unknown" placeholder."""
     key = code.strip()
     return CLAIM_STATUS.get(key) or f"Unknown claim status {key}"
+
+
+#: The categories a remittance can carry without anyone needing to act: the
+#: client's share and the agreed write-offs.
+ROUTINE: frozenset[Category] = frozenset({"paid", "patient_responsibility", "contractual"})
 
 
 def categorize(group: str | None, carc: str | None) -> Category:

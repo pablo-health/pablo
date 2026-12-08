@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from ..repositories.claim_receipts import ClaimReceiptRepository
     from ..repositories.claims import ClaimRepository
     from ..repositories.remittance_hold import RemittanceHoldRepository
+    from .codes.lookup import Category
     from .events import DeadlineKind
     from .transitions import ClaimEvent as Transition
 
@@ -186,6 +187,8 @@ def announce(  # noqa: PLR0913 — the event's fields, keyword-only
     deadline_date: datetime | None = None,
     days_left: int | None = None,
     filing_refused: bool = False,
+    follow_up: Category | None = None,
+    amount_cents: int | None = None,
 ) -> None:
     """Tell the listeners something about ``claim`` needs a person.
 
@@ -210,6 +213,8 @@ def announce(  # noqa: PLR0913 — the event's fields, keyword-only
                 deadline_date=deadline_date.date() if deadline_date else None,
                 days_left=days_left,
                 filing_refused=filing_refused,
+                follow_up=follow_up,
+                amount_cents=amount_cents,
             ),
         ),
     )
