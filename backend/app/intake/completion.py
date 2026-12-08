@@ -97,7 +97,8 @@ class Completion:
     hidden: list[str] = field(default_factory=list)
     #: How many parts the patient walks: the stretches between the form's
     #: section headings, counting only those with a question this patient is
-    #: shown. The same parts, by the same rule, as the portal's walk.
+    #: shown; instructions alone do not make a part. The same parts, by the
+    #: same rule, as the portal's walk.
     parts: int = 1
     #: The parts from the one holding the first missing question to the end
     #: of the form, or 0 when nothing is missing. That is where a patient who
@@ -142,6 +143,10 @@ def assess(
             # counts once something under it is shown.
             in_part = False
             continue
+        if _is_display_only(item):
+            # Instructions with no question of their own lead into the next
+            # part's first question in the portal, so they open no part.
+            continue
         if not in_part:
             parts += 1
             in_part = True
@@ -161,6 +166,10 @@ def assess(
 
 def _is_section(item: CompletionItem) -> bool:
     return item.config is not None and item.config.item_type == "section"
+
+
+def _is_display_only(item: CompletionItem) -> bool:
+    return item.config is not None and item.config.item_type in DISPLAY_ONLY_ITEM_TYPES
 
 
 def _as_visibility_item(item: CompletionItem) -> VisibilityItem:

@@ -69,6 +69,7 @@ const IDS = {
   substance: "a0000000-0000-4000-8000-000000000005",
   alcohol: "a0000000-0000-4000-8000-000000000006",
   empty: "a0000000-0000-4000-8000-000000000007",
+  opening: "a0000000-0000-4000-8000-000000000008",
 }
 
 /**
@@ -217,6 +218,24 @@ describe("a form with sections", () => {
 
     await screen.findByText("How much do you drink in a week?")
     expect(header()).toEqual({ count: "Part 3 of 3", title: "Substance use", progress: "1 of 1" })
+  })
+
+  it("starts a fresh form whose opening part is only instructions on its first question", async () => {
+    const items = [
+      row(IDS.note, "welcome", -2, "instructions", { body_markdown: "Welcome to the practice." }),
+      row(IDS.opening, "first_part", -1, "section", { title: "First things" }),
+      ...SECTIONED.filter((item) => item.id !== IDS.note),
+    ]
+    vi.mocked(api.fetchAssignment).mockResolvedValue(
+      assignmentDetail({ items, progress: { complete: false, missing: ALL_MISSING } }),
+    )
+    renderFlow()
+
+    await screen.findByTestId("forms-item-screen")
+    expect(screen.getByTestId("forms-item-instructions")).toHaveTextContent(
+      "Welcome to the practice.",
+    )
+    expect(header()).toMatchObject({ count: "Part 1 of 3", title: "First things" })
   })
 
   it("shows only the asked question on a correction, under its part's name", async () => {
@@ -412,6 +431,41 @@ describe("partsOf", () => {
     expect(parts[1].notes).toEqual({})
     // Still uncounted on its own screen.
     expect(placeOf(parts, items[1])?.question).toBeNull()
+  })
+
+  it("leads a lone opening block of instructions into the first question", () => {
+    const items = [
+      row(IDS.note, "welcome", 0, "instructions", { body_markdown: "Welcome." }),
+      row(IDS.medical, "medical_part", 1, "section", { title: "Medical history" }),
+      row(IDS.conditions, "conditions", 2, "free_text", {}, "Any health conditions?"),
+    ]
+    const parts = partsOf(items)
+    expect(parts.map((part) => part.title)).toEqual(["Medical history"])
+    expect(parts[0].screens.map((item) => item.id)).toEqual([IDS.conditions])
+    expect(notesFor(parts, items[2]).map((item) => item.id)).toEqual([IDS.note])
+    expect(placeOf(parts, items[2])).toMatchObject({ part: 1, parts: 1 })
+  })
+
+  it("carries a section of only instructions on, or closes the part before with it", () => {
+    const items = [
+      row(IDS.conditions, "conditions", 0, "free_text", {}, "Any health conditions?"),
+      row(IDS.medical, "read_part", 1, "section", { title: "Before you go on" }),
+      row(IDS.note, "middle_note", 2, "instructions", { body_markdown: "Next, substances." }),
+      row(IDS.substance, "substance_part", 3, "section", { title: "Substance use" }),
+      row(IDS.alcohol, "alcohol", 4, "free_text", {}, "How much do you drink in a week?"),
+      row(IDS.empty, "end_part", 5, "section", { title: "The end" }),
+      row(IDS.medications, "closing_note", 6, "instructions", { body_markdown: "Thanks." }),
+    ]
+    const parts = partsOf(items)
+    expect(parts.map((part) => part.title)).toEqual([null, "Substance use"])
+    expect(parts[1].notes[IDS.alcohol].map((item) => item.id)).toEqual([IDS.note])
+    expect(parts[1].screens.map((item) => item.id)).toEqual([IDS.alcohol, IDS.medications])
+  })
+
+  it("keeps a form of only instructions as one part", () => {
+    const parts = partsOf([row(IDS.note, "only", 0, "instructions", { body_markdown: "Hi." })])
+    expect(parts).toHaveLength(1)
+    expect(parts[0].screens.map((item) => item.id)).toEqual([IDS.note])
   })
 
   it("treats a section with no title as a part with no name", () => {

@@ -230,6 +230,17 @@ class TestPartsLeft:
         assert result.parts == 3
         assert result.parts_left == 3
 
+    def test_instructions_alone_are_not_a_part(self) -> None:
+        # They lead into the next question in the portal, so an untouched
+        # form opening with them reads "2 of 2 parts left", not "2 of 3".
+        welcome = _item("w", "welcome", "instructions", body_markdown="Welcome.")
+        closing = _item("c", "closing", "instructions", body_markdown="Thanks.")
+        tail = [_item("s9", "end", "section", title="End"), closing]
+        result = assess([welcome, *_sectioned_packet()[1:], *tail], {})
+        assert result.parts == 2
+        assert result.parts_left == 2
+        assert result.missing == ["i2"]
+
     def test_a_part_whose_questions_are_all_hidden_is_not_a_part(self) -> None:
         result = assess(_sectioned_packet(), {"drinks": {"yes": False}})
         assert result.parts == 3
