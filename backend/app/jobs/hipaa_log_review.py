@@ -25,14 +25,19 @@ import logging
 import os
 import re
 import sys
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
-from zoneinfo import ZoneInfo
 
 from ..logging_config import configure_job_logging
 from ..reliability import LLM_JOB, RetryPolicy
 from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
 from .log_review_practice import practice_record, practice_roster, report_header
+from .log_review_windows import (
+    ReviewWindow,
+    mark_reviewed,
+    practice_schemas_for_review,
+    window_for,
+)
 
 logger = logging.getLogger("hipaa_log_review")
 
@@ -168,10 +173,6 @@ empty or too sparse, say so and stop.
 
 MONTHLY_WINDOW_HOURS = 24 * 30
 
-# A daily review reaches back at most this far, so a long outage cannot hand
-# one run a month of rows; the report names the time it left out.
-DAILY_CATCH_UP = timedelta(hours=72)
-
 # A 30-day payload does not finish inside the 60 s default call deadline.
 # Worst case per model-reviewed practice is 2 x 240 s + backoff (~8 min),
 # inside the job's 30 min task timeout; fewer attempts bound a hung call.
@@ -200,14 +201,10 @@ def run(
         logger.error("Schema/flag invariant violations detected: %s", invariant_violations)
         _notify_invariant_violations(invariant_violations, gcs_bucket=gcs_bucket)
 
-    schemas, not_reviewed = _practice_schemas_for_review()
+    schemas, not_reviewed = practice_schemas_for_review()
     logger.info("Starting HIPAA log review — mode=%s tenants=%d", review_mode, len(schemas))
     if not_reviewed:
-        logger.warning(
-            "hipaa_log_review_not_ready schemas=%s — practice schemas with no ready"
-            " practice behind them; not reviewed",
-            ",".join(not_reviewed),
-        )
+        logger.warning("hipaa_log_review_not_ready schemas=%s", ",".join(not_reviewed))
 
     exit_code = 0
     zero_window = 0
@@ -217,7 +214,7 @@ def run(
     already: list[str] = []
     for schema in schemas:
         try:
-            window = _review_window(review_mode, schema, now)
+            window = window_for(review_mode, schema, now)
             if window is None:
                 already.append(schema)
                 continue
@@ -229,7 +226,7 @@ def run(
             )
             # A review that could not see the rows leaves its window for the next run.
             if not scan.rows_hidden:
-                _mark_reviewed(review_mode, schema, window.end)
+                mark_reviewed(review_mode, schema, window.end)
         except Exception:
             logger.exception("Review failed for tenant schema=%s", schema)
             exit_code = 1
@@ -327,106 +324,6 @@ def _list_practice_schemas(*, include_pentest: bool = False) -> list[str]:
     with get_engine().connect() as conn:
         rows = conn.execute(text(sql)).fetchall()
     return [r[0] for r in rows]
-
-
-def _practice_schemas_for_review() -> tuple[list[str], list[str]]:
-    """``(ready, not_ready)`` practice schemas, synthetic practices left out.
-
-    Ready means a live registry row whose provisioning finished. Any other
-    ``practice_*`` schema (no row, deleted, half provisioned) is listed so the
-    run can name it; reviewing it could only fail.
-    """
-    from sqlalchemy import text  # noqa: PLC0415
-
-    from ..db import get_engine  # noqa: PLC0415
-    from ..db.platform_models import SCHEMA_READY  # noqa: PLC0415
-
-    with get_engine().connect() as conn:
-        rows = conn.execute(
-            text(
-                r"SELECT s.schema_name,"
-                r"  p.provisioning_status = :ready AND p.deleted_at IS NULL"
-                r" FROM information_schema.schemata s"
-                r" LEFT JOIN platform.practices p ON p.schema_name = s.schema_name"
-                r" WHERE s.schema_name LIKE 'practice\_%' ESCAPE '\'"
-                r"   AND p.is_pentest IS NOT TRUE"
-                r" ORDER BY s.schema_name"
-            ),
-            {"ready": SCHEMA_READY},
-        ).fetchall()
-    return [r[0] for r in rows if r[1]], [r[0] for r in rows if not r[1]]
-
-
-class ReviewWindow(NamedTuple):
-    start: datetime
-    end: datetime
-    # Set when a daily review had to start later than the last one ended.
-    uncovered_from: datetime | None = None
-
-
-def _review_window(review_mode: str, schema: str, now: datetime) -> ReviewWindow | None:
-    """The window this run reviews for ``schema``; None when already reviewed."""
-    last = _reviewed_until(review_mode, schema)
-    if review_mode == "monthly":
-        start, end = monthly_window(now, _review_timezone())
-        return None if last is not None and last >= end else ReviewWindow(start, end)
-    return daily_window(last, now)
-
-
-def daily_window(last: datetime | None, now: datetime) -> ReviewWindow:
-    """From where the last daily review ended, at most ``DAILY_CATCH_UP`` back."""
-    if last is None:
-        return ReviewWindow(now - timedelta(hours=24), now)
-    earliest = now - DAILY_CATCH_UP
-    if last < earliest:
-        return ReviewWindow(earliest, now, uncovered_from=last)
-    return ReviewWindow(min(last, now), now)
-
-
-def monthly_window(now: datetime, zone: tzinfo) -> tuple[datetime, datetime]:
-    """The calendar month before ``now``'s, first to first at midnight in ``zone``."""
-    end = now.astimezone(zone).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    start = (end - timedelta(days=1)).replace(day=1)
-    return start.astimezone(UTC), end.astimezone(UTC)
-
-
-def _review_timezone() -> tzinfo:
-    return ZoneInfo(os.environ.get("REVIEW_TIMEZONE") or "UTC")
-
-
-def _watermark_key(review_mode: str, schema: str) -> str:
-    return f"hipaa_log_review.{review_mode}.{schema}"
-
-
-def _reviewed_until(review_mode: str, schema: str) -> datetime | None:
-    """Where the last review of this kind for ``schema`` ended, if one was recorded."""
-    from sqlalchemy import text  # noqa: PLC0415
-
-    from ..db import get_engine  # noqa: PLC0415
-
-    with get_engine().connect() as conn:
-        value = conn.execute(
-            text("SELECT value FROM platform.system_config WHERE key = :key"),
-            {"key": _watermark_key(review_mode, schema)},
-        ).scalar()
-    return datetime.fromisoformat(value) if value else None
-
-
-def _mark_reviewed(review_mode: str, schema: str, until: datetime) -> None:
-    from sqlalchemy import text  # noqa: PLC0415
-
-    from ..db import get_engine  # noqa: PLC0415
-
-    with get_engine().begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO platform.system_config (key, value, description, updated_at)"
-                " VALUES (:key, :value, 'End of the last audit log review', now())"
-                " ON CONFLICT (key) DO UPDATE"
-                " SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at"
-            ),
-            {"key": _watermark_key(review_mode, schema), "value": until.isoformat()},
-        )
 
 
 def _assert_schema_flag_consistency() -> list[str]:
@@ -554,12 +451,7 @@ def _review_tenant(
     # user chooses and could shape like a severity line.
     severity = _parse_severity(report)
     report = report_header(payload) + report
-    if window.uncovered_from is not None:
-        report += (
-            f"\nNot covered by a daily review: {window.uncovered_from:%Y-%m-%d %H:%M} to"
-            f" {window.start:%Y-%m-%d %H:%M} UTC. The last daily review ended more than"
-            f" {DAILY_CATCH_UP.total_seconds() / 3600:g} hours before this one.\n"
-        )
+    report += window.uncovered_note()
 
     report_path = _write_report(
         report, gcs_bucket, review_mode=review_mode, tenant_schema=practice_schema

@@ -81,10 +81,10 @@ def practices(on_engine: Engine) -> Iterator[dict[str, str]]:
 def test_only_ready_practices_are_reviewed_and_the_rest_are_named(
     practices: dict[str, str],
 ) -> None:
-    from app.jobs.hipaa_log_review import _practice_schemas_for_review
+    from app.jobs.log_review_windows import practice_schemas_for_review
 
     mine = set(practices.values())
-    ready, not_ready = _practice_schemas_for_review()
+    ready, not_ready = practice_schemas_for_review()
 
     assert [s for s in ready if s in mine] == [practices["ready"]]
     assert [s for s in not_ready if s in mine] == sorted(
@@ -116,17 +116,17 @@ def test_an_orphan_schema_is_reported_and_does_not_fail_the_run(
 
 
 def test_a_review_end_is_stored_and_replaced(practices: dict[str, str]) -> None:
-    from app.jobs.hipaa_log_review import _mark_reviewed, _reviewed_until
+    from app.jobs.log_review_windows import mark_reviewed, reviewed_until
 
     schema = practices["ready"]
     first = datetime(2027, 1, 1, tzinfo=UTC)
-    assert _reviewed_until("daily", schema) is None
+    assert reviewed_until("daily", schema) is None
 
-    _mark_reviewed("daily", schema, first)
-    _mark_reviewed("daily", schema, first + timedelta(hours=25))
+    mark_reviewed("daily", schema, first)
+    mark_reviewed("daily", schema, first + timedelta(hours=25))
 
-    assert _reviewed_until("daily", schema) == first + timedelta(hours=25)
-    assert _reviewed_until("monthly", schema) is None
+    assert reviewed_until("daily", schema) == first + timedelta(hours=25)
+    assert reviewed_until("monthly", schema) is None
 
 
 def test_the_window_runs_from_since_up_to_until(audit_review: AuditReviewHarness) -> None:
