@@ -69,6 +69,7 @@ const IDS = {
   substance: "a0000000-0000-4000-8000-000000000005",
   alcohol: "a0000000-0000-4000-8000-000000000006",
   empty: "a0000000-0000-4000-8000-000000000007",
+  opening: "a0000000-0000-4000-8000-000000000008",
 }
 
 /**
@@ -219,16 +220,14 @@ describe("a form with sections", () => {
     expect(header()).toEqual({ count: "Part 3 of 3", title: "Substance use", progress: "1 of 1" })
   })
 
-  it("starts a fresh form that opens with instructions on its first question", async () => {
+  it("starts a fresh form whose opening part is only instructions on its first question", async () => {
     const items = [
-      row(IDS.note, "welcome", -1, "instructions", { body_markdown: "Welcome to the practice." }),
+      row(IDS.note, "welcome", -2, "instructions", { body_markdown: "Welcome to the practice." }),
+      row(IDS.opening, "first_part", -1, "section", { title: "First things" }),
       ...SECTIONED.filter((item) => item.id !== IDS.note),
     ]
     vi.mocked(api.fetchAssignment).mockResolvedValue(
-      assignmentDetail({
-        items,
-        progress: { complete: false, missing: ALL_MISSING.filter((id) => id !== IDS.note) },
-      }),
+      assignmentDetail({ items, progress: { complete: false, missing: ALL_MISSING } }),
     )
     renderFlow()
 
@@ -236,7 +235,7 @@ describe("a form with sections", () => {
     expect(screen.getByTestId("forms-item-instructions")).toHaveTextContent(
       "Welcome to the practice.",
     )
-    expect(header().count).toBe("Part 1 of 3")
+    expect(header()).toMatchObject({ count: "Part 1 of 3", title: "First things" })
   })
 
   it("shows only the asked question on a correction, under its part's name", async () => {
