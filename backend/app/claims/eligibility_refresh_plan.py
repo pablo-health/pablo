@@ -151,9 +151,19 @@ def _known_carveout(item: ItemState) -> bool:
 
 
 def _first_check(items: Sequence[ItemState], passes: Sequence[PassState]) -> PassPlan | None:
-    """The next pass of first checks: one per service type led with, known carve-outs apart."""
+    """The next pass of first checks: one per service type led with, known carve-outs apart.
+
+    A known carve-out the administrator did not answer is still pending, with its
+    route dropped: it gets a first check at its card's payer, once.
+    """
     asked = frozenset().union(*(p.item_ids for p in passes))
-    waiting = [i for i in items if i.id not in asked]
+    at_card = frozenset().union(*(p.item_ids for p in passes if p.kind == "primary"))
+    waiting = [
+        i
+        for i in items
+        if i.id not in asked
+        or (i.status == "pending" and i.carveout_payer_id is None and i.id not in at_card)
+    ]
     if not waiting:
         return None
     groups = [("primary", st) for st in SERVICE_TYPES] + [("carveout", st) for st in SERVICE_TYPES]

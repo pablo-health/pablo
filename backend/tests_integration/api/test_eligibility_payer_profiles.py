@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from app.claims.eligibility_refresh import collect, latest_run_id, run_view, start_run
 from app.claims.eligibility_refresh_report import report_view
 from app.claims.payer_profiles import TablePayerProfileProvider
+from app.db.eligibility_refresh_models import EligibilityRefreshItemRow
 from app.db.models import PatientCoverageRow, PayerRow
 from app.db.payer_profile_models import EligibilityPayerProfileRow
 from app.models.eligibility_refresh import (
@@ -71,13 +72,23 @@ _ANSWERS: dict[tuple[str, str, str], dict[str, Any]] = {
 }
 
 
+#: Later, the plan dropped its carve-out: the payer answers, the administrator rejects.
+_DROPPED: dict[tuple[str, str, str], dict[str, Any]] = {
+    **_ANSWERS,
+    **{(_CARVING, m, "MH"): _ACTIVE for m in _CARVES},
+    **{(_ADMIN, m, "MH"): _fixture("eligibility_271_aaa_invalid_member_id.json") for m in _CARVES},
+}
+
+
 class _ByPayer(_Batches):
+    answers = _ANSWERS
+
     def poll_eligibility_batch(self, batch_id: str) -> BatchPoll:
         results = []
         for check in self.batches[batch_id]:
             req = check.request
             stc = req.encounter.serviceTypeCodes[0]  # type: ignore[union-attr]
-            body = _ANSWERS[(req.tradingPartnerServiceId, req.subscriber.memberId, stc)]
+            body = self.answers[(req.tradingPartnerServiceId, req.subscriber.memberId, stc)]
             results.append(
                 BatchCheckResult(
                     check_id=check.check_id, response=EligibilityResponse.model_validate(body)
@@ -182,6 +193,36 @@ def test_the_next_run_leads_with_what_worked_and_skips_the_card_for_a_known_carv
     assert {(m, "A6", _CARD) for m in _THINS} <= sent
     assert {(m, "MH", _ADMIN) for m in _CARVES} <= sent
     assert not any(payer == _CARVING for _, _, payer in sent)
+
+
+class _Dropped(_ByPayer):
+    answers = _DROPPED
+
+
+def test_a_carveout_the_administrator_rejects_falls_back_to_the_card_and_is_unlearned(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    _seed_all(session)
+    _run(session, _ByPayer(), _START)
+
+    client = _Dropped()
+    _run(session, client, _START + timedelta(days=1))
+
+    sent = client.sent()
+    for member in _CARVES:
+        assert sent.index((member, "MH", _ADMIN)) < sent.index((member, "MH", _CARVING))
+    run_id = latest_run_id(session)
+    statuses = session.scalars(
+        select(EligibilityRefreshItemRow.status).where(EligibilityRefreshItemRow.run_id == run_id)
+    ).all()
+    assert sorted(statuses) == ["done"] * 6 + ["failed"]  # only BADID, as on the first run
+    carving = _profiles(session)[_CARVING]
+    assert (carving.answered, [c.count for c in carving.carveouts]) == (6, [3])
+
+    third = _Dropped()
+    _run(session, third, _START + timedelta(days=2))
+    assert {(m, "MH", _CARVING) for m in _CARVES} <= set(third.sent())
+    assert not any(payer == _ADMIN for _, _, payer in third.sent())
 
 
 class _Stub:

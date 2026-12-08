@@ -169,6 +169,15 @@ class TestLearnedHints:
         # Its first check was the carve-out pass; the follow-ups are service types only.
         assert plan_next_pass([direct], passes) == PassPlan("service_type", "CF", ("c",))
 
+    def test_a_known_carveout_the_administrator_did_not_answer_is_asked_at_its_card_once(
+        self,
+    ) -> None:
+        fell_back = ItemState("c", "pending", None, None)  # the engine dropped its route
+        passes = [_pass("carveout", "MH", "c")]
+        assert plan_next_pass([fell_back], passes) == PassPlan("primary", "MH", ("c",))
+        passes.append(_pass("primary", "MH", "c"))
+        assert plan_next_pass([fell_back], passes) is None
+
     def test_a_learned_lead_is_followed_up_with_the_service_types_it_skipped(self) -> None:
         thin = ItemState("t", "done", _summary(deductible=None), None, lead="A6")
         passes = [_pass("primary", "A6", "t")]

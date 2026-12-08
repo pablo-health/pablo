@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
 import pytest
 from app.api_errors import ForbiddenError, register_exception_handlers
 from app.auth.service import get_current_user, require_active_subscription, require_baa_acceptance
+from app.claims.eligibility_refresh_payers import hints
 from app.claims.payer_profiles import (
     FOLLOW_UP_RUNS,
     MIN_EVIDENCE,
@@ -102,6 +104,17 @@ class TestSkippedFollowUps:
 
     def test_one_find_in_the_window_keeps_it(self) -> None:
         assert skipped_follow_ups(self._runs(False, True, False)) == frozenset()
+
+
+def test_one_item_per_payer_still_asks_a_skipped_follow_up() -> None:
+    """So a skip is tested every run, and lifts once the service type finds benefits."""
+    profile = PayerProfile(payer_id="P1", follow_ups={"CF": [False] * FOLLOW_UP_RUNS})
+    reader = MagicMock()
+    reader.read.return_value = {"P1": profile}
+    items = [SimpleNamespace(id=i, carveout_payer_id=None) for i in ("b", "a", "c", "z")]
+    card = {"a": "P1", "b": "P1", "c": "P1", "z": "P2"}
+    skips = {item_id: skip for item_id, (_, skip) in hints(items, card, reader).items()}
+    assert skips == {"a": frozenset(), "b": {"CF"}, "c": {"CF"}, "z": frozenset()}
 
 
 def test_merging_adds_counts_and_keeps_the_latest_samples() -> None:

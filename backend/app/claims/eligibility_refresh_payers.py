@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 _PAYER_ID_QUALIFIER = "PI"
 _PRIMARY = "primary"
 _FOLLOW_UP = "service_type"
+_CARVEOUT = "carveout"
 
 
 def card_payer_ids(session: Session, deps: EligibilityDeps, run_id: str) -> dict[str, str]:
@@ -64,6 +65,18 @@ def sent_to(item: EligibilityRefreshItemRow, card: dict[str, str]) -> str | None
     return item.carveout_payer_id or card.get(item.id)
 
 
+def fall_back_to_card(pass_kind: str, item: EligibilityRefreshItemRow, *, answered: bool) -> bool:
+    """A known carve-out the administrator did not answer waits for its card's payer instead.
+
+    So a direct route saves checks but never fails a client, and the card payer's
+    answer keeps the profile measured. Returns whether the route was dropped.
+    """
+    if pass_kind != _CARVEOUT or item.status != "pending" or answered:
+        return False
+    item.carveout_name = item.carveout_payer_id = item.carveout_member_id = None
+    return True
+
+
 def route_known_carveouts(
     items: Iterable[EligibilityRefreshItemRow],
     card: dict[str, str],
@@ -84,13 +97,24 @@ def hints(
     card: dict[str, str],
     profiles: PayerProfileProvider,
 ) -> dict[str, tuple[str, frozenset[str]]]:
-    """Item id -> (service type to lead with, follow-ups to skip), from its payer's profile."""
+    """Item id -> (service type to lead with, follow-ups to skip), from its payer's profile.
+
+    One item per payer skips nothing, so each run still tests a skip and one that
+    starts finding benefits lifts.
+    """
     payer_of = {i.id: sent_to(i, card) for i in items}
     learned = profiles.read({p for p in payer_of.values() if p})
+    tester: dict[str, str] = {}
+    for item_id, payer_id in sorted(payer_of.items()):
+        tester.setdefault(payer_id or "", item_id)
     out: dict[str, tuple[str, frozenset[str]]] = {}
     for item_id, payer_id in payer_of.items():
         profile = learned.get(payer_id) if payer_id else None
-        out[item_id] = (lead_service_type(profile), skipped_follow_ups(profile))
+        tested = tester.get(payer_id or "") == item_id
+        out[item_id] = (
+            lead_service_type(profile),
+            frozenset() if tested else skipped_follow_ups(profile),
+        )
     return out
 
 

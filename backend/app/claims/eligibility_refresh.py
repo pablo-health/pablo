@@ -4,10 +4,10 @@
 
 A run starts with first checks of every active client with active coverage
 the starting admin can see: ``MH``, or what the payer's profile says answers,
-and a known carve-out straight to its administrator. Then :func:`plan_next_pass`
-picks each pass from the answers so far: a carve-out pass to the administrator
-a 271 named, then the service types not yet used for thin answers. A recheck
-is a pass the practice asks for after fixing data on failed items.
+and a known carve-out to its administrator (to the card's payer if that fails).
+:func:`plan_next_pass` picks each later pass from the answers so far: a
+carve-out pass to the administrator a 271 named, then the service types not
+yet used for thin answers. A recheck is the practice's, after fixing data.
 
 Each check a pass sends is a row keyed on (pass, item); a check is sent at
 most once, so resuming a pass never sends or counts an item twice. A 271
@@ -58,6 +58,7 @@ from .eligibility_refresh_payers import (
     administrator_member_id,
     card_payer_ids,
     count_pass_end,
+    fall_back_to_card,
     hints,
     resolve_carveout_payers,
     route_known_carveouts,
@@ -296,7 +297,7 @@ def _fail_check(
 ) -> None:
     check.status = "failed"
     pass_row.failed_count += 1
-    if _answers(pass_row, item):
+    if not fall_back_to_card(pass_row.pass_kind, item, answered=False) and _answers(pass_row, item):
         item.status, item.error_code, item.error_text = "failed", code, text
 
 
@@ -500,9 +501,8 @@ def start_run(
 ) -> tuple[EligibilityRefreshRunRow, list[Disclosure]]:
     """Create a run over every active client with active coverage and send its first checks.
 
-    A client of a payer its profile knows to carve out goes straight to the
-    administrator. Raises :class:`RefreshRunOpenError` when a run is already
-    open and :class:`EligibilityNotPossibleError` when the practice cannot ask yet.
+    Raises :class:`RefreshRunOpenError` when a run is already open and
+    :class:`EligibilityNotPossibleError` when the practice cannot ask yet.
     """
     _require_can_ask(deps)
     if _open_run(session, now) is not None:
@@ -535,8 +535,7 @@ def start_run(
     ctx = _ctx(session, deps, user, now, run.id, profiles)
     route_known_carveouts(_items(session, run.id).values(), ctx.card, ctx.profiles)
     session.flush()
-    disclosed = _run_plans(ctx, run, _plan(ctx, run.id))
-    return run, disclosed
+    return run, _run_plans(ctx, run, _plan(ctx, run.id))
 
 
 def _ctx(  # noqa: PLR0913 — the run's context, assembled once
@@ -629,6 +628,9 @@ def _record(
     else:
         check.status = "done"
         pass_row.completed += 1
+    active = not response.errors and summary.status == "active"
+    if fall_back_to_card(pass_row.pass_kind, item, answered=active):
+        return
     answers_client = _answers(pass_row, item) or (not response.errors and answers_better(summary))
     if not answers_client:
         return
