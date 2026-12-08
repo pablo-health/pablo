@@ -167,7 +167,7 @@ def _fail_open_pass(
         items = _items(session, run.id)
         for check in _checks(session, pass_row.id):
             if check.status == "pending":
-                _fail_check(check, items[check.item_id], pass_row, NO_ANSWER, reason)
+                _fail_unanswered(check, items[check.item_id], pass_row, reason)
     _finish(run, pass_row, "failed", now)
 
 
@@ -282,6 +282,19 @@ def _fail_check(
     pass_row.failed_count += 1
     if pass_row.pass_kind in _ANSWERING:
         item.status, item.error_code, item.error_text = "failed", code, text
+
+
+def _fail_unanswered(
+    check: EligibilityRefreshCheckRow,
+    item: EligibilityRefreshItemRow,
+    pass_row: EligibilityRefreshPassRow,
+    reason: str,
+) -> None:
+    """Fail a check no answer came for; one whose submit was never confirmed says so."""
+    if check.batch_id == UNCONFIRMED:
+        _fail_check(check, item, pass_row, UNCONFIRMED, _UNCONFIRMED_TEXT)
+    else:
+        _fail_check(check, item, pass_row, NO_ANSWER, reason)
 
 
 def _submit(
@@ -674,9 +687,7 @@ def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this 
         )
         return "failed", []
     for check in pending.values():
-        unsure = check.batch_id == UNCONFIRMED
-        code, text = (UNCONFIRMED, _UNCONFIRMED_TEXT) if unsure else (NO_ANSWER, _NO_ANSWER_TEXT)
-        _fail_check(check, items[check.item_id], pass_row, code, text)
+        _fail_unanswered(check, items[check.item_id], pass_row, _NO_ANSWER_TEXT)
     pass_row.status, pass_row.finished_at = "complete", now
     logger.info(
         "eligibility_refresh_pass_complete run_id=%s pass=%s completed=%d failed=%d",

@@ -14,13 +14,14 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
+from app.claims import eligibility_refresh
 from app.claims.clearinghouse import (
     ClearinghouseAccessDeniedError,
     ClearinghouseBatchNotAcceptedError,
     ClearinghouseError,
     ClearinghouseUnavailableError,
 )
-from app.claims.eligibility_refresh import UNCONFIRMED, collect, start_run
+from app.claims.eligibility_refresh import UNCONFIRMED, collect, fail_run, start_run
 from app.claims.eligibility_refresh_report import report_view
 from app.db.eligibility_refresh_models import EligibilityRefreshRunRow
 from app.db.models import PatientCoverageRow
@@ -33,12 +34,14 @@ from tests_integration.api.test_eligibility_refresh import (  # noqa: F401 — f
     _collect_until_settled,
     _deps,
     _items,
+    _NeverFinished,
     _seed,
     engine,
     session,
 )
 
 if TYPE_CHECKING:
+    from app.claims.eligibility import EligibilityDeps
     from app.claims.stedi import StediClearinghouseClient
     from app.models.eligibility_refresh import BatchCheck
     from sqlalchemy.orm import Session
@@ -200,3 +203,56 @@ def test_a_submit_with_no_answer_is_never_sent_again(
     item = _items(session, run.id)[cov["ACTIVE"]]
     assert (item.status, item.error_code) == ("failed", UNCONFIRMED)
     assert session.get(EligibilityRefreshRunRow, run.id).status == "complete"  # type: ignore[union-attr]
+
+
+class _UnconfirmedThenSilent(_Unconfirmed, _NeverFinished):
+    """The first chunk's submit is never confirmed; the batches that go out never finish."""
+
+
+def _mixed_pass(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, dict[str, str], EligibilityDeps]:
+    """A primary pass in two chunks of one: the first unconfirmed, the second a real batch.
+
+    Returns the coverages keyed ``unsure`` and ``sent``.
+    """
+    monkeypatch.setattr(eligibility_refresh, "BATCH_LIMIT", 1)
+    double = _UnconfirmedThenSilent(ClearinghouseUnavailableError("timed out"))
+    deps = _deps(db, double)
+    by_member = _seed(db, "ALPHA", "BRAVO")
+    run, disclosed = start_run(db, deps, _USER, _START)
+    assert (len(disclosed), len(double.batches)) == (2, 1)
+    (sent,) = (c.request.subscriber.memberId for c in double.batches["batch-1"])
+    (unsure,) = set(by_member) - {sent}
+    return run.id, {"unsure": by_member[unsure], "sent": by_member[sent]}, deps
+
+
+def _report_codes(db: Session, run_id: str, cov: dict[str, str]) -> dict[str, str | None]:
+    report = report_view(db, run_id)
+    assert report is not None
+    codes = {r.patient_id: r.error_code for r in report.rows}
+    return {
+        role: codes[db.get(PatientCoverageRow, c).patient_id]  # type: ignore[union-attr]
+        for role, c in cov.items()
+    }
+
+
+def test_a_stalled_pass_reports_an_unconfirmed_check_as_unconfirmed(
+    session: Session,  # noqa: F811 — the imported fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_id, cov, deps = _mixed_pass(session, monkeypatch)
+
+    state, _ = collect(session, deps, _USER, run_id, _START + timedelta(hours=25))
+    assert state == "failed"
+    assert _report_codes(session, run_id, cov) == {"unsure": UNCONFIRMED, "sent": "no_answer"}
+
+
+def test_an_abandoned_pass_reports_an_unconfirmed_check_as_unconfirmed(
+    session: Session,  # noqa: F811 — the imported fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_id, cov, _ = _mixed_pass(session, monkeypatch)
+
+    fail_run(session, run_id, _START, "The admin who started this refresh left.")
+    assert _report_codes(session, run_id, cov) == {"unsure": UNCONFIRMED, "sent": "no_answer"}
