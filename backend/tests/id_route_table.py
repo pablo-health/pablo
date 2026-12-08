@@ -66,6 +66,10 @@ _DEFINITIONS = (
 _NPPES = (
     "Looks a number up in the public NPI registry and stores nothing; no client data is behind it."
 )
+_PAYER_PROFILE = (
+    "The id names a payer; the profile holds counts from every practice's refreshes, "
+    "no client or practice data."
+)
 _EHR_ROUTES = (
     "The parameter names an EHR system in a shared catalog of navigation steps, which holds "
     "no client data."
@@ -136,6 +140,7 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "GET /api/documents/{document_id}/file": Case(_DOCUMENTS),
     "POST /api/documents/{document_id}/finalize": Case(_DOCUMENTS),
     "GET /api/ehr-routes/{ehr_system}": Exempt(_EHR_ROUTES),
+    "GET /api/eligibility/payer-profiles/{payer_id}": Exempt(_PAYER_PROFILE),
     "PATCH /api/ehr-routes/{ehr_system}/steps/{step_index}": Exempt(_EHR_ROUTES),
     "DELETE /api/ical-sync/{ehr_system}": Exempt(_OWN_ROWS),
     "POST /api/inbox/portal_message/{source_id}/handle-earlier": _OPERATIONS,

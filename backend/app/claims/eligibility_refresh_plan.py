@@ -22,11 +22,12 @@ if TYPE_CHECKING:
     )
 
 PRIMARY_SERVICE_TYPE = "MH"
-#: The passes after the primary one, in order; each runs only if an item qualifies.
+#: The service types a run asks about outpatient mental health, in the order it tries them.
+SERVICE_TYPES = ("MH", "CF", "A6")
+#: The passes after the first checks, in order; each runs only if an item qualifies.
 _FOLLOW_UPS: tuple[tuple[PassKind, str], ...] = (
     ("carveout", "MH"),
-    ("service_type", "CF"),
-    ("service_type", "A6"),
+    *(("service_type", st) for st in SERVICE_TYPES),
 )
 _POLL_FIRST_SECONDS = 120.0
 _POLL_MAX_SECONDS = 3600.0
@@ -76,10 +77,19 @@ def for_batch(req: EligibilityRequest, service_type: str) -> EligibilityRequest:
 
 @dataclass(frozen=True, slots=True)
 class ItemState:
+    """``lead`` and ``skip`` come from what the run has learned about the item's payer.
+
+    ``lead`` is the service type its first check asks; ``skip`` the follow-up
+    service types not worth asking. A pending item with a carve-out payer id
+    is a known carve-out, sent straight to the administrator.
+    """
+
     id: str
     status: str
     summary: EligibilitySummary | None
     carveout_payer_id: str | None
+    lead: str = PRIMARY_SERVICE_TYPE
+    skip: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,37 +124,77 @@ def answers_better(summary: EligibilitySummary) -> bool:
     return summary.status == "active" and _has_numbers(summary)
 
 
-def _qualifies(item: ItemState, kind: PassKind, previous: PassState | None) -> bool:
+def _qualifies(item: ItemState, stage: tuple[PassKind, str], previous: PassState | None) -> bool:
+    kind, service_type = stage
     if item.status != "done" or item.summary is None:
         return False
     if kind == "carveout":
-        return item.carveout_payer_id is not None
+        named = item.summary.carveout_administrator is not None
+        return named and item.carveout_payer_id is not None
     unreachable_carveout = (
         item.summary.carveout_administrator is not None and item.carveout_payer_id is None
     )
-    if unreachable_carveout or not is_thin(item.summary):
+    excused = {item.lead, *item.skip}
+    if unreachable_carveout or not is_thin(item.summary) or service_type in excused:
         return False
-    return previous is None or previous.kind != "service_type" or item.id in previous.item_ids
+    # A follow-up asks again only what the one before it left thin, or excused.
+    return (
+        previous is None
+        or previous.kind != "service_type"
+        or item.id in previous.item_ids
+        or previous.service_type in excused
+    )
+
+
+def _known_carveout(item: ItemState) -> bool:
+    return item.status == "pending" and item.carveout_payer_id is not None
+
+
+def _first_check(items: Sequence[ItemState], passes: Sequence[PassState]) -> PassPlan | None:
+    """The next pass of first checks: one per service type led with, known carve-outs apart."""
+    asked = frozenset().union(*(p.item_ids for p in passes))
+    waiting = [i for i in items if i.id not in asked]
+    if not waiting:
+        return None
+    groups = [("primary", st) for st in SERVICE_TYPES] + [("carveout", st) for st in SERVICE_TYPES]
+    for kind, service_type in groups:
+        ids = tuple(
+            i.id
+            for i in waiting
+            if i.lead == service_type and _known_carveout(i) == (kind == "carveout")
+        )
+        if ids:
+            return PassPlan(kind, service_type, ids)  # type: ignore[arg-type]  # from groups above
+    return None
 
 
 def plan_next_pass(items: Sequence[ItemState], passes: Sequence[PassState]) -> PassPlan | None:
     """The next pass for a run, or ``None`` when the run is done.
 
-    The one place a pass is chosen, so a per-payer profile can change the
-    choice without reshaping the run. A recheck is the last pass of a run.
+    The one place a pass is chosen, so a per-payer profile changes the choice
+    without reshaping the run. First checks come first; a recheck is the last
+    pass of a run.
     """
     if not passes:
-        return PassPlan("primary", PRIMARY_SERVICE_TYPE, tuple(i.id for i in items))
+        return _first_check(items, passes) or PassPlan("primary", PRIMARY_SERVICE_TYPE, ())
     last = passes[-1]
     if last.kind == "recheck":
         return None
-    done = {(p.kind, p.service_type) for p in passes}
+    first = _first_check(items, passes)
+    if first is not None:
+        return first
+    seen: set[str] = set()
+    done = set()
+    for p in passes:
+        if not p.item_ids.isdisjoint(seen):  # a pass of first checks asks nobody twice
+            done.add((p.kind, p.service_type))
+        seen |= p.item_ids
     start = max((n + 1 for n, stage in enumerate(_FOLLOW_UPS) if stage in done), default=0)
     previous_service_type = last if last.kind == "service_type" else None
-    for kind, service_type in _FOLLOW_UPS[start:]:
-        ids = tuple(i.id for i in items if _qualifies(i, kind, previous_service_type))
+    for stage in _FOLLOW_UPS[start:]:
+        ids = tuple(i.id for i in items if _qualifies(i, stage, previous_service_type))
         if ids:
-            return PassPlan(kind, service_type, ids)
+            return PassPlan(*stage, ids)
     return None
 
 

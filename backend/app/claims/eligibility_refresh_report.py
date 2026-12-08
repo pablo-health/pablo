@@ -21,14 +21,16 @@ from ..db.eligibility_refresh_models import (
     EligibilityRefreshPassRow,
     EligibilityRefreshRunRow,
 )
-from ..db.models import PatientCoverageRow, PatientRow
+from ..db.models import PatientCoverageRow, PatientRow, PayerRow
 from ..models.eligibility import EligibilitySummary
 from ..models.eligibility_refresh import (
     PassKind,
+    RefreshReportPayer,
     RefreshReportResponse,
     RefreshReportRow,
     ReportGroup,
 )
+from .eligibility import routing_payer_id
 from .eligibility_refresh import _ANSWERING, RefreshRunOpenError
 
 if TYPE_CHECKING:
@@ -81,7 +83,7 @@ def _error_code(
     summary: EligibilitySummary | None,
     asked: EligibilityRefreshCheckRow | None,
 ) -> str | None:
-    """``asked`` is the item's check in its latest primary or recheck pass."""
+    """``asked`` is the item's check in its latest primary or recheck pass, else its first."""
     # A stopped run fails its unsent checks as unanswered, and a refused recheck keeps
     # the older answer's code; either way the payer was never asked this time.
     if (asked is None or asked.batch_id is None) and (
@@ -144,11 +146,12 @@ def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
         )
     }
     found = session.execute(
-        select(EligibilityRefreshItemRow, PatientRow, PatientCoverageRow.plan_name)
+        select(EligibilityRefreshItemRow, PatientRow, PatientCoverageRow.plan_name, PayerRow)
         .join(PatientRow, PatientRow.id == EligibilityRefreshItemRow.patient_id)
         .outerjoin(
             PatientCoverageRow, PatientCoverageRow.id == EligibilityRefreshItemRow.coverage_id
         )
+        .outerjoin(PayerRow, PayerRow.id == PatientCoverageRow.payer_id)
         .where(EligibilityRefreshItemRow.run_id == run_id)
         .order_by(PatientRow.last_name_lower, PatientRow.first_name_lower, PatientRow.id)
     ).all()
@@ -162,12 +165,18 @@ def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
     ).all()
     asked: dict[str, EligibilityRefreshCheckRow] = {}
     for check in sorted(checks, key=lambda c: passes[c.pass_id].ordinal):
-        if passes[check.pass_id].pass_kind in _ANSWERING:
+        # A known carve-out's first check went straight to the administrator.
+        if passes[check.pass_id].pass_kind in _ANSWERING or check.item_id not in asked:
             asked[check.item_id] = check
     rows = [
         _row(item, patient, plan, passes.get(item.answered_by_pass_id or ""), asked.get(item.id))
-        for item, patient, plan in found
+        for item, patient, plan, _ in found
     ]
+    payers = {
+        payer_id: RefreshReportPayer(payer_id=payer_id, name=payer.name)
+        for *_, payer in found
+        if payer is not None and (payer_id := routing_payer_id(payer))
+    }
     rows.sort(key=lambda r: _ORDER.index(r.group))
     return RefreshReportResponse(
         run_id=run.id,
@@ -177,4 +186,5 @@ def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
         check_count=sum(1 for c in checks if c.batch_id is not None),
         needs_action=sum(1 for r in rows if r.group != "active"),
         rows=rows,
+        payers=sorted(payers.values(), key=lambda p: p.name.casefold()),
     )

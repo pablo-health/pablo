@@ -79,6 +79,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from ..db.models import PayerRow
     from ..models import Patient, User
     from ..models.coverage import PatientCoverage, Payer
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
@@ -586,6 +587,12 @@ def _wire_date(value: date | str | None) -> str | None:
     return value.replace("-", "")[:8] or None
 
 
+def routing_payer_id(payer: Payer | PayerRow) -> str | None:
+    """The payer id an inquiry is sent to, or ``None`` when the payer on file has none yet."""
+    payer_id = payer.clearinghouse_payer_id or payer.payer_id
+    return None if not payer_id or payer_id == UNKNOWN_PAYER_ID else payer_id
+
+
 def build_270(
     coverage: PatientCoverage, payer: Payer, patient: Patient, identity: BillingIdentity
 ) -> EligibilityRequest:
@@ -597,8 +604,7 @@ def build_270(
     asked about. Sex is never sent: the vendor's guidance is to omit it, and a
     value it rejects would refuse a whole batch.
     """
-    payer_id = payer.clearinghouse_payer_id or payer.payer_id
-    if not payer_id or payer_id == UNKNOWN_PAYER_ID:
+    if (payer_id := routing_payer_id(payer)) is None:
         msg = "The payer on file has no electronic payer id yet. Pick it from the payer directory."
         raise EligibilityNotPossibleError(msg)
 

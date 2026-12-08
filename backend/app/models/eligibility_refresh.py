@@ -9,10 +9,11 @@ vendor's: the adapter maps its wire shape onto them.
 
 from __future__ import annotations
 
+import statistics
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, computed_field
 
 from .eligibility_wire import (
     EligibilityRequest,  # noqa: TC001 — Pydantic resolves field types at runtime
@@ -106,6 +107,48 @@ class RefreshReportRow(BaseModel):
     error_detail: str | None
 
 
+class ServiceTypeCount(BaseModel):
+    checks: int = 0
+    answered: int = 0
+
+
+class CarveoutCount(BaseModel):
+    administrator: str
+    administrator_payer_id: str | None = None
+    count: int = 0
+
+
+class PayerProfile(BaseModel):
+    """Counts for one payer id. ``answered`` is first checks it answered, the carve-out base.
+
+    ``follow_ups`` holds, per follow-up service type, whether it found
+    benefits in each of the last runs that asked it. ``response_seconds`` is
+    the latest submit-to-answer times.
+    """
+
+    payer_id: str
+    answered: int = 0
+    service_types: dict[str, ServiceTypeCount] = Field(default_factory=dict)
+    carveouts: list[CarveoutCount] = Field(default_factory=list)
+    pass_checks: dict[str, int] = Field(default_factory=dict)
+    reject_codes: dict[str, int] = Field(default_factory=dict)
+    follow_ups: dict[str, list[bool]] = Field(default_factory=dict)
+    response_seconds: list[int] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]  # mypy reads a decorated property as untyped
+    @property
+    def median_response_seconds(self) -> int | None:
+        return round(statistics.median(self.response_seconds)) if self.response_seconds else None
+
+
+class RefreshReportPayer(BaseModel):
+    """A payer on the cards of the run's clients, and what refreshes have learned about it."""
+
+    payer_id: str
+    name: str
+    profile: PayerProfile | None = None
+
+
 class RefreshReportResponse(BaseModel):
     """The report on one settled run, counted over the clients the reader may see."""
 
@@ -116,3 +159,4 @@ class RefreshReportResponse(BaseModel):
     check_count: int
     needs_action: int
     rows: list[RefreshReportRow]
+    payers: list[RefreshReportPayer] = Field(default_factory=list)

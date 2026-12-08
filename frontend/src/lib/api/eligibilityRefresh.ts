@@ -61,6 +61,25 @@ export interface RefreshReportRow {
   error_detail: string | null
 }
 
+/** Payer-level counts from every refresh that has checked this payer; no client field. */
+export interface PayerProfile {
+  payer_id: string
+  answered: number
+  service_types: Record<string, { checks: number; answered: number }>
+  carveouts: { administrator: string; administrator_payer_id: string | null; count: number }[]
+  pass_checks: Partial<Record<RefreshPassKind, number>>
+  reject_codes: Record<string, number>
+  follow_ups: Record<string, boolean[]>
+  response_seconds: number[]
+  median_response_seconds: number | null
+}
+
+export interface RefreshReportPayer {
+  payer_id: string
+  name: string
+  profile: PayerProfile | null
+}
+
 export interface RefreshReport {
   run_id: string
   started_at: string
@@ -69,6 +88,7 @@ export interface RefreshReport {
   check_count: number
   needs_action: number
   rows: RefreshReportRow[]
+  payers: RefreshReportPayer[]
 }
 
 const OPEN_STATUSES = new Set(["queued", "running"])
