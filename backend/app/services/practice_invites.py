@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 
 from ..api_errors import (
@@ -74,6 +74,7 @@ from .email_sender import OutboundEmail
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from sqlalchemy import ColumnElement
     from sqlalchemy.orm import Session
 
     from ..auth.invite_identity import VerifiedInvitee
@@ -138,21 +139,42 @@ def create_invite(
     return invite, token
 
 
+def _open_at(now: datetime) -> tuple[ColumnElement[bool], ...]:
+    """:func:`is_open`, as a ``WHERE`` clause."""
+    return (
+        PracticeInviteRow.redeemed_at.is_(None),
+        PracticeInviteRow.revoked_at.is_(None),
+        PracticeInviteRow.expires_at > now,
+    )
+
+
 def pending_invites(db: Session, practice_id: str) -> list[PracticeInviteRow]:
     """The practice's open invitations, newest first."""
-    now = utc_now()
     return list(
         db.execute(
             select(PracticeInviteRow)
-            .where(
-                PracticeInviteRow.practice_id == practice_id,
-                PracticeInviteRow.redeemed_at.is_(None),
-                PracticeInviteRow.revoked_at.is_(None),
-                PracticeInviteRow.expires_at > now,
-            )
+            .where(PracticeInviteRow.practice_id == practice_id, *_open_at(utc_now()))
             .order_by(PracticeInviteRow.created_at.desc())
         ).scalars()
     )
+
+
+def has_open_invite(email: str) -> bool:
+    """Whether any practice has an open invitation sent to ``email``, in any case.
+
+    For the sign-in path, before the request has a practice: it reads on a
+    session of its own.
+    """
+    from ..db import create_standalone_session
+
+    query = select(
+        exists().where(
+            func.lower(PracticeInviteRow.email) == email.strip().lower(),
+            *_open_at(utc_now()),
+        )
+    )
+    with create_standalone_session() as db:
+        return bool(db.execute(query).scalar())
 
 
 def revoke_invite(db: Session, practice_id: str, invite_id: str) -> bool:

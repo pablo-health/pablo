@@ -14,6 +14,10 @@ in the default practice and claimed a membership there, which then outranked
 any later grant. These pin that it resolves to nothing instead, and that a
 fresh provisioning still reaches it.
 
+An address with an open practice invitation is the other first sign-in that
+must not be mapped there: redeeming the invitation places it. Where sign-ups
+are restricted, the invitation is also what lets it create the account.
+
 These go through the real app, middleware, identity mapping and a practice
 schema provisioned the production way. Only the identity provider's signature
 check is stood in for.
@@ -56,6 +60,7 @@ def addresses(engine: Engine) -> Iterator[SimpleNamespace]:
     """A fresh reserved address and a fresh ordinary one; every row they leave is removed."""
     from app.db.platform_models import (
         EmailTenantMappingRow,
+        PlatformAllowedEmailRow,
         PlatformUserRow,
         PracticeMemberRow,
         UserIdentityRow,
@@ -75,6 +80,7 @@ def addresses(engine: Engine) -> Iterator[SimpleNamespace]:
                 session.query(UserIdentityRow).filter(UserIdentityRow.user_id.in_(ids)).delete()
                 session.query(PlatformUserRow).filter_by(email=email).delete()
                 session.query(EmailTenantMappingRow).filter_by(email=email).delete()
+                session.query(PlatformAllowedEmailRow).filter_by(email=email).delete()
             session.commit()
 
 
@@ -264,3 +270,85 @@ def test_an_ordinary_address_on_an_ungated_deployment_still_maps_to_the_default(
     assert status.status_code == 200, status.text
     assert status.json().get("practice_id") == DEFAULT_PRACTICE_ID
     assert _rows(engine, addresses.ordinary).mapping == DEFAULT_PRACTICE_ID
+
+
+def _invite(engine: Engine, practice_id: str, email: str, state: str) -> str:
+    """An invitation into *practice_id* sent to *email*, open or closed by *state*; its token."""
+    from datetime import timedelta
+
+    from app.db.platform_models import PracticeInviteRow
+    from app.services.practice_invites import hash_token, new_token
+    from app.utcnow import utc_now
+    from sqlalchemy.orm import Session
+
+    token = new_token()
+    now = utc_now()
+    with Session(engine) as session:
+        session.add(
+            PracticeInviteRow(
+                id=str(uuid.uuid4()),
+                practice_id=practice_id,
+                email=email,
+                token_hash=hash_token(token),
+                created_at=now - timedelta(days=2),
+                expires_at=now + timedelta(days=-1 if state == "expired" else 6),
+                redeemed_at=now if state == "redeemed" else None,
+                revoked_at=now if state == "revoked" else None,
+            )
+        )
+        session.commit()
+    return token
+
+
+@pytest.mark.parametrize("state", ["open", "revoked", "expired", "redeemed"])
+def test_only_an_open_invitation_lets_its_address_sign_up_where_signups_are_restricted(
+    fastapi_app: FastAPI,
+    engine: Engine,
+    addresses: SimpleNamespace,
+    test_practice: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    from app.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "restrict_signups", True)
+    # As the inviter typed it; the sign-in's address is lowercased.
+    token = _invite(engine, test_practice.id, addresses.ordinary.upper(), state)
+    with _signed_in(fastapi_app, _uid(), addresses.ordinary) as client:
+        status = client.get("/api/users/me/status")
+        rows = _rows(engine, addresses.ordinary)
+        if state != "open":
+            assert status.status_code == 403, status.text
+            assert _code(status) == "SIGNUP_NOT_ALLOWED"
+            assert rows.users == 0
+            return
+        assert status.status_code == 200, status.text
+        assert status.json().get("practice_id") is None
+        assert rows.users == 1
+        assert rows.mapping is None, "mapped before the invitation could place it"
+
+        redeemed = client.post("/api/invites/redeem", json={"token": token})
+        status = client.get("/api/users/me/status")
+
+    assert redeemed.status_code == 200, redeemed.text
+    assert status.json().get("practice_id") == test_practice.id
+    assert _rows(engine, addresses.ordinary).members == [test_practice.id]
+
+
+def test_an_invited_address_on_an_ungated_deployment_is_not_mapped_to_the_default(
+    fastapi_app: FastAPI,
+    engine: Engine,
+    addresses: SimpleNamespace,
+    test_practice: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "restrict_signups", False)
+    _invite(engine, test_practice.id, addresses.ordinary, "open")
+    with _signed_in(fastapi_app, _uid(), addresses.ordinary) as client:
+        status = client.get("/api/users/me/status")
+
+    assert status.status_code == 200, status.text
+    assert status.json().get("practice_id") is None
+    assert _rows(engine, addresses.ordinary).mapping is None

@@ -1261,14 +1261,19 @@ def _resolve_user(
                 )
             _refuse_unverified_email(email, email_verified, subject_id)
 
+        from ..services.practice_invites import has_open_invite
+
         settings = get_settings()
-        # A practice mapping vouches for the address only once the issuer
-        # has confirmed the account holder controls it (see providers).
-        is_provisioned_tenant = bool(email and email_verified and _email_has_tenant_mapping(email))
+        # A practice mapping, or an open invitation sent to the address, vouches
+        # for it only once the issuer has confirmed the holder controls it.
+        vouched = bool(email and email_verified)
+        is_provisioned_tenant = vouched and _email_has_tenant_mapping(email)
+        is_invited = vouched and not is_provisioned_tenant and has_open_invite(email)
         if (
             settings.restrict_signups
             and not _is_reserved_test_email(email)
             and not is_provisioned_tenant
+            and not is_invited
             and (not email or not allowlist_repo.is_allowed(email))
         ):
             logger.warning("Blocked non-allowlisted user: uid=%s", subject_id)
@@ -1332,16 +1337,10 @@ def _resolve_user(
         # no grant, so it writes it here. Without this the user is created
         # successfully and then gets NO_PRACTICE on every request.
         #
-        # Except for a reserved test address. Its practice is the one the
-        # test-tenant service provisions for it, which writes the mapping
-        # before the address first signs in. An unmapped reserved address is
-        # therefore one whose practice is gone: its tenant was deprovisioned,
-        # which removes the user row and the mapping but not the identity at
-        # the provider. Mapping it here would put a test identity in the
-        # deployment's own practice, and the membership claimed on that
-        # mapping would outlive any later grant. It resolves to nothing until
-        # it is provisioned again.
-        if email and not _is_reserved_test_email(email):
+        # Except where something else maps the account: the test-tenant service a
+        # reserved address (unmapped, it was deprovisioned; mapped here, its
+        # membership would outlive any later grant), and the redeem an invited one.
+        if email and not _is_reserved_test_email(email) and not is_invited:
             _ensure_tenant_mapping(email)
         logger.info("Auto-provisioned user %s", user.id)
 

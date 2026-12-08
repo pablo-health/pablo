@@ -35,6 +35,17 @@ from firebase_admin import exceptions as firebase_exceptions
 VERIFY_PATCH = "app.auth.service.firebase_auth.verify_id_token"
 
 
+@pytest.fixture(autouse=True)
+def open_invite() -> Any:
+    """No open invitation for any address unless a test says so.
+
+    The lookup reads ``platform.practice_invites``; this suite has no database,
+    and the stand-in session's answer would read as an invitation.
+    """
+    with patch("app.services.practice_invites.has_open_invite", return_value=False) as lookup:
+        yield lookup
+
+
 def _identity_repo_for(*firebase_uids: str) -> InMemoryIdentityRepository:
     """Build an identity repo with legacy-backfilled mappings.
 
@@ -674,6 +685,121 @@ class TestGetCurrentUser:
         assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
         mock_tenant_lookup.assert_not_called()
         assert identity_repo.get_user_id("firebase", "squatter") is None
+
+    @staticmethod
+    def _sign_in_restricted(
+        decoded: dict[str, Any], identity_repo: InMemoryIdentityRepository
+    ) -> tuple[User, MagicMock]:
+        with (
+            patch("app.auth.service.get_settings") as mock_settings,
+            patch("app.auth.service._email_has_tenant_mapping", return_value=False),
+            patch("app.auth.service._ensure_tenant_mapping") as mock_map,
+        ):
+            mock_settings.return_value.is_development = False
+            mock_settings.return_value.require_mfa = False
+            mock_settings.return_value.restrict_signups = True
+            mock_settings.return_value.reserved_test_identities_honoured = False
+            user = get_current_user(
+                _mock_request(),
+                decoded,
+                InMemoryUserRepository(),
+                InMemoryAllowlistRepository(),
+                identity_repo,
+            )
+        return user, mock_map
+
+    def test_an_invited_address_signs_up_where_signups_are_restricted(
+        self, open_invite: MagicMock
+    ) -> None:
+        """An open invitation lets its verified address create an account, and
+        leaves it unmapped so redeeming the invitation can place it."""
+        open_invite.return_value = True
+        identity_repo = _identity_repo_for()
+        decoded = {
+            "uid": "invitee",
+            "email": "Invitee@Example.com",
+            "email_verified": True,
+            "firebase": {},
+        }
+
+        user, mock_map = self._sign_in_restricted(decoded, identity_repo)
+
+        assert user.email == "invitee@example.com"
+        assert user.status == "approved"
+        open_invite.assert_called_once_with("invitee@example.com")
+        mock_map.assert_not_called()
+        assert identity_repo.get_user_id("firebase", "invitee") == user.id
+
+    def test_without_an_invitation_the_address_is_still_refused(
+        self, open_invite: MagicMock
+    ) -> None:
+        identity_repo = _identity_repo_for()
+        decoded = {
+            "uid": "stranger",
+            "email": "stranger@example.com",
+            "email_verified": True,
+            "firebase": {},
+        }
+
+        with pytest.raises(HTTPException) as exc_info:
+            self._sign_in_restricted(decoded, identity_repo)
+
+        assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+        assert exc_info.value.detail["error"]["code"] == "SIGNUP_NOT_ALLOWED"  # type: ignore[index]
+        open_invite.assert_called_once_with("stranger@example.com")
+        assert identity_repo.get_user_id("firebase", "stranger") is None
+
+    def test_an_invitation_does_not_vouch_for_an_unverified_address(
+        self, open_invite: MagicMock
+    ) -> None:
+        open_invite.return_value = True
+        identity_repo = _identity_repo_for()
+        decoded = {
+            "uid": "squatter",
+            "email": "invitee@example.com",
+            "email_verified": False,
+            "firebase": {},
+        }
+
+        with pytest.raises(HTTPException) as exc_info:
+            self._sign_in_restricted(decoded, identity_repo)
+
+        assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+        open_invite.assert_not_called()
+        assert identity_repo.get_user_id("firebase", "squatter") is None
+
+    @patch("app.auth.service.verify_firebase_token")
+    def test_an_invited_address_is_not_mapped_where_signups_are_open(
+        self, mock_verify: MagicMock, open_invite: MagicMock
+    ) -> None:
+        """Mapped onto the deployment's own practice, the redeem would refuse it
+        as already in one."""
+        open_invite.return_value = True
+        mock_verify.return_value = {
+            "uid": "open-invitee",
+            "email": "invitee@example.com",
+            "email_verified": True,
+            "firebase": {},
+        }
+
+        with (
+            patch("app.auth.service.get_settings") as mock_settings,
+            patch("app.auth.service._email_has_tenant_mapping", return_value=False),
+            patch("app.auth.service._ensure_tenant_mapping") as mock_map,
+        ):
+            mock_settings.return_value.is_development = True
+            mock_settings.return_value.require_mfa = False
+            mock_settings.return_value.restrict_signups = False
+            user = get_current_user(
+                _mock_request(),
+                mock_verify.return_value,
+                InMemoryUserRepository(),
+                InMemoryAllowlistRepository(),
+                _identity_repo_for(),
+            )
+
+        assert user.email == "invitee@example.com"
+        mock_map.assert_not_called()
 
     @patch("app.auth.service.verify_firebase_token")
     def test_allows_e2e_prefixed_user_without_allowlist(self, mock_verify: MagicMock) -> None:
