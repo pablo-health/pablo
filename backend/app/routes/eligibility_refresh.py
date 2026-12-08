@@ -111,7 +111,9 @@ _STILL_RUNNING = "This eligibility refresh is still running."
 _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix could change."
 
 
-def _schedule_collect(session: Session, run_id: str, user_id: str) -> None:
+def _schedule_collect(
+    session: Session, run_id: str, user_id: str, delivered_as: str | None = None
+) -> None:
     """Queue the worker for when the open pass is due a poll.
 
     AlreadyExists means another delivery queued this same poll. The checks are
@@ -122,7 +124,7 @@ def _schedule_collect(session: Session, run_id: str, user_id: str) -> None:
     from ..settings import get_settings
 
     try:
-        name, delay = next_collect(session, run_id, utc_now())
+        name, delay = next_collect(session, run_id, utc_now(), delivered_as=delivered_as)
         enqueue(
             get_settings().eligibility_check_task_queue,
             COLLECT_JOB_PATH,
@@ -320,14 +322,10 @@ def collect_refresh_job(
         payers=payers,
         patients=patients,
     )
+    delivered_as = http_request.headers.get("X-CloudTasks-TaskName")
     try:
         state, disclosed = collect(
-            session,
-            deps,
-            user,
-            payload.run_id,
-            utc_now(),
-            delivered_as=http_request.headers.get("X-CloudTasks-TaskName"),
+            session, deps, user, payload.run_id, utc_now(), delivered_as=delivered_as
         )
     except RefreshRunNotFoundError:
         return {"status": "not_found"}
@@ -349,5 +347,5 @@ def collect_refresh_job(
             actor_type=ACTOR_TYPE_SYSTEM,
         )
     if state in ("waiting", "running"):
-        _schedule_collect(session, payload.run_id, payload.user_id)
+        _schedule_collect(session, payload.run_id, payload.user_id, delivered_as)
     return {"status": state}

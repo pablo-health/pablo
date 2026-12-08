@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -92,6 +93,7 @@ _PRIMARY: PassKind = "primary"
 #: Passes whose answer is the client's answer, whatever it says.
 _ANSWERING = ("primary", "recheck")
 _PAYER_ID_QUALIFIER = "PI"
+_RETRY_SUFFIX = re.compile(r"(.+)-r(\d+)")
 
 
 class RefreshRunOpenError(Exception):
@@ -186,16 +188,29 @@ def _collect_task_name(run_id: str, open_pass: EligibilityRefreshPassRow) -> str
     )
 
 
-def next_collect(session: Session, run_id: str, now: datetime) -> tuple[str, int]:
+def _split_retry(name: str | None) -> tuple[str | None, int]:
+    """A task name without its ``-r<n>`` suffix, and ``n`` (0 for none)."""
+    match = _RETRY_SUFFIX.fullmatch(name or "")
+    return (match[1], int(match[2])) if match else (name, 0)
+
+
+def next_collect(
+    session: Session, run_id: str, now: datetime, *, delivered_as: str | None = None
+) -> tuple[str, int]:
     """The worker's next task for an open run: a name and the seconds until it is due.
 
-    The name is the same for every caller at one state of the open pass, so a
-    duplicate delivery's successor is refused by the queue and the chain stays single.
+    The name is the same for every caller at one state, so the queue refuses a
+    duplicate delivery's successor. A delivery already named for that state (it
+    polled from the one before) gets the next ``-r<n>``: the queue refuses its own name.
     """
     open_pass = _passes(session, run_id)[-1]
     due = open_pass.next_poll_at
     delay = math.ceil((due - now).total_seconds()) if due is not None else 0
-    return _collect_task_name(run_id, open_pass), max(0, delay)
+    name = _collect_task_name(run_id, open_pass)
+    base, retries = _split_retry(delivered_as)
+    if base == name:
+        name = f"{name}-r{retries + 1}"
+    return name, max(0, delay)
 
 
 def _require_can_ask(deps: EligibilityDeps) -> None:
@@ -630,7 +645,7 @@ def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this 
     if pass_row.status == "planned":
         disclosed = _submit(ctx, run, pass_row)
         return ("failed" if run.status == "failed" else "waiting"), disclosed
-    current_task = delivered_as == _collect_task_name(run_id, pass_row)
+    current_task = _split_retry(delivered_as)[0] == _collect_task_name(run_id, pass_row)
     if not current_task and pass_row.next_poll_at is not None and now < pass_row.next_poll_at:
         return "waiting", []
 
