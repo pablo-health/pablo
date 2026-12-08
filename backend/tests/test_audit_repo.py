@@ -123,6 +123,33 @@ class TestUserPatientNovelty:
         assert len(repo.metadata_for_review(window_hours=24)) == 1
         assert len(repo.metadata_for_review(window_hours=72)) == 2
 
+    def test_since_is_in_the_window_and_until_is_not(self) -> None:
+        until = datetime.now(UTC) - timedelta(hours=1)
+        since = until - timedelta(hours=25)
+        repo = InMemoryAuditRepository()
+        for action, ts in (("before", since - timedelta(seconds=1)), ("at_since", since)):
+            repo.append(
+                AuditLogEntry(
+                    user_id="u",
+                    action=action,
+                    resource_type="patient",
+                    resource_id="1",
+                    timestamp=_iso(ts),
+                )
+            )
+        for action, ts in (("last", until - timedelta(microseconds=1)), ("at_until", until)):
+            repo.append(
+                AuditLogEntry(
+                    user_id="u",
+                    action=action,
+                    resource_type="patient",
+                    resource_id="1",
+                    timestamp=_iso(ts),
+                )
+            )
+        rows = repo.metadata_for_review(since=since, until=until)
+        assert [r["action"] for r in rows] == ["at_since", "last"]
+
     def test_novel_pair_for_seasoned_user(self) -> None:
         repo = InMemoryAuditRepository()
         # Seasoned user: known patient-A 30 days ago

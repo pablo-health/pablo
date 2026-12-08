@@ -9,13 +9,27 @@ assert the orchestration logic around it.
 import json
 import logging
 import re
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
 from app.jobs import hipaa_log_review, log_review_practice
 from app.services import refill_turnaround
+
+_DAY = hipaa_log_review.ReviewWindow(
+    datetime(2026, 12, 7, 12, tzinfo=UTC), datetime(2026, 12, 8, 12, tzinfo=UTC)
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_stored_windows():  # type: ignore[no-untyped-def]
+    """Runs start from no stored review end and record nowhere."""
+    with (
+        patch.object(hipaa_log_review, "_reviewed_until", return_value=None),
+        patch.object(hipaa_log_review, "_mark_reviewed") as mark,
+    ):
+        yield mark
 
 
 class TestParseSeverity:
@@ -246,7 +260,7 @@ class TestMultiTenantRun:
         calls: list[str] = []
 
         def fake_review(
-            practice_schema: str, window_hours: int, review_mode: str, gcs_bucket
+            practice_schema: str, window: object, review_mode: str, gcs_bucket
         ) -> hipaa_log_review.TenantScan:
             calls.append(practice_schema)
             return hipaa_log_review.TenantScan(total_entries=1, rows_hidden=False)
@@ -255,8 +269,8 @@ class TestMultiTenantRun:
             patch.object(hipaa_log_review, "_assert_schema_flag_consistency", return_value=[]),
             patch.object(
                 hipaa_log_review,
-                "_list_practice_schemas",
-                return_value=["practice_a", "practice_b", "practice_c"],
+                "_practice_schemas_for_review",
+                return_value=(["practice_a", "practice_b", "practice_c"], []),
             ),
             patch.object(hipaa_log_review, "_review_tenant", side_effect=fake_review),
         ):
@@ -264,18 +278,6 @@ class TestMultiTenantRun:
 
         assert exit_code == 0
         assert calls == ["practice_a", "practice_b", "practice_c"]
-
-    def test_pentest_tenants_excluded_by_default(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-        """run() must call _list_practice_schemas with include_pentest=False
-        so pentest tenants skip the anomaly review path."""
-        monkeypatch.delenv("REVIEW_WINDOW_HOURS", raising=False)
-        with (
-            patch.object(hipaa_log_review, "_assert_schema_flag_consistency", return_value=[]),
-            patch.object(hipaa_log_review, "_list_practice_schemas", return_value=[]) as mock_list,
-            patch.object(hipaa_log_review, "_review_tenant"),
-        ):
-            hipaa_log_review.run()
-        mock_list.assert_called_once_with(include_pentest=False)
 
     def test_invariant_violations_fire_high_alert(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
         """Consistency check runs first — divergence → HIGH report even
@@ -288,7 +290,7 @@ class TestMultiTenantRun:
                 return_value=["schema=practice_abc matches pentest pattern..."],
             ),
             patch.object(hipaa_log_review, "_notify_invariant_violations") as mock_notify,
-            patch.object(hipaa_log_review, "_list_practice_schemas", return_value=[]),
+            patch.object(hipaa_log_review, "_practice_schemas_for_review", return_value=([], [])),
         ):
             hipaa_log_review.run()
         mock_notify.assert_called_once()
@@ -328,7 +330,7 @@ class TestMultiTenantRun:
         calls: list[str] = []
 
         def flaky(
-            practice_schema: str, window_hours: int, review_mode: str, gcs_bucket
+            practice_schema: str, window: object, review_mode: str, gcs_bucket
         ) -> hipaa_log_review.TenantScan:
             calls.append(practice_schema)
             if practice_schema == "practice_b":
@@ -340,8 +342,8 @@ class TestMultiTenantRun:
             patch.object(hipaa_log_review, "_assert_schema_flag_consistency", return_value=[]),
             patch.object(
                 hipaa_log_review,
-                "_list_practice_schemas",
-                return_value=["practice_a", "practice_b", "practice_c"],
+                "_practice_schemas_for_review",
+                return_value=(["practice_a", "practice_b", "practice_c"], []),
             ),
             patch.object(hipaa_log_review, "_review_tenant", side_effect=flaky),
         ):
@@ -366,7 +368,7 @@ class TestMultiTenantRun:
         ):
             hipaa_log_review._review_tenant(
                 practice_schema="practice_x",
-                window_hours=24,
+                window=_DAY,
                 review_mode="daily",
                 gcs_bucket=None,
             )
@@ -387,7 +389,7 @@ class TestMultiTenantRun:
         ):
             hipaa_log_review._review_tenant(
                 practice_schema="practice_x",
-                window_hours=24,
+                window=_DAY,
                 review_mode="daily",
                 gcs_bucket=None,
             )
@@ -417,7 +419,7 @@ class TestMultiTenantRun:
         ):
             hipaa_log_review._review_tenant(
                 practice_schema="practice_routine",
-                window_hours=24,
+                window=_DAY,
                 review_mode="daily",
                 gcs_bucket=None,
             )
@@ -458,7 +460,9 @@ class TestBlindReview:
         monkeypatch.delenv("REVIEW_WINDOW_HOURS", raising=False)
         with (
             patch.object(hipaa_log_review, "_assert_schema_flag_consistency", return_value=[]),
-            patch.object(hipaa_log_review, "_list_practice_schemas", return_value=list(scans)),
+            patch.object(
+                hipaa_log_review, "_practice_schemas_for_review", return_value=(list(scans), [])
+            ),
             patch.object(
                 hipaa_log_review,
                 "_review_tenant",
@@ -507,7 +511,7 @@ class TestBlindReview:
         ):
             scan = hipaa_log_review._review_tenant(
                 practice_schema="practice_q",
-                window_hours=24,
+                window=_DAY,
                 review_mode="daily",
                 gcs_bucket=None,
             )
@@ -526,8 +530,8 @@ class TestRunRecord:
             patch.object(hipaa_log_review, "_assert_schema_flag_consistency", return_value=[]),
             patch.object(
                 hipaa_log_review,
-                "_list_practice_schemas",
-                return_value=["practice_a", "practice_b", "practice_c"],
+                "_practice_schemas_for_review",
+                return_value=(["practice_a", "practice_b", "practice_c"], []),
             ),
             patch.object(hipaa_log_review, "_review_tenant", side_effect=review),
             patch.object(hipaa_log_review, "_write_run_record", side_effect=record) as write,
@@ -549,10 +553,11 @@ class TestRunRecord:
         write.assert_called_once_with(
             {
                 "mode": "daily",
-                "window_hours": 24,
                 "reviewed": ["practice_a", "practice_c"],
+                "already_reviewed": [],
                 "failed": ["practice_b"],
                 "blind": ["practice_c"],
+                "not_ready": [],
             },
             gcs_bucket="bucket",
         )
@@ -571,7 +576,6 @@ class TestRunRecord:
     def test_record_is_written_as_json_under_runs(self) -> None:
         record = {
             "mode": "daily",
-            "window_hours": 24,
             "reviewed": ["practice_a", "practice_b"],
             "failed": ["practice_c"],
             "blind": [],
@@ -610,7 +614,7 @@ class TestReservedIdentityPattern:
             patch("app.services.audit_review_service.AuditReviewService") as service_cls,
         ):
             get_settings.return_value.reserved_e2e_email_pattern = pattern
-            hipaa_log_review._load_review_payload("practice_x", 24)
+            hipaa_log_review._load_review_payload("practice_x", _DAY)
 
         kwargs = service_cls.return_value.compute_payload.call_args.kwargs
         assert kwargs["internal_actor_email_pattern"] is pattern
@@ -647,7 +651,7 @@ class TestSingleClinicianInformational:
         ):
             hipaa_log_review._review_tenant(
                 practice_schema="practice_solo",
-                window_hours=24,
+                window=_DAY,
                 review_mode="daily",
                 gcs_bucket=None,
             )
@@ -784,7 +788,7 @@ class TestReportHeader:
         ):
             hipaa_log_review._review_tenant(
                 practice_schema="practice_x",
-                window_hours=720,
+                window=_DAY,
                 review_mode="monthly",
                 gcs_bucket=None,
             )
@@ -838,7 +842,7 @@ class TestReportHeader:
         ):
             hipaa_log_review._review_tenant(
                 practice_schema="practice_x",
-                window_hours=24,
+                window=_DAY,
                 review_mode="daily",
                 gcs_bucket=None,
             )
@@ -891,3 +895,150 @@ class TestOwnerZone:
             repo.return_value.get_preferences.return_value.timezone = "America/Chicago"
             _owner, zone = refill_turnaround.owner_and_zone(session, "practice_x")
         assert zone == ZoneInfo("America/Chicago")
+
+
+class TestReviewWindows:
+    """Each daily review starts where the last ended; a monthly review is the
+    previous calendar month, first to first."""
+
+    NOW = datetime(2027, 11, 8, 12, tzinfo=UTC)
+
+    def test_daily_starts_at_the_stored_end(self) -> None:
+        last = self.NOW - timedelta(hours=23, minutes=58)
+        assert hipaa_log_review.daily_window(last, self.NOW) == (last, self.NOW, None)
+
+    def test_a_25_hour_gap_is_covered_whole(self) -> None:
+        # 2027-11-07 is the fall-back day: 25 hours between two 07:00 runs.
+        last = datetime(2027, 11, 7, 11, tzinfo=UTC)
+        window = hipaa_log_review.daily_window(last, self.NOW)
+        assert window.start == last
+        assert window.end - window.start == timedelta(hours=25)
+
+    def test_first_daily_review_takes_the_last_day(self) -> None:
+        window = hipaa_log_review.daily_window(None, self.NOW)
+        assert window == (self.NOW - timedelta(hours=24), self.NOW, None)
+
+    def test_a_long_gap_is_capped_and_says_what_it_left_out(self) -> None:
+        last = self.NOW - timedelta(days=10)
+        window = hipaa_log_review.daily_window(last, self.NOW)
+        assert window.start == self.NOW - hipaa_log_review.DAILY_CATCH_UP
+        assert window.uncovered_from == last
+
+    def test_monthly_on_january_first_is_all_of_december_local(self) -> None:
+        zone = ZoneInfo("America/Los_Angeles")
+        now = datetime(2027, 1, 1, 6, tzinfo=zone)
+        start, end = hipaa_log_review.monthly_window(now, zone)
+        assert start == datetime(2026, 12, 1, tzinfo=zone)
+        assert end == datetime(2027, 1, 1, tzinfo=zone)
+        assert end - start == timedelta(days=31)
+
+    def test_monthly_covers_a_month_with_a_clock_change(self) -> None:
+        zone = ZoneInfo("America/New_York")
+        start, end = hipaa_log_review.monthly_window(datetime(2027, 12, 1, 11, tzinfo=UTC), zone)
+        assert start == datetime(2027, 11, 1, tzinfo=zone)
+        assert end - start == timedelta(days=30, hours=1)
+
+    def test_monthly_zone_comes_from_review_timezone(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        monkeypatch.setenv("REVIEW_TIMEZONE", "America/Chicago")
+        now = datetime(2027, 1, 1, 12, tzinfo=UTC)
+        window = hipaa_log_review._review_window("monthly", "practice_a", now)
+        assert window is not None
+        assert window.start == datetime(2026, 12, 1, 6, tzinfo=UTC)
+        assert window.end == datetime(2027, 1, 1, 6, tzinfo=UTC)
+
+    def test_monthly_defaults_to_utc(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        monkeypatch.delenv("REVIEW_TIMEZONE", raising=False)
+        window = hipaa_log_review._review_window(
+            "monthly", "practice_a", datetime(2027, 1, 1, 14, tzinfo=UTC)
+        )
+        assert window == (datetime(2026, 12, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC), None)
+
+    def test_a_month_already_reviewed_is_not_reviewed_again(self) -> None:
+        now = datetime(2027, 1, 1, 14, tzinfo=UTC)
+        with patch.object(
+            hipaa_log_review, "_reviewed_until", return_value=datetime(2027, 1, 1, tzinfo=UTC)
+        ):
+            assert hipaa_log_review._review_window("monthly", "practice_a", now) is None
+
+    def test_the_report_names_time_no_daily_review_covered(self) -> None:
+        window = hipaa_log_review.ReviewWindow(
+            _DAY.start, _DAY.end, uncovered_from=datetime(2026, 12, 1, 12, tzinfo=UTC)
+        )
+        payload = _clean_payload(5)
+        with (
+            patch.object(hipaa_log_review, "_load_review_payload", return_value=payload),
+            patch.object(hipaa_log_review, "_write_report", return_value="stdout://r") as write,
+        ):
+            hipaa_log_review._review_tenant(
+                practice_schema="practice_a", window=window, review_mode="daily", gcs_bucket=None
+            )
+        written = write.call_args.args[0]
+        assert "Not covered by a daily review: 2026-12-01 12:00 to 2026-12-07 12:00 UTC" in written
+
+
+class TestRunWindows:
+    """run() reviews ready practices only, from their stored ends, and moves an
+    end on only for a review that finished and could see the rows."""
+
+    def _run(self, monkeypatch, review, *, ready, not_ready=(), mode="24", stored=None):  # type: ignore[no-untyped-def]
+        monkeypatch.setenv("REVIEW_WINDOW_HOURS", mode)
+        monkeypatch.delenv("REVIEW_TIMEZONE", raising=False)
+        with (
+            patch.object(hipaa_log_review, "_assert_schema_flag_consistency", return_value=[]),
+            patch.object(
+                hipaa_log_review,
+                "_practice_schemas_for_review",
+                return_value=(list(ready), list(not_ready)),
+            ),
+            patch.object(
+                hipaa_log_review, "_reviewed_until", side_effect=stored or (lambda *_: None)
+            ),
+            patch.object(hipaa_log_review, "_review_tenant", side_effect=review) as tenant,
+            patch.object(hipaa_log_review, "_mark_reviewed") as mark,
+            patch.object(hipaa_log_review, "_write_run_record") as record,
+        ):
+            exit_code = hipaa_log_review.run(gcs_bucket="bucket")
+        return exit_code, tenant, mark, record.call_args.args[0]
+
+    def test_an_unready_schema_is_named_not_reviewed_and_does_not_fail(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        def review(practice_schema: str, **_: object) -> hipaa_log_review.TenantScan:
+            return hipaa_log_review.TenantScan(total_entries=1, rows_hidden=False)
+
+        exit_code, tenant, _, record = self._run(
+            monkeypatch, review, ready=["practice_a"], not_ready=["practice_orphan"]
+        )
+        assert exit_code == 0
+        assert [c.kwargs["practice_schema"] for c in tenant.call_args_list] == ["practice_a"]
+        assert record["not_ready"] == ["practice_orphan"]
+
+    def test_only_a_finished_review_that_saw_the_rows_moves_its_end(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        def review(practice_schema: str, **_: object) -> hipaa_log_review.TenantScan:
+            if practice_schema == "practice_b":
+                msg = "synthetic failure"
+                raise RuntimeError(msg)
+            hidden = practice_schema == "practice_c"
+            return hipaa_log_review.TenantScan(total_entries=0, rows_hidden=hidden)
+
+        _, tenant, mark, _ = self._run(
+            monkeypatch, review, ready=["practice_a", "practice_b", "practice_c"]
+        )
+        (call,) = mark.call_args_list
+        end = tenant.call_args_list[0].kwargs["window"].end
+        assert call.args == ("daily", "practice_a", end)
+
+    def test_a_retry_skips_practices_this_month_already_covered(self, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        done = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+        def stored(_mode: str, schema: str) -> datetime | None:
+            return done if schema == "practice_a" else None
+
+        def review(practice_schema: str, **_: object) -> hipaa_log_review.TenantScan:
+            return hipaa_log_review.TenantScan(total_entries=1, rows_hidden=False)
+
+        exit_code, tenant, mark, record = self._run(
+            monkeypatch, review, ready=["practice_a", "practice_b"], mode="720", stored=stored
+        )
+        assert exit_code == 0
+        assert [c.kwargs["practice_schema"] for c in tenant.call_args_list] == ["practice_b"]
+        assert record["already_reviewed"] == ["practice_a"]
+        assert mark.call_args.args == ("monthly", "practice_b", done)
