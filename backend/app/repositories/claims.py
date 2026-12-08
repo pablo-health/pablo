@@ -23,7 +23,7 @@ from ..utcnow import utc_now
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator
-    from datetime import date
+    from datetime import date, datetime
 
     from ..models.claims import Claim
 
@@ -128,6 +128,14 @@ class ClaimRepository(ABC):
         """Add a claim and its lines. Flushed, not committed."""
 
     @abstractmethod
+    def mark_pending(self, claim_id: str, *, key: str, at: datetime) -> bool:
+        """Write the filing marker if the claim is ``validated`` and has none yet.
+
+        ``False`` when another pass got there first: that pass files the claim.
+        Flushed, not committed.
+        """
+
+    @abstractmethod
     def update(self, claim: Claim) -> Claim:
         """Write the claim's current header and line amounts back.
 
@@ -216,6 +224,15 @@ class InMemoryClaimRepository(ClaimRepository):
             raise ValueError(msg)
         self._claims[claim.id] = claim.model_copy(deep=True)
         return claim
+
+    def mark_pending(self, claim_id: str, *, key: str, at: datetime) -> bool:
+        claim = self._claims.get(claim_id)
+        if claim is None or claim.state != "validated" or claim.submission_pending_at is not None:
+            return False
+        self._claims[claim_id] = claim.model_copy(
+            update={"submission_idempotency_key": key, "submission_pending_at": at}
+        )
+        return True
 
     def update(self, claim: Claim) -> Claim:
         if claim.id not in self._claims:

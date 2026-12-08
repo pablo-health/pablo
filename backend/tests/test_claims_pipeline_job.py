@@ -11,6 +11,7 @@ whole practice that fails or cannot be resolved at all.
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -68,6 +69,7 @@ def practices(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     )
     monkeypatch.setattr(job, "for_each_clinician", for_each_clinician)
     monkeypatch.setattr(job, "_account_for", lambda _practice: ACCOUNT)
+    monkeypatch.setattr(job, "_practice_pass_lock", lambda _schema: nullcontext(True))
     yield {"harnesses": harnesses, "visited": visited, "failing": failing}
     restore_listeners()
 

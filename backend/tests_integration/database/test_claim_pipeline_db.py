@@ -21,6 +21,7 @@ Run: ``make test-integration``.
 from __future__ import annotations
 
 import os
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -206,12 +207,16 @@ def _validated_claim(
 
 
 def _submit(scoped: _TenantSession, client: Any) -> Any:
+    return _submit_with(scoped, _pipeline(scoped, _CLINICIAN_A), client)
+
+
+def _submit_with(scoped: _TenantSession, pipeline: Any, client: Any) -> Any:
     from app.claims.submit_worker import submit_pending
     from app.repositories.postgres.coverage import PostgresPayerRepository
     from tests.claims_pipeline_fakes import ACCOUNT
 
     return submit_pending(
-        _pipeline(scoped, _CLINICIAN_A),
+        pipeline,
         client,
         ACCOUNT,
         payers=PostgresPayerRepository(scoped.session),
@@ -954,3 +959,86 @@ class TestWebhookRoutingOnPostgres:
                 for values in held:
                     session.add(EmailTenantMappingRow(**values))
                 session.commit()
+
+
+class TestOverlappingPasses:
+    """Two passes over one practice at once: the claim is filed once."""
+
+    def test_two_passes_that_both_saw_the_claim_submit_it_once(
+        self, engine: Engine, tenant_schema: str, patient_id: str, coverage_ids: tuple[str, str]
+    ) -> None:
+        from tests.claims_pipeline_fakes import FakeClearinghouse
+
+        setup = _TenantSession(engine, tenant_schema, _CLINICIAN_A)
+        try:
+            created = _validated_claim(setup, patient_id, coverage_ids)
+        finally:
+            setup.close()
+
+        client = FakeClearinghouse()
+        both_scanned = threading.Barrier(2, timeout=30)
+        errors: list[BaseException] = []
+
+        def one_pass() -> None:
+            scoped = _TenantSession(engine, tenant_schema, _CLINICIAN_A)
+            try:
+                pipeline = _pipeline(scoped, _CLINICIAN_A)
+                scan = pipeline.claims.list_by_state
+
+                def scan_then_wait(*args: Any, **kwargs: Any) -> Any:
+                    found = scan(*args, **kwargs)
+                    both_scanned.wait()
+                    return found
+
+                pipeline.claims.list_by_state = scan_then_wait
+                _submit_with(scoped, pipeline, client)
+                scoped.session.commit()
+            except BaseException as exc:
+                errors.append(exc)
+            finally:
+                scoped.close()
+
+        threads = [threading.Thread(target=one_pass) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+        assert not errors, errors
+
+        prefix = f"{created.control_number}:"
+        assert len([key for _req, key in client.submissions if key.startswith(prefix)]) == 1
+        reader = _TenantSession(engine, tenant_schema, _CLINICIAN_A)
+        try:
+            saved = _pipeline(reader, _CLINICIAN_A).claims.get(created.id)
+            assert saved is not None
+            assert saved.state == "submitted"
+        finally:
+            reader.close()
+
+    def test_a_pass_finding_the_practice_locked_exits_without_submitting(
+        self, engine: Engine, tenant_schema: str, patient_id: str, coverage_ids: tuple[str, str]
+    ) -> None:
+        from app.claims.fanout import PracticeContext
+        from app.jobs import claims_pipeline as job
+        from tests.claims_pipeline_fakes import FakeClearinghouse
+
+        setup = _TenantSession(engine, tenant_schema, _CLINICIAN_A)
+        try:
+            _validated_claim(setup, patient_id, coverage_ids)
+        finally:
+            setup.close()
+        client = FakeClearinghouse()
+        practice = PracticeContext(
+            schema=tenant_schema, practice_id="p", client=client, user_ids=[_CLINICIAN_A]
+        )
+
+        with job._practice_pass_lock(tenant_schema) as held:
+            assert held, "Control: the first pass takes the lock"
+            totals = job.run_practice(practice, job.STAGES, max_per_tenant=10)
+            with job._practice_pass_lock(f"{tenant_schema}_other") as other:
+                assert other, "another practice's pass is not held up"
+
+        assert totals == {"practices_busy": 1}
+        assert client.submissions == []
+        with job._practice_pass_lock(tenant_schema) as again:
+            assert again, "the lock is released when the pass ends"

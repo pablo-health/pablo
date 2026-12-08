@@ -17,6 +17,7 @@ rather than around it.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -120,6 +121,7 @@ class _Details:
 @pytest.fixture
 def practice(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     harness = make_harness(now=NOW, principal=USER_ID)
+    monkeypatch.setattr(job, "_practice_pass_lock", lambda _schema: nullcontext(True))
     ledger = _Ledger()
     context = PracticeContext(
         schema="practice_a", practice_id="practice_a", client=harness.client, user_ids=[USER_ID]

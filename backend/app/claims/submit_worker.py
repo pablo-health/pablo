@@ -14,7 +14,9 @@ the original result instead of a second claim. So:
 
 1. The key is minted and written on the claim, with a pending timestamp,
    and **committed** before the call is made. A crash anywhere after that
-   leaves a claim whose row says an attempt is in flight.
+   leaves a claim whose row says an attempt is in flight. The write is
+   conditional on there being no marker yet, so of two overlapping passes
+   only the one that wrote it makes the call.
 2. The next run finds that claim and reconciles it before touching
    anything else. First it asks the feed whether the claim went out — an
    outbound 837 carrying the claim's control number since the marker was
@@ -214,12 +216,17 @@ def submit_pending(  # noqa: PLR0913 — the run's collaborators, keyword-only
             )
             continue
         key = mint_idempotency_key(claim)
-        marked = pipeline.claims.update(
-            claim.model_copy(
-                update={"submission_idempotency_key": key, "submission_pending_at": pipeline.now()}
+        pending_at = pipeline.now()
+        if not pipeline.claims.mark_pending(claim.id, key=key, at=pending_at):
+            # Another pass marked it after our scan; that pass files it.
+            logger.info(
+                "claim_submit_skipped_marked_elsewhere control_number=%s", claim.control_number
             )
-        )
+            continue
         commit()
+        marked = claim.model_copy(
+            update={"submission_idempotency_key": key, "submission_pending_at": pending_at}
+        )
         _attempt(
             pipeline, client, account, marked, key, payers=payers, commit=commit, summary=summary
         )
