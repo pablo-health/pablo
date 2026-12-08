@@ -442,6 +442,52 @@ def test_a_poll_whose_commit_rolled_back_does_not_end_the_chain(session: Session
     assert next_collect(session, run.id, arrives)[0] not in (task_a, task_s)
 
 
+def test_a_successor_that_polls_from_the_state_before_its_name_queues_a_new_name(
+    session: Session,
+) -> None:
+    deps = _deps(session, _NeverFinished())
+    _seed(session, "ACTIVE")
+    run, _ = start_run(session, deps, _USER, _START)
+    task_a, _ = next_collect(session, run.id, _START)
+    due = _START + timedelta(seconds=120)
+
+    # A polls and queues its successor S, then its commit fails, and so do its retries.
+    rolled_back = session.begin_nested()
+    collect(session, deps, _USER, run.id, due, delivered_as=task_a)
+    task_s, s_delay = next_collect(session, run.id, due, delivered_as=task_a)
+    rolled_back.rollback()
+
+    # S arrives while the state is still A's: its poll is due, so it polls.
+    arrives = due + timedelta(seconds=s_delay)
+    assert collect(session, deps, _USER, run.id, arrives, delivered_as=task_s)[0] == "waiting"
+    task_s2, _ = next_collect(session, run.id, arrives, delivered_as=task_s)
+    assert task_s2 == f"{task_s}-r1"
+
+    # A late retry of A is early for the new poll; its successor is S's name, which
+    # the queue refuses, so S2 stays the one queued successor.
+    late = arrives + timedelta(seconds=30)
+    assert collect(session, deps, _USER, run.id, late, delivered_as=task_a)[0] == "waiting"
+    assert next_collect(session, run.id, late, delivered_as=task_a)[0] == task_s
+
+    # S2 is the poll for its state even if delivered early, and moves the chain on.
+    collect(session, deps, _USER, run.id, late, delivered_as=task_s2)
+    after = next_collect(session, run.id, late, delivered_as=task_s2)[0]
+    assert after == f"eligibility-refresh-{run.id}-1-submitted-2"
+
+
+def test_a_suffixed_successor_that_polls_from_the_state_before_it_counts_on(
+    session: Session,
+) -> None:
+    deps = _deps(session, _NeverFinished())
+    _seed(session, "ACTIVE")
+    run, _ = start_run(session, deps, _USER, _START)
+    # S-r1, named for the second poll, arrives while the state is still the first.
+    task = f"eligibility-refresh-{run.id}-1-submitted-1"
+    due = _START + timedelta(seconds=120)
+    collect(session, deps, _USER, run.id, due, delivered_as=f"{task}-r1")
+    assert next_collect(session, run.id, due, delivered_as=f"{task}-r1")[0] == f"{task}-r2"
+
+
 def test_an_item_the_batch_would_refuse_is_recorded_and_the_rest_go(session: Session) -> None:
     client = _Batches()
     deps = _deps(session, client)

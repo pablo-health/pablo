@@ -236,7 +236,7 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     for name in ("set_tenant_schema", "arm_current_user_id", "clearinghouse_client_for_practice"):
         monkeypatch.setattr(routes, name, MagicMock())
     monkeypatch.setattr(routes, "load_billing_identity", MagicMock())
-    monkeypatch.setattr(routes, "next_collect", lambda *_a: (_TASK, 240))
+    monkeypatch.setattr(routes, "next_collect", lambda *_a, **_kw: (_TASK, 240))
     queued: list[dict[str, Any]] = []
 
     def enqueue(_q: str, _p: str, payload: dict[str, Any], **kw: Any) -> None:
@@ -284,10 +284,15 @@ def test_the_worker_tells_collect_which_queue_task_it_is(
         seen.append(delivered_as)
         return "waiting", []
 
+    def next_collect(*_a: Any, delivered_as: str | None) -> tuple[str, int]:
+        seen.append(delivered_as)
+        return _TASK, 240
+
     monkeypatch.setattr(routes, "collect", collect)
+    monkeypatch.setattr(routes, "next_collect", next_collect)
     path = "/api/internal/jobs/collect-eligibility-refresh"
     worker["client"].post(path, json=_JOB, headers={"X-CloudTasks-TaskName": _TASK})
-    assert seen == [_TASK]
+    assert seen == [_TASK, _TASK]
 
 
 def test_a_run_whose_admin_left_is_failed_not_left_open(worker: dict[str, Any]) -> None:
@@ -333,7 +338,7 @@ def _started(monkeypatch: pytest.MonkeyPatch, enqueue: Any) -> None:
     )
     monkeypatch.setattr(routes, "start_run", lambda *_a: (run, [sent]))
     monkeypatch.setattr(routes, "run_view", lambda *_a: view)
-    monkeypatch.setattr(routes, "next_collect", lambda *_a: (_TASK, 120))
+    monkeypatch.setattr(routes, "next_collect", lambda *_a, **_kw: (_TASK, 120))
     monkeypatch.setattr("app.jobs.task_queue.enqueue", enqueue)
 
 
