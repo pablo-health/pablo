@@ -17,14 +17,9 @@ export interface MenuUser {
   image?: string | null
 }
 
-interface UserMenuProps {
-  user: MenuUser
-  /** The sidebar footer opens it upward; a bar at the top of the screen opens it downward. */
-  opens?: "up" | "down"
-}
-
-/** The account menu: who is signed in, the theme, slot items, and Sign out. */
-export function UserMenu({ user, opens = "up" }: UserMenuProps) {
+/** The account menu: who is signed in, the theme, slot items, and Sign out.
+ * It sits in the sidebar footer, so it opens upward. */
+export function UserMenu({ user }: { user: MenuUser }) {
   const queryClient = useQueryClient()
   const [isMenuOpen, setIsMenuOpen] = useState(false)
 
@@ -34,11 +29,6 @@ export function UserMenu({ user, opens = "up" }: UserMenuProps) {
     queryClient.clear()
     await hardSignOut()
   }
-
-  const placement =
-    opens === "up"
-      ? "bottom-full left-0 mb-2 slide-in-from-bottom-2"
-      : "right-0 top-full mt-2 slide-in-from-top-2"
 
   return (
     <div className="relative">
@@ -76,7 +66,7 @@ export function UserMenu({ user, opens = "up" }: UserMenuProps) {
             onClick={() => setIsMenuOpen(false)}
           />
           <div
-            className={`absolute ${placement} w-52 bg-card rounded-lg shadow-lg border border-neutral-200 py-1 z-20 animate-in fade-in duration-200`}
+            className="absolute bottom-full left-0 mb-2 slide-in-from-bottom-2 w-52 bg-card rounded-lg shadow-lg border border-neutral-200 py-1 z-20 animate-in fade-in duration-200"
           >
             {user.email ? (
               <div className="border-b border-neutral-200 px-4 pb-2 pt-1.5">
