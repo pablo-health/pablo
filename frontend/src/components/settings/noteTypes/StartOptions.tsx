@@ -82,7 +82,7 @@ export function StartOptions({ bases, onBlank, onBase, onFromNotes, onImport }: 
           <Textarea
             aria-label="Note type JSON"
             rows={6}
-            className="font-mono text-xs"
+            className="font-mono text-xs md:text-xs"
             value={json}
             onChange={(e) => setJson(e.target.value)}
           />
