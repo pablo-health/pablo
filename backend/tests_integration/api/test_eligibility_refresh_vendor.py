@@ -14,18 +14,17 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
+from app.claims import eligibility_refresh
 from app.claims.clearinghouse import (
     ClearinghouseAccessDeniedError,
     ClearinghouseBatchNotAcceptedError,
     ClearinghouseError,
     ClearinghouseUnavailableError,
 )
-from app.claims import eligibility_refresh
 from app.claims.eligibility_refresh import UNCONFIRMED, collect, fail_run, start_run
 from app.claims.eligibility_refresh_report import report_view
 from app.db.eligibility_refresh_models import EligibilityRefreshRunRow
 from app.db.models import PatientCoverageRow
-from app.models.eligibility_refresh import BatchPoll
 from tests.test_fake_clearinghouse_eligibility import client  # noqa: F401 — a fixture, used by name
 
 from tests_integration.api.test_eligibility_refresh import (  # noqa: F401 — fixtures, used by name
@@ -35,6 +34,7 @@ from tests_integration.api.test_eligibility_refresh import (  # noqa: F401 — f
     _collect_until_settled,
     _deps,
     _items,
+    _NeverFinished,
     _seed,
     engine,
     session,
@@ -205,15 +205,12 @@ def test_a_submit_with_no_answer_is_never_sent_again(
     assert session.get(EligibilityRefreshRunRow, run.id).status == "complete"  # type: ignore[union-attr]
 
 
-class _UnconfirmedThenSilent(_Unconfirmed):
+class _UnconfirmedThenSilent(_Unconfirmed, _NeverFinished):
     """The first chunk's submit is never confirmed; the batches that go out never finish."""
-
-    def poll_eligibility_batch(self, batch_id: str) -> BatchPoll:
-        return BatchPoll(results=[], finished=False)
 
 
 def _mixed_pass(
-    session: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[str, dict[str, str], EligibilityDeps]:
     """A primary pass in two chunks of one: the first unconfirmed, the second a real batch.
 
@@ -221,21 +218,21 @@ def _mixed_pass(
     """
     monkeypatch.setattr(eligibility_refresh, "BATCH_LIMIT", 1)
     double = _UnconfirmedThenSilent(ClearinghouseUnavailableError("timed out"))
-    deps = _deps(session, double)
-    by_member = _seed(session, "ALPHA", "BRAVO")
-    run, disclosed = start_run(session, deps, _USER, _START)
+    deps = _deps(db, double)
+    by_member = _seed(db, "ALPHA", "BRAVO")
+    run, disclosed = start_run(db, deps, _USER, _START)
     assert (len(disclosed), len(double.batches)) == (2, 1)
     (sent,) = (c.request.subscriber.memberId for c in double.batches["batch-1"])
     (unsure,) = set(by_member) - {sent}
     return run.id, {"unsure": by_member[unsure], "sent": by_member[sent]}, deps
 
 
-def _report_codes(session: Session, run_id: str, cov: dict[str, str]) -> dict[str, str | None]:
-    report = report_view(session, run_id)
+def _report_codes(db: Session, run_id: str, cov: dict[str, str]) -> dict[str, str | None]:
+    report = report_view(db, run_id)
     assert report is not None
     codes = {r.patient_id: r.error_code for r in report.rows}
     return {
-        role: codes[session.get(PatientCoverageRow, c).patient_id]  # type: ignore[union-attr]
+        role: codes[db.get(PatientCoverageRow, c).patient_id]  # type: ignore[union-attr]
         for role, c in cov.items()
     }
 
