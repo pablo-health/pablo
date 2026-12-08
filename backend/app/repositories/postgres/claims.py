@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from ...db.models import ClaimLineRow, ClaimRow
 from ...models.claims import (
@@ -31,7 +31,7 @@ from ..claims import ClaimRepository
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator
-    from datetime import date
+    from datetime import date, datetime
 
     from sqlalchemy.orm import Session
 
@@ -297,6 +297,21 @@ class PostgresClaimRepository(ClaimRepository):
         self._session.add_all(line_rows)
         self._session.flush()
         return _to_claim(row, line_rows)
+
+    def mark_pending(self, claim_id: str, *, key: str, at: datetime) -> bool:
+        # One conditional UPDATE: a second pass blocks on the row lock, then
+        # re-reads the WHERE clause and matches nothing.
+        won = self._session.execute(
+            update(ClaimRow)
+            .where(
+                ClaimRow.id == claim_id,
+                ClaimRow.state == "validated",
+                ClaimRow.submission_pending_at.is_(None),
+            )
+            .values(submission_idempotency_key=key, submission_pending_at=at, updated_at=utc_now())
+            .returning(ClaimRow.id)
+        ).scalar_one_or_none()
+        return won is not None
 
     def update(self, claim: Claim) -> Claim:
         row = self._session.get(ClaimRow, claim.id)

@@ -13,7 +13,7 @@ one, so the vendor sees one claim.
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from app.claims.clearinghouse import (
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from app.claims.submit_worker import SubmitSummary
+    from app.models.claims import Claim
 
 
 class _KilledError(RuntimeError):
@@ -91,6 +92,25 @@ def test_a_validated_claim_is_filed_and_becomes_submitted(harness: PipelineHarne
     )
     assert receipt.detail["correlation_id"] == "01M1T7001FRW15MVE0SSW4FA7G"
     assert harness.listener.events == []
+
+
+def test_a_claim_another_pass_marked_after_our_scan_is_left_to_it(
+    harness: PipelineHarness,
+) -> None:
+    created = harness.add(state="validated")
+    scan = harness.claims.list_by_state
+
+    def scan_then_lose_the_race(*args: Any, **kwargs: Any) -> list[Claim]:
+        found = scan(*args, **kwargs)
+        assert harness.claims.mark_pending(created.id, key="other-pass", at=NOW)
+        return found
+
+    harness.claims.list_by_state = scan_then_lose_the_race  # type: ignore[method-assign]
+    summary = _run(harness)
+
+    assert harness.client.submissions == []
+    assert summary.submitted == 0
+    assert harness.get(created.id).submission_idempotency_key == "other-pass"
 
 
 def test_the_pending_marker_is_committed_before_the_call(harness: PipelineHarness) -> None:

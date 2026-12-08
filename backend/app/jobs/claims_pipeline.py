@@ -41,8 +41,12 @@ import asyncio
 import logging
 import sys
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import asdict
 from typing import TYPE_CHECKING
+
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from ..claims.credentials import get_clearinghouse_credential_provider
 from ..claims.fanout import (
@@ -62,12 +66,12 @@ from ..claims.sdk_timeline import SdkClaimTimelines
 from ..claims.status_worker import AWAITING_STATES, poll_acknowledgments
 from ..claims.submit_worker import submit_pending
 from ..claims.watchdog import run_watchdog
-from ..db import create_standalone_session
+from ..db import create_standalone_session, get_engine
 from ..logging_config import configure_job_logging
 from ..settings import get_settings
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from ..claims.sdk_timeline import ClaimTimelineSource
     from ..claims.submit_worker import SubmissionAccount
@@ -77,6 +81,36 @@ logger = logging.getLogger(__name__)
 STAGES: tuple[str, ...] = ("submit", "status", "remit", "watchdog")
 DEFAULT_MAX_TENANTS = 500
 DEFAULT_MAX_PER_TENANT = 200
+
+#: First key of the two-key advisory lock a pass holds on a practice. Two-key
+#: locks never collide with the one-key schema lock provisioning takes.
+_PASS_LOCK_CLASS = 0x434C4D
+
+
+@contextmanager
+def _practice_pass_lock(schema: str) -> Iterator[bool]:
+    """Yield whether this pass holds the practice's lock; a second pass gets ``False``.
+
+    Session-level and committed straight away, so the connection waits idle
+    rather than idle in a transaction, which the server would end.
+    """
+    params = {"c": _PASS_LOCK_CLASS, "s": schema}
+    with get_engine().connect() as conn:
+        held = bool(
+            conn.execute(text("SELECT pg_try_advisory_lock(:c, hashtext(:s))"), params).scalar()
+        )
+        conn.commit()
+        try:
+            yield held
+        finally:
+            if held:
+                try:
+                    conn.execute(text("SELECT pg_advisory_unlock(:c, hashtext(:s))"), params)
+                    conn.commit()
+                except SQLAlchemyError:
+                    # Closing the connection ends the server session and the lock with it.
+                    logger.warning("claims_pipeline_lock_release_failed schema=%s", schema)
+                    conn.invalidate()
 
 
 def _account_for(practice: PracticeContext) -> SubmissionAccount | None:
@@ -99,7 +133,17 @@ def _timelines_for(practice: PracticeContext) -> ClaimTimelineSource | None:
 def run_practice(
     practice: PracticeContext, stages: Sequence[str], *, max_per_tenant: int
 ) -> Counter[str]:
-    """Run ``stages`` for one practice; returns per-stage counts."""
+    """Run ``stages`` for one practice unless another pass is on it; returns the counts."""
+    with _practice_pass_lock(practice.schema) as held:
+        if not held:
+            logger.info("claims_pipeline_practice_busy schema=%s", practice.schema)
+            return Counter({"practices_busy": 1})
+        return _run_practice_locked(practice, stages, max_per_tenant=max_per_tenant)
+
+
+def _run_practice_locked(
+    practice: PracticeContext, stages: Sequence[str], *, max_per_tenant: int
+) -> Counter[str]:
     totals: Counter[str] = Counter()
     account = _account_for(practice) if "submit" in stages else None
     if "submit" in stages and account is None:
