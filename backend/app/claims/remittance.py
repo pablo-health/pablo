@@ -29,6 +29,7 @@ from .clearinghouse import ClearinghouseError
 from .hold_receiver import hand_over
 from .receipts import announce, record
 from .remittance_lines import DENIED, applied_to, disagreement_in
+from .remittance_routing import routing_for
 from .transitions import advance, next_state
 
 if TYPE_CHECKING:
@@ -280,6 +281,10 @@ def apply_posting(
         occurred_at=posting.adjudicated_at,
         touches_receipt_clock=True,
     )
+    # Once per posting key, like the receipt above: a re-read returned early.
+    routing = routing_for(posting.event, detail)
+    if routing is not None:
+        announce(pipeline, stored, routing.kind, codes=routing.codes, follow_up=routing.follow_up)
     # Asked independently of whether this caller writes to the ledger: the
     # webhook path passes no ``charges`` but usually sees the document
     # first, and a hold it skipped is a hold that never happens.
