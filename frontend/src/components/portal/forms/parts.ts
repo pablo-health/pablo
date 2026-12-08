@@ -20,8 +20,10 @@
  *
  * **Instructions lead into the question after them.** A block of
  * instructions collects nothing either, so it is shown above the next
- * question in its part rather than as an uncounted screen of its own. Only
- * instructions with nothing after them in their part keep a screen.
+ * question rather than as an uncounted screen of its own. Instructions at
+ * the end of a part keep a screen there. A part holding only instructions is
+ * not a part: they lead into the first question of the next one, or close
+ * the part before when no question follows.
  *
  * Built from the questions this patient is shown, so a part whose questions
  * are all hidden by a rule disappears rather than showing as an empty count.
@@ -58,7 +60,7 @@ export function collectsAnswer(item: IntakeAssignmentItem): boolean {
 /**
  * Split items, already in the order the form asks them, into parts.
  *
- * Parts with no screens are dropped: a section with nothing under it, or
+ * Parts with no question are dropped: a section with nothing under it, or
  * one whose questions a rule has hidden, has nothing to walk.
  */
 export function partsOf(items: IntakeAssignmentItem[]): FormPart[] {
@@ -67,8 +69,9 @@ export function partsOf(items: IntakeAssignmentItem[]): FormPart[] {
   // Instructions waiting for the next screen in this part to ride on.
   let pending: IntakeAssignmentItem[] = []
   const close = () => {
-    // Nothing after them in this part: they keep a screen of their own
-    // rather than leaking into a part with a different name.
+    // A part with no question of its own carries its instructions on to the
+    // next question, so the server's part count and this walk agree.
+    if (current.screens.length === 0) return
     current.screens.push(...pending)
     pending = []
     parts.push(current)
@@ -91,13 +94,18 @@ export function partsOf(items: IntakeAssignmentItem[]): FormPart[] {
     current.screens.push(item)
   }
   close()
-
-  const walked = parts.filter((part) => part.screens.length > 0)
-  const opening = walked[0]
-  if (walked.length > 1 && opening.key === "opening" && isAboutYou(opening)) {
-    walked[0] = { ...opening, title: OPENING_PART_TITLE }
+  // Instructions with no question after them: closing words for the part
+  // before, or the whole form when it asks nothing.
+  if (pending.length > 0) {
+    if (parts.length === 0) parts.push({ ...current, screens: pending })
+    else parts[parts.length - 1].screens.push(...pending)
   }
-  return walked
+
+  const opening = parts[0]
+  if (parts.length > 1 && opening.key === "opening" && isAboutYou(opening)) {
+    parts[0] = { ...opening, title: OPENING_PART_TITLE }
+  }
+  return parts
 }
 
 function isAboutYou(part: FormPart): boolean {
