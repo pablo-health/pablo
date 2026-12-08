@@ -22,6 +22,7 @@ from app.services.coverage_import import (
     UNLISTED_NEW_PAYER,
     import_coverage,
 )
+from app.services.coverage_intake import new_payer
 
 _USER = "user-1"
 _DOB = date(1990, 1, 31)
@@ -201,3 +202,27 @@ def test_a_first_plan_with_only_a_payer_name_still_adds_that_payer(
 
     assert (result.created, _problems(result)) == (1, [])
     assert _payer_list(repos) == [("Cigna", "UNKNOWN")]
+
+
+def test_a_payer_id_written_as_unknown_counts_as_blank(repos: dict[str, Any]) -> None:
+    _import(repos)
+
+    result = _import(repos, payer_name="Aetna Health", payer_id=" unknown ", member_id="W200")
+
+    assert _problems(result) == [UNLISTED_NEW_PAYER]
+    assert _plans(repos) == [("W100", True, "Aetna")]
+    assert _payer_list(repos) == [("Aetna", "60054")]
+
+
+def test_a_name_only_replacement_keeps_the_payer_on_file_when_the_name_matches(
+    repos: dict[str, Any],
+) -> None:
+    # Intake listed an unroutable Aetna first; the plan on file is the routable one.
+    repos["payers"].create(new_payer(name="Aetna", payer_id="UNKNOWN"))
+    _import(repos)
+
+    result = _import(repos, payer_id=None, member_id="W200")
+
+    assert (result.updated, _problems(result)) == (1, [])
+    on_file = repos["coverage"].get_active("p-ada")
+    assert repos["payers"].get(on_file.payer_id).payer_id == "60054"
