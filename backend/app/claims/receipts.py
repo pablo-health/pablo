@@ -188,6 +188,7 @@ def announce(  # noqa: PLR0913 — the event's fields, keyword-only
     days_left: int | None = None,
     filing_refused: bool = False,
     follow_up: Category | None = None,
+    amount_cents: int | None = None,
 ) -> None:
     """Tell the listeners something about ``claim`` needs a person.
 
@@ -213,6 +214,7 @@ def announce(  # noqa: PLR0913 — the event's fields, keyword-only
                 days_left=days_left,
                 filing_refused=filing_refused,
                 follow_up=follow_up,
+                amount_cents=amount_cents,
             ),
         ),
     )

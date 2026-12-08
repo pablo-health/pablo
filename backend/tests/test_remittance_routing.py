@@ -119,7 +119,7 @@ def test_a_denial_the_timeline_reported_without_its_835_still_needs_a_person() -
     routing = routing_for("deny", None)
 
     assert routing is not None
-    assert (routing.kind, routing.follow_up, routing.codes) == ("denied", "other", ())
+    assert (routing.kind, routing.follow_up, routing.codes) == ("denied", None, ())
 
 
 def test_the_captured_denial_announces_one_denied_event_with_its_codes() -> None:
@@ -137,6 +137,7 @@ def test_the_captured_denial_announces_one_denied_event_with_its_codes() -> None
     assert event.claim_id == claim.id
     assert event.detail.codes == (CodeRef(system="carc", code="CO-31"),)
     assert event.detail.follow_up == "eligibility"
+    assert event.detail.amount_cents == 0
     assert event.to_dict()["detail"]["follow_up"] == "eligibility"
 
 
@@ -164,6 +165,7 @@ def test_zero_paid_for_a_missing_field_is_not_posted_as_routine() -> None:
     assert stored.state == "partial"
     assert harness.listener.kinds() == ["partial"]
     assert harness.listener.events[0].detail.follow_up == "coding"
+    assert harness.listener.events[0].detail.amount_cents == 0
 
 
 def test_zero_paid_to_the_deductible_stays_routine() -> None:
@@ -199,6 +201,9 @@ def test_a_denial_read_off_the_timeline_announces_denied() -> None:
     apply_posting(harness.pipeline, claim, posting)
 
     assert harness.listener.kinds() == ["denied"]
+    event = harness.listener.events[0]
+    assert (event.detail.follow_up, event.detail.amount_cents) == (None, 0)
+    assert _notes(event) is None
 
 
 def test_the_reminder_leads_with_the_next_step_then_the_codes() -> None:

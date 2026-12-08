@@ -284,7 +284,14 @@ def apply_posting(
     # Once per posting key, like the receipt above: a re-read returned early.
     routing = routing_for(posting.event, detail)
     if routing is not None:
-        announce(pipeline, stored, routing.kind, codes=routing.codes, follow_up=routing.follow_up)
+        announce(
+            pipeline,
+            stored,
+            routing.kind,
+            codes=routing.codes,
+            follow_up=routing.follow_up,
+            amount_cents=posting.paid_cents,
+        )
     # Asked independently of whether this caller writes to the ledger: the
     # webhook path passes no ``charges`` but usually sees the document
     # first, and a hold it skipped is a hold that never happens.

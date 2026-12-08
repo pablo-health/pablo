@@ -26,7 +26,7 @@ class Routing:
     """The claim event a posting calls for."""
 
     kind: Literal["denied", "partial"]
-    follow_up: Category
+    follow_up: Category | None
     codes: tuple[CodeRef, ...]
 
 
@@ -35,7 +35,8 @@ def routing_for(event: RemittanceEvent, detail: RemittanceClaim | None) -> Routi
 
     A denial always does. A partial does when any adjustment is outside the
     routine categories. The first listed one, in the payer's order, names the
-    follow-up; an unlisted code is ``other``, never routine.
+    follow-up; an unlisted code is ``other``, never routine. With no codes to
+    read (a denial known only from the timeline), there is no follow-up to name.
     """
     adjustments = codes_of(detail) if detail is not None else []
     pressing = [
@@ -53,4 +54,5 @@ def routing_for(event: RemittanceEvent, detail: RemittanceClaim | None) -> Routi
     codes = dict.fromkeys(
         CodeRef(system="carc", code=f"{a['group_code']}-{a['reason_code']}") for a in adjustments
     )
-    return Routing(kind=kind, follow_up=next(iter(listed), "other"), codes=tuple(codes))
+    follow_up: Category | None = next(iter(listed), "other") if adjustments else None
+    return Routing(kind=kind, follow_up=follow_up, codes=tuple(codes))
