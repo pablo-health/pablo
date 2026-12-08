@@ -38,6 +38,10 @@ OTHER_PAYER = (
     "Payer Name doesn't match the plan on file for this Member ID. "
     "Change the plan on the chart, or give the Payer ID."
 )
+UNLISTED_NEW_PAYER = (
+    "Member ID is new and no payer on your list has this Payer Name. "
+    "Fill in Payer ID, or change the plan on the chart."
+)
 LOST_ZEROS = (
     "Member ID may have lost its leading zeros in the spreadsheet. "
     "Format the column as Text and type it again."
@@ -147,7 +151,7 @@ def _apply(
     if member_on_file != _id(row.member_id):
         if member_on_file.lstrip("0") == _id(row.member_id).lstrip("0"):
             raise _RowRejectedError(LOST_ZEROS)
-        _replace(row, active, _payer(row, payers), coverage, writes)
+        _replace(row, active, _payer(row, payers, active), coverage, writes)
         return "updated"
 
     # Same member id: a loosely typed payer name is not a new plan, a payer id is.
@@ -179,13 +183,26 @@ def _listed_by_payer_id(payers: PayerRepository, payer_id: str | None) -> Payer 
     return next((p for p in payers.list() if _id(p.payer_id) == _id(payer_id)), None)
 
 
-def _payer(row: CoverageCsvRow, payers: PayerRepository) -> Payer:
-    if row.payer_name is not None:
-        return find_or_create_typed_payer(payers, name=row.payer_name, payer_id=row.payer_id)
+def _payer(
+    row: CoverageCsvRow, payers: PayerRepository, replacing: PatientCoverage | None = None
+) -> Payer:
+    """A listed Payer ID wins over the name; a new name never replaces a plan on its own."""
     listed = _listed_by_payer_id(payers, row.payer_id)
-    if listed is None:
+    if listed is not None:
+        return listed
+    if row.payer_name is None:
         raise _RowRejectedError(UNKNOWN_PAYER_ID)
-    return listed
+    # A written-out UNKNOWN says no more than a blank Payer ID does.
+    payer_id = row.payer_id
+    if payer_id is not None and _id(payer_id) == NO_ELECTRONIC_ID:
+        payer_id = None
+    if replacing is not None and payer_id is None:
+        on_file = payers.get(replacing.payer_id)
+        if on_file is not None and on_file.name.strip().lower() == row.payer_name.strip().lower():
+            return on_file
+        if payers.find_typed(row.payer_name, None) is None:
+            raise _RowRejectedError(UNLISTED_NEW_PAYER)
+    return find_or_create_typed_payer(payers, name=row.payer_name, payer_id=payer_id)
 
 
 def _fill_blanks(
