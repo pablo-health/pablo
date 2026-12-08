@@ -18,12 +18,22 @@ appears in any fixture.
 | `transaction_outbound_837.json`, `transaction_inbound_277.json` | single transaction documents from the transaction endpoint: the outbound 837 for a test-payer claim (`CLM-01` is the control number, `BHT-03` the vendor's claim id) and the inbound 277CA that acknowledged it (`TRN-02` echoes the control number) |
 | `277ca_report_clearinghouse_forwarded.json` | the 277CA as JSON from the report endpoint: the clearinghouse (`entityIdentifierCode: AY`, `STEDI INC`) saying the claim was received and forwarded to the payer (`A1`/`16`). The subscriber's first name is normalised to the vendor's documented example person |
 | `835_report_paid_in_full.json` | the 835 as JSON from the report endpoint |
+| `835_report_partially_paid.json` | the 835 for a claim the test payer pays in part: of the $150 charge, $90 paid, `CO-45` $30 (over the fee schedule) and `PR-2` $30 (coinsurance) on the service line, `allowedActual` $120. Captured 2026-12-08 by filing `837p_request_test_payer.json` with the subscriber `memberId` set to `STEDI_PARTIALLY_PAID_123456789`, the prefix the vendor documents for this scenario |
+| `835_report_denied.json` | the 835 for a claim the test payer denies: claim status `4`, $0 paid, `CO-31` (patient cannot be identified as our insured) for the whole charge, payment method `NON`, handling code `H`. Captured 2026-12-08 the same way, with `memberId` `STEDI_DENIED_123456789` |
 | `enrollment_create_provider.json`, `enrollment_create_enrollment_835.json` | provider record and a transaction enrollment that went live |
 | `payer_search_test_payer.json` | the payer directory's answer to a search for the test payer |
 | `eligibility_271_active.json` | a 271 for the vendor's documented mock "active coverage" member. Asking with `encounter.serviceTypeCodes: ["MH"]` returns this same body, byte-for-byte apart from ids (checked 2026-09-06), so one recording serves both the plan-level and the mental-health inquiry |
 | `eligibility_271_inactive.json` | a 271 for the vendor's documented mock "inactive coverage" member (`planStatus` code 6), asked with service type `MH` |
 | `eligibility_271_aaa_invalid_member_id.json` | HTTP 200 with no `planStatus` and a top-level `errors[]` carrying AAA 72, for a made-up member id the mock payer does not know |
 | `claim_timeline_paid_in_full.json` | one claim's whole life on the vendor's claim-lifecycle API: the submission, the clearinghouse's `RECEIVED` acknowledgement, and the test payer's 835 paying it in full. Captured 2026-09-09 from a claim filed through the vendor's *native* claim submission endpoint — the legacy submission path does not put claims on this API, so this fixture cannot be regenerated from the older lane. `backend/tests/test_claim_timeline_capture.py` replays it through the vendor SDK's own deserialiser |
+
+The two adjusting 835s were captured from the report endpoint unchanged. Every
+person, provider, tax id and address in them is the same synthetic value as in
+`835_report_paid_in_full.json`; only amounts, codes, dates, the vendor's ids and
+the run's own control numbers differ. The vendor documents only these three
+outcomes for the test payer (paid, partially paid, denied), so a reversal and correction, a
+provider-level adjustment, a deductible, or remark codes cannot be captured from
+it.
 
 Regenerate with a test API key against the vendor's test payer; the shapes are
 stable across their dated API versions. The live suite under
