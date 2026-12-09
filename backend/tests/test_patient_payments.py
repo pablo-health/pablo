@@ -1164,10 +1164,12 @@ class TestCopay:
 
         assert response.json()["claim_id"] is None
 
-    def test_a_full_rate_charge_is_never_linked_to_a_claim(
+    def test_a_full_rate_charge_after_a_void_is_not_linked_to_the_claim(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        claims = _FakeClaims(claim_fixture(lines=[line_fixture(appointment_id=_APPOINTMENT_ID)]))
+        claims = _FakeClaims(
+            claim_fixture(frequency_code="8", lines=[line_fixture(appointment_id=_APPOINTMENT_ID)])
+        )
         client = _client(
             _FakePayments(_stored_card()),
             _FakePatients(rate_cents=15000),
@@ -1182,8 +1184,26 @@ class TestCopay:
 
         assert response.json()["kind"] == "session"
         assert response.json()["claim_id"] is None
-        # Not even asked: a self-pay charge has no claim behind it.
-        assert claims.asked_for == []
+
+    @pytest.mark.parametrize("state", ["draft", "submitted", "payer_accepted", "denied"])
+    def test_a_full_rate_charge_on_a_visit_with_an_open_claim_is_409(self, state: str) -> None:
+        """The remittance bills the client's share; a full-rate bill beside it bills twice."""
+        payments = _FakePayments(_stored_card())
+        client = _client(
+            payments,
+            _FakePatients(rate_cents=15000),
+            appointments=_FakeAppointments(_appointment()),
+            claims=_FakeClaims(
+                claim_fixture(state=state, lines=[line_fixture(appointment_id=_APPOINTMENT_ID)])
+            ),
+        )
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 409
+        assert payments.charges == []
 
     def test_a_ledger_only_kind_cannot_be_raised_as_a_card_charge(self) -> None:
         payments = _FakePayments(_stored_card())

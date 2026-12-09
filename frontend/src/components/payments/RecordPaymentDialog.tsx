@@ -18,7 +18,8 @@
  *
  * "For" names the signed, unbilled visit being paid, which settles it. Only
  * the visit's full rate can settle it (the server refuses anything else), so
- * a different amount moves the choice to "No specific visit".
+ * a different amount moves the choice to "No specific visit". A visit with a
+ * claim open is not offered: the payer's answer bills the client's share.
  */
 
 "use client"
@@ -87,13 +88,14 @@ interface PayableVisit {
   rateCents: number
 }
 
-/** This client's signed, unbilled visits that have a rate, oldest first. */
+/** This client's signed, unbilled visits that have a rate and no open claim, oldest first. */
 function usePayableVisits(patientId: string): PayableVisit[] {
   const { data } = useUnbilledQueue()
   return useMemo(() => {
     const visits: PayableVisit[] = []
     for (const item of data?.items ?? []) {
       if (item.patient_id !== patientId || !item.appointment_id || !item.amount_cents) continue
+      if (item.claim !== null && item.claim.frequency_code !== "8") continue
       visits.push({
         appointmentId: item.appointment_id,
         sessionDate: item.session_date,
@@ -155,7 +157,10 @@ function RecordPaymentForm({
   const [note, setNote] = useState("")
   const [problem, setProblem] = useState<string | null>(null)
 
-  const defaultVisit = visits.find((v) => v.appointmentId === requestedVisit) ?? visits[0]
+  // A requested visit that is not payable here gets no visit, never a different one.
+  const defaultVisit = requestedVisit
+    ? visits.find((v) => v.appointmentId === requestedVisit)
+    : visits[0]
   const visitId = chosenVisit ?? defaultVisit?.appointmentId ?? NO_VISIT
   const visit = visits.find((v) => v.appointmentId === visitId)
   // Without a visit the amount defaults to the balance, but only when one is

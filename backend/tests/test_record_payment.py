@@ -17,7 +17,9 @@ Covered here:
 * the audit event names the method and amount but never the reference text;
 * an unseen client is 404, never 403;
 * a payment against a visit settles it in one ``session`` row, only at the
-  visit's full rate, only for a visit of this client that is not yet paid.
+  visit's full rate, only for a visit of this client that is not yet paid;
+* with the visit's claim open it pays toward the claim instead, so the
+  remittance's share is the only bill.
 """
 
 from __future__ import annotations
@@ -26,12 +28,19 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from app.claims.remittance import RemittancePosting, apply_posting
 from app.models.payments import PatientCharge
 from app.payments.balance import patient_balance
 from app.repositories.audit import InMemoryAuditRepository
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.services import AuditService
 
+from tests.claims_fixtures import line
+from tests.claims_pipeline_fakes import (  # noqa: F401 — harness_fixture is a fixture
+    NOW,
+    PipelineHarness,
+    harness_fixture,
+)
 from tests.test_billing_queue import _claims_on
 from tests.test_patient_payments import (
     _APPOINTMENT_ID,
@@ -50,6 +59,7 @@ from tests.test_patient_write_offs import (
 )
 
 if TYPE_CHECKING:
+    from app.claims.remittance import RemittanceEvent
     from app.repositories.claims import InMemoryClaimRepository
     from fastapi.testclient import TestClient
 
@@ -400,11 +410,125 @@ def test_a_visit_whose_claim_was_paid_is_409() -> None:
     assert payments.charges == []
 
 
-def test_a_visit_whose_claim_is_in_flight_can_still_be_paid() -> None:
+def _claim_on_visit(harness: PipelineHarness, state: str, frequency_code: str = "1") -> Any:
+    return harness.add(
+        state=state,
+        frequency_code=frequency_code,
+        patient_id=_PATIENT_ID,
+        lines=[
+            line(
+                id=f"line-{state}-{frequency_code}",
+                claim_id="claim-open",
+                patient_id=_PATIENT_ID,
+                appointment_id=_APPOINTMENT_ID,
+            )
+        ],
+        id="claim-open",
+    )
+
+
+def _remit(
+    harness: PipelineHarness,
+    claim: Any,
+    payments: _FakePayments,
+    *,
+    event: RemittanceEvent,
+    paid_cents: int,
+    share_cents: int,
+) -> None:
+    posting = RemittancePosting(
+        event=event,
+        paid_cents=paid_cents,
+        patient_responsibility_cents=share_cents,
+        trace_number="EFT1",
+        adjudicated_at=NOW,
+        source_id=f"clp-{event}",
+    )
+    apply_posting(harness.pipeline, claim, posting, charges=payments)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "state", ["submitted", "ch_accepted", "payer_accepted", "rejected", "draft"]
+)
+def test_with_a_claim_open_the_payment_is_not_a_visit_bill(
+    harness: PipelineHarness, state: str
+) -> None:
+    """The remittance bills the client's share, so a full-rate bill here would bill twice."""
+    claim = _claim_on_visit(harness, state)
     payments = _FakePayments()
-    client, _ = _visit_client(payments, claims=_claims_on(_APPOINTMENT_ID, state="submitted"))
+    client, audit = _visit_client(payments, claims=harness.claims)
+
+    response = _pay_visit(client)
+
+    assert response.status_code == 200, response.json()
+    [row] = payments.charges
+    assert (row.kind, row.claim_id, row.appointment_id, row.amount_cents) == (
+        "payment",
+        claim.id,
+        _APPOINTMENT_ID,
+        15_000,
+    )
+    # Paid ahead of the payer's answer: in credit, not settled at zero.
+    assert patient_balance(payments.charges).balance_cents == -15_000
+    entry = next(
+        e for e in audit._repo.list_for_user(_USER_ID) if e.action == "patient_payment_recorded"
+    )
+    assert entry.changes["claim_id"] == claim.id
+
+
+@pytest.mark.parametrize(
+    ("event", "paid_cents", "share_cents"),
+    [("pay_partial", 12_000, 3_000), ("deny", 0, 15_000)],
+)
+def test_after_the_remittance_the_client_owes_their_share_less_the_payment(
+    harness: PipelineHarness, event: RemittanceEvent, paid_cents: int, share_cents: int
+) -> None:
+    """$150 paid by check, then the payer's answer: share minus payment, nothing more."""
+    claim = _claim_on_visit(harness, "payer_accepted")
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, claims=harness.claims)
+    assert _pay_visit(client).status_code == 200
+
+    _remit(harness, claim, payments, event=event, paid_cents=paid_cents, share_cents=share_cents)
+
+    assert patient_balance(payments.charges).balance_cents == share_cents - 15_000
+
+
+@pytest.mark.parametrize("amount_cents", [2_000, 3_000, 20_000])
+def test_any_amount_pays_toward_an_open_claim(harness: PipelineHarness, amount_cents: int) -> None:
+    """Nobody knows the share until the payer answers, so no amount is the wrong one."""
+    claim = _claim_on_visit(harness, "payer_accepted")
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, claims=harness.claims)
+    assert _pay_visit(client, amount_cents).status_code == 200
+
+    _remit(harness, claim, payments, event="pay_partial", paid_cents=12_000, share_cents=3_000)
+
+    assert patient_balance(payments.charges).balance_cents == 3_000 - amount_cents
+
+
+def test_a_payment_after_a_denial_pays_the_share_already_billed(harness: PipelineHarness) -> None:
+    claim = _claim_on_visit(harness, "payer_accepted")
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, claims=harness.claims)
+    _remit(harness, claim, payments, event="deny", paid_cents=0, share_cents=15_000)
 
     assert _pay_visit(client).status_code == 200
+
+    assert [row.kind for row in payments.charges] == ["patient_resp", "payment"]
+    assert patient_balance(payments.charges).balance_cents == 0
+
+
+def test_a_voided_claim_leaves_the_visit_self_pay(harness: PipelineHarness) -> None:
+    _claim_on_visit(harness, "submitted", frequency_code="8")
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, claims=harness.claims)
+
+    assert _pay_visit(client).status_code == 200
+
+    [row] = payments.charges
+    assert (row.kind, row.claim_id) == ("session", None)
+    assert patient_balance(payments.charges).balance_cents == 0
 
 
 def test_card_against_a_visit_is_still_refused() -> None:
