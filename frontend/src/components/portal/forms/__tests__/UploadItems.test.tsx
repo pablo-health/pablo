@@ -34,7 +34,7 @@ import * as api from "@/lib/api/patientIntake"
 import { PatientIntakeError } from "@/lib/api/patientIntake"
 import type { IntakeArtifact, IntakeAssignmentItem } from "@/lib/api/patientIntake"
 import { rendererFor } from "../renderers/registry"
-import { BLANK_FORM_DOWNLOAD, UPLOAD_SENT } from "../formsCopy"
+import { BLANK_FORM_DOWNLOAD, UPLOAD_CHOOSE, UPLOAD_SENT } from "../formsCopy"
 
 vi.mock("@/lib/api/patientIntake", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/patientIntake")>()
@@ -143,6 +143,25 @@ describe("an insurance card", () => {
 
     expect(screen.getByTestId("forms-upload-front")).toBeInTheDocument()
     expect(screen.queryByTestId("forms-upload-back")).not.toBeInTheDocument()
+  })
+
+  it("lets a phone offer its photos and files as well as the camera", () => {
+    renderItem(itemOf("insurance_card", { sides: "both" }))
+
+    for (const side of ["front", "back"]) {
+      // capture would open the camera alone, with no way to a photo already taken.
+      expect(screen.getByTestId(`forms-upload-${side}-input`)).not.toHaveAttribute("capture")
+      expect(screen.getByTestId(`forms-upload-${side}-choose`)).toHaveTextContent(UPLOAD_CHOOSE)
+    }
+  })
+
+  it("leaves the hidden input to its button, for a keyboard and a screen reader", () => {
+    renderItem(itemOf("insurance_card", { sides: "front" }))
+
+    const input = screen.getByTestId("forms-upload-front-input")
+    expect(input).toHaveAttribute("aria-hidden", "true")
+    expect(input).toHaveAttribute("tabindex", "-1")
+    expect(screen.getByRole("button", { name: UPLOAD_CHOOSE })).toBeInTheDocument()
   })
 
   it("sends a photo through the three calls, in order, and says which side", async () => {

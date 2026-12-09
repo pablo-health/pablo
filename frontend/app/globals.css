@@ -487,6 +487,21 @@
   .auth-primary:hover:not(:disabled) {
     background: var(--auth-action-bg-hover);
   }
+
+  /* The client portal on a phone: every control at least 44px tall to tap.
+     Scoped here so the shared button and input keep their clinician-app sizes. */
+  @media (width < 48rem) {
+    .portal-tap-targets
+      :is(
+        button,
+        input:not([type="checkbox"], [type="radio"], [type="file"]),
+        textarea,
+        select,
+        label:has(input)
+      ) {
+      min-height: 2.75rem;
+    }
+  }
 }
 
 /*

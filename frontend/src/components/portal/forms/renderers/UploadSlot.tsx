@@ -40,7 +40,6 @@ import {
   UPLOAD_REMOVE,
   UPLOAD_SENDING,
   UPLOAD_SENT,
-  UPLOAD_TAKE_PHOTO,
   UPLOAD_WRONG_TYPE,
 } from "../formsCopy"
 
@@ -59,8 +58,6 @@ export interface UploadSlotProps {
   artifact: IntakeArtifact | null
   /** The types this question takes. */
   accept: string[]
-  /** True on a card, where a phone's camera is the obvious source. */
-  camera?: boolean
   /** Raised after a write, so the walk re-reads the server's answer. */
   onWrote: () => void
   onSessionLost: () => void
@@ -74,7 +71,6 @@ export function UploadSlot({
   side,
   artifact,
   accept,
-  camera = false,
   onWrote,
   onSessionLost,
 }: UploadSlotProps) {
@@ -151,13 +147,16 @@ export function UploadSlot({
 
       {artifact === null ? (
         <>
+          {/* No capture: it would hide a phone's photos and files. The button
+              is the control, so the input stays out of the tab order and tree. */}
           <input
             ref={input}
             type="file"
             className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
             data-testid={`${testId}-input`}
             accept={accept.join(",")}
-            {...(camera ? { capture: "environment" as const } : {})}
             onChange={(e) => {
               const file = e.target.files?.[0]
               if (file) void send(file)
@@ -170,7 +169,7 @@ export function UploadSlot({
             disabled={busy}
             onClick={() => input.current?.click()}
           >
-            {busy ? UPLOAD_SENDING : camera ? UPLOAD_TAKE_PHOTO : UPLOAD_CHOOSE}
+            {busy ? UPLOAD_SENDING : UPLOAD_CHOOSE}
           </Button>
         </>
       ) : (

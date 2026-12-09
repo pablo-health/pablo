@@ -81,7 +81,7 @@ export function ItemScreen({
   const renderer = rendererFor(item.item_type)
 
   return (
-    <div data-testid="forms-item-screen" className="flex flex-col">
+    <div data-testid="forms-item-screen" className="portal-tap-targets flex flex-col">
       {place && <PartHeader place={place} />}
 
       {notes.map((note) => (

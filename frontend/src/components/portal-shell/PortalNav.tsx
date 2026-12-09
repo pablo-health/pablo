@@ -30,7 +30,7 @@ import { BookSessionLink } from "./BookSessionLink"
 import { PracticeBrand, WebsiteCta, WebsiteLinks } from "./WebsiteHeader"
 
 const LINK_CLASS =
-  "text-sm text-neutral-600 underline-offset-4 hover:underline focus-visible:underline aria-[current=page]:font-semibold aria-[current=page]:text-neutral-900"
+  "text-sm text-neutral-600 underline-offset-4 hover:underline focus-visible:underline aria-[current=page]:font-semibold aria-[current=page]:text-neutral-900 max-md:inline-flex max-md:min-h-11 max-md:items-center"
 
 export function ShellHeader({
   displayName,
@@ -64,7 +64,7 @@ export function ShellHeader({
       // With a wordmark of its own on screen, the record's name is still what
       // the header is called.
       aria-label={header && displayName ? displayName : undefined}
-      className="border-b border-neutral-200 bg-white px-4 py-4"
+      className="portal-tap-targets border-b border-neutral-200 bg-white px-4 py-4"
     >
       <div className="mx-auto flex max-w-md flex-wrap items-center justify-between gap-x-4 gap-y-2">
         {header ? (
