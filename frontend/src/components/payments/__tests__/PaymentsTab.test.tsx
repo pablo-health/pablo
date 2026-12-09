@@ -151,5 +151,13 @@ describe("PaymentsTab", () => {
 
     expect(screen.queryByText("Charges")).not.toBeInTheDocument()
     expect(mockUsePatientCharges).not.toHaveBeenCalled()
+    // Balance, which holds Record payment otherwise, is hidden for this role.
+    expect(screen.getByRole("button", { name: /record payment/i })).toBeInTheDocument()
+  })
+
+  it("does not offer Record payment beside the charges, where Balance has it", () => {
+    render(<PaymentsTab patientId="patient-1" />)
+
+    expect(screen.queryByRole("button", { name: /record payment/i })).not.toBeInTheDocument()
   })
 })

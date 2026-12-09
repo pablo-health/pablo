@@ -13,6 +13,7 @@ Run: ``make test-integration``.
 
 from __future__ import annotations
 
+import itertools
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -23,6 +24,11 @@ import pytest
 from sqlalchemy import text
 
 from tests_integration.api.test_coverage import _scoped
+from tests_integration.api.test_cross_clinician_export_routes import (
+    _close_session,
+    _open_session,
+    _seed_billing,
+)
 from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401 — fixtures
     _A,
     _B,
@@ -51,6 +57,8 @@ _REFUSED = [_C, _OUTSIDER]
 _FAKE = str(uuid.uuid4())
 _TODAY = datetime.now(UTC).date()
 _WINDOW = {"from": str(_TODAY - timedelta(days=1)), "to": str(_TODAY + timedelta(days=1))}
+#: Hours back for each seeded visit: A's visits may not overlap, and the window holds a day.
+_VISIT_HOURS = itertools.count()
 
 #: Every per-client route that answers with the client's amounts, and what A and B get.
 _PER_CLIENT = [
@@ -82,6 +90,28 @@ def owing(engine: Engine, tenant_schema: str, team: str) -> str:  # noqa: F811
             ),
             {"id": uuid.uuid4().hex, "p": team, "amount": _OWED_CENTS, "u": _A},
         )
+    return team
+
+
+@pytest.fixture
+def claimed(engine: Engine, tenant_schema: str, team: str) -> str:  # noqa: F811
+    """The team's client with a submitted claim for a visit today, written by A."""
+    session, tokens = _open_session(engine, tenant_schema, _A)
+    try:
+        _seed_billing(
+            session,
+            clinician=_A,
+            patient_id=team,
+            first="Team",
+            last="Client",
+            member="M-TEAM",
+            claim_id=str(uuid.uuid4()),
+            control=uuid.uuid4().hex[:9],
+            now=datetime.now(UTC).replace(microsecond=0) - timedelta(hours=next(_VISIT_HOURS)),
+        )
+        session.commit()
+    finally:
+        _close_session(session, tokens)
     return team
 
 
@@ -209,6 +239,20 @@ class TestPracticeWideLists:
         response = api.get("/api/billing/export", params={**_WINDOW, "kind": "payments"})
         assert response.status_code == 200, response.text
         assert (owing in response.text) is sees
+
+    @pytest.mark.parametrize(("who", "sees"), _SEES)
+    def test_claims_export_streams_only_rate_visible_clients(
+        self,
+        api: TestClient,
+        acting: dict[str, str],  # noqa: F811
+        claimed: str,
+        who: str,
+        sees: bool,
+    ) -> None:
+        acting["id"] = who
+        response = api.get("/api/billing/export", params={**_WINDOW, "kind": "claims"})
+        assert response.status_code == 200, response.text
+        assert (claimed in response.text) is sees
 
     @pytest.mark.parametrize(("who", "sees"), _SEES)
     def test_billing_report_counts_only_rate_visible_clients(

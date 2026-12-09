@@ -58,7 +58,7 @@ function unbilled(
   }
 }
 
-function renderDialog(balanceCents = 15_000) {
+function renderDialog(balanceCents: number | null = 15_000) {
   return render(
     <RecordPaymentDialog
       patientId="patient-1"
@@ -137,6 +137,23 @@ describe("RecordPaymentDialog", () => {
     // The balance is the practice's debt, not something to record a payment
     // for. Prefilling "-50.00" would be an amount nobody can act on.
     expect(screen.getByLabelText(/amount/i)).toHaveValue("0.00")
+  })
+
+  it("starts empty, and records what is typed, for a role that does not see the balance", async () => {
+    const user = userEvent.setup()
+    renderDialog(null)
+
+    const amount = screen.getByLabelText(/amount/i)
+    expect(amount).toHaveValue("")
+    await user.type(amount, "80.00")
+    await chooseMethod(user, "Cash")
+    await user.click(screen.getByRole("button", { name: /record payment/i }))
+
+    await waitFor(() => expect(mockRecordPayment).toHaveBeenCalled())
+    expect(mockRecordPayment.mock.calls[0][0].data).toMatchObject({
+      amount_cents: 8_000,
+      method: "cash",
+    })
   })
 
   it("refuses an amount that is not a number", async () => {

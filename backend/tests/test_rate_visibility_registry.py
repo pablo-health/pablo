@@ -88,6 +88,10 @@ NOT_YET: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/claims/{claim_id}/correct"),
         ("POST", "/api/claims/{claim_id}/void"),
         ("GET", "/api/patients/{patient_id}/claims"),
+        # No response model, so only this list names them: a CSV, a PDF, the chart archive.
+        ("GET", "/api/claims/export.csv"),
+        ("GET", "/api/claims/{claim_id}/cms1500.pdf"),
+        ("GET", "/api/patients/{patient_id}/export"),
     }
 )
 

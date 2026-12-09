@@ -27,7 +27,7 @@ import {
 import { queryKeys } from "@/lib/api/queryKeys"
 import { getUserStatus } from "@/lib/api/users"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
-import { allows, usePatient } from "./usePatients"
+import { usePatientAbility } from "./usePatients"
 import { USER_STATUS_QUERY_KEY } from "./useProfessionalInfo"
 
 /**
@@ -82,17 +82,8 @@ export function useChargeAmount(
   })
 }
 
-/**
- * Whether the caller's role on this client shows their amounts (`view_rates`).
- * False until the chart has loaded, so a covering clinician never asks for them.
- */
-export function useSeesAmounts(patientId: string | undefined): boolean {
-  const { data } = usePatient(patientId ?? "", undefined, { enabled: !!patientId })
-  return data !== undefined && allows(data, "view_rates")
-}
-
 export function usePatientCharges(patientId: string | undefined, token?: string) {
-  const seesAmounts = useSeesAmounts(patientId)
+  const seesAmounts = usePatientAbility(patientId ?? "", "view_rates", { untilLoaded: false })
   return useAuthQuery<ChargeResponse[]>({
     queryKey: queryKeys.payments.charges(patientId ?? ""),
     queryFn: () => listCharges(patientId!, token),
@@ -107,7 +98,7 @@ export function usePatientCharges(patientId: string | undefined, token?: string)
  * insurance still has clients who owe it money.
  */
 export function usePatientBalance(patientId: string | undefined, token?: string) {
-  const seesAmounts = useSeesAmounts(patientId)
+  const seesAmounts = usePatientAbility(patientId ?? "", "view_rates", { untilLoaded: false })
   return useAuthQuery<BalanceResponse>({
     queryKey: queryKeys.payments.balance(patientId ?? ""),
     queryFn: () => fetchPatientBalance(patientId!, token),
