@@ -6,6 +6,7 @@ import { GridZoneNote, zoneName } from "../GridZoneNote"
 
 // vitest runs with TZ=UTC, so the device's zone here is UTC.
 const JUNE = new Date(Date.UTC(2026, 5, 5, 12))
+const DECEMBER = new Date(Date.UTC(2026, 11, 7, 12))
 
 describe("GridZoneNote", () => {
   it("names both zones when the setting differs from the device", () => {
@@ -23,6 +24,14 @@ describe("GridZoneNote", () => {
   it("says nothing for a different zone name on the same clock", () => {
     render(<GridZoneNote timeZone="Etc/GMT" now={JUNE} />)
     expect(screen.queryByTestId("calendar-zone-note")).toBeNull()
+  })
+
+  it("decides for the date it is given, not for today", () => {
+    // London shares UTC's clock in winter and is an hour ahead in summer.
+    const { rerender } = render(<GridZoneNote timeZone="Europe/London" now={DECEMBER} />)
+    expect(screen.queryByTestId("calendar-zone-note")).toBeNull()
+    rerender(<GridZoneNote timeZone="Europe/London" now={JUNE} />)
+    expect(screen.queryByTestId("calendar-zone-note")).not.toBeNull()
   })
 
   it("says nothing before the setting has loaded", () => {

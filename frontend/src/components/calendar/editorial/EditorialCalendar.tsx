@@ -385,7 +385,7 @@ export function EditorialCalendar({
 
         <AutoBookedNotice />
 
-        <GridZoneNote timeZone={timeZone} />
+        <GridZoneNote timeZone={timeZone} now={range.start} />
 
         {daySelection.range && (
           <CalendarRangeBar range={daySelection.range} onClear={daySelection.clear} />

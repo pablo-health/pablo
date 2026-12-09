@@ -16,7 +16,7 @@ export function zoneName(timeZone: string, at: Date = new Date()): string {
   return (generic && !generic.startsWith("GMT") ? generic : named("long")) ?? timeZone
 }
 
-/** Whether two zones show the same clock at `at`. */
+/** Whether two zones show the same clock at `at` (the calendar passes the first day on screen). */
 function sameClock(a: string, b: string, at: Date): boolean {
   const clock = (timeZone: string) =>
     at.toLocaleString("en-US", { timeZone, hourCycle: "h23" })
