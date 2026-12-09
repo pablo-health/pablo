@@ -49,6 +49,7 @@ from ..models.billing_queue import (
     UnbilledSessionItem,
 )
 from ..payments.copay import copay_cents
+from ..permissions.clinician_roles import rate_visible
 from ..repositories import (
     NotesRepository,
     PatientRepository,
@@ -121,6 +122,7 @@ def get_unbilled_sessions(
 
     patient_ids = list({s.patient_id for s in sessions.values()})
     patients = patient_repo.get_multiple(patient_ids, user.id)
+    priced = rate_visible(user.id, patient_ids)
     # The coverage row itself, not just "is there one": the copay the row
     # offers to collect is read off it.
     coverage_by_patient = coverage_repo.get_active_for_patients(patient_ids)
@@ -149,6 +151,8 @@ def get_unbilled_sessions(
             patient.rate_cents if patient is not None else None, appointment_type
         )
         coverage = coverage_by_patient.get(session.patient_id)
+        # A covering or supervising clinician still bills the session, without the rate.
+        shows_rate = session.patient_id in priced
 
         items.append(
             UnbilledSessionItem(
@@ -156,7 +160,8 @@ def get_unbilled_sessions(
                 patient_id=session.patient_id,
                 patient_name=patient.display_name if patient is not None else "Unknown",
                 session_date=session.session_date,
-                amount_cents=amount_cents,
+                amount_cents=amount_cents if shows_rate else None,
+                rate_hidden=not shows_rate,
                 currency=DEFAULT_CHARGE_CURRENCY,
                 appointment_id=appointment.id if appointment is not None else None,
                 has_coverage=coverage is not None,

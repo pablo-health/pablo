@@ -84,6 +84,7 @@ from ..payments.charge import take_the_money
 from ..payments.copay import copay_cents
 from ..payments.provider import PaymentCredentials, get_payment_credential_provider
 from ..payments.stripe_api import stripe_request
+from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -531,9 +532,14 @@ def get_charge_amount(
     """
     credentials = _require_credentials(tenant.practice_id)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
-
-    amount_cents = _effective_rate_cents(
-        patient, appointment_id, user.id, appointments, appointment_types
+    # A covering clinician still takes a payment: they type the amount, as with no rate set.
+    rate_hidden = not for_client(user, patient_id).may(ClinicianAction.VIEW_RATES)
+    amount_cents = (
+        None
+        if rate_hidden
+        else _effective_rate_cents(
+            patient, appointment_id, user.id, appointments, appointment_types
+        )
     )
 
     audit.log(
@@ -550,6 +556,7 @@ def get_charge_amount(
         application_fee_cents=(
             None if amount_cents is None else credentials.application_fee_cents(amount_cents)
         ),
+        rate_hidden=rate_hidden,
     )
 
 
@@ -835,6 +842,7 @@ def list_charges(
     the history of one that had taken cards and since disconnected.
     """
     visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
 
     audit.log(
         AuditAction.PATIENT_CHARGES_VIEWED,
@@ -867,6 +875,7 @@ def get_patient_balance(
     nobody asked.
     """
     visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
 
     # The same disclosure as the ledger read beside it, over strictly fewer
     # facts — the totals are derived from exactly those rows — so it is

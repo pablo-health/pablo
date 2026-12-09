@@ -31,6 +31,7 @@ from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..payments.balance import outcome_is_known
 from ..payments.statement import PracticeBlock, build_statement, render_statement_pdf
+from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..repositories import (
     get_appointment_repository,
     get_claim_repository,
@@ -114,6 +115,7 @@ def generate_statement(
 ) -> Response:
     """The client's statement, as a PDF download."""
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     charges = payments.list_charges(patient_id)
     active = coverage.get_active(patient_id)
     statement = build_statement(

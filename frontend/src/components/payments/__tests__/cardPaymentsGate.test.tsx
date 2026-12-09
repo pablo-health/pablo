@@ -36,6 +36,11 @@ vi.mock("@/lib/api/payments", async (importOriginal) => ({
   fetchChargeAmount: vi.fn(),
   fetchPatientBalance: vi.fn(),
 }))
+// The caller is the client's primary, so the role shows amounts and only the gate decides.
+vi.mock("@/lib/api/patients", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/patients")>()),
+  getPatient: vi.fn(async () => ({ id: "patient-1", abilities: ["view_rates"] })),
+}))
 vi.mock("../AddCardDialog", () => ({
   AddCardDialog: () => null,
 }))

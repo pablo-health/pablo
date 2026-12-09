@@ -81,7 +81,8 @@ export function BalanceTab({ patientId }: BalanceTabProps) {
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false)
   const [superbillOpen, setSuperbillOpen] = useState(false)
 
-  if (balance.isLoading) {
+  // Pending, not only loading: the read waits for the chart to say the role shows amounts.
+  if (balance.isLoading || balance.isPending) {
     return (
       <div className="space-y-2">
         <Skeleton className="h-10 w-full" />

@@ -50,6 +50,7 @@ from ..models import AuditAction, User
 from ..models.audit import ResourceType
 from ..models.payments import BalancesResponse, ClientBalanceItem
 from ..payments.balance import BalanceSummary, outcome_is_known, patient_balance
+from ..permissions.clinician_roles import rate_visible
 from ..repositories import (
     PatientRepository,
     get_patient_coverage_repository,
@@ -84,7 +85,9 @@ def list_balances(
     for charge in payments.list_all_charges():
         by_patient[charge.patient_id].append(charge)
 
-    visible = patients.get_multiple(list(by_patient), user.id)
+    granted = patients.get_multiple(list(by_patient), user.id)
+    priced = rate_visible(user.id, granted)
+    visible = {pid: patient for pid, patient in granted.items() if pid in priced}
     # One read for every client on the list rather than one apiece, and one
     # payer lookup rather than one per client: the practice has a handful of
     # payers and this list can be long.

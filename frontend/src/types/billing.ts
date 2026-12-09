@@ -24,6 +24,8 @@ export interface UnbilledSessionItem {
   session_date: string
   /** `null` when neither the client nor an appointment type sets a rate. */
   amount_cents: number | null
+  /** The caller's role does not show rates, so `amount_cents` is `null` whatever is set. */
+  rate_hidden?: boolean
   currency: string
   /** `null` for a session that was never booked as an appointment; a claim needs one. */
   appointment_id: string | null
