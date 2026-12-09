@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import distinct, func, literal, select, text, tuple_
@@ -18,6 +18,7 @@ from ..audit import (
     MIN_USER_BASELINE_DAYS,
     AuditRepository,
     _assert_phi_free,
+    review_window,
 )
 from ._grants import grant_in_force
 
@@ -197,10 +198,14 @@ class PostgresAuditRepository(AuditRepository):
                 }
 
     def metadata_for_review(
-        self, window_hours: int = 24, baseline_days: int = DEFAULT_BASELINE_DAYS
+        self,
+        window_hours: int = 24,
+        baseline_days: int = DEFAULT_BASELINE_DAYS,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> list[dict]:
-        now = datetime.now(UTC)
-        window_start = now - timedelta(hours=window_hours)
+        window_start, now = review_window(window_hours, since, until)
         baseline_start = now - timedelta(days=baseline_days)
         min_baseline_cutoff = now - timedelta(days=MIN_USER_BASELINE_DAYS)
 
@@ -225,7 +230,11 @@ class PostgresAuditRepository(AuditRepository):
         window_rows = (
             self._session.execute(
                 select(AuditLogRow)
-                .where(AuditLogRow.timestamp >= window_start, not_patient_actor)
+                .where(
+                    AuditLogRow.timestamp >= window_start,
+                    AuditLogRow.timestamp < now,
+                    not_patient_actor,
+                )
                 .order_by(AuditLogRow.timestamp.asc())
             )
             .scalars()

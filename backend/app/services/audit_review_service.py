@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
+from ..repositories.audit import review_window
+
 if TYPE_CHECKING:
     import re
 
@@ -189,6 +191,8 @@ class AuditReviewService:
         practice_member_ids: set[str] | None = None,
         practice_owner_email: str | None = None,
         display_timezone: tzinfo = UTC,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> ReviewPayload:
         """Build the full review payload.
 
@@ -228,10 +232,15 @@ class AuditReviewService:
         ``actors`` says who each user in the window is (role, owner, when
         they acted); ``people`` holds their names for the report. Times are
         shown in UTC and in ``display_timezone``.
+
+        The window runs from ``since`` up to ``until``; without them it is the
+        ``window_hours`` before now.
         """
         internal_actors = internal_actor_user_ids or set()
+        start, end = review_window(window_hours, since, until)
+        hours = round((end - start) / timedelta(hours=1), 1)
         entries = self._audit.metadata_for_review(
-            window_hours=window_hours, baseline_days=baseline_days
+            baseline_days=baseline_days, since=start, until=end
         )
 
         # Build per-user surname map and per-patient last_name + created_at
@@ -267,9 +276,7 @@ class AuditReviewService:
             entry["is_off_hours"] = self._is_off_hours(entry)
 
         aggregates = self._compute_user_aggregates(
-            entries=entries,
-            window_hours=window_hours,
-            baseline_days=baseline_days,
+            entries=entries, window=(start, end), baseline_days=baseline_days
         )
         aggregates.extend(self._foreign_actor_alerts(entries, authorized_user_ids, internal_actors))
         for aggregate in aggregates:
@@ -298,10 +305,9 @@ class AuditReviewService:
         curated = self._curate_entries(entries, aggregates)
         summary["entries_sent"] = len(curated)
         summary["entries_omitted"] = len(entries) - len(curated)
-        now = datetime.now(UTC)
         summary["review_window"] = {
-            "hours": window_hours,
-            "span": _span(now - timedelta(hours=window_hours), now, display_timezone),
+            "hours": hours,
+            "span": _span(start, end, display_timezone),
         }
         actors, people = self._actors(
             entries,
@@ -475,7 +481,7 @@ class AuditReviewService:
     # ---------- per-user aggregates ----------
 
     def _compute_user_aggregates(
-        self, entries: list[dict], window_hours: int, baseline_days: int
+        self, entries: list[dict], window: tuple[datetime, datetime], baseline_days: int
     ) -> list[dict]:
         out: list[dict] = []
 
@@ -492,24 +498,25 @@ class AuditReviewService:
                         "alert": "bulk_delete",
                         "count": count,
                         "threshold": BULK_DELETE_THRESHOLD,
-                        "window_hours": window_hours,
+                        "window_hours": round((window[1] - window[0]) / timedelta(hours=1), 1),
                     }
                 )
 
         # Export-rate alert: per-user count of EXPORT_ACTIONS in the
         # window, compared against P95 of the user's daily export count
         # over the baseline window.
-        out.extend(self._export_rate_alerts(window_hours, baseline_days))
+        out.extend(self._export_rate_alerts(window, baseline_days))
         return out
 
-    def _export_rate_alerts(self, window_hours: int, baseline_days: int) -> list[dict]:
+    def _export_rate_alerts(
+        self, window: tuple[datetime, datetime], baseline_days: int
+    ) -> list[dict]:
         # Pull a wider audit slice (window + baseline) once to compute
         # both today's count and the historical distribution per user.
-        wide_window_hours = window_hours + baseline_days * 24
-        wide = self._audit.metadata_for_review(window_hours=wide_window_hours)
-
-        now = datetime.now(UTC)
-        window_start = now - timedelta(hours=window_hours)
+        window_start, now = window
+        wide = self._audit.metadata_for_review(
+            since=window_start - timedelta(days=baseline_days), until=now
+        )
         warmup_cutoff = now - timedelta(days=MIN_BASELINE_DAYS_FOR_EXPORT_RATE)
 
         per_user_daily_exports: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
