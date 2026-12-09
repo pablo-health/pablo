@@ -4,8 +4,8 @@
  * A photograph of an insurance card, and what is written on it.
  *
  * One slot per side the question asked for, each backed by the shared
- * upload slot. On a phone the picker opens the camera, because a card is
- * something in the client's hand rather than a file on a disk.
+ * upload slot. On a phone the picker offers the camera beside the photos
+ * and files, since a client may already hold a picture of the card.
  *
  * **It writes for itself, like a consent document.** The question's answer
  * names the documents that arrived, so only the route that records an
@@ -117,7 +117,6 @@ function InsuranceCardLive({
                 side={side}
                 artifact={artifacts.find((row) => row.side === side) ?? null}
                 accept={accept}
-                camera
                 onWrote={onWrote}
                 onSessionLost={onSessionLost}
               />

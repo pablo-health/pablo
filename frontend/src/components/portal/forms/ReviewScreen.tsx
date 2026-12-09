@@ -87,7 +87,7 @@ export function ReviewScreen({
     .filter((group) => group.rows.length > 0)
 
   return (
-    <div data-testid="forms-review" className="flex flex-col">
+    <div data-testid="forms-review" className="portal-tap-targets flex flex-col">
       <h2 className="text-lg font-semibold text-neutral-900">
         {correction ? correctionHeading(correction.item_ids.length) : REVIEW_HEADING}
       </h2>
@@ -214,7 +214,7 @@ function ReviewRow({
       <button
         type="button"
         data-testid="forms-review-edit"
-        className="self-start text-sm font-medium text-primary-700 underline"
+        className="self-start text-sm font-medium text-primary-700 underline max-md:min-w-11"
         onClick={() => onEdit(item.id)}
       >
         {EDIT}
