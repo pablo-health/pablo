@@ -219,11 +219,7 @@ export default function CalendarPage() {
           <h1 className="text-3xl font-display font-semibold text-neutral-900">Calendar</h1>
           <p className="text-sm text-neutral-600 mt-1">Schedule and manage appointments</p>
         </div>
-        <CheckCalendarsControl
-          feeds={syncStatus}
-          onRead={loadFeeds}
-          timeZone={preferences?.timezone}
-        />
+        <CheckCalendarsControl feeds={syncStatus} onRead={loadFeeds} />
       </div>
 
       <CalendarReadProblem error={reconnectError} />

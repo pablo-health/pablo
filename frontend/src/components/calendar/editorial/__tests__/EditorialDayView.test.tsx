@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
-import { render, fireEvent } from "@testing-library/react"
+import { render, fireEvent, screen } from "@testing-library/react"
 import { EditorialDayView } from "../EditorialDayView"
 import type { AvailabilityRule } from "@/types/availability"
+import type { AppointmentResponse } from "@/types/scheduling"
 
 // Friday, June 5 2026; the clock is set to the Monday before it, so the day
 // is still ahead and nothing on it is past.
@@ -110,5 +111,47 @@ describe("EditorialDayView schedule shading", () => {
     const canvas = container.querySelector("[data-daycanvas]") as HTMLElement
     fireEvent.click(canvas, { clientY: 10 })
     expect(props.onSelectSlot).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("EditorialDayView when the device and the time zone setting differ", () => {
+  // The device is UTC (vitest's TZ); the clinician's setting is Pacific, with
+  // Friday hours 9:00-12:00 Pacific, which is 16:00-19:00 on this grid.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(MONDAY_BEFORE)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("puts a 9:00 Pacific card at the top of the working hours, both on the device's clock", () => {
+    const nineAmPacific = {
+      id: "a1",
+      user_id: "u1",
+      patient_id: "p1",
+      title: "Session",
+      start_at: "2026-06-05T16:00:00Z",
+      end_at: "2026-06-05T16:50:00Z",
+      duration_minutes: 50,
+      status: "confirmed",
+    } as AppointmentResponse
+    const { container } = render(
+      <EditorialDayView
+        {...baseProps()}
+        appointments={[nineAmPacific]}
+        availabilityRules={[FRIDAY_9_TO_12]}
+        timeZone="America/Los_Angeles"
+      />,
+    )
+    const bands = container.querySelectorAll(".ed-unavailable")
+    expect(bands).toHaveLength(2)
+    // Off hours run 7:00-16:00 on the grid, so the working hours open at 540px.
+    expect((bands[0] as HTMLElement).style.height).toBe("540px")
+    const placed = screen.getByRole("button", { name: "Session at 4:00 PM" })
+    expect(placed.style.top).toBe("540px")
+    const card = screen.getByRole("button", { name: "Session at 4:00 PM — Confirmed" })
+    expect(card).toHaveTextContent("4:00 – 4:50 PM")
   })
 })

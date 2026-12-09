@@ -75,6 +75,8 @@ export function EditorialEventCard({
   const googleDiffers =
     appointment.google_sync_status === GOOGLE_SYNC_STATUS.externalChange
 
+  // Clock times are the device's zone, the grid's zone, so a card sits where
+  // its time reads; GridZoneNote names that zone when the setting differs.
   return (
     <button
       type="button"

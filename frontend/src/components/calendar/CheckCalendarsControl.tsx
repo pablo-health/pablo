@@ -17,13 +17,11 @@ import { formatLastRead, oldestRead } from "./calendarReadTime"
 export function CheckCalendarsControl({
   feeds,
   onRead,
-  timeZone,
 }: {
   /** The connected feeds, with when each was last read. */
   feeds: ICalConnectionStatus[]
   /** Called after a read, so the feeds' own times can be fetched again. */
   onRead?: () => void
-  timeZone?: string
 }) {
   const { data: google } = useGoogleCalendarStatus()
   const check = useSyncCalendarsNow()
@@ -51,7 +49,7 @@ export function CheckCalendarsControl({
         </span>
       ) : lastRead ? (
         <span data-testid="calendar-last-read" className="text-xs text-neutral-500">
-          Last checked {formatLastRead(lastRead, new Date(), timeZone)}
+          Last checked {formatLastRead(lastRead)}
         </span>
       ) : null}
       <button

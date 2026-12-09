@@ -33,6 +33,7 @@ import { EditorialMiniMonth } from "./EditorialMiniMonth"
 import { EditorialEventPeek } from "./EditorialEventPeek"
 import { EditorialEventContextMenu } from "./EditorialEventContextMenu"
 import { AutoBookedNotice } from "./AutoBookedNotice"
+import { GridZoneNote } from "./GridZoneNote"
 import { GoogleChangesBanner } from "./GoogleChangesBanner"
 import { needsGoogleDecision } from "./GoogleChangeNotice"
 import { useOutsideReview } from "./useOutsideReview"
@@ -383,6 +384,8 @@ export function EditorialCalendar({
         />
 
         <AutoBookedNotice />
+
+        <GridZoneNote timeZone={timeZone} now={range.start} />
 
         {daySelection.range && (
           <CalendarRangeBar range={daySelection.range} onClear={daySelection.clear} />
