@@ -1124,15 +1124,14 @@ class PatientSlotResponse(BaseModel):
 class PatientSlotListResponse(BaseModel):
     """The openings a patient could book on one date.
 
-    ``configured`` is deliberately absent. The engine distinguishes "this
-    clinician has no availability rules at all" from "the rules leave nothing
-    open today", and that difference is operational — it tells a clinician to
-    go set their hours. To a patient both mean "nothing to book", and saying
-    which would leak whether the practice has finished setting itself up.
+    ``configured`` is deliberately absent. "No availability rules at all" and
+    "nothing open today" both mean nothing to book to a patient, and telling
+    them apart would leak whether the practice has finished setting itself up.
     """
 
     data: list[PatientSlotResponse]
     total: int
+    max_horizon_days: int  # the window's reach, so the picker stops where the server does
 
 
 class PatientBookableTypeResponse(BaseModel):

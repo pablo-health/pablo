@@ -141,6 +141,7 @@ CurrentPatient = Annotated[PatientContext, Depends(get_patient_context)]
 #: that made a particular time unavailable.
 _SELF_BOOKING_OFF = "This practice does not offer online booking."
 _TYPE_NOT_BOOKABLE = "That kind of appointment cannot be booked online."
+_TYPE_OR_APPOINTMENT = "Ask for a kind of appointment or an appointment to move, not both."
 _TOO_SOON = "That time is sooner than this practice accepts online bookings."
 _TOO_FAR = "That date is further ahead than this practice takes bookings."
 _SLOT_TAKEN = "That time is no longer available."
@@ -338,23 +339,22 @@ def _bookable_type(
     raise _refuse(_TYPE_NOT_BOOKABLE, "TYPE_NOT_BOOKABLE", refusal_status)
 
 
+def _booked_type(
+    session: Session, clinician: str, appointment: Appointment
+) -> AppointmentType | None:
+    """The appointment's own type by id, self-bookable or not; ``None`` when untyped or deleted."""
+    type_id = appointment.appointment_type_id
+    return PostgresAppointmentTypeRepository(session).get(type_id, clinician) if type_id else None
+
+
 def _own_appointment(
     service: SchedulingService, clinician: str, patient: PatientContext, appointment_id: str
 ) -> Appointment:
-    """One appointment, only if it belongs to the calling patient.
+    """One appointment, only if it belongs to the calling patient; anyone else's is a 404.
 
-    This is the load-bearing check on both change routes, and the reason they
-    cannot simply hand the path id to the service. ``get_appointment`` and
-    ``cancel_appointment`` are keyed on the CLINICIAN's user id, which on the
-    clinician-armed session is satisfied by every appointment in the diary. Pass
-    the id through unchecked and a patient can cancel or move a stranger's
-    Tuesday by guessing a uuid — the same "two principals on one transaction"
-    shape the slot computation has, arriving through the write path instead.
-
-    A patient's own row and a row belonging to somebody else are both answered
-    with 404. Distinguishing them would turn this route into an oracle for
-    which appointment ids exist in the practice, which is worth more to an
-    attacker than the row itself.
+    The service is keyed on the clinician, which every row in the diary satisfies,
+    so without this a guessed uuid moves a stranger's appointment. A 403 for a
+    stranger's row would make the route an oracle for which ids exist.
     """
     try:
         appointment = service.get_appointment(appointment_id, clinician)
@@ -368,11 +368,8 @@ def _own_appointment(
 def _require_changeable(appointment: Appointment) -> None:
     """Refuse an appointment that has already been settled one way or another.
 
-    Only a PENDING request or a CONFIRMED booking is still a future
-    arrangement a patient can change. Cancelling an already-cancelled row is a
-    no-op worth refusing rather than reporting as success, and a COMPLETED or
-    NO_SHOW row is a clinical record of something that already happened —
-    letting a patient rewrite its time would edit history, not a schedule.
+    Only a PENDING request or a CONFIRMED booking is still a future arrangement.
+    A COMPLETED or NO_SHOW row is a record of what happened, not a schedule.
     """
     if appointment.status not in {AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED}:
         raise _refuse(_ALREADY_SETTLED, "NOT_CHANGEABLE", status.HTTP_409_CONFLICT)
@@ -392,21 +389,11 @@ def _inside_cutoff(appointment: Appointment, *, cutoff_hours: int, now: datetime
 def _late_change(
     appointment: Appointment, *, cutoff_hours: int, now: datetime, acknowledged: bool
 ) -> bool:
-    """Whether this change is late, refusing it if nobody has said they know.
+    """Whether this change is late, refusing it once if nobody has said they know.
 
-    The notice period never withholds permission — a patient who cannot attend
-    must always be able to say so, because the alternative is a no-show, which
-    costs the practice the slot AND the warning. What it does is cost money,
-    and being charged for something nobody mentioned is its own harm.
-
-    So a late change without an acknowledgement is refused ONCE, with a message
-    written to be shown to the patient; the identical request carrying
-    ``acknowledge_late_change`` then succeeds. Two calls, not a wall.
-
-    Making the flag REQUIRED rather than merely recorded is the whole point. A
-    boolean a client may optionally send records what the client claimed. A
-    boolean the API demands cannot be reached without the client having been
-    handed the warning to display, which is what turns it into evidence.
+    Lateness costs a fee, never permission: the alternative is a no-show. The
+    identical request carrying ``acknowledge_late_change`` then succeeds, and
+    because the API demands the flag, the client must have shown the warning.
     """
     if not _inside_cutoff(appointment, cutoff_hours=cutoff_hours, now=now):
         return False
@@ -581,6 +568,7 @@ def list_bookable_slots(
     date: Annotated[str, Query(description="Local calendar date, YYYY-MM-DD.")],
     duration_minutes: Annotated[int | None, Query(ge=5, le=240)] = None,
     session_type: Annotated[str | None, Query(max_length=200)] = None,
+    appointment_id: Annotated[str | None, Query(max_length=64)] = None,
     audit: AuditService = Depends(get_audit_service),
     _: None = Depends(subscription_exempt),
 ) -> PatientSlotListResponse:
@@ -589,22 +577,39 @@ def list_bookable_slots(
     Computed on the clinician-armed session, because a slot is only free relative
     to the whole diary, then narrowed to the booking window booking applies:
     ``session_type``'s, which must be self-bookable, or else the practice's.
+    ``appointment_id`` lists the times that appointment can move to: its
+    clinician's diary and the window :func:`reschedule_appointment` applies.
 
     ``configured`` is not surfaced. The engine can tell "this clinician has set
     no hours" from "the hours leave nothing open today"; to a patient both mean
     nothing to book, and saying which would leak whether the practice has
     finished setting itself up.
     """
-    with clinician_session(patient) as (session, clinician, _practice_id):
+    if session_type is not None and appointment_id is not None:
+        raise _refuse(_TYPE_OR_APPOINTMENT, "INVALID_QUERY", status.HTTP_400_BAD_REQUEST)
+    armed = (
+        booked_clinician_session(patient, appointment_id)
+        if appointment_id is not None
+        else clinician_session(patient)
+    )
+    with armed as (session, clinician, _practice_id):
         policy = load_policy(session)
         _require_self_booking(policy)
+        engine = _clinician_engine(session)
 
         appointment_type = None
-        if session_type is not None:
-            appointment_type = _bookable_type(session, clinician, session_type, refusal_status=400)
-        type_id = appointment_type.id if appointment_type else None
+        if appointment_id is not None:
+            service = SchedulingService(PostgresAppointmentRepository(session), engine)
+            moving = _own_appointment(service, clinician, patient, appointment_id)
+            appointment_type = _booked_type(session, clinician, moving)
+            type_id = moving.appointment_type_id
+        else:
+            if session_type is not None:
+                appointment_type = _bookable_type(
+                    session, clinician, session_type, refusal_status=400
+                )
+            type_id = appointment_type.id if appointment_type else None
 
-        engine = _clinician_engine(session)
         tz = _clinician_timezone(session, clinician)
         free = engine.get_free_slots(
             clinician, date, duration_minutes, tz=tz, appointment_type_id=type_id
@@ -633,7 +638,9 @@ def list_bookable_slots(
         resource_type=ResourceType.APPOINTMENT,
         resource_id=f"slots:{date}",
     )
-    return PatientSlotListResponse(data=offered, total=len(offered))
+    return PatientSlotListResponse(
+        data=offered, total=len(offered), max_horizon_days=window.horizon_days
+    )
 
 
 @router.post("", response_model=PatientAppointmentResponse, status_code=status.HTTP_201_CREATED)
@@ -827,20 +834,12 @@ def reschedule_appointment(
             return _to_patient_view(appointment)
 
         duration = appointment.duration_minutes or _DEFAULT_DURATION_MINUTES
-        # A type deleted since the booking leaves the practice's window alone.
-        type_id = appointment.appointment_type_id
-        types = PostgresAppointmentTypeRepository(session)
-        booked_type = types.get(type_id, clinician) if type_id else None
+        booked_type = _booked_type(session, clinician, appointment)
         _require_inside_window(policy, booked_type, start_at, now=now)
 
-        # Same pair of guards the booking path uses, for the same reason: the
-        # client is never trusted about availability, and a reschedule is a
-        # booking. The overlap check excludes the original, so moving within
-        # the diary does not collide with itself — but the RULE check does not
-        # exclude it, so a practice running buffers can find an appointment's
-        # own buffer blocking the slot next to it. That is existing engine
-        # behaviour, shared with the clinician-side reschedule, and is not
-        # worked around here.
+        # The booking path's guards. The overlap check excludes the original but
+        # the rule check does not, so its own buffer can block the next slot
+        # (engine behaviour, shared with the clinician-side reschedule).
         _require_offered_slot(
             engine,
             clinician,

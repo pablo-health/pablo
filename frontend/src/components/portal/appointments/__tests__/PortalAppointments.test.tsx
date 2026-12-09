@@ -101,7 +101,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(api.getPatientAppointments).mockResolvedValue({ ok: true, data: [] })
   vi.mocked(api.getBookingOptions).mockResolvedValue({ ok: true, data: OPTIONS })
-  vi.mocked(api.getPatientSlots).mockResolvedValue({ ok: true, data: [] })
+  vi.mocked(api.getPatientSlots).mockResolvedValue({
+    ok: true,
+    data: { slots: [], maxHorizonDays: 60 },
+  })
 })
 
 describe("PortalAppointments", () => {

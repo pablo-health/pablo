@@ -39,6 +39,8 @@ export interface SlotPickerProps {
   maxHorizonDays: number
   /** The self-bookable type being browsed, when known; its window then shapes the openings. */
   sessionType?: string
+  /** The appointment being moved; the server lists against its own type's window. */
+  appointmentId?: string
   /** Defaults to now. Tests inject a fixed instant so the day is not the clock's. */
   now?: Date
   onPick: (slot: PatientSlot) => void
@@ -52,6 +54,7 @@ export function SlotPicker({
   durationMinutes,
   maxHorizonDays,
   sessionType,
+  appointmentId,
   now,
   onPick,
   onBookingClosed,
@@ -60,13 +63,21 @@ export function SlotPicker({
   const [day, setDay] = useState(firstDay)
   const [phase, setPhase] = useState<Phase>("loading")
   const [slots, setSlots] = useState<PatientSlot[]>([])
+  // The server's answer replaces the caller's guess: it knows the window it listed in.
+  const [horizonDays, setHorizonDays] = useState(maxHorizonDays)
 
   useEffect(() => {
     let cancelled = false
 
     async function load() {
       setPhase("loading")
-      const result = await getPatientSlots({ token, date: day, durationMinutes, sessionType })
+      const result = await getPatientSlots({
+        token,
+        date: day,
+        durationMinutes,
+        sessionType,
+        appointmentId,
+      })
       if (cancelled) return
       if (!result.ok) {
         if (result.status === 403) {
@@ -76,7 +87,8 @@ export function SlotPicker({
         setPhase("error")
         return
       }
-      setSlots(result.data)
+      setSlots(result.data.slots)
+      setHorizonDays(result.data.maxHorizonDays)
       setPhase("ready")
     }
 
@@ -88,11 +100,11 @@ export function SlotPicker({
     // identity changes every render, and depending on it would refetch the
     // day on each one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, day, durationMinutes, sessionType])
+  }, [token, day, durationMinutes, sessionType, appointmentId])
 
   const offset = daysBetween(firstDay, day)
   const canGoBack = offset > 0
-  const canGoForward = offset < maxHorizonDays
+  const canGoForward = offset < horizonDays
 
   /**
    * Move the picker, and stop showing the day being left in the same render.

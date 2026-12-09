@@ -13,7 +13,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { PatientAppointment, PatientSlot } from "@/lib/api/patientAppointments"
+import type {
+  PatientAppointment,
+  PatientSlot,
+  PatientSlotPage,
+} from "@/lib/api/patientAppointments"
 import * as api from "@/lib/api/patientAppointments"
 import { BookingFlow } from "../BookingFlow"
 import {
@@ -46,6 +50,10 @@ const booked: PatientAppointment = {
   session_type: "Therapy session",
 }
 
+function page(slots: PatientSlot[], maxHorizonDays = 60): PatientSlotPage {
+  return { slots, maxHorizonDays }
+}
+
 function renderFlow(props: Partial<React.ComponentProps<typeof BookingFlow>> = {}) {
   const onDone = vi.fn()
   const onBookingClosed = vi.fn()
@@ -67,7 +75,7 @@ function renderFlow(props: Partial<React.ComponentProps<typeof BookingFlow>> = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(api.getPatientSlots).mockResolvedValue({ ok: true, data: [slot] })
+  vi.mocked(api.getPatientSlots).mockResolvedValue({ ok: true, data: page([slot]) })
   vi.mocked(api.bookPatientAppointment).mockResolvedValue({ ok: true, data: booked })
   vi.mocked(api.reschedulePatientAppointment).mockResolvedValue({ ok: true, data: booked })
 })
@@ -181,14 +189,15 @@ describe("BookingFlow", () => {
   })
 
   it("says nothing is open rather than showing an empty grid", async () => {
-    vi.mocked(api.getPatientSlots).mockResolvedValue({ ok: true, data: [] })
+    vi.mocked(api.getPatientSlots).mockResolvedValue({ ok: true, data: page([]) })
     renderFlow()
 
     expect(await screen.findByTestId("appointments-slots-empty")).toBeInTheDocument()
   })
 
-  it("stops the day arrows at the practice's own horizon", async () => {
-    renderFlow({ maxHorizonDays: 1 })
+  it("stops the day arrows at the horizon the server listed in", async () => {
+    vi.mocked(api.getPatientSlots).mockResolvedValue({ ok: true, data: page([slot], 1) })
+    renderFlow({ maxHorizonDays: 60 })
 
     await screen.findByTestId("appointments-slot-picker")
     // On the first day there is nowhere earlier to go.
@@ -201,15 +210,15 @@ describe("BookingFlow", () => {
     expect(screen.getByTestId("appointments-slots-prev")).not.toBeDisabled()
   })
 
-  it("stops the day arrows at the chosen type's own horizon", async () => {
-    renderFlow({
-      maxHorizonDays: 60,
-      sessionTypes: [
-        { name: "Therapy session", duration_minutes: 50, min_notice_hours: 24, max_horizon_days: 1 },
-      ],
-    })
+  it("lists a reschedule by the appointment and stops at the horizon its window has", async () => {
+    // The type is no longer self-bookable, so the options list does not know it.
+    vi.mocked(api.getPatientSlots).mockResolvedValue({ ok: true, data: page([slot], 1) })
+    renderFlow({ maxHorizonDays: 60, rescheduling: booked, sessionTypes: [] })
 
-    await screen.findByTestId("appointments-slot-picker")
+    await screen.findByTestId("appointments-slot")
+    expect(api.getPatientSlots).toHaveBeenLastCalledWith(
+      expect.objectContaining({ appointmentId: "a1", sessionType: undefined }),
+    )
     const user = userEvent.setup()
     await user.click(screen.getByTestId("appointments-slots-next"))
     expect(screen.getByTestId("appointments-slots-next")).toBeDisabled()
@@ -239,7 +248,7 @@ describe("BookingFlow", () => {
     // grid left on screen would be offering times from the day just left.
     let answerSecondDay: (result: SlotsResult) => void = () => {}
     vi.mocked(api.getPatientSlots)
-      .mockResolvedValueOnce({ ok: true, data: [slot] })
+      .mockResolvedValueOnce({ ok: true, data: page([slot]) })
       .mockImplementationOnce(
         () =>
           new Promise<SlotsResult>((resolve) => {
@@ -256,7 +265,7 @@ describe("BookingFlow", () => {
     expect(screen.queryByTestId("appointments-slot")).not.toBeInTheDocument()
     expect(screen.getByTestId("appointments-slots-loading")).toBeInTheDocument()
 
-    answerSecondDay({ ok: true, data: [] })
+    answerSecondDay({ ok: true, data: page([]) })
     expect(await screen.findByTestId("appointments-slots-empty")).toBeInTheDocument()
   })
 })

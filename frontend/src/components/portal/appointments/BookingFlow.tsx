@@ -34,7 +34,7 @@ export interface BookingFlowProps {
   token: string
   timeZone: string
   durationMinutes: number
-  /** The practice's horizon; a known type's own window replaces it. */
+  /** The practice's horizon until the server's slot listing names the window's own. */
   maxHorizonDays: number
   /** Required when booking. The kind of appointment being asked for. */
   sessionType?: string
@@ -64,9 +64,11 @@ export function BookingFlow({
 }: BookingFlowProps) {
   const mode = rescheduling ? "reschedule" : "book"
   const effectiveSessionType = rescheduling?.session_type ?? sessionType ?? ""
-  // A type no longer self-bookable is unknown here: the server would refuse to
-  // list it, so the picker browses the practice's window instead.
-  const knownType = sessionTypes?.find((type) => type.name === effectiveSessionType)
+  // A reschedule is listed by appointment id, so the server applies the window the
+  // move answers to even for a renamed or no-longer-self-bookable type.
+  const knownType = rescheduling
+    ? undefined
+    : sessionTypes?.find((type) => type.name === effectiveSessionType)
 
   const [step, setStep] = useState<Step>("browse")
   const [slot, setSlot] = useState<PatientSlot | null>(null)
@@ -126,6 +128,7 @@ export function BookingFlow({
         durationMinutes={durationMinutes}
         maxHorizonDays={knownType?.max_horizon_days ?? maxHorizonDays}
         sessionType={knownType?.name}
+        appointmentId={rescheduling?.id}
         now={now}
         onPick={(picked) => {
           setSlotTaken(false)
