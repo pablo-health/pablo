@@ -226,3 +226,26 @@ def test_a_name_only_replacement_keeps_the_payer_on_file_when_the_name_matches(
     assert (result.updated, _problems(result)) == (1, [])
     on_file = repos["coverage"].get_active("p-ada")
     assert repos["payers"].get(on_file.payer_id).payer_id == "60054"
+
+
+def test_a_payer_id_fills_in_a_plan_on_a_payer_with_no_electronic_id_of_that_name(
+    repos: dict[str, Any],
+) -> None:
+    _import(repos, payer_id=None)
+
+    result = _import(repos, plan_name="Choice POS II")
+
+    assert (result.updated, _problems(result)) == (1, [])
+    assert _plans(repos) == [("W100", True, "Aetna")]
+    assert repos["coverage"].get_active("p-ada").plan_name == "Choice POS II"
+    assert _payer_list(repos) == [("Aetna", "UNKNOWN")]
+
+
+def test_the_same_name_with_a_conflicting_payer_id_is_refused(repos: dict[str, Any]) -> None:
+    _import(repos)
+
+    result = _import(repos, payer_id="99999", plan_name="Choice POS II")
+
+    assert _problems(result) == [OTHER_PAYER]
+    assert _plans(repos) == [("W100", True, "Aetna")]
+    assert repos["coverage"].get_active("p-ada").plan_name is None
