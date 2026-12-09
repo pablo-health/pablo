@@ -13,12 +13,15 @@ import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from app.claims.eligibility_refresh import collect, latest_run_id, run_view, start_run
 from app.claims.eligibility_refresh_report import report_view
 from app.claims.payer_profiles import TablePayerProfileProvider
+from app.db import arm_current_user_id, set_tenant_schema
 from app.db.eligibility_refresh_models import EligibilityRefreshItemRow
 from app.db.models import PatientCoverageRow, PayerRow
 from app.db.payer_profile_models import EligibilityPayerProfileRow
+from app.db.provisioning import create_practice_schema
 from app.models.eligibility_refresh import (
     BatchCheckResult,
     BatchPoll,
@@ -26,11 +29,13 @@ from app.models.eligibility_refresh import (
     ServiceTypeCount,
 )
 from app.models.eligibility_wire import EligibilityResponse
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from tests_integration.api.test_eligibility_refresh import (  # noqa: F401 — fixtures, used by name
+    _SCHEMA,
     _START,
     _USER,
+    _USER_ID,
     _Batches,
     _carveout_without_payer_id,
     _collect_until_settled,
@@ -44,9 +49,10 @@ from tests_integration.api.test_eligibility_refresh import (  # noqa: F401 — f
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection, Iterator, Mapping
     from datetime import datetime
 
+    from sqlalchemy import Engine
     from sqlalchemy.orm import Session
 
 _CARD = "87726"
@@ -97,7 +103,7 @@ class _ByPayer(_Batches):
         return BatchPoll(results=results, finished=True)
 
 
-def _seed_all(db: Session) -> None:
+def _seed_all(db: Session) -> dict[str, str]:
     """Three thin-on-MH clients and a bad member id at one payer; three carve-outs at another."""
     _seed(db, *_THINS, "BADID")
     carving = _seed(db, *_CARVES)
@@ -117,6 +123,7 @@ def _seed_all(db: Session) -> None:
         assert coverage is not None
         coverage.payer_id = payer_row_id
     db.flush()
+    return carving
 
 
 def _run(db: Session, client: _Batches, start: datetime) -> int:
@@ -223,6 +230,92 @@ def test_a_carveout_the_administrator_rejects_falls_back_to_the_card_and_is_unle
     _run(session, third, _START + timedelta(days=2))
     assert {(m, "MH", _CARVING) for m in _CARVES} <= set(third.sent())
     assert not any(payer == _ADMIN for _, _, payer in third.sent())
+
+
+#: Another practice's clients on the same payer id, in a plan that does not carve out.
+#: The administrator would still answer active for them.
+_NOT_CARVED: dict[tuple[str, str, str], dict[str, Any]] = {
+    **_ANSWERS,
+    **{(_CARVING, m, "MH"): _ACTIVE for m in _CARVES},
+}
+
+
+class _NotCarved(_ByPayer):
+    answers = _NOT_CARVED
+
+
+@pytest.fixture(scope="module")
+def other_practice(engine: Engine) -> Iterator[str]:  # noqa: F811 — the imported fixture
+    schema = f"{_SCHEMA}_b"
+    create_practice_schema(engine, schema)
+    yield schema
+    with engine.connect() as conn:
+        conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        conn.commit()
+
+
+def test_another_practices_carveouts_never_route_this_practices_clients(
+    session: Session,  # noqa: F811 — the imported fixture
+    other_practice: str,
+) -> None:
+    """Profiles are shared; a client goes straight to an administrator only on its own answer."""
+    _seed_all(session)
+    _run(session, _ByPayer(), _START)
+    assert _profiles(session)[_CARVING].carveouts[0].administrator_payer_id == _ADMIN
+
+    set_tenant_schema(session, other_practice)
+    arm_current_user_id(session, _USER_ID)
+    _seed_all(session)
+    client = _NotCarved()
+    _run(session, client, _START + timedelta(days=1))
+
+    assert {(m, "MH", _CARVING) for m in _CARVES} <= set(client.sent())
+    assert not any(payer == _ADMIN for _, _, payer in client.sent())
+    second = _NotCarved()
+    _run(session, second, _START + timedelta(days=2))
+    assert not any(payer == _ADMIN for _, _, payer in second.sent())
+
+
+def test_a_known_carveout_needs_the_same_coverage_to_have_named_it(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    """A client whose coverage changed since the run that named the administrator asks the card."""
+    coverages = _seed_all(session)
+    _run(session, _ByPayer(), _START)
+    moved = session.get(PatientCoverageRow, coverages["CARVE1"])
+    assert moved is not None
+    moved.active = False
+    session.flush()
+    session.add(
+        PatientCoverageRow(
+            id=str(uuid.uuid4()),
+            patient_id=moved.patient_id,
+            payer_id=moved.payer_id,
+            member_id="CARVE1",
+            subscriber_relationship="self",
+            active=True,
+            created_at=_START,
+            updated_at=_START,
+        )
+    )
+    session.flush()
+
+    client = _ByPayer()
+    _run(session, client, _START + timedelta(days=1))
+    sent = client.sent()
+    # The card's answer names the administrator again, with the member id it gives.
+    assert sent.index(("CARVE1", "MH", _CARVING)) < sent.index(("BH-777", "MH", _ADMIN))
+    assert {("CARVE2", "MH", _ADMIN), ("CARVE3", "MH", _ADMIN)} <= set(sent)
+    assert [m for m, _, payer in sent if payer == _CARVING] == ["CARVE1"]
+
+
+def test_a_payer_id_that_never_answers_gets_no_profile(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    """Every check rejected, as a mistyped Payer ID's would be: it never becomes a shared key."""
+    _seed(session, "BADID")
+    _run(session, _ByPayer(), _START)
+    assert session.scalars(select(EligibilityPayerProfileRow)).all() == []
 
 
 class _Stub:

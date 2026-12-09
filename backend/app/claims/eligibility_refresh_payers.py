@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from ..db.eligibility_refresh_models import EligibilityRefreshItemRow
+from ..db.eligibility_refresh_models import EligibilityRefreshItemRow, EligibilityRefreshRunRow
 from ..db.models import PatientCoverageRow
 from ..models.eligibility import EligibilitySummary
 from .eligibility import routing_payer_id
+from .eligibility_refresh_plan import is_thin
 from .payer_profiles import (
     count_answer,
     count_follow_up,
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from ..db.eligibility_refresh_models import EligibilityRefreshPassRow
     from ..models.eligibility_wire import EligibilityResponse
     from .eligibility import EligibilityDeps
+    from .eligibility_refresh_plan import PassState
     from .payer_profiles import PayerProfile, PayerProfileProvider
 
 
@@ -77,40 +79,84 @@ def fall_back_to_card(pass_kind: str, item: EligibilityRefreshItemRow, *, answer
     return True
 
 
+def _last_carveouts(session: Session, run_id: str, coverage_ids: Iterable[str]) -> dict[str, str]:
+    """Coverage id -> the administrator's payer id its last answer, in an earlier run, named."""
+    rows = session.execute(
+        select(EligibilityRefreshItemRow.coverage_id, EligibilityRefreshItemRow.carveout_payer_id)
+        .join(
+            EligibilityRefreshRunRow,
+            EligibilityRefreshRunRow.id == EligibilityRefreshItemRow.run_id,
+        )
+        .where(
+            EligibilityRefreshItemRow.run_id != run_id,
+            EligibilityRefreshItemRow.status == "done",
+            EligibilityRefreshItemRow.coverage_id.in_(list(coverage_ids)),
+        )
+        .order_by(EligibilityRefreshRunRow.started_at.desc())
+    )
+    last: dict[str, str | None] = {}
+    for coverage_id, payer_id in rows:
+        last.setdefault(str(coverage_id), payer_id)
+    return {c: p for c, p in last.items() if p}
+
+
 def route_known_carveouts(
+    session: Session,
     items: Iterable[EligibilityRefreshItemRow],
     card: dict[str, str],
     profiles: PayerProfileProvider,
 ) -> None:
-    """Send a client of a payer known to carve out straight to the administrator."""
+    """Send a client straight to the administrator their payer is known to carve out to.
+
+    Only when the client's own last answer, on the same coverage, named that
+    administrator: other practices' counts can stop a route, never start one.
+    """
     pending = [i for i in items if i.status == "pending" and i.id in card]
+    if not pending:
+        return
     learned = profiles.read({card[i.id] for i in pending})
+    last = _last_carveouts(session, pending[0].run_id, {i.coverage_id for i in pending})
     for item in pending:
         carveout = known_carveout(learned.get(card[item.id]))
-        if carveout is not None:
+        if carveout is not None and carveout.administrator_payer_id == last.get(item.coverage_id):
             item.carveout_name = carveout.administrator
             item.carveout_payer_id = carveout.administrator_payer_id
+
+
+def _may_follow_up(item: EligibilityRefreshItemRow, followed: frozenset[str]) -> bool:
+    """Whether a follow-up could still ask about ``item``: thin, or already following up."""
+    if item.status != "done" or not item.summary:
+        return False
+    summary = EligibilitySummary.model_validate(item.summary)
+    if summary.carveout_administrator is not None and item.carveout_payer_id is None:
+        return False
+    return is_thin(summary) or item.id in followed
 
 
 def hints(
     items: Iterable[EligibilityRefreshItemRow],
     card: dict[str, str],
     profiles: PayerProfileProvider,
+    passes: Iterable[PassState] = (),
 ) -> dict[str, tuple[str, frozenset[str]]]:
     """Item id -> (service type to lead with, follow-ups to skip), from its payer's profile.
 
-    One item per payer skips nothing, so each run still tests a skip and one that
-    starts finding benefits lifts.
+    Per payer, the first client a follow-up could ask skips nothing, so each run
+    still tests a skip, and one that starts finding benefits lifts.
     """
+    items = list(items)
+    followed = frozenset().union(*(p.item_ids for p in passes if p.kind == "service_type"))
     payer_of = {i.id: sent_to(i, card) for i in items}
     learned = profiles.read({p for p in payer_of.values() if p})
     tester: dict[str, str] = {}
-    for item_id, payer_id in sorted(payer_of.items()):
-        tester.setdefault(payer_id or "", item_id)
+    for item in sorted(items, key=lambda i: i.id):
+        payer_id = payer_of[item.id]
+        if payer_id and _may_follow_up(item, followed):
+            tester.setdefault(payer_id, item.id)
     out: dict[str, tuple[str, frozenset[str]]] = {}
     for item_id, payer_id in payer_of.items():
         profile = learned.get(payer_id) if payer_id else None
-        tested = tester.get(payer_id or "") == item_id
+        tested = payer_id is not None and tester.get(payer_id) == item_id
         out[item_id] = (
             lead_service_type(profile),
             frozenset() if tested else skipped_follow_ups(profile),

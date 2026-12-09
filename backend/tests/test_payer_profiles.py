@@ -13,6 +13,7 @@ import pytest
 from app.api_errors import ForbiddenError, register_exception_handlers
 from app.auth.service import get_current_user, require_active_subscription, require_baa_acceptance
 from app.claims.eligibility_refresh_payers import hints
+from app.claims.eligibility_refresh_plan import PassState
 from app.claims.payer_profiles import (
     FOLLOW_UP_RUNS,
     MIN_EVIDENCE,
@@ -106,15 +107,41 @@ class TestSkippedFollowUps:
         assert skipped_follow_ups(self._runs(False, True, False)) == frozenset()
 
 
-def test_one_item_per_payer_still_asks_a_skipped_follow_up() -> None:
-    """So a skip is tested every run, and lifts once the service type finds benefits."""
+_THIN = {"status": "active", "checked_at": "2026-12-01T00:00:00Z"}
+_FULL = {**_THIN, "copay_cents": 2500}
+
+
+def _skips(*items: SimpleNamespace, passes: tuple[PassState, ...] = ()) -> dict[str, frozenset]:
     profile = PayerProfile(payer_id="P1", follow_ups={"CF": [False] * FOLLOW_UP_RUNS})
     reader = MagicMock()
     reader.read.return_value = {"P1": profile}
-    items = [SimpleNamespace(id=i, carveout_payer_id=None) for i in ("b", "a", "c", "z")]
-    card = {"a": "P1", "b": "P1", "c": "P1", "z": "P2"}
-    skips = {item_id: skip for item_id, (_, skip) in hints(items, card, reader).items()}
+    card = {i.id: ("P2" if i.id == "z" else "P1") for i in items}
+    learned = hints(items, card, reader, passes)  # type: ignore[arg-type]  # rows' read fields only
+    return {item_id: skip for item_id, (_, skip) in learned.items()}
+
+
+def _item(item_id: str, summary: dict | None = _THIN) -> SimpleNamespace:
+    status = "done" if summary else "pending"
+    return SimpleNamespace(id=item_id, status=status, summary=summary, carveout_payer_id=None)
+
+
+def test_one_thin_item_per_payer_still_asks_a_skipped_follow_up() -> None:
+    """So a skip is tested every run, and lifts once the service type finds benefits."""
+    skips = _skips(_item("b"), _item("a"), _item("c"), _item("z"))
     assert skips == {"a": frozenset(), "b": {"CF"}, "c": {"CF"}, "z": frozenset()}
+
+
+def test_the_tester_is_a_client_a_follow_up_would_ask() -> None:
+    """A first answer with numbers takes no follow-up, so it cannot test the skip."""
+    skips = _skips(_item("a", _FULL), _item("b", None), _item("c"), _item("d"))
+    assert skips == {"a": {"CF"}, "b": {"CF"}, "c": frozenset(), "d": {"CF"}}
+
+
+def test_the_tester_stays_once_a_follow_up_fills_its_answer() -> None:
+    """Otherwise the next client would be unskipped mid-run and drop out of the chain."""
+    followed = (PassState("service_type", "CF", frozenset({"a"})),)
+    skips = _skips(_item("a", _FULL), _item("c"), passes=followed)
+    assert skips == {"a": frozenset(), "c": {"CF"}}
 
 
 def test_merging_adds_counts_and_keeps_the_latest_samples() -> None:
@@ -170,10 +197,14 @@ _LEARNED = PayerProfile(
 )
 
 
-def test_any_practice_member_reads_a_payer_profile_and_it_holds_payer_counts_only(
+def test_a_practice_admin_reads_a_payer_profile_and_it_holds_payer_counts_only(
     api: TestClient,
 ) -> None:
-    api.app.dependency_overrides[routes.require_practice_admin] = _not_an_admin  # type: ignore[attr-defined]
+    overrides = api.app.dependency_overrides  # type: ignore[attr-defined]
+    overrides[routes.require_practice_admin] = _not_an_admin
+    assert api.get("/api/eligibility/payer-profiles/87726").status_code == 403
+
+    overrides[routes.require_practice_admin] = lambda: None
     resp = api.get("/api/eligibility/payer-profiles/87726")
     assert resp.status_code == 200
     body = resp.json()

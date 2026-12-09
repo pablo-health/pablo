@@ -460,7 +460,6 @@ def _plan(ctx: _Ctx, run_id: str) -> PassPlan | None:
     session = ctx.session
     passes = _passes(session, run_id)
     items = _items(session, run_id).values()
-    learned = hints(items, ctx.card, ctx.profiles)
     pass_states = [
         PassState(
             p.pass_kind,  # type: ignore[arg-type]  # CHECK constraint holds it to PassKind
@@ -469,6 +468,7 @@ def _plan(ctx: _Ctx, run_id: str) -> PassPlan | None:
         )
         for p in passes
     ]
+    learned = hints(items, ctx.card, ctx.profiles, pass_states)
     item_states = [
         ItemState(
             i.id,
@@ -533,7 +533,7 @@ def start_run(
     )
     session.flush()
     ctx = _ctx(session, deps, user, now, run.id, profiles)
-    route_known_carveouts(_items(session, run.id).values(), ctx.card, ctx.profiles)
+    route_known_carveouts(session, _items(session, run.id).values(), ctx.card, ctx.profiles)
     session.flush()
     return run, _run_plans(ctx, run, _plan(ctx, run.id))
 

@@ -13,10 +13,10 @@
 * ``POST /api/internal/jobs/collect-eligibility-refresh`` — the Cloud Tasks
   worker that polls the open pass and starts the next.
 * ``GET /api/eligibility/payer-profiles/{payer_id}`` — what refreshes have
-  learned about one payer: payer-level counts, no client. Any practice member.
+  learned about one payer: payer-level counts, no client.
 
-The run routes are a practice admin's (403 for anyone else). Every check sent
-discloses a client to a payer, so each is audited when it goes out.
+All the practice routes are a practice admin's (403 for anyone else). Every
+check sent discloses a client to a payer, so each is audited when it goes out.
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ router = APIRouter(
 profiles_router = APIRouter(
     prefix="/api/eligibility/payer-profiles",
     tags=["eligibility-refresh"],
-    dependencies=[Depends(require_active_subscription), Depends(require_baa_acceptance)],
+    dependencies=[Depends(require_active_subscription), Depends(require_practice_admin)],
 )
 jobs_router = APIRouter(
     prefix="/api/internal/jobs",

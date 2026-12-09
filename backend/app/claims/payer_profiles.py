@@ -172,6 +172,10 @@ class PayerProfileProvider(Protocol):
         ...
 
 
+def _answered(delta: PayerProfile) -> bool:
+    return delta.answered > 0 or any(c.answered for c in delta.service_types.values())
+
+
 def _stored(profile: PayerProfile) -> dict:
     return profile.model_dump(mode="json", exclude={"median_response_seconds"})
 
@@ -195,7 +199,11 @@ class TablePayerProfileProvider:
         return {r.payer_id: PayerProfile.model_validate(r.profile) for r in rows}
 
     def record(self, deltas: Mapping[str, PayerProfile], now: datetime) -> None:
+        """A payer id gets a row only once it answers, so a mistyped one is never kept."""
+        known = set(self.read(deltas))
         for payer_id in sorted(deltas):  # one lock order, so two runs cannot deadlock
+            if payer_id not in known and not _answered(deltas[payer_id]):
+                continue
             self.session.execute(
                 pg_insert(EligibilityPayerProfileRow)
                 .values(
