@@ -82,10 +82,7 @@ class Settings(TestIdentitySettings):
         default=True,
         description="Include subdomains in HSTS policy",
     )
-    hsts_preload: bool = Field(
-        default=True,
-        description="Enable HSTS preload",
-    )
+    hsts_preload: bool = Field(default=True, description="Enable HSTS preload")
 
     # BAA (Business Associate Agreement) Settings
     require_baa: bool = Field(
@@ -1365,16 +1362,8 @@ class Settings(TestIdentitySettings):
         default=False,
         description="Mount the unauthenticated /api/public/booking-links/* endpoints.",
     )
-
-    # A seeded type's horizon (Session 10, Consultation 5, Intake 21 days)
-    # was never chosen by the clinician; when on, it follows the practice's.
-    booking_type_horizon_seeded_follows_practice: bool = Field(
-        default=False,
-        description=(
-            "An appointment type whose booking horizon is still its seeded value "
-            "uses the practice's max_horizon_days instead."
-        ),
-    )
+    # When on, a type whose horizon is still its seeded value uses the practice's.
+    booking_type_horizon_seeded_follows_practice: bool = False
 
     host_answer_cache_ttl_seconds: float = Field(
         default=60.0,

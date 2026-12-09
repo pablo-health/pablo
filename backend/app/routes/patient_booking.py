@@ -128,7 +128,6 @@ if TYPE_CHECKING:
     from ..repositories.row import Row
     from ..scheduling_engine.models.appointment import Appointment
     from ..scheduling_engine.models.appointment_type import AppointmentType
-    from ..scheduling_engine.services.booking_window import BookingWindow
     from ..scheduling_engine.services.open_slots import OpenSlot
 
 logger = logging.getLogger(__name__)
@@ -418,16 +417,11 @@ def _late_change(
     return True
 
 
-def _require_inside_window(window: BookingWindow, start_at: datetime) -> None:
-    """Refuse a time outside the booking window (:mod:`booking_window`).
-
-    Shared by booking and rescheduling rather than written twice. Moving an
-    appointment is placing a booking at the new time, so it answers to the same
-    two limits; a reschedule route that skipped them would be a way to reach
-    tomorrow morning through the back door of an appointment booked properly
-    last month.
-    """
-    refusal = window.refusal(start_at)
+def _require_inside_window(
+    policy: Row, appointment_type: AppointmentType | None, start_at: datetime, *, now: datetime
+) -> None:
+    """Refuse a time outside the booking window. A reschedule answers to it as a booking does."""
+    refusal = booking_window(policy, appointment_type, now=now).refusal(start_at)
     if refusal == "too_soon":
         raise _refuse(_TOO_SOON, "INSIDE_NOTICE_WINDOW", status.HTTP_409_CONFLICT)
     if refusal == "too_far":
@@ -504,17 +498,6 @@ def _practice_phone(schema: str) -> str | None:
         session.close()
 
 
-def _bookable_type_view(
-    appointment_type: AppointmentType, window: BookingWindow
-) -> PatientBookableTypeResponse:
-    return PatientBookableTypeResponse(
-        name=appointment_type.name,
-        duration_minutes=appointment_type.duration_minutes,
-        min_notice_hours=window.notice_hours,
-        max_horizon_days=window.horizon_days,
-    )
-
-
 @router.get("/options", response_model=PatientBookingOptionsResponse)
 def get_booking_options(
     patient: CurrentPatient,
@@ -537,11 +520,8 @@ def get_booking_options(
     their own step-up bar, and this document does not soften it.
 
     **The types offered are filtered exactly as :func:`_bookable_type` filters
-    them.** Listing a type booking would then refuse is the same defect as
-    offering a slot outside the window — the patient picks something, is told
-    no, and has learned nothing they can act on. So the test is
-    ``self_bookable`` and nothing else, in one place conceptually even though
-    it is written twice.
+    them**, on ``self_bookable`` alone: listing a type booking would then refuse
+    is the same defect as offering a slot outside the window.
 
     Not audited, and classified as such in ``check_route_audit.py``: the
     practice's own policy and published phone number are not the patient's
@@ -568,9 +548,15 @@ def get_booking_options(
             timezone = str(_clinician_timezone(session, clinician))
             now = datetime.now(UTC)
             types = [
-                _bookable_type_view(candidate, booking_window(policy, candidate, now=now))
+                PatientBookableTypeResponse(
+                    name=candidate.name,
+                    duration_minutes=candidate.duration_minutes,
+                    min_notice_hours=window.notice_hours,
+                    max_horizon_days=window.horizon_days,
+                )
                 for candidate in PostgresAppointmentTypeRepository(session).list_by_user(clinician)
                 if candidate.self_bookable
+                for window in (booking_window(policy, candidate, now=now),)
             ]
 
     return PatientBookingOptionsResponse(
@@ -601,10 +587,8 @@ def list_bookable_slots(
     """Openings a patient could book on one date.
 
     Computed on the clinician-armed session, because a slot is only free relative
-    to the whole diary, then narrowed to the booking window. Offering a slot the
-    booking endpoint would refuse is worse than not offering it, so the same
-    window is applied in both places. With ``session_type`` the listing is for
-    that self-bookable type and its window; without it, the practice's.
+    to the whole diary, then narrowed to the booking window booking applies:
+    ``session_type``'s, which must be self-bookable, or else the practice's.
 
     ``configured`` is not surfaced. The engine can tell "this clinician has set
     no hours" from "the hours leave nothing open today"; to a patient both mean
@@ -615,20 +599,15 @@ def list_bookable_slots(
         policy = load_policy(session)
         _require_self_booking(policy)
 
-        appointment_type = (
-            _bookable_type(session, clinician, session_type, refusal_status=400)
-            if session_type is not None
-            else None
-        )
+        appointment_type = None
+        if session_type is not None:
+            appointment_type = _bookable_type(session, clinician, session_type, refusal_status=400)
+        type_id = appointment_type.id if appointment_type else None
 
         engine = _clinician_engine(session)
         tz = _clinician_timezone(session, clinician)
         free = engine.get_free_slots(
-            clinician,
-            date,
-            duration_minutes,
-            tz=tz,
-            appointment_type_id=appointment_type.id if appointment_type else None,
+            clinician, date, duration_minutes, tz=tz, appointment_type_id=type_id
         )
 
         window = booking_window(policy, appointment_type, now=datetime.now(UTC))
@@ -688,9 +667,7 @@ def book_appointment(
         appointment_type = _bookable_type(session, clinician, payload.session_type)
 
         start_at = _as_utc(payload.start_at)
-        _require_inside_window(
-            booking_window(policy, appointment_type, now=datetime.now(UTC)), start_at
-        )
+        _require_inside_window(policy, appointment_type, start_at, now=datetime.now(UTC))
 
         duration = (
             payload.duration_minutes
@@ -851,14 +828,10 @@ def reschedule_appointment(
 
         duration = appointment.duration_minutes or _DEFAULT_DURATION_MINUTES
         # A type deleted since the booking leaves the practice's window alone.
-        booked_type = (
-            PostgresAppointmentTypeRepository(session).get(
-                appointment.appointment_type_id, clinician
-            )
-            if appointment.appointment_type_id
-            else None
-        )
-        _require_inside_window(booking_window(policy, booked_type, now=now), start_at)
+        type_id = appointment.appointment_type_id
+        types = PostgresAppointmentTypeRepository(session)
+        booked_type = types.get(type_id, clinician) if type_id else None
+        _require_inside_window(policy, booked_type, start_at, now=now)
 
         # Same pair of guards the booking path uses, for the same reason: the
         # client is never trusted about availability, and a reschedule is a

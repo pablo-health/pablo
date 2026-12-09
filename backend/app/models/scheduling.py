@@ -1138,15 +1138,11 @@ class PatientSlotListResponse(BaseModel):
 class PatientBookableTypeResponse(BaseModel):
     """A kind of appointment this practice lets its patients book for themselves.
 
-    Name and length, because those are the two things a patient chooses
-    between. Deliberately NOT a projection of
+    Name, length and the window a booking of it answers to (the stricter of the
+    type's and the practice's). Deliberately NOT a projection of
     :class:`~app.scheduling_engine.models.appointment_type.AppointmentType`:
-    that carries ``default_fee_cents``, ``cpt`` and the per-type offer windows,
-    none of which a patient picking a time is being asked to reason about, and
-    the fee in particular is resolved per patient elsewhere.
-
-    The two window fields are the effective ones a booking of this type
-    answers to: the stricter of the type's and the practice's.
+    that carries ``default_fee_cents`` and ``cpt``, which a patient picking a
+    time is not asked to reason about; the fee is resolved per patient elsewhere.
     """
 
     name: str
