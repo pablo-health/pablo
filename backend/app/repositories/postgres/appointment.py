@@ -478,6 +478,7 @@ class PostgresAppointmentRepository(AppointmentRepository):
         # The practice's answer, past this clinician's row policy: see
         # ``app.db.practice_directory``.
         found = self._session.execute(
+            # nosemgrep: avoid-sqlalchemy-text -- a constant function name; values are bound
             text(f"SELECT {OUTSIDE_APPOINTMENT_FUNCTION}(:source, :calendar_id, :event_id)"),
             {"source": source, "calendar_id": calendar_id, "event_id": event_id},
         ).scalar()
