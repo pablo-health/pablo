@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from ...money import DollarAmount, cents_to_dollars, dollars_to_cents, format_money
 
@@ -20,6 +20,60 @@ Modality = Literal["in_person", "video"]
 #: happens, and a type does not learn it.
 RememberedPlace = Literal["11", "02", "10"]
 REMEMBERED_PLACES: frozenset[str] = frozenset({"11", "02", "10"})
+
+
+class SeedAppointmentType(TypedDict, total=False):
+    """The fields a seeded type may set. ``cpt`` is absent on purpose.
+
+    A seed that named a service code would be us choosing a billing code for a
+    clinician we have never met — "Intake" is not always 90791 and a 50-minute
+    session is not always 90834. Leaving it out means the type arrives with no
+    code and mypy rejects anyone adding one to a seed without reading this.
+    """
+
+    name: str
+    default_fee_cents: int | None
+    duration_minutes: int
+    audience: Audience
+    min_notice_hours: int | None
+    earliest_offer_business_days: int
+    horizon: int
+    horizon_unit: HorizonUnit
+
+
+#: What a brand-new practice's appointment types look like, and what a
+#: practice that already had types gains alongside them. Order matters only
+#: for created_at ordering on first creation.
+SEED_APPOINTMENT_TYPES: tuple[SeedAppointmentType, ...] = (
+    {
+        "name": "Session",
+        "duration_minutes": 50,
+        "audience": "existing",
+        "min_notice_hours": 24,
+        "earliest_offer_business_days": 0,
+        "horizon": 10,
+        "horizon_unit": "days",
+    },
+    {
+        "name": "Consultation",
+        "default_fee_cents": 0,
+        "duration_minutes": 15,
+        "audience": "new",
+        "min_notice_hours": 24,
+        "earliest_offer_business_days": 0,
+        "horizon": 5,
+        "horizon_unit": "days",
+    },
+    {
+        "name": "Intake",
+        "duration_minutes": 60,
+        "audience": "new",
+        "min_notice_hours": 72,
+        "earliest_offer_business_days": 0,
+        "horizon": 21,
+        "horizon_unit": "days",
+    },
+)
 
 
 @dataclass

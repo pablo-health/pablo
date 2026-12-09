@@ -283,11 +283,13 @@ def practice(engine: Engine) -> Iterator[dict[str, Any]]:
                 ),
                 {"p": pid, "u": _CLINICIAN},
             )
+        # Horizon 60, the practice's own, so the type's window never narrows
+        # the target day; the window tests below narrow it on purpose.
         conn.execute(
             text(
                 "INSERT INTO appointment_types (id, user_id, name, duration_minutes, "
-                "self_bookable, created_at, updated_at) "
-                "VALUES (CAST(:i AS uuid), CAST(:u AS uuid), :n, 50, true, now(), now())"
+                "self_bookable, horizon, created_at, updated_at) "
+                "VALUES (CAST(:i AS uuid), CAST(:u AS uuid), :n, 50, true, 60, now(), now())"
             ),
             {"i": type_id, "u": _CLINICIAN, "n": _SESSION_TYPE},
         )
@@ -368,7 +370,9 @@ def single_factor_client(practice: dict[str, Any]):  # type: ignore[no-untyped-d
     yield from _client(practice, practice["a"], stepped_up=False)
 
 
-def _seed_appointment(engine: Engine, patient_id: str, start: datetime) -> str:
+def _seed_appointment(
+    engine: Engine, patient_id: str, start: datetime, *, appointment_type_id: str | None = None
+) -> str:
     """An appointment on the clinician's diary, booked clinician-side.
 
     Through the real ``SchedulingService`` rather than an INSERT. ``appointments``
@@ -403,6 +407,7 @@ def _seed_appointment(engine: Engine, patient_id: str, start: datetime) -> str:
                 "end_at": start + timedelta(minutes=50),
                 "duration_minutes": 50,
                 "session_type": _SESSION_TYPE,
+                "appointment_type_id": appointment_type_id,
             },
         )
         s.commit()
@@ -621,8 +626,8 @@ def test_a_type_with_the_longest_allowed_name_can_be_booked(
         conn.execute(
             text(
                 "INSERT INTO appointment_types (id, user_id, name, duration_minutes, "
-                "self_bookable, created_at, updated_at) "
-                "VALUES (CAST(:i AS uuid), CAST(:u AS uuid), :n, 50, true, now(), now())"
+                "self_bookable, horizon, created_at, updated_at) "
+                "VALUES (CAST(:i AS uuid), CAST(:u AS uuid), :n, 50, true, 60, now(), now())"
             ),
             {"i": long_type, "u": _CLINICIAN, "n": long_name},
         )
@@ -836,6 +841,235 @@ def test_a_date_beyond_the_horizon_is_refused(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"]["error"]["code"] == "OUTSIDE_HORIZON"
+
+
+# ---------------------------------------------------------------------------
+# The type's booking window: the stricter of the type's and the practice's
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def narrowed_type(engine: Engine, practice: dict[str, Any]) -> Iterator[Any]:
+    """Set the session type's window for one test, and put it back after."""
+
+    def narrow(
+        *, horizon: int = 60, min_notice_hours: int | None = None, self_bookable: bool = True
+    ) -> None:
+        with engine.begin() as conn:
+            conn.execute(text(f"SET search_path = {_SCHEMA}, platform, public"))
+            # Armed, or row-level security lets the UPDATE match nothing.
+            conn.execute(
+                text("SELECT set_config('app.current_user_id', :u, true)"), {"u": _CLINICIAN}
+            )
+            conn.execute(
+                text(
+                    "UPDATE appointment_types SET horizon = :h, min_notice_hours = :n, "
+                    "self_bookable = :b WHERE id = CAST(:i AS uuid)"
+                ),
+                {"h": horizon, "n": min_notice_hours, "b": self_bookable, "i": practice["type_id"]},
+            )
+
+    yield narrow
+    narrow()
+
+
+def _days_to_target() -> int:
+    return (_at(10) - datetime.now(UTC)).days
+
+
+def _book_at(client: Any, start: datetime) -> Any:
+    return client.post(
+        "/api/patient/booking",
+        json={"start_at": start.isoformat(), "session_type": _SESSION_TYPE},
+    )
+
+
+def test_a_booking_past_the_types_horizon_is_refused(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any, narrowed_type: Any
+) -> None:
+    """The practice takes 60 days; the type only 10, and the stricter holds."""
+    _open_policy(engine)
+    _clear_appointments(engine)
+    assert _days_to_target() > 10
+    narrowed_type(horizon=10)
+
+    response = _book_at(patient_a_client, _at(10))
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["error"]["code"] == "OUTSIDE_HORIZON"
+
+
+def test_a_booking_inside_the_types_horizon_books(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any, narrowed_type: Any
+) -> None:
+    _open_policy(engine)
+    _clear_appointments(engine)
+    narrowed_type(horizon=_days_to_target() + 2)
+
+    assert _book_at(patient_a_client, _at(10)).status_code == 201
+
+
+def test_a_booking_inside_the_types_notice_is_refused(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any, narrowed_type: Any
+) -> None:
+    """The practice asks 1 hour; the type more than the time to the target."""
+    _open_policy(engine)
+    _clear_appointments(engine)
+    narrowed_type(min_notice_hours=24 * (_days_to_target() + 2))
+
+    response = _book_at(patient_a_client, _at(10))
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["error"]["code"] == "INSIDE_NOTICE_WINDOW"
+
+
+def test_a_reschedule_past_the_booked_types_horizon_is_refused(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any, narrowed_type: Any
+) -> None:
+    """The window narrowed after the booking: the NEW time answers to it."""
+    _open_policy(engine)
+    _clear_appointments(engine)
+    appointment_id = _seed_appointment(
+        engine, practice["a"], _at(10), appointment_type_id=practice["type_id"]
+    )
+    narrowed_type(horizon=10)
+
+    response = patient_a_client.post(
+        f"/api/patient/booking/{appointment_id}/reschedule",
+        json={"start_at": _at(14).isoformat()},
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["error"]["code"] == "OUTSIDE_HORIZON"
+    assert _status_of(engine, appointment_id) == "confirmed"
+
+
+def test_a_reschedule_of_an_untyped_appointment_answers_to_the_practice(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any, narrowed_type: Any
+) -> None:
+    """No type on the booking (or a deleted one): the practice's window alone."""
+    _open_policy(engine)
+    _clear_appointments(engine)
+    appointment_id = _seed_appointment(engine, practice["a"], _at(10))
+    narrowed_type(horizon=10)
+
+    response = patient_a_client.post(
+        f"/api/patient/booking/{appointment_id}/reschedule",
+        json={"start_at": _at(14).isoformat()},
+    )
+
+    assert response.status_code == 200, response.text
+
+
+def test_slots_for_a_type_stop_at_its_horizon_and_without_one_at_the_practices(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any, narrowed_type: Any
+) -> None:
+    _open_policy(engine)
+    _clear_appointments(engine)
+    narrowed_type(horizon=10)
+
+    typed = patient_a_client.get(
+        "/api/patient/booking/slots",
+        params={"date": _date_param(), "session_type": _SESSION_TYPE},
+    )
+    untyped = patient_a_client.get("/api/patient/booking/slots", params={"date": _date_param()})
+
+    assert typed.status_code == 200, typed.text
+    assert _starts(typed) == set()
+    assert typed.json()["max_horizon_days"] == 10
+    assert _at(10) in _starts(untyped)
+    assert untyped.json()["max_horizon_days"] == 60
+
+
+def test_reschedule_slots_use_the_appointments_own_type_even_when_not_self_bookable(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any, narrowed_type: Any
+) -> None:
+    """The listing a reschedule picks from and the reschedule itself apply one window."""
+    _open_policy(engine)
+    _clear_appointments(engine)
+    appointment_id = _seed_appointment(
+        engine, practice["a"], _at(10), appointment_type_id=practice["type_id"]
+    )
+    narrowed_type(horizon=10, self_bookable=False)
+
+    listed = patient_a_client.get(
+        "/api/patient/booking/slots",
+        params={"date": _date_param(), "appointment_id": appointment_id},
+    )
+    moved = patient_a_client.post(
+        f"/api/patient/booking/{appointment_id}/reschedule",
+        json={"start_at": _at(14).isoformat()},
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert _starts(listed) == set()
+    assert listed.json()["max_horizon_days"] == 10
+    assert moved.status_code == 409, moved.text
+    assert moved.json()["detail"]["error"]["code"] == "OUTSIDE_HORIZON"
+
+
+def test_reschedule_slots_for_a_strangers_appointment_are_404(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any
+) -> None:
+    _open_policy(engine)
+    _clear_appointments(engine)
+    theirs = _seed_appointment(engine, practice["b"], _at(10))
+
+    response = patient_a_client.get(
+        "/api/patient/booking/slots", params={"date": _date_param(), "appointment_id": theirs}
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"]["error"]["code"] == "NOT_FOUND"
+
+
+def test_slots_for_a_type_and_an_appointment_at_once_are_a_400(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any
+) -> None:
+    _open_policy(engine)
+    _clear_appointments(engine)
+    appointment_id = _seed_appointment(engine, practice["a"], _at(10))
+
+    response = patient_a_client.get(
+        "/api/patient/booking/slots",
+        params={
+            "date": _date_param(),
+            "appointment_id": appointment_id,
+            "session_type": _SESSION_TYPE,
+        },
+    )
+
+    assert response.status_code == 400, response.text
+
+
+def test_slots_for_an_unknown_type_are_a_400(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any
+) -> None:
+    _open_policy(engine)
+
+    response = patient_a_client.get(
+        "/api/patient/booking/slots",
+        params={"date": _date_param(), "session_type": "No such type"},
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["error"]["code"] == "TYPE_NOT_BOOKABLE"
+
+
+def test_the_options_document_carries_each_types_effective_window(
+    engine: Engine, practice: dict[str, Any], patient_a_client: Any, narrowed_type: Any
+) -> None:
+    _set_policy(engine, self_book_existing=True, min_notice_hours=36, max_horizon_days=45)
+    narrowed_type(horizon=10, min_notice_hours=12)
+
+    [entry] = patient_a_client.get("/api/patient/booking/options").json()["session_types"]
+
+    assert entry == {
+        "name": _SESSION_TYPE,
+        "duration_minutes": 50,
+        "min_notice_hours": 36,
+        "max_horizon_days": 10,
+    }
 
 
 # ---------------------------------------------------------------------------

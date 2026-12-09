@@ -119,6 +119,25 @@ def test_the_slots_list_shows_only_the_links_time(
 # ---------------------------------------------------------- self_book_mode
 
 
+def test_a_single_slot_link_ignores_the_booking_window(
+    link_repo: InMemoryBookingLinkRepository,
+) -> None:
+    """The clinician offered this time by name; the type's 10 days do not cancel it."""
+    client = _public_app(link_repo)
+    client.policy["self_book_mode"] = "auto"
+    start = (utc_now() + timedelta(days=20)).replace(minute=0, second=0, microsecond=0)
+    _slot_link(link_repo, start)
+
+    card = client.get(f"/api/public/booking-links/{SLUG}").json()
+    listed = client.get(f"/api/public/booking-links/{SLUG}/slots?date={start.date()}").json()
+    resp = _book(client, SLUG, _iso(start))
+
+    assert card["bookable_through"] is None
+    assert [s["start"] for s in listed["slots"]] == [_iso(start)]
+    assert resp.status_code == 201, resp.text
+    assert [a.start_at for a in _live(client)] == [start]
+
+
 def test_under_request_mode_the_link_holds_the_time_pending(
     link_repo: InMemoryBookingLinkRepository,
 ) -> None:
