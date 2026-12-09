@@ -296,9 +296,9 @@ class TestReconciliation:
         _, params = update_call(harness["conn"])
         assert params["new_status"] == "succeeded"
         assert params["pi"] == "pi_ours"
-        # Only a still-open (or won-back) row may be flipped — a refund is
-        # never un-refunded.
-        assert params["allowed"] == ["pending", "failed", "disputed"]
+        # Only a still-open row may be flipped: a late success must never
+        # un-refund or un-dispute one.
+        assert params["allowed"] == ["pending", "failed"]
 
         # The practice schema is bound and the row policy armed before the write.
         seen = [sql for sql, _ in harness["conn"].statements]
@@ -457,7 +457,8 @@ class TestDisputes:
         _, params = update_call(harness["conn"])
         assert params["new_status"] == "dispute_lost"
         assert params["status_detail"] == "lost"
-        assert params["allowed"] == ["disputed"]
+        # From succeeded too: the close can be delivered before the open.
+        assert params["allowed"] == ["succeeded", "disputed"]
 
     def test_a_dispute_on_a_foreign_charge_is_recorded_and_200s(
         self, harness: dict[str, Any]
