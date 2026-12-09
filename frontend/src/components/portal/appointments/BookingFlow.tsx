@@ -18,7 +18,11 @@
 "use client"
 
 import { useState } from "react"
-import type { PatientAppointment, PatientSlot } from "@/lib/api/patientAppointments"
+import type {
+  PatientAppointment,
+  PatientBookableType,
+  PatientSlot,
+} from "@/lib/api/patientAppointments"
 import { BookingConfirm } from "./BookingConfirm"
 import { BookingConfirmation } from "./BookingConfirmation"
 import { SlotPicker } from "./SlotPicker"
@@ -30,9 +34,12 @@ export interface BookingFlowProps {
   token: string
   timeZone: string
   durationMinutes: number
+  /** The practice's horizon; a known type's own window replaces it. */
   maxHorizonDays: number
   /** Required when booking. The kind of appointment being asked for. */
   sessionType?: string
+  /** The self-bookable types, with each one's effective window. */
+  sessionTypes?: PatientBookableType[]
   /** Present means this is a reschedule of that appointment. */
   rescheduling?: PatientAppointment
   /** Fixed "now" for tests; defaults to the real clock. */
@@ -49,6 +56,7 @@ export function BookingFlow({
   durationMinutes,
   maxHorizonDays,
   sessionType,
+  sessionTypes,
   rescheduling,
   now,
   onDone,
@@ -56,6 +64,9 @@ export function BookingFlow({
 }: BookingFlowProps) {
   const mode = rescheduling ? "reschedule" : "book"
   const effectiveSessionType = rescheduling?.session_type ?? sessionType ?? ""
+  // A type no longer self-bookable is unknown here: the server would refuse to
+  // list it, so the picker browses the practice's window instead.
+  const knownType = sessionTypes?.find((type) => type.name === effectiveSessionType)
 
   const [step, setStep] = useState<Step>("browse")
   const [slot, setSlot] = useState<PatientSlot | null>(null)
@@ -113,7 +124,8 @@ export function BookingFlow({
         token={token}
         timeZone={timeZone}
         durationMinutes={durationMinutes}
-        maxHorizonDays={maxHorizonDays}
+        maxHorizonDays={knownType?.max_horizon_days ?? maxHorizonDays}
+        sessionType={knownType?.name}
         now={now}
         onPick={(picked) => {
           setSlotTaken(false)

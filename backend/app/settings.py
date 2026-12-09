@@ -1366,6 +1366,16 @@ class Settings(TestIdentitySettings):
         description="Mount the unauthenticated /api/public/booking-links/* endpoints.",
     )
 
+    # A seeded type's horizon (Session 10, Consultation 5, Intake 21 days)
+    # was never chosen by the clinician; when on, it follows the practice's.
+    booking_type_horizon_seeded_follows_practice: bool = Field(
+        default=False,
+        description=(
+            "An appointment type whose booking horizon is still its seeded value "
+            "uses the practice's max_horizon_days instead."
+        ),
+    )
+
     host_answer_cache_ttl_seconds: float = Field(
         default=60.0,
         ge=0,

@@ -8,7 +8,7 @@
  * screens use, so a slot can be dropped into the shell without a parent
  * arranging data for it.
  *
- * **Day navigation is bounded to the practice's own horizon**, which the
+ * **Day navigation is bounded to the booking horizon**, which the
  * server enforces independently. Stopping the arrows at the same edge is a
  * courtesy that keeps a patient from walking into a day that answers "nothing
  * open" for a reason that has nothing to do with the diary; it is not the
@@ -37,6 +37,8 @@ export interface SlotPickerProps {
   timeZone: string
   durationMinutes: number
   maxHorizonDays: number
+  /** The self-bookable type being browsed, when known; its window then shapes the openings. */
+  sessionType?: string
   /** Defaults to now. Tests inject a fixed instant so the day is not the clock's. */
   now?: Date
   onPick: (slot: PatientSlot) => void
@@ -49,6 +51,7 @@ export function SlotPicker({
   timeZone,
   durationMinutes,
   maxHorizonDays,
+  sessionType,
   now,
   onPick,
   onBookingClosed,
@@ -63,7 +66,7 @@ export function SlotPicker({
 
     async function load() {
       setPhase("loading")
-      const result = await getPatientSlots({ token, date: day, durationMinutes })
+      const result = await getPatientSlots({ token, date: day, durationMinutes, sessionType })
       if (cancelled) return
       if (!result.ok) {
         if (result.status === 403) {
@@ -85,7 +88,7 @@ export function SlotPicker({
     // identity changes every render, and depending on it would refetch the
     // day on each one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, day, durationMinutes])
+  }, [token, day, durationMinutes, sessionType])
 
   const offset = daysBetween(firstDay, day)
   const canGoBack = offset > 0

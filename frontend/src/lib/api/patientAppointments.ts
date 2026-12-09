@@ -85,6 +85,9 @@ export interface PatientSlot {
 export interface PatientBookableType {
   name: string
   duration_minutes: number
+  /** The window a booking of this type answers to: the stricter of the type's and the practice's. */
+  min_notice_hours: number
+  max_horizon_days: number
 }
 
 /**
@@ -214,10 +217,15 @@ export async function getPatientSlots(args: {
   token: string
   date: string
   durationMinutes?: number
+  /** A self-bookable type's name: the openings are then that type's, inside its window. */
+  sessionType?: string
 }): Promise<PatientApiResult<PatientSlot[]>> {
   const query = new URLSearchParams({ date: args.date })
   if (args.durationMinutes !== undefined) {
     query.set("duration_minutes", String(args.durationMinutes))
+  }
+  if (args.sessionType !== undefined) {
+    query.set("session_type", args.sessionType)
   }
   const result = await patientFetch<{ data: PatientSlot[] }>(
     `/api/patient/booking/slots?${query.toString()}`,

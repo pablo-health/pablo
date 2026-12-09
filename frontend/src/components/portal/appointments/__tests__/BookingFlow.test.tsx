@@ -201,6 +201,38 @@ describe("BookingFlow", () => {
     expect(screen.getByTestId("appointments-slots-prev")).not.toBeDisabled()
   })
 
+  it("stops the day arrows at the chosen type's own horizon", async () => {
+    renderFlow({
+      maxHorizonDays: 60,
+      sessionTypes: [
+        { name: "Therapy session", duration_minutes: 50, min_notice_hours: 24, max_horizon_days: 1 },
+      ],
+    })
+
+    await screen.findByTestId("appointments-slot-picker")
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId("appointments-slots-next"))
+    expect(screen.getByTestId("appointments-slots-next")).toBeDisabled()
+  })
+
+  it("asks for the chosen type's openings, and the practice's for a type it does not know", async () => {
+    const types = [
+      { name: "Therapy session", duration_minutes: 50, min_notice_hours: 24, max_horizon_days: 10 },
+    ]
+    renderFlow({ sessionTypes: types })
+    await screen.findByTestId("appointments-slot")
+    expect(api.getPatientSlots).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessionType: "Therapy session" }),
+    )
+
+    vi.mocked(api.getPatientSlots).mockClear()
+    renderFlow({ sessionType: "Retired type", sessionTypes: types })
+    await vi.waitFor(() => expect(api.getPatientSlots).toHaveBeenCalled())
+    expect(api.getPatientSlots).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessionType: undefined }),
+    )
+  })
+
   it("stops offering a day the moment the picker leaves it", async () => {
     const user = userEvent.setup()
     // The first day answers; the second is held in flight, which is when a

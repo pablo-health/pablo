@@ -1144,10 +1144,15 @@ class PatientBookableTypeResponse(BaseModel):
     that carries ``default_fee_cents``, ``cpt`` and the per-type offer windows,
     none of which a patient picking a time is being asked to reason about, and
     the fee in particular is resolved per patient elsewhere.
+
+    The two window fields are the effective ones a booking of this type
+    answers to: the stricter of the type's and the practice's.
     """
 
     name: str
     duration_minutes: int
+    min_notice_hours: int
+    max_horizon_days: int
 
 
 class PatientBookingOptionsResponse(BaseModel):

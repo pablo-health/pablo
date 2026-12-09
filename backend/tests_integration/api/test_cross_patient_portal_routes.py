@@ -306,8 +306,8 @@ def _seed_diary(engine: Engine) -> None:
         s.execute(
             text(
                 "INSERT INTO appointment_types (id, user_id, name, duration_minutes, "
-                "self_bookable, created_at, updated_at) "
-                "VALUES (CAST(:i AS uuid), CAST(:u AS uuid), :n, 50, true, now(), now())"
+                "self_bookable, horizon, created_at, updated_at) "
+                "VALUES (CAST(:i AS uuid), CAST(:u AS uuid), :n, 50, true, 60, now(), now())"
             ),
             {"i": str(uuid.uuid4()), "u": _AVERY, "n": _SESSION_TYPE},
         )

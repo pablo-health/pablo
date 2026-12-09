@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
     from ..scheduling_engine.repositories.availability_rule import AvailabilityRuleRepository
+    from ..scheduling_engine.services.booking_window import BookingWindow
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, status
 from sqlalchemy.exc import IntegrityError
@@ -82,6 +83,7 @@ from ..scheduling_engine.exceptions import AppointmentConflictError, InvalidAppo
 from ..scheduling_engine.models.appointment import AppointmentStatus
 from ..scheduling_engine.services.availability import AvailabilityEngine
 from ..scheduling_engine.services.booking_link_gate import assess_link
+from ..scheduling_engine.services.booking_window import booking_window
 from ..scheduling_engine.services.scheduling import SchedulingService
 from ..scheduling_engine.services.scheduling_policy import current_policy_or_defaults
 from ..services import AuditService, get_audit_service
@@ -477,8 +479,10 @@ def _public_slots(slots: list[TimeSlot]) -> list[TimeSlot]:
 def get_public_booking_link(
     ctx: PublicBookingContext = Depends(get_public_booking_context),
     verifier: CaptchaVerifier = Depends(get_captcha_verifier),
+    load_policy: Callable[[], dict[str, object]] = Depends(get_public_policy_loader),
 ) -> PublicBookingLinkResponse:
     """The link's public display card — everything a visitor may see."""
+    single = ctx.link.is_single_slot
     return PublicBookingLinkResponse(
         slug=ctx.link.slug,
         host_name=ctx.link.host_name,
@@ -486,9 +490,32 @@ def get_public_booking_link(
         description=ctx.link.description,
         duration_minutes=ctx.appointment_type.duration_minutes,
         captcha_site_key=verifier.site_key,
-        slot=_slot_offer(ctx.link) if ctx.link.is_single_slot else None,
+        slot=_slot_offer(ctx.link) if single else None,
         accepts_insurance=ctx.accepts_insurance,
+        # The slot listing's frame: the engine lists public dates in UTC.
+        bookable_through=None if single else _window(ctx, load_policy).latest.date(),
     )
+
+
+def _window(
+    ctx: PublicBookingContext, load_policy: Callable[[], dict[str, object]]
+) -> BookingWindow:
+    """The link type's booking window. Call only after tenant entry (see the loader)."""
+    return booking_window(load_policy(), ctx.appointment_type, now=utc_now())
+
+
+def _instant(iso: str) -> datetime:
+    """A slot string from the engine as an aware UTC instant."""
+    return datetime.fromisoformat(iso).astimezone(UTC)
+
+
+def _requested_instant(value: str) -> datetime | None:
+    """A visitor's requested start as an instant, or None if it names none."""
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
 
 
 def _iso_z(value: datetime) -> str:
@@ -518,6 +545,7 @@ def get_public_free_slots(
     date_param: str = Query(..., alias="date", description="Date (YYYY-MM-DD)"),
     ctx: PublicBookingContext = Depends(get_public_booking_context),
     engine: AvailabilityEngine = Depends(get_public_availability_engine),
+    load_policy: Callable[[], dict[str, object]] = Depends(get_public_policy_loader),
 ) -> FreeSlotsResponse:
     """Free slots for one date, at the link's fixed duration.
 
@@ -527,7 +555,8 @@ def get_public_free_slots(
     parsed = _parse_booking_date(date_param)
     if ctx.link.is_single_slot:
         # A single-slot link never shows the diary: its one time, on its own
-        # day, while it is still there, and nothing else.
+        # day, while it is still there, and nothing else. No booking window:
+        # the clinician offered that time by name.
         offer = _slot_offer(ctx.link)
         own = [] if offer.taken or offer.start[:10] != parsed.isoformat() else [offer]
         return FreeSlotsResponse(
@@ -543,7 +572,8 @@ def get_public_free_slots(
         ctx.appointment_type.duration_minutes,
         appointment_type_id=ctx.appointment_type.id,
     )
-    slots = _public_slots(result.slots)
+    window = _window(ctx, load_policy)
+    slots = [s for s in _public_slots(result.slots) if window.admits(_instant(s.start))]
     return FreeSlotsResponse(
         date=parsed.isoformat(),
         duration_minutes=ctx.appointment_type.duration_minutes,
@@ -932,6 +962,11 @@ def create_public_booking(
 
     date_str = request.start_at[:10]
     _parse_booking_date(date_str)
+    # Outside the window is a time this link would not have offered, and is
+    # refused the same way; so is a start that names no instant at all.
+    requested = _requested_instant(request.start_at)
+    if requested is None or not _window(ctx, load_policy).admits(requested):
+        raise ConflictError(_SLOT_NO_LONGER_AVAILABLE)
 
     result = engine.get_free_slots(
         ctx.link.user_id,

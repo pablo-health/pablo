@@ -42,7 +42,9 @@ const NOW = new Date("2026-09-20T12:00:00Z")
 
 const OPTIONS: PatientBookingOptions = {
   self_booking: true,
-  session_types: [{ name: "Therapy session", duration_minutes: 50 }],
+  session_types: [
+    { name: "Therapy session", duration_minutes: 50, min_notice_hours: 24, max_horizon_days: 60 },
+  ],
   min_notice_hours: 24,
   max_horizon_days: 60,
   cancel_cutoff_hours: 24,

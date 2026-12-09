@@ -64,6 +64,8 @@ interface BookingLinkCard {
   captcha_site_key: string | null
   slot: SlotOffer | null
   accepts_insurance: boolean
+  /** The last date the link takes bookings for; null on a single-slot link. */
+  bookable_through?: string | null
 }
 
 interface SlotsResponse {
@@ -157,6 +159,9 @@ export default function PublicBookingPage({
     retry: false,
   })
 
+  const bookableThrough = linkQuery.data?.bookable_through ?? null
+  // Never offer a day the server would answer with nothing for its window.
+  const shownDates = bookableThrough ? dates.filter((d) => d <= bookableThrough) : dates
   const captchaSiteKey = linkQuery.data?.captcha_site_key ?? null
   const [captchaToken, setCaptchaToken] = useState<string | null>(null)
   const captchaContainerRef = useRef<HTMLDivElement | null>(null)
@@ -357,13 +362,14 @@ export default function PublicBookingPage({
                   Pick a day
                 </h2>
                 <div className="flex gap-2 overflow-x-auto pb-2">
-                  {dates.map((d) => {
+                  {shownDates.map((d) => {
                     const label = dateLabel(d)
                     const selected = d === selectedDate
                     return (
                       <button
                         key={d}
                         type="button"
+                        data-testid="booking-day"
                         onClick={() => {
                           setSelectedDate(d)
                           setSelectedSlot(null)
