@@ -53,7 +53,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 from ..claims.superbill import current_claims
 from ..money import cents_to_dollars
-from .balance import patient_balance
+from .balance import SESSION_KIND, is_owed, patient_balance, visit_bills
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -62,11 +62,6 @@ if TYPE_CHECKING:
     from ..models.claims import Claim
     from ..models.payments import PatientCharge
     from ..scheduling_engine.models.appointment import Appointment
-
-#: The ledger kind that is the practice's own charge for a visit. It is what a
-#: self-pay visit was billed at, and it is the only kind that stands in for a
-#: claim's total when no claim was ever filed.
-_SESSION_KIND = "session"
 
 
 @dataclass(frozen=True)
@@ -247,11 +242,14 @@ def _billed_by_visit(
             )
 
     # Snapshotted before the fallback runs: a visit is claim-covered or it is
-    # not, and reading the dictionary as it grows would let the first session
-    # charge on a self-pay visit shut out the second.
+    # not, and reading the dictionary as it grows would let one loose session
+    # charge shut out the next. A visit's replaced attempts are not its bill.
     claim_covered = set(billed)
+    bills = visit_bills(charges)
     for charge in charges:
-        if charge.kind != _SESSION_KIND or charge.appointment_id in claim_covered:
+        if charge.kind != SESSION_KIND or charge.appointment_id in claim_covered:
+            continue
+        if not is_owed(charge, bills):
             continue
         previous = billed.get(charge.appointment_id, _Billed())
         billed[charge.appointment_id] = _Billed(

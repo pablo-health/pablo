@@ -439,6 +439,18 @@ class TestVisitWithoutAClaim:
         )
         assert superbill.lines[0].charge_cents == 9000
 
+    def test_a_declined_card_and_its_retry_print_one_fee(self) -> None:
+        superbill = _build(
+            claims=[],
+            charges=[
+                _charge(id="declined", appointment_id=_UNCLAIMED_ID, status="failed"),
+                _charge(id="retry", appointment_id=_UNCLAIMED_ID),
+            ],
+            appointments=[_unclaimed()],
+            rate_for=lambda _a: 15000,
+        )
+        assert (superbill.lines[0].charge_cents, superbill.lines[0].paid_cents) == (15000, 15000)
+
     def test_fee_falls_back_to_the_rate_before_the_visit_is_charged(self) -> None:
         superbill = _build(
             claims=[], charges=[], appointments=[_unclaimed()], rate_for=lambda _a: 15000

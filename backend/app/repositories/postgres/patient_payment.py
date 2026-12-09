@@ -26,7 +26,7 @@ from ...db.models import (
     PatientPaymentMethodRow,
 )
 from ...models.payments import CardOnFile, PatientCharge
-from ...payments.balance import patient_balance
+from ...payments.balance import MONEY_ARRIVED, patient_balance
 from ...utcnow import utc_now
 from ..patient_payment import (
     PatientPaymentRepository,
@@ -333,13 +333,13 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
         for row in rows:
             yield _to_charge(row)
 
-    def succeeded_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
+    def paid_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
         if not appointment_ids:
             return {}
         rows = self._session.execute(
             select(PatientChargeRow.appointment_id, PatientChargeRow.kind).where(
                 PatientChargeRow.appointment_id.in_(appointment_ids),
-                PatientChargeRow.status == "succeeded",
+                PatientChargeRow.status.in_(MONEY_ARRIVED),
             )
         ).all()
         kinds: dict[str, set[str]] = {}

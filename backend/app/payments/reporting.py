@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from statistics import median
 from typing import TYPE_CHECKING
 
-from .balance import patient_balance
+from .balance import MONEY_ARRIVED, SESSION_KIND, is_owed, patient_balance, visit_bills
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -55,17 +55,6 @@ if TYPE_CHECKING:
 
     from ..models.claims import Claim, ClaimReceipt
     from ..models.payments import PatientCharge
-
-#: Mirrors ``app.payments.balance._OWED_KINDS``. Kept local rather than
-#: imported because that name is private to balance.py — the rule it encodes
-#: ("what is owed") is stable and documented once, on ``CHARGE_KINDS`` in
-#: ``app.db.models``.
-_OWED_KINDS = frozenset({"session", "patient_resp"})
-
-#: Mirrors ``app.payments.balance._MONEY_ARRIVED``: the statuses in which a
-#: session charge — which is both the bill and its own payment attempt — has
-#: collected itself.
-_MONEY_ARRIVED = frozenset({"succeeded", "disputed"})
 
 #: Kinds that reduce a balance without anyone paying it.
 _REDUCING_KINDS = frozenset({"write_off", "credit"})
@@ -160,22 +149,23 @@ def aging_report(charges: Iterable[PatientCharge], *, as_of: datetime) -> AgingR
 def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetime]]:
     """One group's owed rows, each with what is still outstanding on it.
 
-    A session row collects itself, off its own status. A ``patient_resp``
-    row is collected in full, or not at all, the moment a payment settles
-    it (``settled_by_charge_id``) — never partially, which is the rule
-    ``app.routes.patient_payments._bills_this_payment_clears`` already
-    enforces on the write side. What is left after that is reduced by this
-    group's write-offs and credits, oldest owed row first, because that is
-    the row a write-off against an old bill is against.
+    A visit's one session bill (:func:`app.payments.balance.visit_bills`) is
+    collected by any session attempt on it whose money arrived. A
+    ``patient_resp`` row is collected in full, or not at all, the moment a
+    payment settles it (``settled_by_charge_id``) — never partially, which is
+    the rule ``app.routes.patient_payments._bills_this_payment_clears``
+    already enforces on the write side. What is left after that is reduced by
+    this group's write-offs and credits, oldest owed row first, because that
+    is the row a write-off against an old bill is against.
     """
-    owed = sorted(
-        (row for row in rows if row.kind in _OWED_KINDS),
-        key=lambda row: row.created_at,
-    )
+    bills = visit_bills(rows)
+    owed = sorted((row for row in rows if is_owed(row, bills)), key=lambda row: row.created_at)
+    visit_paid = any(row.kind == SESSION_KIND and row.status in MONEY_ARRIVED for row in rows)
     remaining: dict[str, int] = {}
     for row in owed:
-        if row.kind == "session":
-            remaining[row.id] = 0 if row.status in _MONEY_ARRIVED else row.amount_cents
+        if row.kind == SESSION_KIND:
+            paid = visit_paid if row.appointment_id is not None else row.status in MONEY_ARRIVED
+            remaining[row.id] = 0 if paid else row.amount_cents
         else:  # patient_resp
             remaining[row.id] = 0 if row.settled_by_charge_id is not None else row.amount_cents
 

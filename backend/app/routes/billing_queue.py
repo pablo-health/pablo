@@ -79,6 +79,13 @@ router = APIRouter(prefix="/api/billing", tags=["billing"])
 #: a credit) are money facts about a visit that was already claimed.
 _SETTLING_CHARGE_KINDS = frozenset({"session"})
 
+
+def visit_is_paid(payments: PatientPaymentRepository, appointment_id: str) -> bool:
+    """A session charge holds money for the visit: succeeded, or disputed until it resolves."""
+    kinds = payments.paid_charge_kinds([appointment_id]).get(appointment_id, set())
+    return bool(kinds & _SETTLING_CHARGE_KINDS)
+
+
 #: An order of magnitude above a busy year's unbilled sessions. The queue
 #: surfaces recent unbilled work, not a full practice history, so this caps
 #: what would otherwise be an unbounded read across every finalized note.
@@ -108,10 +115,10 @@ def get_unbilled_sessions(
     appointments_by_session = appointment_repo.get_by_session_ids(session_ids, user.id)
 
     appointment_ids = [a.id for a in appointments_by_session.values()]
-    succeeded_kinds = payments_repo.succeeded_charge_kinds(appointment_ids)
+    paid_kinds = payments_repo.paid_charge_kinds(appointment_ids)
     settled_appointment_ids = {
         appointment_id
-        for appointment_id, kinds in succeeded_kinds.items()
+        for appointment_id, kinds in paid_kinds.items()
         if kinds & _SETTLING_CHARGE_KINDS
     }
     # The newest claim on each visit. A paid one settles the visit the way a

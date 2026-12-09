@@ -63,7 +63,7 @@ class _FakePayments:
     def __init__(self, succeeded: set[tuple[str, str]] | None = None) -> None:
         self._succeeded = succeeded or set()
 
-    def succeeded_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
+    def paid_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
         kinds: dict[str, set[str]] = {}
         for appointment_id, kind in self._succeeded:
             if appointment_id in appointment_ids:

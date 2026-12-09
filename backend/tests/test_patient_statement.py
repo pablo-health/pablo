@@ -146,6 +146,17 @@ class TestLines:
 
         assert statement.lines[0].owed_cents == 15_000
 
+    def test_a_declined_card_and_the_payment_after_it_bill_the_visit_once(self) -> None:
+        statement = _build(
+            charges=[
+                _charge(id="declined", status="failed", created_at=BUILT_AT - timedelta(days=1)),
+                _charge(id="paid"),
+            ]
+        )
+
+        [visit] = statement.lines
+        assert (visit.charged_cents, visit.paid_cents, visit.owed_cents) == (15_000, 15_000, 0)
+
     def test_the_visit_carries_its_date_and_service_from_the_diary(self) -> None:
         statement = _build()
 
