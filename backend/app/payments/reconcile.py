@@ -70,6 +70,8 @@ class _Transition(NamedTuple):
 _TRANSITIONS: dict[str, _Transition] = {
     "payment_intent.succeeded": _Transition(("pending", "failed")),
     "payment_intent.payment_failed": _Transition(("pending",)),
+    # From ``failed``: money came back either way, and the success that
+    # follows is refused from ``refunded``, so the row ends where the money is.
     "charge.refunded": _Transition(("succeeded", "failed", "refunded", "disputed"), ("pending",)),
     "charge.dispute.created": _Transition(("succeeded",), ("pending", "failed")),
     # From ``succeeded`` too: the close can arrive before the open.

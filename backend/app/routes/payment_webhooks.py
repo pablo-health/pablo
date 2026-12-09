@@ -27,9 +27,9 @@ and is never treated as a zero fee.
 
 **Auth.** Stripe signs the raw body; :func:`app.payments.reconcile.verify_signature`
 compares the HMAC in constant time before the body is parsed. Missing or bad
-signature is 401, a non-object body is 400. Everything else is 200 — Stripe
-retries non-2xx, and a retry loop over an unhandleable event eventually gets
-the endpoint disabled, taking the real charges down with it.
+signature is 401, a non-object body is 400. The rest is 200, bar the 503s
+below — Stripe retries non-2xx, and a retry loop over an unhandleable event
+eventually gets the endpoint disabled, taking the real charges down with it.
 
 **Idempotency.** Handled events are recorded in
 ``platform.processed_payment_events`` so a redelivery short-circuits before
@@ -41,11 +41,17 @@ this endpoint's only retry. So the row is written when the ledger moved
 a retry could only refuse again), and when the charge was never ours
 (FOREIGN — no redelivery changes that).
 
-NOT_FOUND is the one case deliberately left unrecorded: the event carried our
+NOT_FOUND is one of two cases deliberately left unrecorded: the event carried our
 metadata, so the charge IS ours, and the ledger write still matched nothing.
 Stripe holds a completed payment while the ledger says ``pending`` and the
 practice concludes it was not paid. So: no dedupe row, 503 to buy another
 redelivery, and ``charge_unreconciled`` at error level to alert on.
+
+EARLY is the other: a refund or dispute arrived before the success it follows,
+so the row is still ``pending`` or ``failed``. Applying it would skip the
+success, and refusing it for good would lose the event. So: no
+dedupe row, 503 for a redelivery, and ``payment_webhook_early`` at warning
+level. Stripe's ordering makes this ordinary traffic, not an alert.
 
 **Is the charge ours?** Usually not. A practice takes money outside this app
 — manual charges, payment links, invoices — and every one emits

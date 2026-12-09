@@ -131,19 +131,25 @@ def test_a_late_success_does_not_undispute(paid: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("early", "ends"),
-    [(_refunded(), "refunded"), (_opened(), "disputed"), (_closed("lost"), "dispute_lost")],
+    ("start", "early", "ends"),
+    [
+        ("pending", _refunded(), "refunded"),
+        ("pending", _opened(), "disputed"),
+        ("pending", _closed("lost"), "dispute_lost"),
+        ("failed", _opened(), "disputed"),
+        ("failed", _closed("lost"), "dispute_lost"),
+    ],
 )
 def test_an_event_ahead_of_the_success_is_redelivered(
-    harness: dict[str, Any], early: dict[str, Any], ends: str
+    harness: dict[str, Any], start: str, early: dict[str, Any], ends: str
 ) -> None:
     """A refund or dispute proves the charge succeeded; until that event lands
     the row is behind, so the event is left unrecorded for Stripe to retry."""
-    assert harness["conn"].current_status == "pending"
+    harness["conn"].current_status = start
 
     assert _deliver(harness, early) == [503]
     assert harness["session"].added == []
-    assert harness["conn"].current_status == "pending"
+    assert harness["conn"].current_status == start
 
     assert _deliver(harness, _succeeded(), early) == [200, 200]
     assert harness["conn"].current_status == ends
