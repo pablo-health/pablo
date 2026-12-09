@@ -580,6 +580,9 @@ def create_charge(
     attempt succeeded as an operation, it is the card that said no, and the
     clinician needs the ledger row and the reason rather than an exception that
     discards both.
+
+    422 for a ``session`` amount on a visit that is not the visit's rate, as
+    :func:`app.routes.patient_write_offs._check_visit_payment` does.
     """
     credentials = _require_credentials(tenant.practice_id)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
@@ -589,6 +592,17 @@ def create_charge(
             raise HTTPException(
                 status.HTTP_409_CONFLICT, detail="This visit has already been paid."
             )
+        # A visit's bill is its newest session attempt (balance.visit_bills), so a
+        # part-amount on the visit would replace the bill rather than pay toward it.
+        if payload.kind == "session" and payload.amount_cents is not None:
+            rate_cents = _effective_rate_cents(
+                patient, payload.appointment_id, user.id, appointments, appointment_types
+            )
+            if payload.amount_cents != rate_cents:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Charge a different amount without picking a visit.",
+                )
 
     card = payments.get_card_on_file(patient_id)
     if card is None or not card.chargeable:

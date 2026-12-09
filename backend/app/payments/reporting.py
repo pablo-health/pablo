@@ -157,9 +157,25 @@ def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetim
     already enforces on the write side. What is left after that is reduced by
     this group's write-offs and credits, oldest owed row first, because that
     is the row a write-off against an old bill is against.
+
+    A visit's bill is dated by its first attempt: a retry does not make the debt new.
     """
     bills = visit_bills(rows)
-    owed = sorted((row for row in rows if is_owed(row, bills)), key=lambda row: row.created_at)
+    first_attempt = min(
+        (r.created_at for r in rows if r.kind == SESSION_KIND and r.appointment_id is not None),
+        default=None,
+    )
+
+    def owed_since(row: PatientCharge) -> datetime:
+        if (
+            first_attempt is not None
+            and row.kind == SESSION_KIND
+            and row.appointment_id is not None
+        ):
+            return first_attempt
+        return row.created_at
+
+    owed = sorted((row for row in rows if is_owed(row, bills)), key=owed_since)
     visit_paid = any(row.kind == SESSION_KIND and row.status in MONEY_ARRIVED for row in rows)
     remaining: dict[str, int] = {}
     for row in owed:
@@ -177,7 +193,7 @@ def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetim
         remaining[row.id] -= take
         reduction -= take
 
-    return [(remaining[row.id], row.created_at) for row in owed]
+    return [(remaining[row.id], owed_since(row)) for row in owed]
 
 
 def _bucket_label(age_days: int) -> str:

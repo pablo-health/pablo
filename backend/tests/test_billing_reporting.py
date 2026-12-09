@@ -168,6 +168,19 @@ def test_a_write_off_applies_to_the_oldest_bill_in_its_group_first() -> None:
     assert _bucket_cents(report, "0-30") == 5_000
 
 
+def test_a_retried_visit_ages_from_its_first_attempt() -> None:
+    """A declined charge retried months later is still an old debt."""
+    rows = [
+        _charge(status="failed", amount_cents=15_000, age_days=100, charge_id="first"),
+        _charge(status="failed", amount_cents=15_000, age_days=5, charge_id="retry"),
+    ]
+
+    report = aging_report(rows, as_of=_NOW)
+
+    assert _bucket_cents(report, "90+") == 15_000
+    assert _bucket_cents(report, "0-30") == 0
+
+
 def test_loose_rows_from_different_patients_do_not_share_a_bucket_group() -> None:
     """A grouping bug here would let one client's write-off erase another
     client's balance because both rows carry no appointment id."""

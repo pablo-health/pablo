@@ -1444,6 +1444,38 @@ class TestOneBillPerVisit:
         summary = patient_balance(payments.charges)
         assert (summary.owed_cents, summary.balance_cents) == (15000, 0)
 
+    def test_a_part_amount_on_a_declined_visit_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "failed")
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges",
+            json={"appointment_id": _APPOINTMENT_ID, "amount_cents": 5000},
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "Charge a different amount without picking a visit."
+        assert seen == []
+        assert patient_balance(payments.charges).balance_cents == 15000
+
+    def test_the_visits_rate_typed_as_an_amount_is_charged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "failed")
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges",
+            json={"appointment_id": _APPOINTMENT_ID, "amount_cents": 15000},
+        )
+
+        assert response.status_code == 200
+        assert patient_balance(payments.charges).balance_cents == 0
+
     def test_a_won_dispute_leaves_one_succeeded_charge(self) -> None:
         payments = _FakePayments(_stored_card())
         client = self._visit_client(payments, "disputed")
