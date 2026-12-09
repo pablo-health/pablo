@@ -51,18 +51,35 @@ METADATA_CHARGE_ID = "pablo_charge_id"
 METADATA_USER_ID = "pablo_user_id"
 METADATA_PRACTICE_ID = "pablo_practice_id"
 
-#: Which prior statuses a given transition may overwrite. Stops a delayed or
-#: out-of-order delivery regressing a row: a late failure must not un-succeed a
-#: charge, and nothing may un-refund one.
-_ALLOWED_PRIOR_STATUS: dict[str, tuple[str, ...]] = {
-    "succeeded": ("pending", "failed", "disputed"),
-    "failed": ("pending",),
-    "refunded": ("succeeded", "failed", "refunded"),
-    # A dispute only ever opens against a charge that succeeded.
-    "disputed": ("succeeded",),
-    # Only a currently-disputed charge can be lost.
-    "dispute_lost": ("disputed",),
+
+class _Transition(NamedTuple):
+    """Which row statuses an event may move, and which it must wait behind."""
+
+    #: The row moves only from one of these.
+    apply_from: tuple[str, ...]
+    #: The row has not yet reached the state this event follows: the event
+    #: proves the charge succeeded, but that event has not landed. Redeliver.
+    early_from: tuple[str, ...] = ()
+
+
+#: Keyed by event, not by the status it writes, because Stripe does not deliver
+#: in order: a dispute can close before it opens, and a refund can land mid-
+#: dispute. A status in neither tuple is the same or a later state than the
+#: event's, so refusing it is the right answer and a redelivery would change
+#: nothing. ``refunded`` and ``dispute_lost`` are never left.
+_TRANSITIONS: dict[str, _Transition] = {
+    "payment_intent.succeeded": _Transition(("pending", "failed")),
+    "payment_intent.payment_failed": _Transition(("pending",)),
+    "charge.refunded": _Transition(("succeeded", "failed", "refunded", "disputed"), ("pending",)),
+    "charge.dispute.created": _Transition(("succeeded",), ("pending", "failed")),
+    # From ``succeeded`` too: the close can arrive before the open.
+    "charge.dispute.closed": _Transition(("succeeded", "disputed"), ("pending", "failed")),
 }
+
+#: A dispute's terminal outcomes, which ``charge.dispute.closed`` writes to
+#: ``status_detail``. A charge has one dispute, so a row carrying one has
+#: already seen its dispute close and a late ``created`` must not reopen it.
+_CLOSED_OUTCOMES = frozenset({"won", "warning_closed", "lost"})
 
 #: The two dispute lifecycle events this receiver acts on. A Dispute is raised
 #: by the cardholder's bank, never by a call this application makes, so Stripe
@@ -326,10 +343,13 @@ class ChargeOutcome(StrEnum):
 
     #: The ledger row moved. Handled.
     APPLIED = "applied"
-    #: A row exists, but the transition was refused by the status guard — a
-    #: late duplicate of an already-applied event, or an out-of-order delivery.
+    #: A row exists, but it is already at the same or a later state than the
+    #: event's: a late duplicate, or an event overtaken by a later one.
     #: Correct behaviour, not a failure: handled.
     STALE = "stale"
+    #: A row exists, but it has not yet reached the state the event follows
+    #: (a refund or dispute ahead of the success). Not handled: redeliver.
+    EARLY = "early"
     #: Not one of this application's charges at all. The practice took this
     #: money some other way through its own Stripe account — a dashboard
     #: charge, a payment link, an invoice — so there is no ledger row and never
@@ -354,6 +374,7 @@ class ChargeApply(NamedTuple):
 def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not a call-site burden
     *,
     schema_name: str,
+    event_type: str,
     payment_intent_id: str,
     new_status: str,
     status_detail: str | None,
@@ -392,7 +413,8 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
     """
     _validate_schema_name(schema_name)
     engine = get_engine()
-    allowed = _ALLOWED_PRIOR_STATUS[new_status]
+    transition = _TRANSITIONS[event_type]
+    allowed = transition.apply_from
 
     with engine.begin() as conn:
         # Signature-verified callback: schema validated by
@@ -406,7 +428,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
         current = conn.execute(
             text(
                 """
-                SELECT status FROM patient_charges
+                SELECT status, status_detail FROM patient_charges
                  WHERE stripe_payment_intent_id = :pi
                    FOR UPDATE
                 """
@@ -416,7 +438,11 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
 
         if current is None:
             return ChargeApply(ChargeOutcome.NOT_FOUND)
-        if current[0] not in allowed:
+        prior_status, prior_detail = current
+        if prior_status in transition.early_from:
+            return ChargeApply(ChargeOutcome.EARLY)
+        reopens = event_type == "charge.dispute.created" and prior_detail in _CLOSED_OUTCOMES
+        if prior_status not in allowed or reopens:
             return ChargeApply(ChargeOutcome.STALE)
 
         updated = conn.execute(

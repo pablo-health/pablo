@@ -208,6 +208,7 @@ async def payment_webhook(
     fee_cents, net_cents = extract_balance_transaction(event_type, obj)
     applied: ChargeApply = apply_charge_outcome(
         schema_name=schema_name,
+        event_type=event_type,
         payment_intent_id=payment_intent_id,
         new_status=new_status,
         status_detail=status_detail,
@@ -216,38 +217,10 @@ async def payment_webhook(
         net_cents=net_cents,
     )
 
-    if applied.outcome is ChargeOutcome.NOT_FOUND:
-        # The event carried our metadata and still matched no ledger row. Do
-        # NOT record it: the processor's redelivery is the only retry this
-        # endpoint has, and spending it on a failure is how a completed payment
-        # ends up sitting at ``pending`` indefinitely.
-        log_unreconciled(
-            event_id=event_id,
-            event_type=event_type,
-            payment_intent_id=payment_intent_id,
-            reason="event carries our metadata but no ledger row matched",
-        )
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, "could not reconcile charge; please retry"
-        )
+    _check_outcome(applied, event_id, event_type, payment_intent_id)
 
-    if applied.attributed_to is not None:
-        # The row updated was created by a different clinician than the event
-        # claimed. The write still stands and the event is still recorded — the
-        # row was pinned by the signed PaymentIntent id inside a schema
-        # resolved from the signed practice id, so the ledger outcome is
-        # correct and a retry would change nothing — but the event's claim
-        # about WHO disagreed with our own record, and that is worth waking
-        # someone for.
-        log_unreconciled(
-            event_id=event_id,
-            event_type=event_type,
-            payment_intent_id=payment_intent_id,
-            reason="event user id does not match the ledger row's creator",
-        )
-
-    # APPLIED or STALE — both handled. A stale delivery is a late duplicate of
-    # something already applied, so a retry could only reach the same answer;
+    # APPLIED or STALE — both handled. A stale delivery found the row at the
+    # same or a later state, so a retry could only reach the same answer;
     # recording is what stops the loop.
     record_processed_event(
         event_id=event_id,
@@ -275,6 +248,54 @@ async def payment_webhook(
             ),
         )
     return {"status": "ok"}
+
+
+def _check_outcome(
+    applied: ChargeApply, event_id: str, event_type: str, payment_intent_id: str
+) -> None:
+    """Raise 503 for an outcome that must be redelivered; alert on a mismatch."""
+    if applied.outcome is ChargeOutcome.NOT_FOUND:
+        # The event carried our metadata and still matched no ledger row. Do
+        # NOT record it: the processor's redelivery is the only retry this
+        # endpoint has, and spending it on a failure is how a completed payment
+        # ends up sitting at ``pending`` indefinitely.
+        log_unreconciled(
+            event_id=event_id,
+            event_type=event_type,
+            payment_intent_id=payment_intent_id,
+            reason="event carries our metadata but no ledger row matched",
+        )
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "could not reconcile charge; please retry"
+        )
+
+    if applied.outcome is ChargeOutcome.EARLY:
+        # A refund or dispute for a charge whose success has not landed yet.
+        # Unrecorded, so the redelivery applies it once the row has caught up.
+        logger.warning(
+            "payment_webhook_early event=%s type=%s payment_intent=%s",
+            event_id,
+            event_type,
+            payment_intent_id,
+        )
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "charge not yet succeeded; please retry"
+        )
+
+    if applied.attributed_to is not None:
+        # The row updated was created by a different clinician than the event
+        # claimed. The write still stands and the event is still recorded — the
+        # row was pinned by the signed PaymentIntent id inside a schema
+        # resolved from the signed practice id, so the ledger outcome is
+        # correct and a retry would change nothing — but the event's claim
+        # about WHO disagreed with our own record, and that is worth waking
+        # someone for.
+        log_unreconciled(
+            event_id=event_id,
+            event_type=event_type,
+            payment_intent_id=payment_intent_id,
+            reason="event user id does not match the ledger row's creator",
+        )
 
 
 def _record_unplaced(event_id: str, event_type: str, payload: dict[str, Any]) -> dict[str, str]:
