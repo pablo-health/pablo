@@ -209,6 +209,11 @@ class PostgresAppointmentRepository(AppointmentRepository):
         rows = self._session.execute(query.order_by(AppointmentRow.start_at)).scalars().all()
         return [_row_to_appointment(r) for r in rows]
 
+    def group_meeting_clash(self, user_id: str, start: datetime, end: datetime) -> datetime | None:
+        from ...groups.service import meeting_led_by  # noqa: PLC0415 — groups imports this package
+
+        return meeting_led_by(self._session, user_id, start, end)
+
     def list_by_patient(self, user_id: str, patient_id: str) -> list[Appointment]:
         """List all appointments for a patient that ``user_id`` can see.
 

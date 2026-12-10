@@ -1,0 +1,137 @@
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""Requests and responses of the groups API (``app.routes.groups``)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, time
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+Kind = Literal["therapy", "education", "skills"]
+Place = Literal["in_person", "video"]
+
+
+class _GroupFields(BaseModel):
+    room: str | None = Field(default=None, max_length=200)
+    video_link: str | None = Field(default=None, max_length=2000)
+    ends_on: date | None = None
+
+
+class CreateGroupRequest(_GroupFields):
+    name: str = Field(min_length=1, max_length=200)
+    weekday: int = Field(ge=0, le=6, description="0 is Monday")
+    start_time: time
+    kind: Kind = "therapy"
+    place: Place = "in_person"
+    capacity: int = Field(default=8, ge=1, le=200)
+    duration_minutes: int = Field(default=90, ge=5, le=600)
+    #: When omitted, the fee of the caller's group visit type, else 0.
+    fee_cents: int | None = Field(default=None, ge=0)
+    #: When omitted, today on the group's calendar.
+    starts_on: date | None = None
+    #: The first leads; the rest co-lead. When omitted, the caller leads.
+    leader_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=10)
+
+
+class UpdateGroupRequest(_GroupFields):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    weekday: int | None = Field(default=None, ge=0, le=6)
+    start_time: time | None = None
+    kind: Kind | None = None
+    place: Place | None = None
+    capacity: int | None = Field(default=None, ge=1, le=200)
+    duration_minutes: int | None = Field(default=None, ge=5, le=600)
+    fee_cents: int | None = Field(default=None, ge=0)
+    starts_on: date | None = None
+    leader_ids: list[uuid.UUID] | None = Field(default=None, min_length=1, max_length=10)
+
+    @model_validator(mode="after")
+    def _no_nulls(self) -> UpdateGroupRequest:
+        nullable = {"room", "video_link", "ends_on"}
+        for field in self.model_fields_set - nullable:
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be empty")
+        return self
+
+
+class AddMemberRequest(BaseModel):
+    patient_id: uuid.UUID
+
+
+class GroupLeader(BaseModel):
+    user_id: str
+    name: str | None
+    role: str
+
+
+class Group(BaseModel):
+    id: str
+    name: str
+    kind: str
+    note_shape: str
+    status: str
+    capacity: int
+    fee_cents: int
+    place: str
+    room: str | None
+    video_link: str | None
+    weekday: int
+    start_time: time
+    duration_minutes: int
+    starts_on: date
+    ends_on: date | None
+    leaders: list[GroupLeader]
+    active_count: int
+    waitlist_count: int
+
+
+class AttendanceMark(BaseModel):
+    start_at: datetime
+    status: str
+
+
+class RosterMember(BaseModel):
+    patient_id: str
+    name: str
+    joined_at: datetime
+    #: The last 8 marks, oldest first.
+    recent: list[AttendanceMark]
+
+
+class WaitingMember(BaseModel):
+    patient_id: str
+    name: str
+    position: int
+
+
+class GroupSession(BaseModel):
+    id: str
+    group_id: str
+    start_at: datetime
+    end_at: datetime
+    status: str
+
+
+class GroupDetail(Group):
+    roster: list[RosterMember]
+    waitlist: list[WaitingMember]
+    past_sessions: list[GroupSession]
+
+
+class GroupList(BaseModel):
+    groups: list[Group]
+
+
+class CalendarGroupSession(GroupSession):
+    group_name: str
+    place: str
+    room: str | None
+    present_count: int
+    active_count: int
+
+
+class GroupSessions(BaseModel):
+    sessions: list[CalendarGroupSession]
