@@ -26,7 +26,7 @@ from ..db.group_session_models import (
     GroupRow,
     GroupSessionRow,
 )
-from ..db.models import PatientRow
+from ..db.models import PatientRow, TherapySessionRow
 from ..repositories.postgres.patient_clinicians import as_clinician
 
 if TYPE_CHECKING:
@@ -188,6 +188,38 @@ class GroupRepository:
                 .values(values)
                 .on_conflict_do_nothing(constraint="uq_group_sessions_group_start")
             )
+
+    def drop_unstarted(self, group_id: str, leader_ids: Iterable[str], now: datetime) -> None:
+        """Delete meetings not yet started that hold nothing: no mark, note or summary."""
+        ids = (
+            self.session.execute(
+                select(GroupSessionRow.id).where(
+                    GroupSessionRow.group_id == group_id,
+                    GroupSessionRow.start_at > now,
+                    GroupSessionRow.status == "scheduled",
+                    GroupSessionRow.summary_topics.is_(None),
+                    GroupSessionRow.summary_exercises.is_(None),
+                    GroupSessionRow.summary_plan.is_(None),
+                    GroupSessionRow.signed_at.is_(None),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not ids:
+            return
+        leaders = list(leader_ids)
+        used = {
+            str(row[0])
+            for table in (GroupAttendanceRow, TherapySessionRow)
+            for row in self._read_as(
+                leaders,
+                select(table.group_session_id).where(table.group_session_id.in_(ids)),
+            )
+        }
+        unused = [i for i in ids if str(i) not in used]
+        if unused:
+            self.session.execute(delete(GroupSessionRow).where(GroupSessionRow.id.in_(unused)))
 
     def sessions(
         self, group_ids: Iterable[str], start: datetime | None, end: datetime | None

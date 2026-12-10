@@ -74,6 +74,24 @@ def _add(api: TestClient, gid: str, pid: str) -> dict:
     return response.json()
 
 
+def _three_weeks(api: TestClient, gid: str) -> list[str]:
+    """The group's meeting starts listed for the three weeks from next week."""
+    start = datetime.combine(_NEXT_WEEK, time(0), tzinfo=_NY)
+    params = {"start": start.isoformat(), "end": (start + timedelta(days=21)).isoformat()}
+    response = api.get("/api/groups/sessions", params=params)
+    assert response.status_code == 200, response.text
+    return [s["start_at"] for s in response.json()["sessions"] if s["group_id"] == gid]
+
+
+def _co_treated_by_b(api: TestClient, acting: dict[str, str], engine: Engine, schema: str) -> str:
+    """A new client of A's whom B co-treats."""
+    (pid,) = _clients(engine, schema, 1)
+    acting["id"] = _A
+    shared = api.put(f"/api/patients/{pid}/clinicians/{_B}", json={"role": "co_treating"})
+    assert shared.status_code == 200, shared.text
+    return pid
+
+
 def _ids(people: list[dict]) -> list[str]:
     return [p["patient_id"] for p in people]
 
@@ -227,6 +245,69 @@ class TestMeetings:
         )
         assert after_end.status_code == 201, after_end.text
 
+    def test_ending_a_group_clears_its_unstarted_unmarked_meetings(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        (pid,) = _clients(engine, tenant_schema, 1)
+        # 9am, an hour no other test's group meets at.
+        gid = _create(api, acting, _A, starts_on=_NEXT_WEEK.isoformat(), start_time="09:00")["id"]
+        _add(api, gid, pid)
+        assert len(_three_weeks(api, gid)) == 3
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            conn.execute(
+                text(
+                    "INSERT INTO group_attendance (group_session_id, patient_id, status, "
+                    "marked_at) SELECT id, CAST(:p AS uuid), 'excused', now() "
+                    "FROM group_sessions WHERE group_id = CAST(:g AS uuid) "
+                    "ORDER BY start_at DESC LIMIT 1"
+                ),
+                {"p": pid, "g": gid},
+            )
+
+        assert api.post(f"/api/groups/{gid}/end").status_code == 200
+        assert _three_weeks(api, gid) == []
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            kept = conn.execute(
+                text(
+                    "SELECT s.start_at FROM group_sessions s JOIN group_attendance a "
+                    "ON a.group_session_id = s.id WHERE s.group_id = CAST(:g AS uuid)"
+                ),
+                {"g": gid},
+            ).all()
+            left = conn.execute(
+                text("SELECT count(*) FROM group_sessions WHERE group_id = CAST(:g AS uuid)"),
+                {"g": gid},
+            ).scalar_one()
+        assert (len(kept), left) == (1, 1)
+
+        second_week = _NEXT_WEEK + timedelta(days=7)
+        booked = api.post(
+            "/api/appointments",
+            json={
+                "patient_id": pid,
+                "title": "Session",
+                "start_at": datetime.combine(second_week, time(9, 30)).isoformat(),
+                "end_at": datetime.combine(second_week, time(10, 20)).isoformat(),
+                "duration_minutes": 50,
+            },
+        )
+        assert booked.status_code == 201, booked.text
+
+    def test_moving_the_day_leaves_one_meeting_a_week(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        # 3pm, an hour no other test's group meets at.
+        gid = _create(api, acting, _A, starts_on=_NEXT_WEEK.isoformat(), start_time="15:00")["id"]
+        before = _three_weeks(api, gid)
+        assert len(before) == 3
+        moved = api.patch(f"/api/groups/{gid}", json={"weekday": (_NEXT_WEEK.weekday() + 1) % 7})
+        assert moved.status_code == 200, moved.text
+        after = _three_weeks(api, gid)
+        assert len(after) == 3
+        assert not set(after) & set(before)
+
     def test_a_group_over_a_leaders_appointment_is_refused_with_the_date(
         self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
     ) -> None:
@@ -290,7 +371,8 @@ class TestLeadersAccess:
         assert all(r["changes"]["group_id"] == gid for r in granted)
 
         for client in (pid, shared):
-            assert api.delete(f"/api/groups/{gid}/members/{client}").status_code == 200
+            left = api.delete(f"/api/groups/{gid}/members/{client}")
+            assert left.status_code == 200, left.text
         assert _grant(engine, tenant_schema, _A, pid) == ("primary", _A)
         assert _grant(engine, tenant_schema, _B, pid) is None
         assert _grant(engine, tenant_schema, _C, pid) is None
@@ -301,6 +383,51 @@ class TestLeadersAccess:
         assert [r["changes"]["user_id"] for r in ended_shared] == [_B]
         assert len(practice._audit(engine, tenant_schema, _A, "group_member_added", pid)) == 1
         assert len(practice._audit(engine, tenant_schema, _A, "group_member_removed", pid)) == 1
+
+
+class TestWhoMayGiveAccess:
+    def test_a_co_treating_leader_cannot_give_a_colleague_access(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _co_treated_by_b(api, acting, engine, tenant_schema)
+        both = _create(api, acting, _B, leader_ids=[_B, _C])["id"]
+        refused = api.post(f"/api/groups/{both}/members", json={"patient_id": pid})
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["code"] == "GROUP_ACCESS_NOT_ALLOWED"
+        assert _ids(api.get(f"/api/groups/{both}").json()["roster"]) == []
+
+        # Nobody needs new access here, so B may add the client; then not a co-leader.
+        solo = _create(api, acting, _B)["id"]
+        _add(api, solo, pid)
+        refused = api.patch(f"/api/groups/{solo}", json={"leader_ids": [_B, _C]})
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["code"] == "GROUP_ACCESS_NOT_ALLOWED"
+        leaders = api.get(f"/api/groups/{solo}").json()["leaders"]
+        assert [lead["user_id"] for lead in leaders] == [_B]
+        assert _grant(engine, tenant_schema, _C, pid) is None
+
+    def test_the_primary_and_an_admin_can(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _co_treated_by_b(api, acting, engine, tenant_schema)
+        both = _create(api, acting, _A, leader_ids=[_A, _C])["id"]
+        _add(api, both, pid)
+        assert _grant(engine, tenant_schema, _C, pid) == ("co_treating", both)
+
+        pid = _co_treated_by_b(api, acting, engine, tenant_schema)
+        solo = _create(api, acting, _A)["id"]
+        _add(api, solo, pid)
+        assert api.patch(f"/api/groups/{solo}", json={"leader_ids": [_A, _C]}).status_code == 200
+        assert _grant(engine, tenant_schema, _C, pid) == ("co_treating", solo)
+
+        # The owner treats nobody, so cannot add the client, but may make C a co-leader.
+        pid = _co_treated_by_b(api, acting, engine, tenant_schema)
+        b_group = _create(api, acting, _B)["id"]
+        _add(api, b_group, pid)
+        acting["id"] = _OWNER
+        made = api.patch(f"/api/groups/{b_group}", json={"leader_ids": [_B, _C]})
+        assert made.status_code == 200, made.text
+        assert _grant(engine, tenant_schema, _C, pid) == ("co_treating", b_group)
 
 
 class TestWhoMay:

@@ -20,13 +20,13 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from ..api_errors import ConflictError, NotFoundError, UnprocessableEntityError
+from ..api_errors import ConflictError, ForbiddenError, NotFoundError, UnprocessableEntityError
 from ..away.service import clinician_zone
 from ..db import read_once_as
 from ..db.group_session_models import GroupRow
 from ..db.models import AppointmentRow, AppointmentTypeRow, PatientClinicianRow
 from ..models.enums import ClinicianRole
-from ..permissions.clinician_roles import caller_is_owner_or_admin
+from ..permissions.clinician_roles import ClinicianAction, caller_is_owner_or_admin, for_clients
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.patient_clinicians import expire, grant, live_grants
@@ -133,22 +133,23 @@ class GroupService:
     ) -> tuple[GroupRow, Access]:
         group, before = self.open(group_id, lock=True)
         self._require_active(group)
+        leaders = self._leaders(body.leader_ids) if body.leader_ids is not None else before
+        patients = [m.patient_id for m in self.repo.members(group.id, before)]
+        new_access = self._new_access(leaders.keys() - before.keys(), patients)
         changes = body.model_dump(exclude_unset=True, exclude={"leader_ids"})
         for name, value in changes.items():
             setattr(group, name, value.strip() if name == "name" else value)
         if "kind" in changes:
             group.note_shape = note_shape(group.kind)
         self._check_dates(group)
-        leaders = self._leaders(body.leader_ids) if body.leader_ids is not None else before
         if leaders.keys() != before.keys() or changes.keys() & _WHEN:
             self._reject_clash(group, leaders, now)
+        if changes.keys() & _WHEN:
+            self.repo.drop_unstarted(group.id, before, now)
         group.updated_at = now
-        access = Access()
+        access = Access(granted=self._give(group.id, new_access, now))
         if leaders != before:
             self.repo.set_leaders(group.id, leaders)
-            patients = [m.patient_id for m in self.repo.members(group.id, before)]
-            for leader in leaders.keys() - before.keys():
-                access.granted += self._give(group.id, [leader], patients, now)
             for leader in before.keys() - leaders.keys():
                 for patient in patients:
                     access.ended += self._take(group.id, [leader], patient, now)
@@ -159,8 +160,9 @@ class GroupService:
 
     def end(self, group_id: str, now: datetime) -> GroupRow:
         """Stop meeting. Members and grants stay, for notes still to be signed."""
-        group, _ = self.open(group_id, lock=True)
+        group, leaders = self.open(group_id, lock=True)
         group.status = "ended"
+        self.repo.drop_unstarted(group.id, leaders, now)
         group.updated_at = now
         self.session.flush()
         return group
@@ -176,7 +178,8 @@ class GroupService:
             raise ConflictError("This client is already in the group", code="ALREADY_MEMBER")
         active = sum(m.status == "active" for m in members)
         waiting = [m.waitlist_position or 0 for m in members if m.status == "waitlisted"]
-        access = Access(granted=self._give(group.id, leaders, [patient_id], now))
+        new_access = self._new_access(leaders, [patient_id])
+        access = Access(granted=self._give(group.id, new_access, now))
         if active < group.capacity:
             self.repo.add_member(group.id, patient_id, "active", None, now)
             return "active", access
@@ -204,17 +207,28 @@ class GroupService:
 
     # -- leaders' chart access -------------------------------------------
 
-    def _give(
-        self, group_id: str, leaders: Iterable[str], patients: list[str], now: datetime
-    ) -> list[tuple[str, str]]:
-        given = []
+    def _new_access(self, leaders: Iterable[str], patients: list[str]) -> list[tuple[str, str]]:
+        """(leader, client) pairs a change would grant; 403 unless the caller may grant each."""
+        ids = list(leaders)
+        pairs = []
         for patient in patients:
-            held = live_grants(self.session, list(leaders), patient)
-            for leader in leaders:
-                if leader not in held:
-                    grant(self.session, leader, [patient], ClinicianRole.CO_TREATING, group_id, now)
-                    given.append((leader, patient))
-        return given
+            held = live_grants(self.session, ids, patient)
+            pairs += [(leader, patient) for leader in ids if leader not in held]
+        permissions = for_clients(self.user, {patient for _, patient in pairs})
+        if not all(p.may(ClinicianAction.GRANT_ACCESS) for p in permissions.values()):
+            raise ForbiddenError(
+                "Only the client's primary clinician or a practice admin can give another "
+                "leader access to this client.",
+                code="GROUP_ACCESS_NOT_ALLOWED",
+            )
+        return pairs
+
+    def _give(
+        self, group_id: str, pairs: list[tuple[str, str]], now: datetime
+    ) -> list[tuple[str, str]]:
+        for leader, patient in pairs:
+            grant(self.session, leader, [patient], ClinicianRole.CO_TREATING, group_id, now)
+        return pairs
 
     def _take(
         self, group_id: str, leaders: Iterable[str], patient: str, now: datetime
@@ -249,12 +263,12 @@ class GroupService:
     # -- meetings ---------------------------------------------------------
 
     def sessions_in(self, start: datetime, end: datetime) -> list[GroupRow]:
-        """Write the caller's groups' meetings in range once; returns those groups."""
+        """Write the caller's active groups' meetings in range once; returns those groups."""
         groups = [g for g in self.repo.list_groups(self.user.id) if g.status == "active"]
         for group in groups:
             self.repo.materialise(group.id, meetings(weekly(group), self.zone(group), start, end))
         self.session.flush()
-        return list(self.repo.list_groups(self.user.id))
+        return groups
 
     def _reject_clash(self, group: GroupRow, leaders: dict[str, str], now: datetime) -> None:
         """409 naming the first meeting in the next 12 weeks a leader has an appointment over."""
