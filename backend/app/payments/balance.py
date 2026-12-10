@@ -16,8 +16,6 @@ The rules, once, here:
   attempt leaves several. Only the newest one on a visit is owed
   (:func:`visit_bills`); every attempt still counts on the collected side.
   Two that both collected then read as a refund owed, not as nothing.
-  A declined ``session`` row on no visit bills nothing: no later attempt can
-  replace it, so a decline and its retry would otherwise bill twice.
 
   Getting that backwards is the bug this module had first. If a paid bill
   stopped being owed, a ``session`` row — both the bill and its own payment
@@ -182,13 +180,10 @@ def visit_bills(charges: Iterable[PatientCharge]) -> dict[tuple[str, str], Patie
 def is_owed(charge: PatientCharge, bills: dict[tuple[str, str], PatientCharge]) -> bool:
     """A bill, whether or not it has since been paid.
 
-    Does NOT consult ``settled_by_charge_id``, nor ``status`` beyond a
-    declined attempt on no visit: dropping a paid bill while keeping its payment
-    drives the balance below zero.
+    Does NOT consult ``status`` or ``settled_by_charge_id``: dropping a paid
+    bill while keeping its payment drives the balance below zero.
     """
-    if charge.kind == SESSION_KIND:
-        if charge.appointment_id is None:
-            return charge.status != "failed"
+    if charge.kind == SESSION_KIND and charge.appointment_id is not None:
         return bills[(charge.patient_id, charge.appointment_id)].id == charge.id
     return charge.kind in OWED_KINDS
 

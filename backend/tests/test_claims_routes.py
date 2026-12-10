@@ -325,6 +325,17 @@ class TestBuild:
         resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
         assert resp.status_code == 404
 
+    def test_a_paid_visit_of_an_ungranted_client_is_404_not_409(
+        self, harness: dict[str, Any]
+    ) -> None:
+        """A 409 would tell someone who cannot see the visit that it was paid."""
+        _client_paid_the_visit(harness)
+        harness["app"].dependency_overrides[require_baa_acceptance] = lambda: _user("other")
+
+        resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
+
+        assert resp.status_code == 404, resp.text
+
     def test_client_without_coverage_is_422(self, harness: dict[str, Any]) -> None:
         active = harness["coverage"].get_active(_PATIENT_ID)
         harness["coverage"].update(active.model_copy(update={"active": False}))

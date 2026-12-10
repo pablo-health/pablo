@@ -339,8 +339,6 @@ def build_claim(
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimResponse:
     """A draft claim for the visit, snapshotted from what is on file now."""
-    if visit_is_paid(charges, appointment_id):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
     add_on = payload.add_on if payload is not None else None
     try:
         claim = build_claim_from_session(appointment_id, user, sources, add_on=add_on)
@@ -352,6 +350,8 @@ def build_claim(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail
         ) from exc
+    if visit_is_paid(charges, appointment_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
 
     created = claims.create(claim)
     patient = visible_patient(patients, created.patient_id, user.id, client_not_found)
