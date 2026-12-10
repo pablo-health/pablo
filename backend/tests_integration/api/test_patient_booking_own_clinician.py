@@ -126,8 +126,8 @@ def _open_diary(engine: Engine, clinician: str) -> None:
         s.execute(
             text(
                 "INSERT INTO appointment_types (id, user_id, name, duration_minutes, "
-                "self_bookable, created_at, updated_at) VALUES "
-                "(gen_random_uuid(), CAST(:u AS uuid), :n, 50, true, now(), now())"
+                "self_bookable, horizon, created_at, updated_at) VALUES "
+                "(gen_random_uuid(), CAST(:u AS uuid), :n, 50, true, 60, now(), now())"
             ),
             {"u": clinician, "n": _TYPES[clinician]},
         )

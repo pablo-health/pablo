@@ -255,4 +255,29 @@ describe("ChargeCardSection", () => {
 
     expect(container).toBeEmptyDOMElement()
   })
+
+  it("asks a role that does not see the rate for the amount, saying why", async () => {
+    const user = userEvent.setup()
+    mockUseChargeAmount.mockReturnValue({
+      data: {
+        amount_cents: null,
+        currency: "usd",
+        application_fee_bps: 0,
+        application_fee_cents: null,
+        rate_hidden: true,
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(screen.getByText(/doesn't show their rate/)).toBeInTheDocument()
+    expect(screen.queryByText(/No rate is set/)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText("Amount"), "40")
+    await user.click(screen.getByRole("button", { name: "Charge $40.00" }))
+    expect(mockCharge).toHaveBeenCalledWith({
+      patientId: "patient-1",
+      data: { amount_cents: 4000 },
+    })
+  })
 })

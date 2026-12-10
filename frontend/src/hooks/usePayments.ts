@@ -27,6 +27,7 @@ import {
 import { queryKeys } from "@/lib/api/queryKeys"
 import { getUserStatus } from "@/lib/api/users"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
+import { usePatientAbility } from "./usePatients"
 import { USER_STATUS_QUERY_KEY } from "./useProfessionalInfo"
 
 /**
@@ -82,10 +83,11 @@ export function useChargeAmount(
 }
 
 export function usePatientCharges(patientId: string | undefined, token?: string) {
+  const seesAmounts = usePatientAbility(patientId ?? "", "view_rates", { untilLoaded: false })
   return useAuthQuery<ChargeResponse[]>({
     queryKey: queryKeys.payments.charges(patientId ?? ""),
     queryFn: () => listCharges(patientId!, token),
-    enabled: !!patientId,
+    enabled: !!patientId && seesAmounts,
     retry: false,
   })
 }
@@ -96,10 +98,11 @@ export function usePatientCharges(patientId: string | undefined, token?: string)
  * insurance still has clients who owe it money.
  */
 export function usePatientBalance(patientId: string | undefined, token?: string) {
+  const seesAmounts = usePatientAbility(patientId ?? "", "view_rates", { untilLoaded: false })
   return useAuthQuery<BalanceResponse>({
     queryKey: queryKeys.payments.balance(patientId ?? ""),
     queryFn: () => fetchPatientBalance(patientId!, token),
-    enabled: !!patientId,
+    enabled: !!patientId && seesAmounts,
   })
 }
 

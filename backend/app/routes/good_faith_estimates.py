@@ -10,6 +10,7 @@ Audit payloads and logs carry ids and dates, never a name or an amount.
 from __future__ import annotations
 
 from dataclasses import asdict
+from operator import attrgetter
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -52,6 +53,7 @@ from ..models.good_faith_estimate import (
     GoodFaithEstimateResponse,
     UpdateGoodFaithEstimateRequest,
 )
+from ..permissions.clinician_roles import ClinicianAction, for_client, only_rate_visible
 from ..portal.clinicians import primary_clinician_id
 from ..repositories import (
     get_clinician_profile_repository,
@@ -149,6 +151,7 @@ def list_estimates(
     audit: AuditService = Depends(get_audit_service),
 ) -> GoodFaithEstimateListResponse:
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     today = local_date(utc_now(), _practice_timezone(users, user.id))
     rows = list_for_patient(get_db_session(), patient_id)
     audit.log(
@@ -176,6 +179,7 @@ def get_estimate(
     audit: AuditService = Depends(get_audit_service),
 ) -> GoodFaithEstimateResponse:
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     today = local_date(utc_now(), _practice_timezone(users, user.id))
     row = _estimate(patient_id, estimate_id)
     audit.log(
@@ -202,6 +206,7 @@ def create_estimate(
 ) -> GoodFaithEstimateResponse:
     """A clinician's draft: on a client's request, or for a client the packet did not reach."""
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     tz = _practice_timezone(users, user.id)
     now = utc_now()
     today = local_date(now, tz)
@@ -263,6 +268,7 @@ def edit_estimate(
     audit: AuditService = Depends(get_audit_service),
 ) -> GoodFaithEstimateResponse:
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     row = _estimate(patient_id, estimate_id)
     codes = (
         [c.strip().upper() for c in body.diagnosis_codes]
@@ -322,6 +328,7 @@ def issue_estimate(
 ) -> Response:
     """Issue a draft: the PDF is rendered, stored on the client record and returned."""
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     row = _estimate(patient_id, estimate_id)
     clinician = _rendering_clinician(row, str(tenant.practice_schema or ""), users)
     if clinician is None:
@@ -389,6 +396,7 @@ def void_estimate(
     audit: AuditService = Depends(get_audit_service),
 ) -> GoodFaithEstimateResponse:
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     row = _estimate(patient_id, estimate_id)
     try:
         void(row, utc_now())
@@ -422,6 +430,7 @@ def download_estimate(
     audit: AuditService = Depends(get_audit_service),
 ) -> Response:
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     row = _estimate(patient_id, estimate_id)
     if row.pdf_key is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This estimate has not been issued.")
@@ -447,7 +456,7 @@ def practice_drafts(
 ) -> GoodFaithEstimateListResponse:
     """Every draft this clinician's clients have, with its due-by date and whether it is late."""
     today = local_date(utc_now(), _practice_timezone(users, user.id))
-    rows = list_drafts(get_db_session())
+    rows = list(only_rate_visible(user.id, list_drafts(get_db_session()), attrgetter("patient_id")))
     audit.log(
         AuditAction.GOOD_FAITH_ESTIMATE_VIEWED,
         user,

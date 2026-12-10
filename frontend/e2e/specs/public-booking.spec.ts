@@ -89,6 +89,8 @@ const CARD_FIELDS = new Set([
   "slot",
   // A conclusion from the owner's billing setup, never the answers themselves.
   "accepts_insurance",
+  // The last date the link takes bookings for: its window, not the diary.
+  "bookable_through",
 ])
 const SLOTS_FIELDS = new Set(["date", "duration_minutes", "slots", "total", "configured"])
 const SLOT_FIELDS = new Set(["start", "end"])

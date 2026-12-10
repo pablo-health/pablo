@@ -43,6 +43,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 function mockFetch(opts: {
   captchaSiteKey?: string | null
   acceptsInsurance?: boolean
+  bookableThrough?: string | null
   postStatus?: number
   postBody?: unknown
 }) {
@@ -70,6 +71,7 @@ function mockFetch(opts: {
         ...CARD,
         captcha_site_key: opts.captchaSiteKey ?? null,
         accepts_insurance: opts.acceptsInsurance ?? CARD.accepts_insurance,
+        bookable_through: opts.bookableThrough ?? null,
       })
     }
     return jsonResponse({})
@@ -408,5 +410,36 @@ describe("PublicBookingPage — single-slot link", () => {
 
     expect(await screen.findByRole("heading", { name: "Request sent" })).toBeInTheDocument()
     expect(screen.getByText(/held for you while Test Therapist reviews/)).toBeInTheDocument()
+  })
+})
+
+describe("PublicBookingPage — booking window", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function localDate(daysFromToday: number): string {
+    const d = new Date()
+    d.setDate(d.getDate() + daysFromToday)
+    const mm = String(d.getMonth() + 1).padStart(2, "0")
+    const dd = String(d.getDate()).padStart(2, "0")
+    return `${d.getFullYear()}-${mm}-${dd}`
+  }
+
+  it("offers days only through the link's last bookable date", async () => {
+    vi.stubGlobal("fetch", mockFetch({ bookableThrough: localDate(3) }).fetchMock)
+
+    renderPage()
+
+    await waitFor(() => expect(screen.getAllByTestId("booking-day")).toHaveLength(3))
+  })
+
+  it("offers the full fortnight when the card names no last date", async () => {
+    vi.stubGlobal("fetch", mockFetch({}).fetchMock)
+
+    renderPage()
+
+    expect(await screen.findAllByTestId("booking-day")).toHaveLength(14)
   })
 })

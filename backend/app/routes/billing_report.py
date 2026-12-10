@@ -26,6 +26,7 @@ turns over.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
+from operator import attrgetter
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -49,6 +50,7 @@ from ..payments.reporting import (
     collections_rate_report,
     payer_mix_report,
 )
+from ..permissions.clinician_roles import only_rate_visible
 from ..repositories import (
     get_claim_receipt_repository,
     get_claim_repository,
@@ -65,6 +67,8 @@ if TYPE_CHECKING:
     from ..repositories.claims import ClaimRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..repositories.user import UserRepository
+
+_CLIENT = attrgetter("patient_id")
 
 router = APIRouter(prefix="/api/billing", tags=["billing"])
 
@@ -94,17 +98,25 @@ def get_billing_report(
     timezone = _practice_timezone(users, user.id)
     window_end = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=timezone)
 
-    claims_in_window: list[Claim] = list(claims.iter_for_period(from_date, to_date))
+    # Only the clients whose amounts this caller's role shows (VIEW_RATES).
+    claims_in_window: list[Claim] = list(
+        only_rate_visible(user.id, claims.iter_for_period(from_date, to_date), _CLIENT)
+    )
     receipts_by_claim: dict[str, list[ClaimReceipt]] = {
         claim.id: claim_receipts.list_for_claim(claim.id) for claim in claims_in_window
     }
     ledger_in_window = list(
-        payments.iter_ledger_for_period(
-            start=datetime.combine(from_date, time.min, tzinfo=timezone), end=window_end
+        only_rate_visible(
+            user.id,
+            payments.iter_ledger_for_period(
+                start=datetime.combine(from_date, time.min, tzinfo=timezone), end=window_end
+            ),
+            _CLIENT,
         )
     )
+    all_charges = only_rate_visible(user.id, payments.list_all_charges(), _CLIENT)
 
-    aging = aging_report(payments.list_all_charges(), as_of=window_end)
+    aging = aging_report(list(all_charges), as_of=window_end)
     payer_mix = payer_mix_report(claims_in_window)
     collections_rate = collections_rate_report(ledger_in_window)
     claim_lag = claim_payment_lag_report(claims_in_window, receipts_by_claim)

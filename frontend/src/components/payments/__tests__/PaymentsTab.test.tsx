@@ -145,4 +145,19 @@ describe("PaymentsTab", () => {
     expect(screen.getByText("Visa •••• 4242")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /replace card/i })).not.toBeInTheDocument()
   })
+
+  it("shows the card but not the charges when the role does not show amounts", () => {
+    render(<PaymentsTab patientId="patient-1" showsCharges={false} />)
+
+    expect(screen.queryByText("Charges")).not.toBeInTheDocument()
+    expect(mockUsePatientCharges).not.toHaveBeenCalled()
+    // Balance, which holds Record payment otherwise, is hidden for this role.
+    expect(screen.getByRole("button", { name: /record payment/i })).toBeInTheDocument()
+  })
+
+  it("does not offer Record payment beside the charges, where Balance has it", () => {
+    render(<PaymentsTab patientId="patient-1" />)
+
+    expect(screen.queryByRole("button", { name: /record payment/i })).not.toBeInTheDocument()
+  })
 })

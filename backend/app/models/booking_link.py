@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, EmailStr, Field
@@ -232,6 +232,9 @@ class PublicBookingLinkResponse(BaseModel):
     # Whether the page offers the insurance fields. The owner's billing
     # answers stay private; only this conclusion is public.
     accepts_insurance: bool = True
+    # The last date the slot listing can offer, in the same frame as its
+    # ``date`` parameter. ``None`` on a single-slot link, which has no window.
+    bookable_through: date | None = None
 
 
 class CreatePublicBookingRequest(BaseModel):

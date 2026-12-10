@@ -18,6 +18,8 @@ import * as noteTypesApi from "@/lib/api/noteTypes"
 import * as paymentsApi from "@/lib/api/payments"
 import * as coverageApi from "@/lib/api/coverage"
 import * as sessionsApi from "@/lib/api/sessions"
+import * as patientsApi from "@/lib/api/patients"
+import type { PatientResponse } from "@/types/patients"
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -37,6 +39,10 @@ vi.mock("@/lib/api/payments", async (importOriginal) => ({
   fetchPatientBalance: vi.fn(),
 }))
 vi.mock("@/lib/api/coverage")
+vi.mock("@/lib/api/patients", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/patients")>()),
+  getPatient: vi.fn(),
+}))
 const claimsWork = vi.hoisted(() => ({ shows: undefined as boolean | undefined, files: true }))
 vi.mock("@/hooks/useShowsClaimsWork", () => ({ useShowsClaimsWork: () => claimsWork.shows }))
 vi.mock("@/components/billing/billingSlots.extensions", async (importOriginal) => ({
@@ -279,6 +285,25 @@ describe("PatientChartSection", () => {
     for (const name of ["Balance", "Rate", "Payments", "Insurance"]) {
       expect(within(panel).getByRole("region", { name })).toBeInTheDocument()
     }
+  })
+
+  it("leaves out Balance, Rate and the charges for a role that does not show amounts", async () => {
+    vi.mocked(patientsApi.getPatient).mockResolvedValue({
+      id: "p1",
+      abilities: ["edit_own_note"],
+    } as unknown as PatientResponse)
+    render(<PatientChartSection patientId="p1" tab="billing" />, { wrapper: createWrapper() })
+
+    const panel = screen.getByRole("region", { name: "Billing" })
+    await waitFor(() =>
+      expect(within(panel).getAllByRole("region").map((region) => region.id)).toEqual([
+        "billing-payments",
+        "billing-insurance",
+      ]),
+    )
+    expect(within(panel).queryByText("Charges")).not.toBeInTheDocument()
+    expect(paymentsApi.fetchPatientBalance).not.toHaveBeenCalled()
+    expect(paymentsApi.listCharges).not.toHaveBeenCalled()
   })
 
   describe("the Insurance section", () => {

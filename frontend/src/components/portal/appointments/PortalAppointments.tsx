@@ -125,6 +125,7 @@ export function PortalAppointments({ sessionToken, now }: PortalAppointmentsProp
         }
         maxHorizonDays={policy.max_horizon_days}
         sessionType={policy.session_types[0]?.name}
+        sessionTypes={policy.session_types}
         rescheduling={booking.rescheduling}
         now={now}
         onDone={(booked) => {

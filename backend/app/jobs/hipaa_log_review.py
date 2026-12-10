@@ -2,8 +2,10 @@
 
 """HIPAA § 164.308(a)(1)(ii)(D) — scheduled audit log review.
 
-Runs daily (Cloud Scheduler cron) inside a Cloud Run Job. Queries the
-last N hours of `audit_logs`, asks Gemini (via Vertex AI — GCP BAA
+Runs daily and monthly (Cloud Scheduler cron) inside a Cloud Run Job. The
+daily review covers each practice's `audit_logs` from where its last daily
+review ended; the monthly one covers the previous calendar month in
+``REVIEW_TIMEZONE`` (UTC by default). Asks Gemini (via Vertex AI — GCP BAA
 covers it) to narrate anomalies, writes the timestamped report to a
 retention-locked GCS bucket.
 
@@ -30,6 +32,12 @@ from ..logging_config import configure_job_logging
 from ..reliability import LLM_JOB, RetryPolicy
 from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
 from .log_review_practice import practice_record, practice_roster, report_header
+from .log_review_windows import (
+    ReviewWindow,
+    mark_reviewed,
+    practice_schemas_for_review,
+    window_for,
+)
 
 logger = logging.getLogger("hipaa_log_review")
 
@@ -186,33 +194,39 @@ def run(
     window_hours = int(os.environ.get("REVIEW_WINDOW_HOURS", window_hours))
 
     review_mode = "monthly" if window_hours >= MONTHLY_WINDOW_HOURS else "daily"
+    now = datetime.now(UTC)
 
     invariant_violations = _assert_schema_flag_consistency()
     if invariant_violations:
         logger.error("Schema/flag invariant violations detected: %s", invariant_violations)
         _notify_invariant_violations(invariant_violations, gcs_bucket=gcs_bucket)
 
-    schemas = _list_practice_schemas(include_pentest=False)
-    logger.info(
-        "Starting HIPAA log review — window_hours=%d mode=%s tenants=%d",
-        window_hours,
-        review_mode,
-        len(schemas),
-    )
+    schemas, not_reviewed = practice_schemas_for_review()
+    logger.info("Starting HIPAA log review — mode=%s tenants=%d", review_mode, len(schemas))
+    if not_reviewed:
+        logger.warning("hipaa_log_review_not_ready schemas=%s", ",".join(not_reviewed))
 
     exit_code = 0
     zero_window = 0
     hidden: list[str] = []
     reviewed: list[str] = []
     failed: list[str] = []
+    already: list[str] = []
     for schema in schemas:
         try:
+            window = window_for(review_mode, schema, now)
+            if window is None:
+                already.append(schema)
+                continue
             scan = _review_tenant(
                 practice_schema=schema,
-                window_hours=window_hours,
+                window=window,
                 review_mode=review_mode,
                 gcs_bucket=gcs_bucket,
             )
+            # A review that could not see the rows leaves its window for the next run.
+            if not scan.rows_hidden:
+                mark_reviewed(review_mode, schema, window.end)
         except Exception:
             logger.exception("Review failed for tenant schema=%s", schema)
             exit_code = 1
@@ -245,10 +259,11 @@ def run(
         _write_run_record(
             {
                 "mode": review_mode,
-                "window_hours": window_hours,
                 "reviewed": sorted(reviewed),
+                "already_reviewed": sorted(already),
                 "failed": sorted(failed),
                 "blind": sorted(hidden),
+                "not_ready": sorted(not_reviewed),
             },
             gcs_bucket=gcs_bucket,
         )
@@ -266,8 +281,9 @@ def _write_run_record(record: dict[str, Any], *, gcs_bucket: str | None) -> str 
 
     Per-tenant reports say what a review found; this says which reviews a run
     attempted. A practice whose reports stop appearing is either no longer a
-    practice (its schema is gone, so it is absent here) or failed review (it is
-    listed under ``failed``) — the reports alone cannot tell those apart.
+    practice (absent here, or under ``not_ready`` while its schema remains) or
+    failed review (under ``failed``) — the reports alone cannot tell those
+    apart. ``already_reviewed`` were covered by an earlier attempt at this run.
     Schema names only, which already appear in every report path; no PHI.
     Written even when the run exits non-zero.
     """
@@ -400,11 +416,11 @@ class TenantScan(NamedTuple):
 
 def _review_tenant(
     practice_schema: str,
-    window_hours: int,
+    window: ReviewWindow,
     review_mode: str,
     gcs_bucket: str | None,
 ) -> TenantScan:
-    payload = _load_review_payload(practice_schema, window_hours, review_mode)
+    payload = _load_review_payload(practice_schema, window, review_mode)
     summary = payload["summary"]
     logger.info(
         "schema=%s total_entries=%d sent=%d aggregates=%d needs_model=%s",
@@ -435,6 +451,7 @@ def _review_tenant(
     # user chooses and could shape like a severity line.
     severity = _parse_severity(report)
     report = report_header(payload) + report
+    report += window.uncovered_note()
 
     report_path = _write_report(
         report, gcs_bucket, review_mode=review_mode, tenant_schema=practice_schema
@@ -501,7 +518,8 @@ def _deterministic_clean_report(summary: dict[str, Any], review_mode: str) -> st
     Informational relationship flags make it LOW, never higher."""
     total = summary["total_entries"]
     informational: dict[str, int] = summary.get("informational_flags") or {}
-    window = "30-day" if review_mode == "monthly" else "24-hour"
+    hours = (summary.get("review_window") or {}).get("hours", 24)
+    window = "calendar-month" if review_mode == "monthly" else f"{hours:g}-hour"
     if total == 0:
         return f"No audit activity in the {window} window.\n\nOverall severity: NONE\n"
     return (
@@ -529,7 +547,7 @@ def _informational_anomalies(informational: dict[str, int]) -> str:
 
 
 def _load_review_payload(
-    practice_schema: str, window_hours: int, review_mode: str = "daily"
+    practice_schema: str, window: ReviewWindow, review_mode: str = "daily"
 ) -> dict[str, Any]:
     from ..db import create_standalone_session  # noqa: PLC0415
     from ..repositories.postgres.appointment import (  # noqa: PLC0415
@@ -558,7 +576,8 @@ def _load_review_payload(
             session_repo=PostgresTherapySessionRepository(session),
         )
         payload = service.compute_payload(
-            window_hours=window_hours,
+            since=window.start,
+            until=window.end,
             internal_actor_user_ids=settings.internal_actor_user_ids,
             authorized_user_ids=roster.members | roster.admins if roster else None,
             review_mode=review_mode,
@@ -588,7 +607,7 @@ def _ask_model(
     system_prompt = SYSTEM_PROMPT
     if review_mode == "monthly":
         system_prompt += (
-            "\n\nMONTHLY ROLLUP MODE: the window is 30 days, not 24 hours; state "
+            "\n\nMONTHLY ROLLUP MODE: the window is one calendar month, not a day; state "
             "its start and end dates from summary.review_window, and date each "
             "anomaly, so a reader never takes it for the window's last day. "
             "Focus on slow-burn patterns that daily reviews would miss — e.g., a user "

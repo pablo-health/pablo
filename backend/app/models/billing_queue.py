@@ -36,7 +36,8 @@ class UnbilledSessionItem(BaseModel):
     ``amount_cents`` is the resolved rate a charge from this session would
     use today (the client's own rate, else the appointment type's default) —
     the same resolution the charge action itself applies. It is ``None``
-    when neither is set, matching :class:`ChargeAmountResponse`.
+    when neither is set, matching :class:`ChargeAmountResponse`, and when
+    ``rate_hidden``: the caller's role on the client does not show rates.
 
     ``has_coverage`` says the client has active coverage on file, which is
     what makes "File claim" an option beside "Charge card". ``claim`` is
@@ -57,6 +58,7 @@ class UnbilledSessionItem(BaseModel):
     patient_name: str
     session_date: datetime
     amount_cents: int | None
+    rate_hidden: bool = False
     currency: str
     appointment_id: str | None = None
     has_coverage: bool = False

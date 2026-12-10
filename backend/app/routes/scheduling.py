@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable, Collection, Iterator, Sequence
 from datetime import UTC, datetime, tzinfo
 from datetime import date as date_cls
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, status
@@ -147,7 +147,11 @@ from ..scheduling_engine.exceptions import (
     RuleViolationError,
 )
 from ..scheduling_engine.models.appointment import AppointmentStatus
-from ..scheduling_engine.models.appointment_type import AppointmentType, Audience, HorizonUnit
+from ..scheduling_engine.models.appointment_type import (
+    SEED_APPOINTMENT_TYPES,
+    AppointmentType,
+    SeedAppointmentType,
+)
 from ..scheduling_engine.models.availability import AvailabilityRule, EnforcementLevel, RuleType
 from ..scheduling_engine.services import floating_block
 from ..scheduling_engine.services.availability import AvailabilityEngine
@@ -2173,67 +2177,14 @@ APPOINTMENT_TYPE_NAME_TAKEN = "An appointment type with that name already exists
 
 #: Names of the two seeded types every practice is supposed to have alongside
 #: whatever it already had, per the scheduling settings brief. Kept separate
-#: from ``_SEED_APPOINTMENT_TYPES`` below so a migrated practice can be
+#: from ``SEED_APPOINTMENT_TYPES`` so a migrated practice can be
 #: recognized without hardcoding "Session" a second time.
 _ALWAYS_SEEDED_NAMES = ("Consultation", "Intake")
 
 
-class _SeedAppointmentType(TypedDict, total=False):
-    """The fields a seeded type may set. ``cpt`` is absent on purpose.
-
-    A seed that named a service code would be us choosing a billing code for a
-    clinician we have never met — "Intake" is not always 90791 and a 50-minute
-    session is not always 90834. Leaving it out means the type arrives with no
-    code and mypy rejects anyone adding one to a seed without reading this.
-    """
-
-    name: str
-    default_fee_cents: int | None
-    duration_minutes: int
-    audience: Audience
-    min_notice_hours: int | None
-    earliest_offer_business_days: int
-    horizon: int
-    horizon_unit: HorizonUnit
-
-
-#: What a brand-new practice's appointment types look like, and what a
-#: practice that already had types gains alongside them. Order matters only
-#: for created_at ordering on first creation.
-_SEED_APPOINTMENT_TYPES: tuple[_SeedAppointmentType, ...] = (
-    {
-        "name": "Session",
-        "duration_minutes": 50,
-        "audience": "existing",
-        "min_notice_hours": 24,
-        "earliest_offer_business_days": 0,
-        "horizon": 10,
-        "horizon_unit": "days",
-    },
-    {
-        "name": "Consultation",
-        "default_fee_cents": 0,
-        "duration_minutes": 15,
-        "audience": "new",
-        "min_notice_hours": 24,
-        "earliest_offer_business_days": 0,
-        "horizon": 5,
-        "horizon_unit": "days",
-    },
-    {
-        "name": "Intake",
-        "duration_minutes": 60,
-        "audience": "new",
-        "min_notice_hours": 72,
-        "earliest_offer_business_days": 0,
-        "horizon": 21,
-        "horizon_unit": "days",
-    },
-)
-
 #: Every seed type's name, so "did this practice always have exactly the
 #: seed set" can be answered without a second constant to keep in sync.
-_SEED_NAMES = frozenset(seed["name"] for seed in _SEED_APPOINTMENT_TYPES)
+_SEED_NAMES = frozenset(seed["name"] for seed in SEED_APPOINTMENT_TYPES)
 
 
 def _ensure_default_appointment_types(
@@ -2256,14 +2207,14 @@ def _ensure_default_appointment_types(
     existing = type_repo.list_by_user(user_id)
     if not existing:
         now = utc_now()
-        for seed in _SEED_APPOINTMENT_TYPES:
+        for seed in SEED_APPOINTMENT_TYPES:
             _create_seed(type_repo, user_id, now, seed)
         return type_repo.list_by_user(user_id), False
 
     existing_names = {t.name for t in existing}
     missing = [
         seed
-        for seed in _SEED_APPOINTMENT_TYPES
+        for seed in SEED_APPOINTMENT_TYPES
         if seed["name"] in _ALWAYS_SEEDED_NAMES and seed["name"] not in existing_names
     ]
     if not missing:
@@ -2280,7 +2231,7 @@ def _create_seed(
     type_repo: AppointmentTypeRepository,
     user_id: str,
     now: datetime,
-    seed: _SeedAppointmentType,
+    seed: SeedAppointmentType,
 ) -> None:
     """Write one seed type, leaving it be if a concurrent read already did."""
     with contextlib.suppress(AppointmentTypeNameTakenError):
