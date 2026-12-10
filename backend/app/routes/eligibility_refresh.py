@@ -11,7 +11,8 @@
 * ``POST /api/eligibility/refresh-runs/{run_id}/recheck`` — re-run the items
   that failed for a fixable reason, as a new pass.
 * ``POST /api/internal/jobs/collect-eligibility-refresh`` — the Cloud Tasks
-  worker that polls the open pass and starts the next.
+  worker that polls the open pass and starts the next. The local stack has no
+  queue, so there the same worker runs on a timer in this process.
 
 All the practice routes are a practice admin's (403 for anyone else). Every
 check sent discloses a client to a payer, so each is audited when it goes out.
@@ -20,6 +21,7 @@ check sent discloses a client to a payer, so each is audited when it goes out.
 from __future__ import annotations
 
 import logging
+import threading
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -60,6 +62,7 @@ from ..claims.eligibility_refresh import (
 from ..claims.eligibility_refresh_report import report_view
 from ..claims.enrollment import clearinghouse_client_for_practice
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
+from ..db.tenant_session import tenant_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..models.eligibility_refresh import RefreshReportResponse, RefreshRunResponse
 from ..repositories import (
@@ -125,8 +128,13 @@ def _schedule_collect(
 
     try:
         name, delay = next_collect(session, run_id, utc_now(), delivered_as=delivered_as)
+        settings = get_settings()
+        if settings.is_development and settings.clearinghouse_base_url:
+            session.commit()  # the timer's worker reads the run from its own session
+            _collect_in_process(run_id, user_id, name, delay)
+            return
         enqueue(
-            get_settings().eligibility_check_task_queue,
+            settings.eligibility_check_task_queue,
             COLLECT_JOB_PATH,
             {"run_id": run_id, "user_id": user_id},
             dedup_key=name,
@@ -136,6 +144,51 @@ def _schedule_collect(
         logger.info("eligibility_refresh_collect_already_queued run_id=%s", run_id)
     except Exception:
         logger.warning("eligibility_refresh_schedule_failed run_id=%s", run_id, exc_info=True)
+
+
+#: The stand-in answers within seconds; the real poll schedule would outlast a local test.
+_IN_PROCESS_MAX_DELAY_SECONDS = 2
+_in_process_names: set[str] = set()
+_in_process_lock = threading.Lock()
+
+
+def _collect_in_process(run_id: str, user_id: str, name: str, delay: int) -> None:
+    """Run the worker on a timer, refusing a name already used, as the queue does."""
+    with _in_process_lock:
+        if name in _in_process_names:
+            raise AlreadyExists(name)
+        _in_process_names.add(name)
+    timer = threading.Timer(
+        min(delay, _IN_PROCESS_MAX_DELAY_SECONDS), _run_collect_in_process, (run_id, user_id, name)
+    )
+    timer.daemon = True
+    timer.start()
+
+
+def _run_collect_in_process(run_id: str, user_id: str, name: str) -> None:
+    tenant = resolve_tenant_for_user(user_id)
+    if tenant is None:
+        logger.warning("in-process collect: no active tenant for run %s", run_id)
+        return
+    practice_id, schema = tenant
+    try:
+        with tenant_db_session(schema, user_id) as session:
+            _collect_job(
+                session,
+                practice_id,
+                CollectRefreshJob(run_id=run_id, user_id=user_id),
+                name,
+                None,
+                get_patient_coverage_repository(),
+                get_payer_repository(),
+                get_patient_repository(),
+                get_user_repository(),
+                get_audit_service(),
+            )
+    except Exception:
+        logger.warning(
+            "eligibility_refresh_in_process_collect_failed run_id=%s", run_id, exc_info=True
+        )
 
 
 def _audit_changes(run_id: str, sent: Disclosure) -> dict[str, object]:
@@ -310,6 +363,33 @@ def collect_refresh_job(
     session = get_db_session()
     set_tenant_schema(session, schema)
     arm_current_user_id(session, payload.user_id)
+    delivered_as = http_request.headers.get("X-CloudTasks-TaskName")
+    return _collect_job(
+        session,
+        practice_id,
+        payload,
+        delivered_as,
+        http_request,
+        coverage,
+        payers,
+        patients,
+        user_repo,
+        audit,
+    )
+
+
+def _collect_job(
+    session: Session,
+    practice_id: str,
+    payload: CollectRefreshJob,
+    delivered_as: str | None,
+    http_request: Request | None,
+    coverage: PatientCoverageRepository,
+    payers: PayerRepository,
+    patients: PatientRepository,
+    user_repo: UserRepository,
+    audit: AuditService,
+) -> dict[str, str]:
     user = user_repo.get(payload.user_id)
     if user is None:
         fail_run(session, payload.run_id, utc_now(), "The admin who started this refresh left.")
@@ -322,7 +402,6 @@ def collect_refresh_job(
         payers=payers,
         patients=patients,
     )
-    delivered_as = http_request.headers.get("X-CloudTasks-TaskName")
     try:
         state, disclosed = collect(
             session, deps, user, payload.run_id, utc_now(), delivered_as=delivered_as
