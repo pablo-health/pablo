@@ -10,7 +10,7 @@ the practice's window alone applies.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from ...settings import get_settings
@@ -18,7 +18,6 @@ from ..models.appointment_type import SEED_APPOINTMENT_TYPES
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from datetime import datetime
 
     from ..models.appointment_type import AppointmentType
 
@@ -49,6 +48,12 @@ class BookingWindow:
 
     def admits(self, start_at: datetime) -> bool:
         return self.refusal(start_at) is None
+
+
+def slot_instant(iso: str) -> datetime:
+    """One end of an engine ``TimeSlot`` as an aware UTC instant; no offset is read as UTC."""
+    parsed = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
 def _type_horizon_days(appointment_type: AppointmentType, *, seeded_follow: bool) -> int | None:

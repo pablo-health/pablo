@@ -100,7 +100,7 @@ from ..scheduling_engine.models.appointment import (
     ChangeRecord,
 )
 from ..scheduling_engine.services.availability import AvailabilityEngine
-from ..scheduling_engine.services.booking_window import booking_window
+from ..scheduling_engine.services.booking_window import booking_window, slot_instant
 from ..scheduling_engine.services.open_slots import open_slot_for
 from ..scheduling_engine.services.open_slots import publish as publish_open_slot
 from ..scheduling_engine.services.scheduling import SchedulingService
@@ -172,11 +172,6 @@ def _refuse(message: str, code: str, http_status: int) -> HTTPException:
 def _as_utc(value: datetime) -> datetime:
     """A timezone-aware UTC instant; a naive value off the wire is read as UTC, not a 500."""
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-
-
-def _slot_instant(iso: str) -> datetime:
-    """One end of a ``TimeSlot``, which the engine hands back as an ISO string ending ``Z``."""
-    return _as_utc(datetime.fromisoformat(iso.replace("Z", "+00:00")))
 
 
 @contextlib.contextmanager
@@ -450,7 +445,7 @@ def _require_offered_slot(
     free = engine.get_free_slots(
         clinician, date_str, duration_minutes, tz=tz, appointment_type_id=appointment_type_id
     )
-    if not any(_slot_instant(slot.start) == start_at for slot in free.slots):
+    if not any(slot_instant(slot.start) == start_at for slot in free.slots):
         raise _refuse(_SLOT_TAKEN, "SLOT_TAKEN", status.HTTP_409_CONFLICT)
 
 
@@ -623,7 +618,7 @@ def list_bookable_slots(
                 duration_minutes=int((end - start).total_seconds() // 60),
             )
             for start, end in (
-                (_slot_instant(slot.start), _slot_instant(slot.end)) for slot in free.slots
+                (slot_instant(slot.start), slot_instant(slot.end)) for slot in free.slots
             )
             if window.admits(start)
         ]

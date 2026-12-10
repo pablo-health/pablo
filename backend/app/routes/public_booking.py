@@ -83,7 +83,7 @@ from ..scheduling_engine.exceptions import AppointmentConflictError, InvalidAppo
 from ..scheduling_engine.models.appointment import AppointmentStatus
 from ..scheduling_engine.services.availability import AvailabilityEngine
 from ..scheduling_engine.services.booking_link_gate import assess_link
-from ..scheduling_engine.services.booking_window import booking_window
+from ..scheduling_engine.services.booking_window import booking_window, slot_instant
 from ..scheduling_engine.services.scheduling import SchedulingService
 from ..scheduling_engine.services.scheduling_policy import current_policy_or_defaults
 from ..services import AuditService, get_audit_service
@@ -504,11 +504,6 @@ def _window(
     return booking_window(load_policy(), ctx.appointment_type, now=utc_now())
 
 
-def _instant(iso: str) -> datetime:
-    """A slot string from the engine as an aware UTC instant."""
-    return datetime.fromisoformat(iso).astimezone(UTC)
-
-
 def _requested_instant(value: str) -> datetime | None:
     """A visitor's requested start as an instant, or None if it names none."""
     try:
@@ -573,7 +568,7 @@ def get_public_free_slots(
         appointment_type_id=ctx.appointment_type.id,
     )
     window = _window(ctx, load_policy)
-    slots = [s for s in _public_slots(result.slots) if window.admits(_instant(s.start))]
+    slots = [s for s in _public_slots(result.slots) if window.admits(slot_instant(s.start))]
     return FreeSlotsResponse(
         date=parsed.isoformat(),
         duration_minutes=ctx.appointment_type.duration_minutes,
