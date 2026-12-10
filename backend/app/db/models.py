@@ -4238,10 +4238,11 @@ class PrescribingChecklistItemRow(Base):
 
 #: Ledger statuses for a card charge. ``pending`` is written before the card
 #: processor is called at all; the outcome moves the row to ``succeeded`` or
-#: ``failed``; a refund the practice issues from its own Stripe dashboard
-#: arrives by webhook as ``refunded``. A ``failed`` row STAYS failed —
-#: retrying is a fresh charge the clinician explicitly asks for, never an
-#: automatic one. ``disputed`` is a chargeback the cardholder's bank raised —
+#: ``failed``; a refund issued from the practice's Stripe dashboard arrives by
+#: webhook as ``refunded``, or ``part_refunded`` for part of the charge
+#: (``refunded_cents``). A ``failed`` row STAYS failed — retrying is a fresh
+#: charge the clinician explicitly asks for, never an automatic one.
+#: ``disputed`` is a chargeback the cardholder's bank raised —
 #: NOT a refund, because it is not yet decided: it resolves to ``succeeded``
 #: (the practice keeps the money) or ``dispute_lost`` (it does not).
 CHARGE_STATUSES: tuple[str, ...] = (
@@ -4251,6 +4252,7 @@ CHARGE_STATUSES: tuple[str, ...] = (
     "refunded",
     "disputed",
     "dispute_lost",
+    "part_refunded",
 )
 
 #: The currency the ledger column defaults to. It exists so a row records what
@@ -4424,6 +4426,7 @@ class PatientChargeRow(Base):
         # stored as positive magnitudes and given their sign by the balance
         # arithmetic, so no reader has to remember which kinds are negative.
         CheckConstraint("amount_cents > 0", name="ck_patient_charges_amount_positive"),
+        CheckConstraint("refunded_cents <= amount_cents", name="ck_patient_charges_refunded"),
         # The ledger read is "this client's charges, newest first".
         Index("ix_patient_charges_patient_created", "patient_id", "created_at"),
         # Remittance posting reads the other way round: "the rows this claim
@@ -4545,6 +4548,8 @@ class PatientChargeRow(Base):
     # zero.
     fee_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     net_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Refunded so far (Stripe's cumulative amount_refunded); 0 on a row a full refund predates.
+    refunded_cents: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
 
 
 #: Where a practice stands with a payer for electronic transactions. ``none``

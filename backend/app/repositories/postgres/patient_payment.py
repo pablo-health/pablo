@@ -77,6 +77,7 @@ def _to_charge(row: PatientChargeRow) -> PatientCharge:
         payment_reference=row.payment_reference,
         settled_by_charge_id=row.settled_by_charge_id,
         amount_cents=row.amount_cents,
+        refunded_cents=row.refunded_cents,
         currency=row.currency,
         status=row.status,
         status_detail=row.status_detail,

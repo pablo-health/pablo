@@ -96,6 +96,7 @@ from ..payments.reconcile import (
     event_metadata,
     extract_balance_transaction,
     extract_charge_fields,
+    extract_refunded_cents,
     fetch_payment_intent_metadata,
     log_unreconciled,
     record_processed_event,
@@ -221,6 +222,7 @@ async def payment_webhook(
         acting_user_id=acting_user_id,
         fee_cents=fee_cents,
         net_cents=net_cents,
+        refunded_cents=extract_refunded_cents(event_type, obj),
     )
 
     _check_outcome(applied, event_id, event_type, payment_intent_id)
