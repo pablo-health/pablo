@@ -4,6 +4,7 @@
 
 import {
   attestInstrument,
+  getInstrumentWording,
   listInstruments,
   revokeInstrumentAttestation,
 } from "@/lib/api/instruments"
@@ -22,6 +23,16 @@ export function useInstruments(token?: string) {
   return useAuthQuery({
     queryKey: queryKeys.instruments.list(),
     queryFn: (): Promise<Instrument[]> => listInstruments(token),
+    staleTime: 60 * 1000,
+  })
+}
+
+/** The wording of the measures named, for the form builder's preview. */
+export function useInstrumentWording(codes: string[], token?: string) {
+  return useAuthQuery({
+    queryKey: queryKeys.instruments.wording(codes),
+    queryFn: () => getInstrumentWording(codes, token),
+    enabled: codes.length > 0,
     staleTime: 60 * 1000,
   })
 }

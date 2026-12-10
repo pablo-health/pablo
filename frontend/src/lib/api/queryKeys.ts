@@ -279,6 +279,7 @@ const baseQueryKeys = {
   instruments: {
     all: ["instruments"] as const,
     list: () => [...baseQueryKeys.instruments.all, "list"] as const,
+    wording: (codes: string[]) => [...baseQueryKeys.instruments.all, "wording", ...codes] as const,
   },
 
   // The practice's own empty paperwork, for a question that asks for a form

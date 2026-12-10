@@ -125,6 +125,64 @@ class TestTheCatalogue:
             assert row["rights_note"]
 
 
+class TestTheWording:
+    """A measure's questions for the builder's preview, under the catalogue's rights."""
+
+    def test_without_a_credential_is_401(self) -> None:
+        assert TestClient(app).get(f"{BASE}/wording?codes=phq9").status_code == 401
+
+    def test_a_free_measure_comes_back_as_the_portal_draws_it(
+        self, instrument_client: TestClient
+    ) -> None:
+        from app.routes.patient_intake import instrument_form
+
+        response = instrument_client.get(f"{BASE}/wording?codes=phq9,gad7,phq9")
+
+        assert response.status_code == 200, response.text
+        assert response.json() == [
+            instrument_form("phq9").model_dump(),
+            instrument_form("gad7").model_dump(),
+        ]
+        assert len(response.json()[0]["items"]) == 9
+
+    def test_a_sold_or_unknown_measure_is_left_out(self, instrument_client: TestClient) -> None:
+        response = instrument_client.get(f"{BASE}/wording?codes={SOLD},nope,")
+
+        assert response.json() == []
+
+    def test_nothing_named_is_an_empty_list(self, instrument_client: TestClient) -> None:
+        assert instrument_client.get(f"{BASE}/wording").json() == []
+
+    def test_a_restricted_measure_needs_the_practices_permission(
+        self, instrument_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No restricted measure carries wording today, so give one some."""
+        from app.outcome_measures.item_text import ITEM_TEXT
+        from app.routes import instrument_licenses
+
+        monkeypatch.setitem(ITEM_TEXT, RESTRICTED, ("An item",))
+        monkeypatch.setattr(
+            instrument_licenses,
+            "SELF_REPORT_INSTRUMENTS",
+            instrument_licenses.SELF_REPORT_INSTRUMENTS | {RESTRICTED},
+        )
+        url = f"{BASE}/wording?codes={RESTRICTED}"
+        assert instrument_client.get(url).json() == []
+
+        instrument_client.post(f"{BASE}/{RESTRICTED}/attestation", json={})
+
+        assert [m["code"] for m in instrument_client.get(url).json()] == [RESTRICTED]
+
+    def test_it_carries_no_one_and_is_not_audited(
+        self, instrument_client: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        """The form's sample identity belongs to the portal; this is the measure alone."""
+        body = instrument_client.get(f"{BASE}/wording?codes=phq9").json()
+
+        assert set(body[0]) == {"code", "display_name", "prompt", "items", "response_options"}
+        assert _entries(mock_audit_service) == []
+
+
 class TestRecordingPermission:
     def test_it_turns_the_instrument_attested(self, instrument_client: TestClient) -> None:
         response = instrument_client.post(f"{BASE}/{RESTRICTED}/attestation", json={})

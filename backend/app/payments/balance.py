@@ -58,6 +58,7 @@ if TYPE_CHECKING:
 
     from ..models.coverage import Payer
     from ..models.payments import PatientCharge
+    from ..repositories.patient_payment import PatientPaymentRepository
 
 
 def outcome_is_known(payer: Payer | None) -> bool:
@@ -87,6 +88,12 @@ OWED_KINDS = frozenset({"session", "patient_resp"})
 
 #: The kind that is a visit's bill and its own payment attempt at once.
 SESSION_KIND = "session"
+
+#: The charge kinds that mean a visit has been paid for. Only the full-rate
+#: session charge does: a copay is a part payment on a visit the payer has yet
+#: to be billed for, and the remaining kinds are money facts about a visit that
+#: was already claimed.
+SETTLING_CHARGE_KINDS = frozenset({SESSION_KIND})
 
 #: Kinds that represent money the client actually handed over.
 _COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
@@ -146,6 +153,12 @@ class _Bucket:
     written_off: int = 0
     adjusted: int = 0
     credited: int = 0
+
+
+def visit_is_paid(payments: PatientPaymentRepository, appointment_id: str) -> bool:
+    """A session charge holds money for the visit: succeeded, or disputed until it resolves."""
+    kinds = payments.paid_charge_kinds([appointment_id]).get(appointment_id, set())
+    return bool(kinds & SETTLING_CHARGE_KINDS)
 
 
 def visit_bills(charges: Iterable[PatientCharge]) -> dict[tuple[str, str], PatientCharge]:
