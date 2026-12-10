@@ -72,6 +72,18 @@ NOT_A_RATE: typing.Mapping[tuple[str, str], str] = {
     ("POST", "/api/appointment-types"): "the practice's list fees, not one client's rate",
     ("PATCH", "/api/appointment-types/{appointment_type_id}"): "the practice's list fees",
     ("GET", "/api/patient/good-faith-estimates"): "the client's own, in the portal",
+    **dict.fromkeys(
+        [
+            ("GET", "/api/groups"),
+            ("POST", "/api/groups"),
+            ("GET", "/api/groups/{group_id}"),
+            ("PATCH", "/api/groups/{group_id}"),
+            ("POST", "/api/groups/{group_id}/end"),
+            ("POST", "/api/groups/{group_id}/members"),
+            ("DELETE", "/api/groups/{group_id}/members/{patient_id}"),
+        ],
+        "the group's list fee, the same for every member, not one client's rate",
+    ),
 }
 
 #: Not checked yet; PABLO-6f3h. Empty this, do not add to it.

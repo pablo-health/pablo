@@ -312,9 +312,16 @@ class TestWhoMay:
         _add(api, gid, pid)
 
         acting["id"] = _C
-        assert api.get(f"/api/groups/{gid}").status_code == 404
-        joined = api.patch(f"/api/groups/{gid}", json={"leader_ids": [_A, _B, _C]})
-        assert joined.status_code == 404
+        for group in (gid, str(uuid.uuid4())):
+            attempts = (
+                api.get(f"/api/groups/{group}"),
+                api.patch(f"/api/groups/{group}", json={"leader_ids": [_A, _B, _C]}),
+                api.post(f"/api/groups/{group}/members", json={"patient_id": pid}),
+                api.delete(f"/api/groups/{group}/members/{pid}"),
+                api.post(f"/api/groups/{group}/end"),
+            )
+            assert [r.status_code for r in attempts] == [404] * 5
+            assert {r.json()["error"]["code"] for r in attempts} == {"GROUP_NOT_FOUND"}
         assert gid not in {g["id"] for g in api.get("/api/groups").json()["groups"]}
 
         # The owner treats nobody, yet reads the whole roster through the leaders.
@@ -322,5 +329,7 @@ class TestWhoMay:
         detail = api.get(f"/api/groups/{gid}")
         assert detail.status_code == 200, detail.text
         assert _ids(detail.json()["roster"]) == [pid]
+        assert detail.json()["status"] == "active"
+        assert [lead["user_id"] for lead in detail.json()["leaders"]] == [_A, _B]
         acting["id"] = _B
         assert _ids(api.get(f"/api/groups/{gid}").json()["roster"]) == [pid]
