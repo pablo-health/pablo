@@ -7,7 +7,8 @@
  * than a layout: card is not offerable, `other` has to say what it was, the
  * amount is not capped at the balance, and a client already in credit does
  * not get a negative figure pre-filled. "For" picks the visit being paid,
- * and only that visit's rate can settle it.
+ * and only that visit's rate can settle it; a visit with a claim open is never
+ * offered, so its payment is never a full-rate bill beside the payer's answer.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
@@ -232,6 +233,71 @@ describe("RecordPaymentDialog", () => {
       await waitFor(() => expect(mockRecordPayment).toHaveBeenCalled())
       const data = mockRecordPayment.mock.calls[0][0].data
       expect(data.amount_cents).toBe(10_000)
+      expect(data.appointment_id).toBeUndefined()
+    })
+
+    function withClaim(
+      appointmentId: string,
+      sessionDate: string,
+      frequencyCode: string,
+      state = "submitted",
+    ) {
+      return {
+        ...unbilled(appointmentId, sessionDate, 15_000),
+        has_coverage: true,
+        claim: {
+          id: `claim-${appointmentId}`,
+          control_number: "C1",
+          state,
+          frequency_code: frequencyCode,
+        },
+      }
+    }
+
+    it("offers a visit with no claim, a void or an original draft, and no other", async () => {
+      mockUnbilled = [
+        withClaim("appt-claim", "2026-03-01T15:00:00Z", "1"),
+        withClaim("appt-void", "2026-03-02T15:00:00Z", "8"),
+        // A replacement draft's parent is with a payer.
+        withClaim("appt-correction", "2026-03-15T15:00:00Z", "7", "draft"),
+        withClaim("appt-draft", "2026-04-01T15:00:00Z", "1", "draft"),
+        unbilled("appt-self", "2026-05-01T15:00:00Z", 12_000),
+      ]
+      const user = userEvent.setup()
+      renderDialog(27_000)
+
+      // The oldest payable visit, not the older one with a claim.
+      expect(screen.getByRole("combobox", { name: "For" })).toHaveTextContent(
+        "Mar 2, 2026 · $150.00",
+      )
+      await user.click(screen.getByRole("combobox", { name: "For" }))
+      const options = (await screen.findAllByRole("option")).map((o) => o.textContent)
+      expect(options).toEqual([
+        "Mar 2, 2026 · $150.00",
+        "Apr 1, 2026 · $150.00",
+        "May 1, 2026 · $120.00",
+        "No specific visit",
+      ])
+    })
+
+    it("records a ?visit= with an open claim against no visit, at the balance", async () => {
+      mockUnbilled = [
+        withClaim("appt-claim", "2026-03-01T15:00:00Z", "1"),
+        unbilled("appt-self", "2026-05-01T15:00:00Z", 12_000),
+      ]
+      mockSearch = new URLSearchParams("tab=billing&visit=appt-claim")
+      const user = userEvent.setup()
+      renderDialog(4_000)
+
+      expect(screen.getByRole("combobox", { name: "For" })).toHaveTextContent("No specific visit")
+      expect(screen.getByLabelText(/amount/i)).toHaveValue("40.00")
+
+      await chooseMethod(user, "Cash")
+      await user.click(screen.getByRole("button", { name: /record payment/i }))
+
+      await waitFor(() => expect(mockRecordPayment).toHaveBeenCalled())
+      const data = mockRecordPayment.mock.calls[0][0].data
+      expect(data.amount_cents).toBe(4_000)
       expect(data.appointment_id).toBeUndefined()
     })
 

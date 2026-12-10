@@ -64,6 +64,7 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
+from ..claims.watchdog import OPEN_STATES
 from ..db.models import DEFAULT_CHARGE_CURRENCY
 from ..models.audit import AuditAction, ResourceType
 from ..models.payments import (
@@ -102,6 +103,7 @@ from .billing_queue import visit_is_paid
 
 if TYPE_CHECKING:
     from ..models import Patient, User
+    from ..models.claims import Claim
     from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
     from ..repositories.patient import PatientRepository
@@ -292,6 +294,24 @@ def _claim_on_visit(payload: CreateChargeRequest, claims: ClaimRepository) -> st
         return None
     claim = claims.latest_by_appointment([payload.appointment_id]).get(payload.appointment_id)
     return claim.id if claim is not None else None
+
+
+def open_claim_on_visit(claims: ClaimRepository, appointment_id: str) -> Claim | None:
+    """The visit's newest claim while the payer may still bill the client a share of it.
+
+    A void or a paid claim is not open: a void leaves the visit self-pay, and paid is settled.
+    Nor is an original draft (frequency 1): no payer has it, and a draft cannot be voided.
+    A replacement draft (frequency 7) stays open, because its parent is with a payer.
+    """
+    claim = claims.latest_by_appointment([appointment_id]).get(appointment_id)
+    if (
+        claim is None
+        or claim.frequency_code == "8"
+        or (claim.state == "draft" and claim.frequency_code == "1")
+        or claim.state not in OPEN_STATES
+    ):
+        return None
+    return claim
 
 
 @router.post("/{patient_id}/payment-method/setup", response_model=CardSetupResponse)
@@ -589,7 +609,8 @@ def create_charge(
     discards both.
 
     422 for a ``session`` amount on a visit that is not the visit's rate, as
-    :func:`app.routes.patient_write_offs._check_visit_payment` does.
+    :func:`app.routes.patient_write_offs._check_visit_payment` does. 409 for a
+    ``session`` charge on a visit with an open claim (:func:`open_claim_on_visit`).
     """
     credentials = _require_credentials(tenant.practice_id)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
@@ -598,6 +619,13 @@ def create_charge(
         if visit_is_paid(payments, payload.appointment_id):
             raise HTTPException(
                 status.HTTP_409_CONFLICT, detail="This visit has already been paid."
+            )
+        # The remittance bills the client's share, so a full-rate bill beside it bills twice.
+        if payload.kind == "session" and open_claim_on_visit(claims, payload.appointment_id):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="This visit has an insurance claim open. Charge the copay, "
+                "or charge without picking a visit.",
             )
         # A visit's bill is its newest session attempt (balance.visit_bills), so a
         # part-amount on the visit would replace the bill rather than pay toward it.
