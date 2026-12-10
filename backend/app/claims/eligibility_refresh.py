@@ -13,6 +13,9 @@ Each check a pass sends is a row keyed on (pass, item); a check is sent at
 most once, so resuming a pass never sends or counts an item twice. A 271
 that answers a client goes on the coverage row, as a single check's does.
 
+No transaction is open across a vendor call: the state it depends on is
+committed first, and what it answers is written in a new transaction.
+
 Logging: run id, pass kind, counts and outcome. Never a member id, a name,
 a date of birth or a 271.
 """
@@ -27,7 +30,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ..db.eligibility_refresh_models import (
@@ -44,13 +47,13 @@ from ..models.eligibility_refresh import (
     BatchCheck,
     BatchCheckResult,
     PassKind,
-    RefreshPassResponse,
-    RefreshRunResponse,
 )
 from .clearinghouse import (
     ClearinghouseAccessDeniedError,
     ClearinghouseBatchNotAcceptedError,
     ClearinghouseError,
+    ClearinghouseRateLimitedError,
+    ClearinghouseUnavailableError,
     describe_error,
 )
 from .eligibility import EligibilityNotPossibleError, build_270, reject_disposition, summarize_271
@@ -83,7 +86,7 @@ STALL_AFTER = timedelta(hours=24)
 INVALID_REQUEST = "invalid_request"
 _STALLED = "No answer within 24 hours."
 NO_ANSWER = "no_answer"
-#: A check whose batch the vendor may or may not have taken. Never sent again.
+#: A check whose batch the vendor may or may not have taken (or is taking). Never sent again.
 UNCONFIRMED = "unconfirmed"
 _UNCONFIRMED_TEXT = "The clearinghouse never confirmed it received this check."
 _NO_ANSWER_TEXT = "No answer from the payer."
@@ -106,6 +109,14 @@ class RefreshRunNotFoundError(Exception):
 
 class NothingToRecheckError(Exception):
     """No item in the run failed for a reason the practice can fix."""
+
+
+class RefreshInterruptedError(Exception):
+    """Sending a pass failed after the run may have been committed open; a collect resumes it."""
+
+    def __init__(self, run_id: str) -> None:
+        super().__init__(run_id)
+        self.run_id = run_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,32 +336,36 @@ def _submit(
         ready.append((check, BatchCheck(check_id=item.id, request=req), sent))
 
     disclosed: list[Disclosure] = []
-    pass_row.status = "submitted"
     for start in range(0, len(ready), BATCH_LIMIT):
         chunk = ready[start : start + BATCH_LIMIT]
         # Unique per pass, and unchanged when a refused chunk is sent again.
         name = f"{run.id}-{pass_row.ordinal}-{pass_row.submitted}"
+        # The batch API takes no idempotency key: the marker is committed first, so a
+        # retry never sends these checks again, and no transaction is held over the call.
+        _mark_sent(run, pass_row, chunk, UNCONFIRMED, len(chunk))
+        session.commit()
         try:
             batch_id = deps.client.submit_eligibility_batch([c for _, c, _ in chunk], name=name)
         except ClearinghouseBatchNotAcceptedError as exc:
             _log_submit_failure(run, pass_row, exc)
+            _mark_sent(run, pass_row, chunk, None, -len(chunk))
             _submit_again_later(run, pass_row, now)
             return disclosed
         except ClearinghouseAccessDeniedError as exc:
             # Nobody was asked, and a resend gets the same answer.
             _log_submit_failure(run, pass_row, exc)
+            _mark_sent(run, pass_row, chunk, None, -len(chunk))
             _finish(run, pass_row, "failed", now)
             return disclosed
         except ClearinghouseError as exc:
             _log_submit_failure(run, pass_row, exc)
             batch_id = UNCONFIRMED
-        for check, _, sent in chunk:
-            check.batch_id = batch_id
-            disclosed.append(sent)
+        disclosed += [sent for _, _, sent in chunk]
         if batch_id != UNCONFIRMED:
+            _mark_sent(run, pass_row, chunk, batch_id, 0)
             pass_row.vendor_batch_ids = [*pass_row.vendor_batch_ids, batch_id]
-        pass_row.submitted += len(chunk)
-        run.check_count += len(chunk)
+        session.commit()
+    pass_row.status = "submitted"
     pass_row.poll_attempts = 0
     pass_row.next_poll_at = now + timedelta(seconds=poll_delay_seconds(0))
     logger.info(
@@ -362,6 +377,19 @@ def _submit(
         pass_row.failed_count,
     )
     return disclosed
+
+
+def _mark_sent(
+    run: EligibilityRefreshRunRow,
+    pass_row: EligibilityRefreshPassRow,
+    chunk: list[tuple[EligibilityRefreshCheckRow, BatchCheck, Disclosure]],
+    batch_id: str | None,
+    added: int,
+) -> None:
+    for check, _, _ in chunk:
+        check.batch_id = batch_id
+    pass_row.submitted += added
+    run.check_count += added
 
 
 def _log_submit_failure(
@@ -434,6 +462,16 @@ def _run_plans(ctx: _Ctx, run: EligibilityRefreshRunRow, plan: PassPlan | None) 
     return disclosed
 
 
+def _send_from_request(
+    ctx: _Ctx, run: EligibilityRefreshRunRow, plan: PassPlan | None
+) -> list[Disclosure]:
+    """:func:`_run_plans` for a start or recheck, which has no queue to retry it."""
+    try:
+        return _run_plans(ctx, run, plan)
+    except Exception as exc:
+        raise RefreshInterruptedError(run.id) from exc
+
+
 def _plan(session: Session, run_id: str) -> PassPlan | None:
     passes = _passes(session, run_id)
     items = _items(session, run_id).values()
@@ -503,7 +541,7 @@ def start_run(
         for c in coverages
     )
     session.flush()
-    disclosed = _run_plans(_Ctx(session, deps, user, now), run, _plan(session, run.id))
+    disclosed = _send_from_request(_Ctx(session, deps, user, now), run, _plan(session, run.id))
     return run, disclosed
 
 
@@ -536,7 +574,7 @@ def recheck(
     run.status, run.finished_at = "running", None
     session.flush()
     plan = PassPlan("recheck", PRIMARY_SERVICE_TYPE, tuple(i.id for i in fixable))
-    return run, _run_plans(_Ctx(session, deps, user, now), run, plan)
+    return run, _send_from_request(_Ctx(session, deps, user, now), run, plan)
 
 
 # ---------------------------------------------------------------------------
@@ -607,25 +645,40 @@ def _record(
 
 
 def _resolve_carveout_payers(
-    deps: EligibilityDeps, items: dict[str, EligibilityRefreshItemRow]
+    session: Session, deps: EligibilityDeps, items: dict[str, EligibilityRefreshItemRow]
 ) -> None:
     """Find the administrator's payer id by name, for carve-outs the 271 gave no id for."""
     assert deps.client is not None  # noqa: S101 — _require_can_ask ran first
+    wanting = [
+        (item, name)
+        for item in items.values()
+        if (name := item.carveout_name) is not None
+        and item.carveout_payer_id is None
+        and item.status == "done"
+    ]
+    names = list(dict.fromkeys(name for _, name in wanting))
+    if not names:
+        return
+    session.commit()
     found: dict[str, str | None] = {}
-    for item in items.values():
-        name = item.carveout_name
-        if name is None or item.carveout_payer_id is not None or item.status != "done":
-            continue
-        if name not in found:
+    for name in names:
+        try:
             hits = deps.client.search_payers(name)
-            found[name] = next(
-                (
-                    hit.primaryPayerId
-                    for hit in hits
-                    if hit.transactionSupport.get("eligibilityCheck") != "NOT_SUPPORTED"
-                ),
-                None,
-            )
+        except (ClearinghouseUnavailableError, ClearinghouseRateLimitedError):
+            raise
+        except ClearinghouseError as exc:
+            # The administrator was not found: reported like a carve-out with no payer listed.
+            logger.warning("eligibility_refresh_payer_search_failed %s", describe_error(exc))
+            hits = []
+        found[name] = next(
+            (
+                hit.primaryPayerId
+                for hit in hits
+                if hit.transactionSupport.get("eligibilityCheck") != "NOT_SUPPORTED"
+            ),
+            None,
+        )
+    for item, name in wanting:
         item.carveout_payer_id = found[name]
 
 
@@ -664,10 +717,12 @@ def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this 
 
     items = _items(session, run_id)
     pending = {c.item_id: c for c in _checks(session, pass_row.id) if c.status == "pending"}
-    finished = True
-    for batch_id in pass_row.vendor_batch_ids:
-        poll = deps.client.poll_eligibility_batch(batch_id)
-        finished = finished and poll.finished
+    batch_ids = list(pass_row.vendor_batch_ids)
+    # A poll can page for longer than the database lets a transaction sit idle.
+    session.commit()
+    polls = [deps.client.poll_eligibility_batch(batch_id) for batch_id in batch_ids]
+    finished = all(poll.finished for poll in polls)
+    for poll in polls:
         for result in poll.results:
             check = pending.pop(result.check_id, None)
             if check is not None:
@@ -697,60 +752,7 @@ def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this 
         pass_row.failed_count,
     )
     if pass_row.pass_kind == _PRIMARY:
-        _resolve_carveout_payers(deps, items)
+        _resolve_carveout_payers(session, deps, items)
     session.flush()
     disclosed = _run_plans(ctx, run, _plan(session, run_id))
     return run.status, disclosed
-
-
-def run_view(session: Session, run_id: str) -> RefreshRunResponse | None:
-    """The run and its passes, with progress counts; ``None`` for no such run."""
-    run = session.get(EligibilityRefreshRunRow, run_id)
-    if run is None:
-        return None
-    return RefreshRunResponse(
-        id=run.id,
-        status=run.status,
-        total=run.total,
-        check_count=run.check_count,
-        started_at=run.started_at,
-        finished_at=run.finished_at,
-        passes=[
-            RefreshPassResponse(
-                pass_kind=p.pass_kind,  # type: ignore[arg-type]  # CHECK constraint
-                service_type=p.service_type,
-                ordinal=p.ordinal,
-                status=p.status,
-                check_count=p.submitted,
-                completed=p.completed,
-                failed=p.failed_count,
-                pending=_pending(session, p.id),
-                started_at=p.started_at,
-                finished_at=p.finished_at,
-            )
-            for p in _passes(session, run_id)
-        ],
-    )
-
-
-def latest_run_id(session: Session) -> str | None:
-    """The practice's most recently started run."""
-    return session.scalar(
-        select(EligibilityRefreshRunRow.id)
-        .order_by(EligibilityRefreshRunRow.started_at.desc())
-        .limit(1)
-    )
-
-
-def _pending(session: Session, pass_id: str) -> int:
-    return (
-        session.scalar(
-            select(func.count())
-            .select_from(EligibilityRefreshCheckRow)
-            .where(
-                EligibilityRefreshCheckRow.pass_id == pass_id,
-                EligibilityRefreshCheckRow.status == "pending",
-            )
-        )
-        or 0
-    )
