@@ -139,6 +139,14 @@ const SCENARIOS: Scenario[] = [
   },
 ]
 
+/**
+ * The plan on file, as the card would read. The report lists a client under
+ * "Plan changed" when the payer's plan name differs from this one, so it is the
+ * plan the fake's active 271 names (eligibility_271_active.json, planDetails).
+ * PLANCHANGED's 271 answers with another plan, which is what moves that client.
+ */
+const PLAN_ON_FILE = "Gold Plan HMO"
+
 const lastName = `Refresh${TAG}`
 const memberIdOf = (s: Scenario): string => `${s.memberId}${TAG}`
 
@@ -156,7 +164,7 @@ function rowFor(s: Scenario): Record<(typeof COLUMNS)[number], string> {
     "Payer ID": "STEDI",
     "Member ID": memberIdOf(s),
     "Group Number": "GRP-1001",
-    "Plan Name": "Test PPO",
+    "Plan Name": PLAN_ON_FILE,
     Relationship: s.relationship,
     "Subscriber First Name": dependent ? "Parent" : "",
     "Subscriber Last Name": dependent ? lastName : "",
