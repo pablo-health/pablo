@@ -52,19 +52,19 @@ from ..claims.eligibility_refresh import (
     COLLECT_JOB_PATH,
     Disclosure,
     NothingToRecheckError,
+    RefreshInterruptedError,
     RefreshRunNotFoundError,
     RefreshRunOpenError,
     collect,
     fail_run,
-    latest_run_id,
     next_collect,
     recheck,
-    run_view,
     start_run,
 )
-from ..claims.eligibility_refresh_report import report_view
+from ..claims.eligibility_refresh_report import latest_run_id, report_view, run_view
 from ..claims.enrollment import clearinghouse_client_for_practice
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
+from ..db.eligibility_refresh_models import OPEN_RUN_STATUSES
 from ..models.audit import AuditAction, ResourceType
 from ..models.eligibility_refresh import RefreshReportResponse, RefreshRunResponse
 from ..repositories import (
@@ -152,6 +152,17 @@ def _schedule_collect(
         logger.warning("eligibility_refresh_schedule_failed run_id=%s", run_id, exc_info=True)
 
 
+def _resume_interrupted(session: Session, run_id: str, user_id: str) -> None:
+    """Queue the collect for a run a failed start or recheck left open; it resumes the pass."""
+    try:
+        session.rollback()
+        view = run_view(session, run_id)
+        if view is not None and view.status in OPEN_RUN_STATUSES:
+            _schedule_collect(session, run_id, user_id)
+    except Exception:
+        logger.warning("eligibility_refresh_resume_failed run_id=%s", run_id, exc_info=True)
+
+
 def _audit_changes(run_id: str, sent: Disclosure) -> dict[str, object]:
     return eligibility_audit_changes(sent.coverage, "refresh") | {
         "run_id": run_id,
@@ -179,6 +190,9 @@ def start_refresh_run(
     )
     try:
         run, disclosed = start_run(session, deps, user, utc_now())
+    except RefreshInterruptedError as exc:
+        _resume_interrupted(session, exc.run_id, user.id)
+        raise
     except RefreshRunOpenError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_RUN_OPEN) from exc
     except EligibilityNotPossibleError as exc:
@@ -269,6 +283,9 @@ def recheck_refresh_run(
     )
     try:
         run, disclosed = recheck(session, deps, user, run_id, utc_now())
+    except RefreshInterruptedError as exc:
+        _resume_interrupted(session, exc.run_id, user.id)
+        raise
     except RefreshRunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND) from exc
     except RefreshRunOpenError as exc:

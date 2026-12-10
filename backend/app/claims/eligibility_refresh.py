@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ..db.eligibility_refresh_models import (
@@ -47,13 +47,13 @@ from ..models.eligibility_refresh import (
     BatchCheck,
     BatchCheckResult,
     PassKind,
-    RefreshPassResponse,
-    RefreshRunResponse,
 )
 from .clearinghouse import (
     ClearinghouseAccessDeniedError,
     ClearinghouseBatchNotAcceptedError,
     ClearinghouseError,
+    ClearinghouseRateLimitedError,
+    ClearinghouseUnavailableError,
     describe_error,
 )
 from .eligibility import EligibilityNotPossibleError, build_270, reject_disposition, summarize_271
@@ -109,6 +109,14 @@ class RefreshRunNotFoundError(Exception):
 
 class NothingToRecheckError(Exception):
     """No item in the run failed for a reason the practice can fix."""
+
+
+class RefreshInterruptedError(Exception):
+    """Sending a pass failed after the run may have been committed open; a collect resumes it."""
+
+    def __init__(self, run_id: str) -> None:
+        super().__init__(run_id)
+        self.run_id = run_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,6 +462,16 @@ def _run_plans(ctx: _Ctx, run: EligibilityRefreshRunRow, plan: PassPlan | None) 
     return disclosed
 
 
+def _send_from_request(
+    ctx: _Ctx, run: EligibilityRefreshRunRow, plan: PassPlan | None
+) -> list[Disclosure]:
+    """:func:`_run_plans` for a start or recheck, which has no queue to retry it."""
+    try:
+        return _run_plans(ctx, run, plan)
+    except Exception as exc:
+        raise RefreshInterruptedError(run.id) from exc
+
+
 def _plan(session: Session, run_id: str) -> PassPlan | None:
     passes = _passes(session, run_id)
     items = _items(session, run_id).values()
@@ -523,7 +541,7 @@ def start_run(
         for c in coverages
     )
     session.flush()
-    disclosed = _run_plans(_Ctx(session, deps, user, now), run, _plan(session, run.id))
+    disclosed = _send_from_request(_Ctx(session, deps, user, now), run, _plan(session, run.id))
     return run, disclosed
 
 
@@ -556,7 +574,7 @@ def recheck(
     run.status, run.finished_at = "running", None
     session.flush()
     plan = PassPlan("recheck", PRIMARY_SERVICE_TYPE, tuple(i.id for i in fixable))
-    return run, _run_plans(_Ctx(session, deps, user, now), run, plan)
+    return run, _send_from_request(_Ctx(session, deps, user, now), run, plan)
 
 
 # ---------------------------------------------------------------------------
@@ -644,7 +662,14 @@ def _resolve_carveout_payers(
     session.commit()
     found: dict[str, str | None] = {}
     for name in names:
-        hits = deps.client.search_payers(name)
+        try:
+            hits = deps.client.search_payers(name)
+        except (ClearinghouseUnavailableError, ClearinghouseRateLimitedError):
+            raise
+        except ClearinghouseError as exc:
+            # The administrator was not found: reported like a carve-out with no payer listed.
+            logger.warning("eligibility_refresh_payer_search_failed %s", describe_error(exc))
+            hits = []
         found[name] = next(
             (
                 hit.primaryPayerId
@@ -731,56 +756,3 @@ def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this 
     session.flush()
     disclosed = _run_plans(ctx, run, _plan(session, run_id))
     return run.status, disclosed
-
-
-def run_view(session: Session, run_id: str) -> RefreshRunResponse | None:
-    """The run and its passes, with progress counts; ``None`` for no such run."""
-    run = session.get(EligibilityRefreshRunRow, run_id)
-    if run is None:
-        return None
-    return RefreshRunResponse(
-        id=run.id,
-        status=run.status,
-        total=run.total,
-        check_count=run.check_count,
-        started_at=run.started_at,
-        finished_at=run.finished_at,
-        passes=[
-            RefreshPassResponse(
-                pass_kind=p.pass_kind,  # type: ignore[arg-type]  # CHECK constraint
-                service_type=p.service_type,
-                ordinal=p.ordinal,
-                status=p.status,
-                check_count=p.submitted,
-                completed=p.completed,
-                failed=p.failed_count,
-                pending=_pending(session, p.id),
-                started_at=p.started_at,
-                finished_at=p.finished_at,
-            )
-            for p in _passes(session, run_id)
-        ],
-    )
-
-
-def latest_run_id(session: Session) -> str | None:
-    """The practice's most recently started run."""
-    return session.scalar(
-        select(EligibilityRefreshRunRow.id)
-        .order_by(EligibilityRefreshRunRow.started_at.desc())
-        .limit(1)
-    )
-
-
-def _pending(session: Session, pass_id: str) -> int:
-    return (
-        session.scalar(
-            select(func.count())
-            .select_from(EligibilityRefreshCheckRow)
-            .where(
-                EligibilityRefreshCheckRow.pass_id == pass_id,
-                EligibilityRefreshCheckRow.status == "pending",
-            )
-        )
-        or 0
-    )

@@ -33,7 +33,11 @@ from app.claims.clearinghouse import (
     ClearinghouseValidationError,
 )
 from app.claims.eligibility import EligibilityNotPossibleError
-from app.claims.eligibility_refresh import Disclosure, RefreshRunOpenError
+from app.claims.eligibility_refresh import (
+    Disclosure,
+    RefreshInterruptedError,
+    RefreshRunOpenError,
+)
 from app.db import get_db_session
 from app.models import User
 from app.models.coverage import PatientCoverage
@@ -446,3 +450,33 @@ def test_a_queue_failure_still_answers_201_with_the_run(
     _started(monkeypatch, queue_down)
     resp = harness["client"].post("/api/eligibility/refresh-runs")
     assert (resp.status_code, resp.json()["id"]) == (201, "run-1")
+
+
+@pytest.mark.parametrize(
+    ("engine", "path"),
+    [
+        ("start_run", "/api/eligibility/refresh-runs"),
+        ("recheck", "/api/eligibility/refresh-runs/run-1/recheck"),
+    ],
+)
+@pytest.mark.parametrize(("left", "queued"), [("running", ["run-1"]), ("complete", [])])
+def test_a_request_that_dies_mid_send_queues_the_collect_for_a_run_it_left_open(
+    harness: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    engine: str,
+    path: str,
+    left: str,
+    queued: list[str],
+) -> None:
+    def dies(*_a: Any) -> Any:
+        raise RefreshInterruptedError("run-1") from RuntimeError("connection lost")
+
+    enqueued: list[str] = []
+    _started(monkeypatch, lambda _q, _p, payload, **_kw: enqueued.append(payload["run_id"]))
+    monkeypatch.setattr(routes, engine, dies)
+    view = routes.run_view(MagicMock(), "run-1")
+    monkeypatch.setattr(routes, "run_view", lambda *_a: view.model_copy(update={"status": left}))
+
+    with pytest.raises(RefreshInterruptedError):
+        harness["client"].post(path)
+    assert enqueued == queued
