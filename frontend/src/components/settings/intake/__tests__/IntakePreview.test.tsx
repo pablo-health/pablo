@@ -14,10 +14,16 @@ import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import * as patientApi from "@/lib/api/patientIntake"
 import * as documentsApi from "@/lib/api/intakeDocuments"
+import * as instrumentsApi from "@/lib/api/instruments"
 import type { IntakeDocument } from "@/types/intakeDocuments"
 import type { IntakeItemInput } from "@/types/intakePackets"
 import { IntakePreviewButton, previewItems } from "../IntakePreview"
-import { PREVIEW_SEND_OFF, PREVIEW_SIGNING_OFF, PREVIEW_UPLOAD_OFF } from "../intakeCopy"
+import {
+  PREVIEW_MEASURE_OFF,
+  PREVIEW_SEND_OFF,
+  PREVIEW_SIGNING_OFF,
+  PREVIEW_UPLOAD_OFF,
+} from "../intakeCopy"
 
 vi.mock("@/lib/api/patientIntake", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/patientIntake")>()
@@ -38,7 +44,25 @@ vi.mock("@/lib/api/intakeDocuments", async (importOriginal) => {
   return { ...actual, getIntakeDocument: vi.fn(), listPublishedVersions: vi.fn() }
 })
 
+vi.mock("@/lib/api/instruments", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/instruments")>()
+  return { ...actual, getInstrumentWording: vi.fn() }
+})
+
 const FOLLOW_UP = "What, and roughly how often?"
+
+const PHQ9: patientApi.IntakeInstrument = {
+  code: "phq9",
+  display_name: "PHQ-9",
+  prompt: "Over the last 2 weeks, how often have you been bothered by any of the following problems?",
+  items: Object.fromEntries(Array.from({ length: 9 }, (_, i) => [String(i + 1), `Item ${i + 1}`])),
+  response_options: [
+    { value: 0, label: "Not at all" },
+    { value: 1, label: "Several days" },
+    { value: 2, label: "More than half the days" },
+    { value: 3, label: "Nearly every day" },
+  ],
+}
 
 function draftItem(key: string, item_type: IntakeItemInput["item_type"], label: string | null, config = {}): IntakeItemInput {
   return {
@@ -141,6 +165,7 @@ describe("the form preview", () => {
     expect(patientApi.saveAnswer).not.toHaveBeenCalled()
     expect(patientApi.submitAssignment).not.toHaveBeenCalled()
     expect(patientApi.fetchAssignment).not.toHaveBeenCalled()
+    expect(instrumentsApi.getInstrumentWording).not.toHaveBeenCalled()
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
@@ -194,6 +219,53 @@ describe("the form preview", () => {
     await user.click(screen.getByTestId("forms-continue"))
     expect(await screen.findByTestId("forms-review")).toBeInTheDocument()
     expect(patientApi.fetchConsentDocument).not.toHaveBeenCalled()
+  })
+})
+
+describe("a measure in the preview", () => {
+  const MEASURE_DRAFT = [
+    draftItem("phq", "instrument", null, { code: "phq9" }),
+    draftItem("high", "free_text", FOLLOW_UP, {
+      max_len: 500,
+      visible_when: { item_key: "phq", op: "score_gte", value: 20 },
+    }),
+  ]
+
+  it("draws its questions and anchors, and a rule on its score fires once every item is answered", async () => {
+    vi.mocked(instrumentsApi.getInstrumentWording).mockResolvedValue([PHQ9])
+    const user = userEvent.setup()
+    renderPreview(MEASURE_DRAFT)
+    await openPreview(user)
+
+    expect(await screen.findByText("Item 9")).toBeVisible()
+    expect(instrumentsApi.getInstrumentWording).toHaveBeenCalledWith(["phq9"], undefined)
+    expect(screen.queryByTestId("forms-item-offline")).not.toBeInTheDocument()
+
+    // Eight of nine answered: no total yet, so the follow-up stays off the walk.
+    for (let i = 1; i <= 8; i++) {
+      await user.click(within(screen.getByTestId(`forms-item-phq9-${i}`)).getByLabelText("Nearly every day"))
+    }
+    await user.click(screen.getByTestId("forms-continue"))
+    expect(await screen.findByTestId("forms-review")).not.toHaveTextContent(FOLLOW_UP)
+
+    await user.click(screen.getByTestId("forms-review-back"))
+    await user.click(within(screen.getByTestId("forms-item-phq9-9")).getByLabelText("Nearly every day"))
+    await user.click(screen.getByTestId("forms-continue"))
+    expect(await screen.findByRole("heading", { name: FOLLOW_UP })).toBeVisible()
+    expect(patientApi.saveAnswer).not.toHaveBeenCalled()
+  })
+
+  it("keeps the note for a measure the practice may not ask", async () => {
+    vi.mocked(instrumentsApi.getInstrumentWording).mockResolvedValue([])
+    const user = userEvent.setup()
+    renderPreview([draftItem("bdi", "instrument", null, { code: "bdi2" })])
+    await openPreview(user)
+
+    await waitFor(() => expect(instrumentsApi.getInstrumentWording).toHaveBeenCalledWith(["bdi2"], undefined))
+    expect(await screen.findByTestId("forms-item-offline")).toHaveTextContent(
+      PREVIEW_MEASURE_OFF.replace("{person}", "client"),
+    )
+    expect(screen.getByTestId("forms-item-unavailable")).toBeInTheDocument()
   })
 })
 

@@ -125,7 +125,7 @@ def get_intake_outcome_measure_service(
     return OutcomeMeasureService(repo)
 
 
-def _instrument_form(code: str) -> IntakeInstrumentResponse:
+def instrument_form(code: str) -> IntakeInstrumentResponse:
     """The form section for one screener, assembled from the registry.
 
     Item keys come from the registry's ``valid_keys``, so the form can only
@@ -176,7 +176,7 @@ def intake_form(own: _Identified, instrument_codes: Iterable[str]) -> IntakeForm
         ),
         reason_prompt=_REASON_PROMPT,
         instruments=[
-            _instrument_form(code)
+            instrument_form(code)
             for code in dict.fromkeys(instrument_codes)
             if code in INSTRUMENT_REGISTRY and code in ITEM_TEXT
         ],
@@ -416,5 +416,6 @@ __all__ = [
     "get_clinician_intake_submission_repository",
     "get_clinician_patient_repository",
     "get_intake_outcome_measure_service",
+    "instrument_form",
     "router",
 ]

@@ -7,12 +7,13 @@
  * Nothing here writes. Answers live in the walk's state and go when the
  * panel closes; the send button is inert. Questions that would call a route
  * of their own (signing, uploads) are drawn read-only with a note, and a
- * consent document shows the published wording the draft points at.
+ * consent document shows the published wording the draft points at. A
+ * measure shows its questions when the practice may ask it, else a note.
  */
 
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { PacketWalk, type WalkPreview } from "@/components/portal/forms/PacketWalk"
 import { FALLBACK_PROMPT } from "@/components/portal/forms/renderers/ReasonItem"
 import type { ReadOnlySource } from "@/components/portal/forms/renderers/types"
@@ -24,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { useInstrumentWording } from "@/hooks/useInstruments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { getIntakeDocument, listPublishedVersions } from "@/lib/api/intakeDocuments"
 import type { IntakeAssignmentItem, IntakeForm } from "@/lib/api/patientIntake"
@@ -44,7 +46,7 @@ import {
 /** A consent question with no version chosen asks for the newest published one. */
 const NEWEST = "newest:"
 
-/** The engine's wording, as far as a preview has it: no measure wording, a sample name. */
+/** The engine's wording with a sample name; the measures' wording is read in. */
 const PREVIEW_FORM: IntakeForm = {
   identity: { first_name: "Alex", last_name: "Sample", date_of_birth: null },
   reason_prompt: FALLBACK_PROMPT,
@@ -90,6 +92,14 @@ function pinnedConfig(config: IntakeItemInput["config"]): IntakeItemInput["confi
     : config
 }
 
+/** The measures the draft asks, each once, in form order. */
+function measureCodes(items: IntakeAssignmentItem[]): string[] {
+  const codes = items.flatMap((item) =>
+    item.item_type === "instrument" && typeof item.config.code === "string" ? [item.config.code] : [],
+  )
+  return [...new Set(codes)]
+}
+
 type Frame = "phone" | "desktop"
 
 export function IntakePreviewButton({ items }: { items: IntakeItemInput[] }) {
@@ -118,6 +128,13 @@ function PreviewPanel({ items }: { items: IntakeItemInput[] }) {
   const people = usePeopleTerm()
   const [frame, setFrame] = useState<Frame>("phone")
   const [walked] = useState(() => previewItems(items))
+  const [codes] = useState(() => measureCodes(walked))
+  const { data: instruments } = useInstrumentWording(codes)
+  const form = useMemo<IntakeForm>(
+    () => ({ ...PREVIEW_FORM, instruments: instruments ?? [] }),
+    [instruments],
+  )
+  const worded = new Set(form.instruments.map((instrument) => instrument.code))
 
   const preview: WalkPreview = {
     readOnly: PREVIEW_SOURCE,
@@ -127,7 +144,9 @@ function PreviewPanel({ items }: { items: IntakeItemInput[] }) {
       if (item.item_type === "insurance_card" || item.item_type === "document_request") {
         return PREVIEW_UPLOAD_OFF
       }
-      if (item.item_type === "instrument") return sayPeople(PREVIEW_MEASURE_OFF, people)
+      if (item.item_type === "instrument" && !worded.has(String(item.config.code))) {
+        return sayPeople(PREVIEW_MEASURE_OFF, people)
+      }
       return null
     },
   }
@@ -172,7 +191,7 @@ function PreviewPanel({ items }: { items: IntakeItemInput[] }) {
           artifacts={[]}
           correction={null}
           outstanding={walked.map((item) => item.id)}
-          form={PREVIEW_FORM}
+          form={form}
           assignmentId=""
           sessionToken=""
           onSessionLost={NOTHING_WRITES}

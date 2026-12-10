@@ -3,10 +3,10 @@
 /**
  * Instrument catalogue and licence API functions.
  *
- * See backend/app/routes/instrument_licenses.py. One read, because the
- * settings section and the form builder are asking the same question about
- * the same list; two writes, because recording permission and withdrawing it
- * are both acts the practice takes.
+ * See backend/app/routes/instrument_licenses.py. One catalogue read, because
+ * the settings section and the form builder are asking the same question
+ * about the same list; two writes, because recording permission and
+ * withdrawing it are both acts the practice takes.
  */
 
 import type {
@@ -15,12 +15,22 @@ import type {
   InstrumentAttestation,
 } from "@/types/instruments"
 import { del, get, post } from "./client"
+import type { IntakeInstrument } from "./patientIntake"
 
 const ENDPOINT = "/api/intake/instruments"
 
 /** Every instrument the engine knows, and what this practice may do with it. */
 export async function listInstruments(token?: string): Promise<Instrument[]> {
   return get<Instrument[]>(ENDPOINT, token)
+}
+
+/** The questions of the measures named, as a client's form draws them; any it may not ask are left out. */
+export async function getInstrumentWording(
+  codes: string[],
+  token?: string
+): Promise<IntakeInstrument[]> {
+  const query = new URLSearchParams({ codes: codes.join(",") })
+  return get<IntakeInstrument[]>(`${ENDPOINT}/wording?${query}`, token)
 }
 
 /** Record that this practice holds the permission an instrument requires. */
