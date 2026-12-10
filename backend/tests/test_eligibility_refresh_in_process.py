@@ -32,7 +32,7 @@ class _Timer:
         self.daemon = False
 
     def start(self) -> None:
-        _Timer.armed.append((self.interval, self.args[2]))
+        _Timer.armed.append((self.interval, self.args[1]))
         self.function(*self.args)
 
     armed: ClassVar[list[tuple[float, str]]] = []
@@ -66,7 +66,13 @@ def local_stack(monkeypatch: pytest.MonkeyPatch, harness: dict[str, Any]) -> dic
     monkeypatch.setattr(routes, "get_patient_repository", MagicMock())
     monkeypatch.setattr(routes, "get_user_repository", lambda: users)
     monkeypatch.setattr(routes, "get_audit_service", MagicMock())
-    for name in ("clearinghouse_client_for_practice", "load_billing_identity"):
+    for name in (
+        "clearinghouse_client_for_practice",
+        "load_billing_identity",
+        "set_tenant_schema",
+        "arm_current_user_id",
+        "get_db_session",
+    ):
         monkeypatch.setattr(routes, name, MagicMock())
     return harness | {"enqueued": enqueued, "settings": settings}
 
@@ -103,17 +109,17 @@ def test_the_run_is_committed_before_its_timer_is_armed(
     session.commit.side_effect = lambda: order.append("commit")
     monkeypatch.setattr(_Timer, "start", lambda _self: order.append("arm"))
     monkeypatch.setattr(routes, "next_collect", lambda *_a, **_kw: (_TASK, 120))
-    routes._schedule_collect(session, "run-1", "user-1")
+    routes._schedule_collect(session, "run-1", "user-1", MagicMock())
     assert order == ["commit", "arm"]
 
 
 def test_a_second_schedule_for_the_same_state_arms_no_second_timer(
     local_stack: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(_Timer, "start", lambda self: _Timer.armed.append((0, self.args[2])))
+    monkeypatch.setattr(_Timer, "start", lambda self: _Timer.armed.append((0, self.args[1])))
     monkeypatch.setattr(routes, "next_collect", lambda *_a, **_kw: (_TASK, 120))
     for _ in range(2):
-        routes._schedule_collect(MagicMock(), "run-1", "user-1")
+        routes._schedule_collect(MagicMock(), "run-1", "user-1", MagicMock())
     assert _Timer.armed == [(0, _TASK)]
 
 

@@ -24,7 +24,7 @@ import logging
 import threading
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from google.api_core.exceptions import AlreadyExists
 from pydantic import BaseModel
 
@@ -115,7 +115,11 @@ _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix cou
 
 
 def _schedule_collect(
-    session: Session, run_id: str, user_id: str, delivered_as: str | None = None
+    session: Session,
+    run_id: str,
+    user_id: str,
+    http_request: Request,
+    delivered_as: str | None = None,
 ) -> None:
     """Queue the worker for when the open pass is due a poll.
 
@@ -131,7 +135,9 @@ def _schedule_collect(
         settings = get_settings()
         if settings.is_development and settings.clearinghouse_base_url:
             session.commit()  # the timer's worker reads the run from its own session
-            _collect_in_process(run_id, user_id, name, delay)
+            _collect_in_process(
+                CollectRefreshJob(run_id=run_id, user_id=user_id), name, delay, http_request
+            )
             return
         enqueue(
             settings.eligibility_check_task_queue,
@@ -152,42 +158,41 @@ _in_process_names: set[str] = set()
 _in_process_lock = threading.Lock()
 
 
-def _collect_in_process(run_id: str, user_id: str, name: str, delay: int) -> None:
+def _collect_in_process(
+    job: CollectRefreshJob, name: str, delay: int, http_request: Request
+) -> None:
     """Run the worker on a timer, refusing a name already used, as the queue does."""
     with _in_process_lock:
         if name in _in_process_names:
             raise AlreadyExists(name)
         _in_process_names.add(name)
-    timer = threading.Timer(
-        min(delay, _IN_PROCESS_MAX_DELAY_SECONDS), _run_collect_in_process, (run_id, user_id, name)
-    )
+    delay = min(delay, _IN_PROCESS_MAX_DELAY_SECONDS)
+    timer = threading.Timer(delay, _run_collect_in_process, (job, name, http_request))
     timer.daemon = True
     timer.start()
 
 
-def _run_collect_in_process(run_id: str, user_id: str, name: str) -> None:
-    tenant = resolve_tenant_for_user(user_id)
+def _run_collect_in_process(job: CollectRefreshJob, name: str, http_request: Request) -> None:
+    """The worker as the queue would deliver it; audited against the request that started it."""
+    tenant = resolve_tenant_for_user(job.user_id)
     if tenant is None:
-        logger.warning("in-process collect: no active tenant for run %s", run_id)
+        logger.warning("in-process collect: no active tenant for run %s", job.run_id)
         return
-    practice_id, schema = tenant
     try:
-        with tenant_db_session(schema, user_id) as session:
-            _collect_job(
-                session,
-                practice_id,
-                CollectRefreshJob(run_id=run_id, user_id=user_id),
-                name,
-                None,
+        with tenant_db_session(tenant[1], job.user_id):
+            collect_refresh_job(
+                job,
+                http_request,
                 get_patient_coverage_repository(),
                 get_payer_repository(),
                 get_patient_repository(),
                 get_user_repository(),
                 get_audit_service(),
+                delivered_as=name,
             )
     except Exception:
         logger.warning(
-            "eligibility_refresh_in_process_collect_failed run_id=%s", run_id, exc_info=True
+            "eligibility_refresh_in_process_collect_failed run_id=%s", job.run_id, exc_info=True
         )
 
 
@@ -233,7 +238,7 @@ def start_refresh_run(
             actor_type=ACTOR_TYPE_CLINICIAN,
         )
     if run.status == "running":
-        _schedule_collect(session, run.id, user.id)
+        _schedule_collect(session, run.id, user.id, request)
     view = run_view(session, run.id)
     assert view is not None  # noqa: S101 — created above
     return view
@@ -326,7 +331,7 @@ def recheck_refresh_run(
             actor_type=ACTOR_TYPE_CLINICIAN,
         )
     if run.status == "running":
-        _schedule_collect(session, run.id, user.id)
+        _schedule_collect(session, run.id, user.id, request)
     view = run_view(session, run.id)
     assert view is not None  # noqa: S101 — found above
     return view
@@ -348,6 +353,7 @@ def collect_refresh_job(
     patients: PatientsRepo,
     user_repo: UsersRepo,
     audit: AuditService = Depends(get_audit_service),
+    delivered_as: Annotated[str | None, Header(alias="X-CloudTasks-TaskName")] = None,
 ) -> dict[str, str]:
     """Worker: poll the run's open pass, record answers, send the next pass.
 
@@ -363,33 +369,6 @@ def collect_refresh_job(
     session = get_db_session()
     set_tenant_schema(session, schema)
     arm_current_user_id(session, payload.user_id)
-    delivered_as = http_request.headers.get("X-CloudTasks-TaskName")
-    return _collect_job(
-        session,
-        practice_id,
-        payload,
-        delivered_as,
-        http_request,
-        coverage,
-        payers,
-        patients,
-        user_repo,
-        audit,
-    )
-
-
-def _collect_job(
-    session: Session,
-    practice_id: str,
-    payload: CollectRefreshJob,
-    delivered_as: str | None,
-    http_request: Request | None,
-    coverage: PatientCoverageRepository,
-    payers: PayerRepository,
-    patients: PatientRepository,
-    user_repo: UserRepository,
-    audit: AuditService,
-) -> dict[str, str]:
     user = user_repo.get(payload.user_id)
     if user is None:
         fail_run(session, payload.run_id, utc_now(), "The admin who started this refresh left.")
@@ -426,5 +405,5 @@ def _collect_job(
             actor_type=ACTOR_TYPE_SYSTEM,
         )
     if state in ("waiting", "running"):
-        _schedule_collect(session, payload.run_id, payload.user_id, delivered_as)
+        _schedule_collect(session, payload.run_id, payload.user_id, http_request, delivered_as)
     return {"status": state}
