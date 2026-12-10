@@ -80,7 +80,12 @@ from ..models.payments import (
     PatientCharge,
     VisitBalanceResponse,
 )
-from ..payments.balance import BalanceSummary, outcome_is_known, patient_balance
+from ..payments.balance import (
+    BalanceSummary,
+    outcome_is_known,
+    patient_balance,
+    visit_is_paid,
+)
 from ..payments.charge import take_the_money
 from ..payments.copay import copay_cents
 from ..payments.provider import PaymentCredentials, get_payment_credential_provider
@@ -99,7 +104,6 @@ from ..repositories.patient_payment import PaymentAlreadyInFlightError
 from ..scheduling_engine.services.rate_resolver import resolve_rate_cents
 from ..services import AuditService, get_audit_service
 from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
-from .billing_queue import visit_is_paid
 
 if TYPE_CHECKING:
     from ..models import Patient, User
@@ -624,8 +628,7 @@ def create_charge(
         if payload.kind == "session" and open_claim_on_visit(claims, payload.appointment_id):
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                detail="This visit has an insurance claim open. Charge the copay, "
-                "or charge without picking a visit.",
+                detail="This visit has an insurance claim open. Charge the copay instead.",
             )
         # A visit's bill is its newest session attempt (balance.visit_bills), so a
         # part-amount on the visit would replace the bill rather than pay toward it.
