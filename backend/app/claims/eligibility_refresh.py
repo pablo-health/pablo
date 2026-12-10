@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -96,7 +95,6 @@ _PRIMARY: PassKind = "primary"
 #: Passes whose answer is the client's answer, whatever it says.
 _ANSWERING = ("primary", "recheck")
 _PAYER_ID_QUALIFIER = "PI"
-_RETRY_SUFFIX = re.compile(r"(.+)-r(\d+)")
 
 
 class RefreshRunOpenError(Exception):
@@ -201,8 +199,9 @@ def _collect_task_name(run_id: str, open_pass: EligibilityRefreshPassRow) -> str
 
 def _split_retry(name: str | None) -> tuple[str | None, int]:
     """A task name without its ``-r<n>`` suffix, and ``n`` (0 for none)."""
-    match = _RETRY_SUFFIX.fullmatch(name or "")
-    return (match[1], int(match[2])) if match else (name, 0)
+    base, sep, tail = (name or "").rpartition("-r")
+    # isascii: str.isdigit() accepts characters such as "²" that int() rejects.
+    return (base, int(tail)) if sep and base and tail.isascii() and tail.isdigit() else (name, 0)
 
 
 def next_collect(
