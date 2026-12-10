@@ -5,8 +5,8 @@
 Some instruments may be reproduced but not used freely. The registry says
 which (see :mod:`app.outcome_measures.instruments`), and these routes are
 what a practice uses to record that it holds the permission a restricted one
-requires, plus the one read both the settings screen and the form builder
-work from.
+requires, plus the catalogue both the settings screen and the form builder
+work from, and a measure's wording for the builder's preview.
 
 **Nothing here is a chart.** Like the form builder it sits beside, no row
 belongs to a patient: a licence is held by the practice, the same licence
@@ -31,11 +31,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from ..api_errors import NotFoundError, UnprocessableEntityError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
-from ..intake.items import SELF_REPORT_INSTRUMENTS
+from ..intake.items import RESTRICTED_INSTRUMENTS, SELF_REPORT_INSTRUMENTS
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
 from ..models.instrument_api import (
@@ -43,6 +43,7 @@ from ..models.instrument_api import (
     InstrumentAttestationResponse,
     InstrumentResponse,
 )
+from ..models.patient_intake_api import IntakeInstrumentResponse
 from ..outcome_measures.instruments import INSTRUMENT_REGISTRY
 from ..repositories import get_instrument_license_repository
 from ..services.audit_service import AuditService, get_audit_service
@@ -50,6 +51,7 @@ from ..services.instrument_license_service import (
     InstrumentLicenseService,
     UnlicensableInstrumentError,
 )
+from .patient_intake import instrument_form
 from .users import require_practice_admin
 
 if TYPE_CHECKING:
@@ -121,6 +123,29 @@ def list_instruments(
             ),
         )
         for code, defn in sorted(INSTRUMENT_REGISTRY.items(), key=lambda kv: kv[1].display_name)
+    ]
+
+
+@router.get(
+    "/wording",
+    response_model=list[IntakeInstrumentResponse],
+    dependencies=[Depends(require_baa_acceptance)],
+)
+def get_instrument_wording(
+    service: LicenseService,
+    codes: str = Query("", max_length=500),
+) -> list[IntakeInstrumentResponse]:
+    """The questions and answers of the measures named, as a client's form draws them.
+
+    For the form builder's preview. Only a measure this practice could put on
+    a form comes back; any other code is left out, as the portal's form does.
+    """
+    attested = service.attested_codes()
+    return [
+        instrument_form(code)
+        for code in dict.fromkeys(c.strip() for c in codes.split(","))
+        if code in SELF_REPORT_INSTRUMENTS
+        and (code not in RESTRICTED_INSTRUMENTS or code in attested)
     ]
 
 
