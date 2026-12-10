@@ -32,9 +32,14 @@ from ..auth.service import (
     require_cloud_tasks_invoker,
 )
 from ..claims.clearinghouse import (
+    ClearinghouseAccessDeniedError,
     ClearinghouseClient,
+    ClearinghouseError,
+    ClearinghouseNotProvisionedError,
     ClearinghouseRateLimitedError,
+    ClearinghouseTransactionSettingError,
     ClearinghouseUnavailableError,
+    describe_error,
 )
 from ..claims.eligibility import (
     BillingIdentity,
@@ -109,6 +114,13 @@ _RUN_NOT_FOUND = "No such eligibility refresh."
 _RUN_OPEN = "An eligibility refresh is already running. Wait for it to finish."
 _STILL_RUNNING = "This eligibility refresh is still running."
 _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix could change."
+_VENDOR_REFUSED = "The insurance network refused the request. Check the practice's billing setup."
+_VENDOR_ERROR = "The insurance network returned an error. Start the refresh again."
+_SETUP_ERRORS = (
+    ClearinghouseNotProvisionedError,
+    ClearinghouseAccessDeniedError,
+    ClearinghouseTransactionSettingError,
+)
 
 
 def _schedule_collect(
@@ -116,15 +128,17 @@ def _schedule_collect(
 ) -> None:
     """Queue the worker for when the open pass is due a poll.
 
-    AlreadyExists means another delivery queued this same poll. The checks are
-    already sent, so a queue failure must not roll their record back; the run
-    then stalls, and the next start or recheck closes it.
+    The run's state is committed first: the task polls from it, and the enqueue
+    is a network call. AlreadyExists means another delivery queued this same
+    poll. A queue failure leaves the run to stall; the next start or recheck
+    closes it.
     """
     from ..jobs.task_queue import enqueue
     from ..settings import get_settings
 
+    name, delay = next_collect(session, run_id, utc_now(), delivered_as=delivered_as)
+    session.commit()
     try:
-        name, delay = next_collect(session, run_id, utc_now(), delivered_as=delivered_as)
         enqueue(
             get_settings().eligibility_check_task_queue,
             COLLECT_JOB_PATH,
@@ -299,8 +313,9 @@ def collect_refresh_job(
     """Worker: poll the run's open pass, record answers, send the next pass.
 
     While the run is open it queues itself again for the next poll and answers
-    ``200``; ``503`` only when the vendor is unreachable, so the queue retries.
-    A run this worker cannot move on is failed, never left open.
+    ``200``; ``503`` only when the vendor is unreachable or rate-limited, so the
+    queue retries. A run this worker cannot move on, including on any other
+    vendor error, is failed, never left open.
     """
     tenant = resolve_tenant_for_user(payload.user_id)
     if tenant is None:
@@ -336,6 +351,16 @@ def collect_refresh_job(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="clearinghouse unavailable"
         ) from exc
+    except ClearinghouseError as exc:
+        # Any other vendor error will not clear on a retry: close the run so a new one can start.
+        logger.warning(
+            "eligibility_refresh_vendor_error run_id=%s %s", payload.run_id, describe_error(exc)
+        )
+        session.rollback()
+        reason = _VENDOR_REFUSED if isinstance(exc, _SETUP_ERRORS) else _VENDOR_ERROR
+        fail_run(session, payload.run_id, utc_now(), reason)
+        session.commit()
+        return {"status": "failed"}
     for sent in disclosed:
         audit.log(
             AuditAction.PATIENT_COVERAGE_VERIFIED,
