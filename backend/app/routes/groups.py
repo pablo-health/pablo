@@ -1,0 +1,353 @@
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""Groups: set one up, its members and waitlist, its weekly meetings.
+
+* ``GET /api/groups/sessions?start&end`` — the caller's group meetings in range,
+  written once on first read, with how many came and how many belong.
+* ``GET|POST /api/groups``, ``GET|PATCH /api/groups/{id}``, ``POST /api/groups/{id}/end``.
+* ``POST /api/groups/{id}/members``, ``DELETE /api/groups/{id}/members/{patient_id}``.
+
+A group is for its leaders and the practice's owner and admins; anyone else
+gets 404. Adding a client needs a grant on them, like any other per-client
+write. Rules and grants: :mod:`app.groups.service`.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from ..api_errors import BadRequestError, NotFoundError
+from ..auth.service import (
+    TenantContext,
+    get_tenant_context,
+    require_active_subscription,
+    require_baa_acceptance,
+)
+from ..db import get_db_session
+from ..groups.service import Access, GroupService
+from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
+from ..models.audit import AuditAction, ResourceType
+from ..models.groups import (
+    AddMemberRequest,
+    AttendanceMark,
+    CalendarGroupSession,
+    CreateGroupRequest,
+    Group,
+    GroupDetail,
+    GroupLeader,
+    GroupList,
+    GroupSession,
+    GroupSessions,
+    RosterMember,
+    UpdateGroupRequest,
+    WaitingMember,
+)
+from ..portal.clinicians import clinician_name
+from ..repositories import PatientRepository  # noqa: TC001 — fastapi resolves it
+from ..services import AuditService, get_audit_service
+from ..utcnow import utc_now
+from ._deps import visible_patient
+from .patients import get_patient_repository
+
+if TYPE_CHECKING:
+    from ..db.group_session_models import GroupRow
+
+router = APIRouter(
+    prefix="/api/groups", tags=["groups"], dependencies=[Depends(require_active_subscription)]
+)
+
+RECENT_MARKS = 8
+MAX_RANGE = timedelta(days=62)
+
+
+def get_group_service(
+    user: User = Depends(require_baa_acceptance),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+) -> GroupService:
+    if not tenant_ctx.practice_schema:
+        raise NotFoundError("Group not found", code="GROUP_NOT_FOUND")
+    return GroupService(get_db_session(), user, str(tenant_ctx.practice_schema))
+
+
+def _group(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> Group:
+    members = service.repo.members(group.id, leaders)
+    return Group(
+        id=group.id,
+        name=group.name,
+        kind=group.kind,
+        note_shape=group.note_shape,
+        status=group.status,
+        capacity=group.capacity,
+        fee_cents=group.fee_cents,
+        place=group.place,
+        room=group.room,
+        video_link=group.video_link,
+        weekday=group.weekday,
+        start_time=group.start_time,
+        duration_minutes=group.duration_minutes,
+        starts_on=group.starts_on,
+        ends_on=group.ends_on,
+        leaders=[
+            GroupLeader(user_id=uid, name=clinician_name(service.session, uid), role=role)
+            for uid, role in leaders.items()
+        ],
+        active_count=sum(m.status == "active" for m in members),
+        waitlist_count=sum(m.status == "waitlisted" for m in members),
+    )
+
+
+def _detail(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> GroupDetail:
+    members = service.repo.members(group.id, leaders)
+    past = [s for s in service.repo.sessions([group.id], None, utc_now()) if s.end_at <= utc_now()]
+    marks: dict[str, list[AttendanceMark]] = defaultdict(list)
+    for mark in service.repo.marks([s.id for s in past], leaders):
+        marks[mark.patient_id].append(AttendanceMark(start_at=mark.start_at, status=mark.status))
+    return GroupDetail(
+        **_group(service, group, leaders).model_dump(),
+        roster=[
+            RosterMember(
+                patient_id=m.patient_id,
+                name=m.name,
+                joined_at=m.joined_at,
+                recent=marks[m.patient_id][-RECENT_MARKS:],
+            )
+            for m in members
+            if m.status == "active"
+        ],
+        waitlist=[
+            WaitingMember(patient_id=m.patient_id, name=m.name, position=i)
+            for i, m in enumerate((m for m in members if m.status == "waitlisted"), start=1)
+        ],
+        past_sessions=[
+            GroupSession(
+                id=s.id, group_id=s.group_id, start_at=s.start_at, end_at=s.end_at, status=s.status
+            )
+            for s in reversed(past)
+        ],
+    )
+
+
+def _audit_access(
+    audit: AuditService, user: User, request: Request, group_id: str, access: Access
+) -> None:
+    for action, pairs in (
+        (AuditAction.GROUP_ACCESS_GRANTED, access.granted),
+        (AuditAction.GROUP_ACCESS_ENDED, access.ended),
+    ):
+        for leader, patient in pairs:
+            audit.log(
+                action,
+                user,
+                request,
+                resource_type=ResourceType.PATIENT,
+                resource_id=patient,
+                patient_id=patient,
+                changes={"group_id": group_id, "user_id": leader},
+            )
+
+
+@router.get("/sessions")
+def list_group_sessions(
+    http_request: Request,
+    start: datetime = Query(...),
+    end: datetime = Query(...),
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupSessions:
+    """The meetings of groups the caller leads in ``[start, end)``, for the calendar and Today."""
+    if start.tzinfo is None or end.tzinfo is None or not start < end <= start + MAX_RANGE:
+        raise BadRequestError("Give a range of up to 62 days with time zones", code="BAD_RANGE")
+    groups = {g.id: g for g in service.sessions_in(start, end)}
+    rows = service.repo.sessions(list(groups), start, end)
+    leaders = {gid: service.repo.leaders(gid) for gid in groups}
+    active = {gid: _group(service, g, leaders[gid]).active_count for gid, g in groups.items()}
+    present: Counter[str] = Counter()
+    for row in rows:
+        marks = service.repo.marks([row.id], leaders[row.group_id])
+        present[row.id] = sum(m.status in ("present", "late") for m in marks)
+    audit.log(
+        AuditAction.GROUP_VIEWED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=service.user.id,
+        changes={"group_ids": sorted(groups), "sessions": len(rows)},
+    )
+    return GroupSessions(
+        sessions=[
+            CalendarGroupSession(
+                id=r.id,
+                group_id=r.group_id,
+                start_at=r.start_at,
+                end_at=r.end_at,
+                status=r.status,
+                group_name=groups[r.group_id].name,
+                place=groups[r.group_id].place,
+                room=groups[r.group_id].room,
+                present_count=present[r.id],
+                active_count=active[r.group_id],
+            )
+            for r in rows
+        ]
+    )
+
+
+@router.get("")
+def list_groups(
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupList:
+    """Every group for an admin; the groups the caller leads for anyone else."""
+    rows = service.repo.list_groups(None if service.is_admin() else service.user.id)
+    groups = [_group(service, g, service.repo.leaders(g.id)) for g in rows]
+    audit.log(
+        AuditAction.GROUP_VIEWED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=service.user.id,
+        changes={"group_ids": [g.id for g in groups]},
+    )
+    return GroupList(groups=groups)
+
+
+@router.post("", status_code=201)
+def create_group(
+    body: CreateGroupRequest,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupDetail:
+    group = service.create(body, utc_now())
+    audit.log(
+        AuditAction.GROUP_CREATED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=group.id,
+    )
+    return _detail(service, group, service.repo.leaders(group.id))
+
+
+@router.get("/{group_id}")
+def get_group(
+    group_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupDetail:
+    """The roster with each member's last 8 marks, the waitlist in order, and past meetings."""
+    group, leaders = service.open(str(group_id))
+    detail = _detail(service, group, leaders)
+    audit.log(
+        AuditAction.GROUP_VIEWED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=group.id,
+        changes={
+            "patient_ids": [m.patient_id for m in detail.roster]
+            + [m.patient_id for m in detail.waitlist]
+        },
+    )
+    return detail
+
+
+@router.patch("/{group_id}")
+def update_group(
+    group_id: uuid.UUID,
+    body: UpdateGroupRequest,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupDetail:
+    group, access = service.update(str(group_id), body, utc_now())
+    audit.log(
+        AuditAction.GROUP_UPDATED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=group.id,
+        changes={"fields": sorted(body.model_fields_set)},
+    )
+    _audit_access(audit, service.user, http_request, group.id, access)
+    return _detail(service, group, service.repo.leaders(group.id))
+
+
+@router.post("/{group_id}/end")
+def end_group(
+    group_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupDetail:
+    group = service.end(str(group_id), utc_now())
+    audit.log(
+        AuditAction.GROUP_ENDED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=group.id,
+    )
+    return _detail(service, group, service.repo.leaders(group.id))
+
+
+@router.post("/{group_id}/members")
+def add_group_member(
+    group_id: uuid.UUID,
+    body: AddMemberRequest,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    patients: PatientRepository = Depends(get_patient_repository),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupDetail:
+    """Active when there is room, otherwise last on the waitlist."""
+    group, leaders = service.open(str(group_id))
+    patient = visible_patient(
+        patients,
+        str(body.patient_id),
+        service.user.id,
+        lambda _pid: NotFoundError("Client not found", code="PATIENT_NOT_FOUND"),
+    )
+    status, access = service.add_member(group.id, patient.id, utc_now())
+    audit.log(
+        AuditAction.GROUP_MEMBER_ADDED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.PATIENT,
+        resource_id=patient.id,
+        patient_id=patient.id,
+        changes={"group_id": group.id, "status": status},
+    )
+    _audit_access(audit, service.user, http_request, group.id, access)
+    return _detail(service, group, leaders)
+
+
+@router.delete("/{group_id}/members/{patient_id}")
+def remove_group_member(
+    group_id: uuid.UUID,
+    patient_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupDetail:
+    """The member leaves and the first on the waitlist moves up."""
+    access = service.remove_member(str(group_id), str(patient_id), utc_now())
+    audit.log(
+        AuditAction.GROUP_MEMBER_REMOVED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.PATIENT,
+        resource_id=str(patient_id),
+        patient_id=str(patient_id),
+        changes={"group_id": str(group_id)},
+    )
+    _audit_access(audit, service.user, http_request, str(group_id), access)
+    group, leaders = service.open(str(group_id))
+    return _detail(service, group, leaders)

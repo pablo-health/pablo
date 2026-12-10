@@ -175,6 +175,12 @@ class SchedulingService:
             raise AppointmentConflictError(
                 f"Conflicts with an existing appointment at {conflicting.start_at.isoformat()}"
             )
+        self._reject_if_leading(user_id, start_dt, end_dt)
+
+    def _reject_if_leading(self, user_id: str, start_dt: datetime, end_dt: datetime) -> None:
+        clash = self._repo.group_meeting_clash(user_id, start_dt, end_dt)
+        if clash is not None:
+            raise AppointmentConflictError(f"Conflicts with a group session at {clash.isoformat()}")
 
     def reject_if_taken(self, user_id: str, start_at: datetime, end_at: datetime) -> None:
         """Raise :class:`AppointmentConflictError` if anything booked overlaps.
@@ -214,6 +220,7 @@ class SchedulingService:
             raise AppointmentConflictError(
                 f"Conflicts with an existing appointment at {conflicting.start_at.isoformat()}"
             )
+        self._reject_if_leading(user_id, start_dt, end_dt)
 
     def create_appointment(
         self,

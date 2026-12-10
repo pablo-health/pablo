@@ -1,0 +1,350 @@
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""What the groups API may do, and what each change sets off.
+
+A group is read and changed by its leaders and the practice's owner and
+admins; anyone else gets "not found". A live member gives each leader a
+co-treating grant, written by the one grant writer with the group's id as
+``granted_by``, so the grant can be told apart later: a member leaving, or a
+leader stepping down, ends only grants the group made, and a leader who
+already treated the client keeps their own. Changes come back for the route
+to audit.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
+
+from sqlalchemy import select
+
+from ..api_errors import ConflictError, NotFoundError, UnprocessableEntityError
+from ..away.service import clinician_zone
+from ..db import read_once_as
+from ..db.group_session_models import GroupRow
+from ..db.models import AppointmentRow, AppointmentTypeRow, PatientClinicianRow
+from ..models.enums import ClinicianRole
+from ..permissions.clinician_roles import caller_is_owner_or_admin
+from ..portal.clinicians import practice_clinicians
+from ..repositories.postgres._grants import grant_in_force
+from ..repositories.postgres.patient_clinicians import expire, grant, live_grants
+from .repository import GroupRepository
+from .schedule import Meeting, Weekly, meetings
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from datetime import tzinfo
+
+    from sqlalchemy.orm import Session
+
+    from ..models import User
+    from ..models.groups import CreateGroupRequest, UpdateGroupRequest
+
+GROUP_SERVICE_CODE = "90853"
+CLASH_HORIZON = timedelta(weeks=12)
+NOT_FOUND = "Group not found"
+_WHEN = {"weekday", "start_time", "duration_minutes", "starts_on", "ends_on"}
+
+
+@dataclass
+class Access:
+    """Grants a change gave or ended, as (leader, client) pairs, for the audit."""
+
+    granted: list[tuple[str, str]] = field(default_factory=list)
+    ended: list[tuple[str, str]] = field(default_factory=list)
+
+
+def note_shape(kind: str) -> str:
+    return "summary_and_attendance" if kind == "education" else "summary_and_member_note"
+
+
+def weekly(group: GroupRow) -> Weekly:
+    return Weekly(
+        group.weekday, group.start_time, group.duration_minutes, group.starts_on, group.ends_on
+    )
+
+
+class GroupService:
+    def __init__(self, session: Session, user: User, schema: str) -> None:
+        self.session = session
+        self.user = user
+        self.schema = schema
+        self.repo = GroupRepository(session)
+
+    # -- who may ----------------------------------------------------------
+
+    def is_admin(self) -> bool:
+        return caller_is_owner_or_admin(self.user)
+
+    def open(self, group_id: str, *, lock: bool = False) -> tuple[GroupRow, dict[str, str]]:
+        """The group and its leaders, when the caller may run it; else 404."""
+        group = self.repo.get(group_id, lock=lock)
+        if group is None:
+            raise NotFoundError(NOT_FOUND, code="GROUP_NOT_FOUND")
+        leaders = self.repo.leaders(group_id)
+        if self.user.id not in leaders and not self.is_admin():
+            raise NotFoundError(NOT_FOUND, code="GROUP_NOT_FOUND")
+        return group, leaders
+
+    def zone(self, group: GroupRow) -> tzinfo:
+        """The calendar the group meets on: its creator's, fixed so meetings never move."""
+        return clinician_zone(self.session, group.created_by)
+
+    # -- the group --------------------------------------------------------
+
+    def create(self, body: CreateGroupRequest, now: datetime) -> GroupRow:
+        leaders = self._leaders(body.leader_ids or [uuid.UUID(self.user.id)])
+        if self.user.id not in leaders and not self.is_admin():
+            raise UnprocessableEntityError(
+                "You can set up a group you lead", code="CALLER_NOT_LEADER"
+            )
+        zone = clinician_zone(self.session, self.user.id)
+        group = GroupRow(
+            id=str(uuid.uuid4()),
+            name=body.name.strip(),
+            kind=body.kind,
+            note_shape=note_shape(body.kind),
+            capacity=body.capacity,
+            fee_cents=body.fee_cents if body.fee_cents is not None else self._group_fee(),
+            place=body.place,
+            room=body.room,
+            video_link=body.video_link,
+            weekday=body.weekday,
+            start_time=body.start_time,
+            duration_minutes=body.duration_minutes,
+            starts_on=body.starts_on or now.astimezone(zone).date(),
+            ends_on=body.ends_on,
+            status="active",
+            created_by=self.user.id,
+            created_at=now,
+            updated_at=now,
+        )
+        self._check_dates(group)
+        self._reject_clash(group, leaders, now)
+        self.session.add(group)
+        self.session.flush()
+        self.repo.set_leaders(group.id, leaders)
+        return group
+
+    def update(
+        self, group_id: str, body: UpdateGroupRequest, now: datetime
+    ) -> tuple[GroupRow, Access]:
+        group, before = self.open(group_id, lock=True)
+        self._require_active(group)
+        changes = body.model_dump(exclude_unset=True, exclude={"leader_ids"})
+        for name, value in changes.items():
+            setattr(group, name, value.strip() if name == "name" else value)
+        if "kind" in changes:
+            group.note_shape = note_shape(group.kind)
+        self._check_dates(group)
+        leaders = self._leaders(body.leader_ids) if body.leader_ids is not None else before
+        if leaders.keys() != before.keys() or changes.keys() & _WHEN:
+            self._reject_clash(group, leaders, now)
+        group.updated_at = now
+        access = Access()
+        if leaders != before:
+            self.repo.set_leaders(group.id, leaders)
+            patients = [m.patient_id for m in self.repo.members(group.id, before)]
+            for leader in leaders.keys() - before.keys():
+                access.granted += self._give(group.id, [leader], patients, now)
+            for leader in before.keys() - leaders.keys():
+                for patient in patients:
+                    access.ended += self._take(group.id, [leader], patient, now)
+        if "capacity" in changes:
+            self._fill(group, leaders)
+        self.session.flush()
+        return group, access
+
+    def end(self, group_id: str, now: datetime) -> GroupRow:
+        """Stop meeting. Members and grants stay, for notes still to be signed."""
+        group, _ = self.open(group_id, lock=True)
+        group.status = "ended"
+        group.updated_at = now
+        self.session.flush()
+        return group
+
+    # -- members ----------------------------------------------------------
+
+    def add_member(self, group_id: str, patient_id: str, now: datetime) -> tuple[str, Access]:
+        """Active when there is room, else last on the waitlist. Returns the status given."""
+        group, leaders = self.open(group_id, lock=True)
+        self._require_active(group)
+        members = self.repo.members(group.id, leaders)
+        if any(m.patient_id == patient_id for m in members):
+            raise ConflictError("This client is already in the group", code="ALREADY_MEMBER")
+        active = sum(m.status == "active" for m in members)
+        waiting = [m.waitlist_position or 0 for m in members if m.status == "waitlisted"]
+        access = Access(granted=self._give(group.id, leaders, [patient_id], now))
+        if active < group.capacity:
+            self.repo.add_member(group.id, patient_id, "active", None, now)
+            return "active", access
+        self.repo.add_member(group.id, patient_id, "waitlisted", max(waiting, default=0) + 1, now)
+        return "waitlisted", access
+
+    def remove_member(self, group_id: str, patient_id: str, now: datetime) -> Access:
+        """The member leaves; the first on the waitlist takes a freed place."""
+        group, leaders = self.open(group_id, lock=True)
+        member = next(
+            (m for m in self.repo.members(group.id, leaders) if m.patient_id == patient_id), None
+        )
+        if member is None:
+            raise NotFoundError("This client is not in the group", code="NOT_A_MEMBER")
+        self.repo.set_member(member.id, leaders, status="left", left_at=now, waitlist_position=None)
+        access = Access(ended=self._take(group.id, leaders, patient_id, now))
+        self._fill(group, leaders)
+        return access
+
+    def _fill(self, group: GroupRow, leaders: dict[str, str]) -> None:
+        members = self.repo.members(group.id, leaders)
+        room = group.capacity - sum(m.status == "active" for m in members)
+        for member in [m for m in members if m.status == "waitlisted"][: max(room, 0)]:
+            self.repo.set_member(member.id, leaders, status="active", waitlist_position=None)
+
+    # -- leaders' chart access -------------------------------------------
+
+    def _give(
+        self, group_id: str, leaders: Iterable[str], patients: list[str], now: datetime
+    ) -> list[tuple[str, str]]:
+        given = []
+        for patient in patients:
+            held = live_grants(self.session, list(leaders), patient)
+            for leader in leaders:
+                if leader not in held:
+                    grant(self.session, leader, [patient], ClinicianRole.CO_TREATING, group_id, now)
+                    given.append((leader, patient))
+        return given
+
+    def _take(
+        self, group_id: str, leaders: Iterable[str], patient: str, now: datetime
+    ) -> list[tuple[str, str]]:
+        """End the group's own grant for each leader, or hand it to another group they lead."""
+        ended: list[tuple[str, str]] = []
+        for leader in leaders:
+            if not self._holds_group_grant(leader, patient, group_id):
+                continue
+            others = self.repo.other_groups_with(leader, patient, group_id)
+            if others:
+                grant(self.session, leader, [patient], ClinicianRole.CO_TREATING, others[0], now)
+            elif expire(self.session, patient, leader, now):
+                ended.append((leader, patient))
+        return ended
+
+    def _holds_group_grant(self, leader: str, patient: str, group_id: str) -> bool:
+        rows = read_once_as(
+            self.session,
+            principal="app.current_user_id",
+            value=leader,
+            statement=select(PatientClinicianRow.patient_id).where(
+                PatientClinicianRow.patient_id == patient,
+                PatientClinicianRow.user_id == leader,
+                PatientClinicianRow.granted_by == group_id,
+                PatientClinicianRow.role == ClinicianRole.CO_TREATING.value,
+                grant_in_force(),
+            ),
+        )
+        return bool(rows)
+
+    # -- meetings ---------------------------------------------------------
+
+    def sessions_in(self, start: datetime, end: datetime) -> list[GroupRow]:
+        """Write the caller's groups' meetings in range once; returns those groups."""
+        groups = [g for g in self.repo.list_groups(self.user.id) if g.status == "active"]
+        for group in groups:
+            self.repo.materialise(group.id, meetings(weekly(group), self.zone(group), start, end))
+        self.session.flush()
+        return list(self.repo.list_groups(self.user.id))
+
+    def _reject_clash(self, group: GroupRow, leaders: dict[str, str], now: datetime) -> None:
+        """409 naming the first meeting in the next 12 weeks a leader has an appointment over."""
+        zone = self.zone(group)
+        cancelled = self.repo.cancelled_starts(group.id)
+        ahead = [
+            m
+            for m in meetings(weekly(group), zone, now, now + CLASH_HORIZON)
+            if m.start_at not in cancelled
+        ]
+        if not ahead:
+            return
+        for leader in leaders:
+            booked = read_once_as(
+                self.session,
+                principal="app.current_user_id",
+                value=leader,
+                statement=select(AppointmentRow.start_at, AppointmentRow.end_at).where(
+                    AppointmentRow.user_id == leader,
+                    AppointmentRow.status != "cancelled",
+                    AppointmentRow.start_at < ahead[-1].end_at,
+                    AppointmentRow.end_at > ahead[0].start_at,
+                ),
+            )
+            clash = _first_clash(ahead, [(row[0], row[1]) for row in booked])
+            if clash is not None:
+                when = clash.start_at.astimezone(zone)
+                raise ConflictError(
+                    f"A leader has an appointment on {when:%A %-d %B %Y} at "
+                    f"{when:%-I:%M %p}, when this group meets",
+                    code="LEADER_BOOKED",
+                )
+
+    # -- checks -----------------------------------------------------------
+
+    def _leaders(self, ids: Iterable[uuid.UUID]) -> dict[str, str]:
+        members = set(practice_clinicians(self.session, self.schema))
+        leaders: dict[str, str] = {}
+        for user_id in map(str, ids):
+            if user_id not in members:
+                raise UnprocessableEntityError(
+                    "A leader must be a clinician in this practice", code="NOT_A_CLINICIAN"
+                )
+            leaders.setdefault(user_id, "co_lead" if leaders else "lead")
+        return leaders
+
+    def _group_fee(self) -> int:
+        fee = self.session.execute(
+            select(AppointmentTypeRow.default_fee_cents)
+            .where(
+                AppointmentTypeRow.user_id == self.user.id,
+                AppointmentTypeRow.cpt == GROUP_SERVICE_CODE,
+                AppointmentTypeRow.default_fee_cents.is_not(None),
+            )
+            .order_by(AppointmentTypeRow.name)
+            .limit(1)
+        ).scalar_one_or_none()
+        return fee or 0
+
+    @staticmethod
+    def _check_dates(group: GroupRow) -> None:
+        if group.ends_on is not None and group.ends_on < group.starts_on:
+            raise UnprocessableEntityError(
+                "The last date is before the first", code="ENDS_BEFORE_START"
+            )
+
+    @staticmethod
+    def _require_active(group: GroupRow) -> None:
+        if group.status != "active":
+            raise ConflictError("This group has ended", code="GROUP_ENDED")
+
+
+def _first_clash(ahead: list[Meeting], booked: list[tuple[datetime, datetime]]) -> Meeting | None:
+    for meeting in ahead:
+        if any(start < meeting.end_at and end > meeting.start_at for start, end in booked):
+            return meeting
+    return None
+
+
+def meeting_led_by(
+    session: Session, user_id: str, start: datetime, end: datetime
+) -> datetime | None:
+    """Start of a live meeting of an active group *user_id* leads, overlapping ``[start, end)``."""
+    repo = GroupRepository(session)
+    for group in repo.list_groups(user_id):
+        if group.status != "active":
+            continue
+        cancelled = repo.cancelled_starts(group.id)
+        zone = clinician_zone(session, group.created_by)
+        for meeting in meetings(weekly(group), zone, start, end):
+            if meeting.start_at not in cancelled:
+                return meeting.start_at
+    return None

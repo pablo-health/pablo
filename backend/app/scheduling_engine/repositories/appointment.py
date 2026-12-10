@@ -94,6 +94,18 @@ class AppointmentRepository(ABC):
         itself.
         """
 
+    def group_meeting_clash(
+        self,
+        user_id: str,  # noqa: ARG002 — no groups outside the database
+        start: datetime,  # noqa: ARG002
+        end: datetime,  # noqa: ARG002
+    ) -> datetime | None:
+        """Start of a meeting of a group *user_id* leads that overlaps ``[start, end)``.
+
+        Groups live only in the database, so a store without one has no meetings.
+        """
+        return None
+
     def count_by_range(
         self,
         user_id: str,
