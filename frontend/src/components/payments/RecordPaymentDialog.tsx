@@ -20,7 +20,7 @@
  * "For" names the signed, unbilled visit being paid, which settles it. Only
  * the visit's full rate can settle it (the server refuses anything else), so
  * a different amount moves the choice to "No specific visit". A visit with a
- * claim open is not offered: the payer's answer bills the client's share.
+ * claim past draft is not offered: the payer's answer bills the client's share.
  */
 
 "use client"
@@ -90,14 +90,15 @@ interface PayableVisit {
   rateCents: number
 }
 
-/** This client's signed, unbilled visits that have a rate and no open claim, oldest first. */
+/** This client's signed, unbilled visits that have a rate and no claim past draft, oldest first. */
 function usePayableVisits(patientId: string): PayableVisit[] {
   const { data } = useUnbilledQueue()
   return useMemo(() => {
     const visits: PayableVisit[] = []
     for (const item of data?.items ?? []) {
       if (item.patient_id !== patientId || !item.appointment_id || !item.amount_cents) continue
-      if (item.claim !== null && item.claim.frequency_code !== "8") continue
+      const claim = item.claim
+      if (claim !== null && claim.frequency_code !== "8" && claim.state !== "draft") continue
       visits.push({
         appointmentId: item.appointment_id,
         sessionDate: item.session_date,

@@ -300,9 +300,15 @@ def open_claim_on_visit(claims: ClaimRepository, appointment_id: str) -> Claim |
     """The visit's newest claim while the payer may still bill the client a share of it.
 
     A void or a paid claim is not open: a void leaves the visit self-pay, and paid is settled.
+    Nor is a draft: no payer has it, and a draft cannot be voided to take self-pay instead.
     """
     claim = claims.latest_by_appointment([appointment_id]).get(appointment_id)
-    if claim is None or claim.frequency_code == "8" or claim.state not in OPEN_STATES:
+    if (
+        claim is None
+        or claim.frequency_code == "8"
+        or claim.state == "draft"
+        or claim.state not in OPEN_STATES
+    ):
         return None
     return claim
 

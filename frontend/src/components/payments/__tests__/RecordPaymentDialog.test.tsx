@@ -236,23 +236,29 @@ describe("RecordPaymentDialog", () => {
       expect(data.appointment_id).toBeUndefined()
     })
 
-    function withClaim(appointmentId: string, sessionDate: string, frequencyCode: string) {
+    function withClaim(
+      appointmentId: string,
+      sessionDate: string,
+      frequencyCode: string,
+      state = "submitted",
+    ) {
       return {
         ...unbilled(appointmentId, sessionDate, 15_000),
         has_coverage: true,
         claim: {
           id: `claim-${appointmentId}`,
           control_number: "C1",
-          state: "submitted",
+          state,
           frequency_code: frequencyCode,
         },
       }
     }
 
-    it("does not offer a visit whose claim is open, and offers one whose claim was voided", async () => {
+    it("does not offer a visit whose claim is open, and offers a voided or draft one", async () => {
       mockUnbilled = [
         withClaim("appt-claim", "2026-03-01T15:00:00Z", "1"),
         withClaim("appt-void", "2026-03-02T15:00:00Z", "8"),
+        withClaim("appt-draft", "2026-04-01T15:00:00Z", "1", "draft"),
         unbilled("appt-self", "2026-05-01T15:00:00Z", 12_000),
       ]
       const user = userEvent.setup()
@@ -266,6 +272,7 @@ describe("RecordPaymentDialog", () => {
       const options = (await screen.findAllByRole("option")).map((o) => o.textContent)
       expect(options).toEqual([
         "Mar 2, 2026 · $150.00",
+        "Apr 1, 2026 · $150.00",
         "May 1, 2026 · $120.00",
         "No specific visit",
       ])

@@ -1164,11 +1164,18 @@ class TestCopay:
 
         assert response.json()["claim_id"] is None
 
-    def test_a_full_rate_charge_after_a_void_is_not_linked_to_the_claim(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("state", "frequency_code"), [("submitted", "8"), ("draft", "1")], ids=["void", "draft"]
+    )
+    def test_a_full_rate_charge_after_a_void_or_on_a_draft_is_a_session(
+        self, monkeypatch: pytest.MonkeyPatch, state: str, frequency_code: str
     ) -> None:
         claims = _FakeClaims(
-            claim_fixture(frequency_code="8", lines=[line_fixture(appointment_id=_APPOINTMENT_ID)])
+            claim_fixture(
+                state=state,
+                frequency_code=frequency_code,
+                lines=[line_fixture(appointment_id=_APPOINTMENT_ID)],
+            )
         )
         client = _client(
             _FakePayments(_stored_card()),
@@ -1185,7 +1192,7 @@ class TestCopay:
         assert response.json()["kind"] == "session"
         assert response.json()["claim_id"] is None
 
-    @pytest.mark.parametrize("state", ["draft", "submitted", "payer_accepted", "denied"])
+    @pytest.mark.parametrize("state", ["validated", "submitted", "payer_accepted", "denied"])
     def test_a_full_rate_charge_on_a_visit_with_an_open_claim_is_409(self, state: str) -> None:
         """The remittance bills the client's share; a full-rate bill beside it bills twice."""
         payments = _FakePayments(_stored_card())

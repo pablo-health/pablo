@@ -448,7 +448,7 @@ def _remit(
 
 
 @pytest.mark.parametrize(
-    "state", ["submitted", "ch_accepted", "payer_accepted", "rejected", "draft"]
+    "state", ["validated", "in_review", "submitted", "ch_accepted", "payer_accepted", "rejected"]
 )
 def test_with_a_claim_open_the_payment_is_not_a_visit_bill(
     harness: PipelineHarness, state: str
@@ -519,8 +519,14 @@ def test_a_payment_after_a_denial_pays_the_share_already_billed(harness: Pipelin
     assert patient_balance(payments.charges).balance_cents == 0
 
 
-def test_a_voided_claim_leaves_the_visit_self_pay(harness: PipelineHarness) -> None:
-    _claim_on_visit(harness, "submitted", frequency_code="8")
+@pytest.mark.parametrize(
+    ("state", "frequency_code"), [("submitted", "8"), ("draft", "1")], ids=["void", "draft"]
+)
+def test_a_void_or_draft_claim_leaves_the_visit_self_pay(
+    harness: PipelineHarness, state: str, frequency_code: str
+) -> None:
+    """A draft is with no payer, and the void route refuses it, so it must not block self-pay."""
+    _claim_on_visit(harness, state, frequency_code=frequency_code)
     payments = _FakePayments()
     client, _ = _visit_client(payments, claims=harness.claims)
 
