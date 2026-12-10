@@ -43,6 +43,8 @@ export interface ChargeAmountResponse {
   application_fee_bps: number
   /** That fee on `amount_cents`; `null` when the amount is. */
   application_fee_cents: number | null
+  /** The caller's role does not show rates: `amount_cents` is `null`, so ask for one. */
+  rate_hidden?: boolean
 }
 
 export interface CreateChargeRequest {

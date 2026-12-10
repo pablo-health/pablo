@@ -33,6 +33,7 @@ from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..models.claims import FindingResponse
 from ..models.superbill import SuperbillRefusedResponse
+from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -120,6 +121,7 @@ def generate_superbill(
             detail="The period's end date is before its start date.",
         )
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     people = people_words_for(user.id, users, clinician_profiles)
     generated_at = utc_now()
     includes_diagnosis = patient.superbill_includes_diagnosis

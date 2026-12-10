@@ -1501,6 +1501,7 @@ class TestChargeAmountPreview:
             "currency": DEFAULT_CHARGE_CURRENCY,
             "application_fee_bps": 0,
             "application_fee_cents": 0,
+            "rate_hidden": False,
         }
 
     def test_previews_the_appointment_types_default_fee(self) -> None:

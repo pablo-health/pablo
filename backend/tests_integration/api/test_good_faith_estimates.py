@@ -30,6 +30,7 @@ from app.db.platform_models import PlatformUserRow, PracticeRow
 from app.db.provisioning import create_practice_schema
 from app.models import User
 from app.models.audit import AuditAction
+from app.permissions import clinician_roles
 from app.repositories import (
     get_clinician_profile_repository,
     get_patient_repository,
@@ -335,6 +336,7 @@ def api(session: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     audit_repo = InMemoryAuditRepository()
     acting: dict[str, Any] = {"patient": None, "session": session}
     monkeypatch.setattr(routes, "get_db_session", lambda: acting["session"])
+    monkeypatch.setattr(clinician_roles, "get_db_session", lambda: acting["session"])
     overrides: dict[Any, Any] = {
         require_baa_acceptance: lambda: _USER,
         get_patient_repository: lambda: PostgresPatientRepository(session),

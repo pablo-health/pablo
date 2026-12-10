@@ -358,4 +358,14 @@ describe("UnbilledQueue for a practice that takes no cards", () => {
     expect(screen.queryByRole("link", { name: "Charge card" })).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: "Record payment" })).not.toBeInTheDocument()
   })
+
+  it("says the rate is not shown, not that none is set, for a role that hides it", () => {
+    useUnbilledQueue.mockReturnValue({
+      data: { items: [item({ amount_cents: null, rate_hidden: true })] },
+      isLoading: false,
+    })
+    render(<UnbilledQueue />)
+    expect(screen.getByText("Rate not shown")).toBeInTheDocument()
+    expect(screen.queryByText("No rate set")).not.toBeInTheDocument()
+  })
 })

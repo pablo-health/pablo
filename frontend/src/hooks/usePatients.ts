@@ -56,12 +56,17 @@ export function usePatient(
 }
 
 /**
- * Whether the caller's role on this client allows `ability`. Until the chart
- * has loaded every control shows; the server refuses what the role does not allow.
+ * Whether the caller's role on this client allows `ability`. Until the chart has
+ * loaded this answers `untilLoaded`: true shows every control and lets the server
+ * refuse; false holds back a read the role may not be allowed to make.
  */
-export function usePatientAbility(patientId: string, ability: PatientAbility): boolean {
-  const { data } = usePatient(patientId)
-  return allows(data, ability)
+export function usePatientAbility(
+  patientId: string,
+  ability: PatientAbility,
+  { untilLoaded = true }: { untilLoaded?: boolean } = {},
+): boolean {
+  const { data } = usePatient(patientId, undefined, { enabled: !!patientId })
+  return data === undefined ? untilLoaded : allows(data, ability)
 }
 
 export function allows(patient: PatientResponse | undefined, ability: PatientAbility): boolean {

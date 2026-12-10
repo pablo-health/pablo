@@ -20,7 +20,6 @@ import { useState } from "react"
 import Link from "next/link"
 import {
   AlertCircle,
-  Banknote,
   Check,
   CreditCard,
   FileText,
@@ -52,7 +51,7 @@ import {
 import type { ChargeResponse, VisitBalanceResponse } from "@/types/payments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { ChargePreviewError } from "./ChargePreviewError"
-import { RecordPaymentDialog } from "./RecordPaymentDialog"
+import { RecordPaymentAction } from "./RecordPaymentDialog"
 import { SuperbillDialog } from "./SuperbillDialog"
 import { WriteOffDialog } from "./WriteOffDialog"
 
@@ -78,10 +77,10 @@ export function BalanceTab({ patientId }: BalanceTabProps) {
   const [statementError, setStatementError] = useState<string | null>(null)
   const [downloading, setDownloading] = useState(false)
   const [writeOffOpen, setWriteOffOpen] = useState(false)
-  const [recordPaymentOpen, setRecordPaymentOpen] = useState(false)
   const [superbillOpen, setSuperbillOpen] = useState(false)
 
-  if (balance.isLoading) {
+  // Pending, not only loading: the read waits for the chart to say the role shows amounts.
+  if (balance.isLoading || balance.isPending) {
     return (
       <div className="space-y-2">
         <Skeleton className="h-10 w-full" />
@@ -181,12 +180,7 @@ export function BalanceTab({ patientId }: BalanceTabProps) {
               at all: this is money that has already changed hands, and a
               client paying ahead for a block of sessions owes nothing at the
               moment they hand over the cheque. */}
-          {!readOnly && (
-            <Button variant="outline" onClick={() => setRecordPaymentOpen(true)}>
-              <Banknote className="mr-2 h-4 w-4" />
-              Record payment
-            </Button>
-          )}
+          <RecordPaymentAction patientId={patientId} balanceCents={owed} />
           {!readOnly && !cardsUnavailable && owed > 0 && (
             <Button
               onClick={handleCharge}
@@ -254,14 +248,6 @@ export function BalanceTab({ patientId }: BalanceTabProps) {
         open={superbillOpen}
         onOpenChange={setSuperbillOpen}
       />
-      {!readOnly && (
-        <RecordPaymentDialog
-          patientId={patientId}
-          balanceCents={owed}
-          open={recordPaymentOpen}
-          onOpenChange={setRecordPaymentOpen}
-        />
-      )}
     </div>
   )
 }

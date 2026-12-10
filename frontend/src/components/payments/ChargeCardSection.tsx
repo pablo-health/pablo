@@ -167,8 +167,9 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
             className="max-w-40"
           />
           <p className="text-xs text-neutral-500">
-            No rate is set for this {people.one}, so there is nothing to charge by
-            default.
+            {amount.data?.rate_hidden
+              ? `Your role with this ${people.one} doesn't show their rate. Enter the amount to charge.`
+              : `No rate is set for this ${people.one}, so there is nothing to charge by default.`}
           </p>
         </div>
       )}
