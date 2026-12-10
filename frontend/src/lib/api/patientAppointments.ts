@@ -81,13 +81,13 @@ export interface PatientSlot {
   duration_minutes: number
 }
 
-/** A kind of appointment the practice lets its patients book. */
 /** One day's openings, and the furthest day ahead the window they were listed in reaches. */
 export interface PatientSlotPage {
   slots: PatientSlot[]
   maxHorizonDays: number
 }
 
+/** A kind of appointment the practice lets its patients book. */
 export interface PatientBookableType {
   name: string
   duration_minutes: number
