@@ -97,6 +97,7 @@ from ..repositories.patient_payment import PaymentAlreadyInFlightError
 from ..scheduling_engine.services.rate_resolver import resolve_rate_cents
 from ..services import AuditService, get_audit_service
 from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
+from .billing_queue import visit_is_paid
 
 if TYPE_CHECKING:
     from ..models import Patient, User
@@ -579,11 +580,29 @@ def create_charge(
     attempt succeeded as an operation, it is the card that said no, and the
     clinician needs the ledger row and the reason rather than an exception that
     discards both.
+
+    422 for a ``session`` amount on a visit that is not the visit's rate, as
+    :func:`app.routes.patient_write_offs._check_visit_payment` does.
     """
     credentials = _require_credentials(tenant.practice_id)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
     if payload.appointment_id is not None:
         visit_on_client(appointments, payload.appointment_id, patient.id, user.id, visit_not_found)
+        if visit_is_paid(payments, payload.appointment_id):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, detail="This visit has already been paid."
+            )
+        # A visit's bill is its newest session attempt (balance.visit_bills), so a
+        # part-amount on the visit would replace the bill rather than pay toward it.
+        if payload.kind == "session" and payload.amount_cents is not None:
+            rate_cents = _effective_rate_cents(
+                patient, payload.appointment_id, user.id, appointments, appointment_types
+            )
+            if payload.amount_cents != rate_cents:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Charge a different amount without picking a visit.",
+                )
 
     card = payments.get_card_on_file(patient_id)
     if card is None or not card.chargeable:
@@ -807,10 +826,8 @@ def _bills_this_payment_clears(ledger: list[PatientCharge]) -> list[PatientCharg
     the bills a payment exists to clear: a payer said the client owes this
     much, and nothing on the row itself ever collects it.
 
-    A ``session`` row is deliberately not stamped. It is its own payment
-    attempt, so "which charge paid it" is already answered by its own status —
-    and a declined one is retried as a fresh session charge from the note,
-    which is a different act from paying down a balance.
+    A ``session`` row is not stamped: it is its own payment attempt, and a
+    declined one is retried as a fresh session charge on the same visit bill.
     """
     return [
         row for row in ledger if row.kind == "patient_resp" and row.settled_by_charge_id is None

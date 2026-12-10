@@ -73,6 +73,7 @@ from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..money import cents_to_dollars
+from ..payments.balance import visit_bills
 from .scrub import Finding
 from .service_codes import describe_service_code
 from .validation import missing_fields
@@ -100,10 +101,6 @@ class SuperbillRefusedError(Exception):
 #: without its amount, a dispute is money on hold, and a failure or a
 #: pending attempt is not a payment; none of those belong on a receipt.
 PAID_STATUS = "succeeded"
-
-#: The ledger kind that records what a visit was billed at. The statement
-#: reads the same kind for a visit with no claim, so the two documents agree.
-SESSION_KIND = "session"
 
 #: Appointment statuses that are not a visit: never agreed to, or called off.
 _NOT_A_VISIT: frozenset[str] = frozenset({"pending", "cancelled"})
@@ -417,16 +414,12 @@ def _visit_services(  # noqa: PLR0913 — the period, the clock and the records 
 ) -> list[_Service]:
     """A line for each visit in the period that no standing claim covers.
 
-    The fee is what the statement shows for the visit: its session charges on
+    The fee is what the statement shows for the visit: its session bill on
     the ledger, or — before the visit has been charged — the rate it would be
     charged at.
     """
-    billed: dict[str, int] = {}
-    for charge in charges:
-        if charge.kind == SESSION_KIND and charge.appointment_id is not None:
-            billed[charge.appointment_id] = billed.get(charge.appointment_id, 0) + (
-                charge.amount_cents
-            )
+    # The visit's bill, as the statement reads it, so the two documents agree.
+    billed = {visit: bill.amount_cents for (_, visit), bill in visit_bills(charges).items()}
     services: list[_Service] = []
     for appointment in appointments:
         if appointment.status in _NOT_A_VISIT or appointment.start_at > now:

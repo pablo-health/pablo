@@ -154,8 +154,10 @@ def test_a_write_off_smaller_than_the_bill_leaves_the_remainder_outstanding() ->
 
 
 def test_a_write_off_applies_to_the_oldest_bill_in_its_group_first() -> None:
+    # A patient_resp and a session bill: two session rows on one visit are
+    # attempts at one bill, not two bills.
     rows = [
-        _charge(kind="session", status="pending", amount_cents=5_000, age_days=50, charge_id="old"),
+        _charge(kind="patient_resp", amount_cents=5_000, age_days=50, charge_id="old"),
         _charge(kind="session", status="pending", amount_cents=5_000, age_days=5, charge_id="new"),
         _charge(kind="write_off", amount_cents=5_000, age_days=1, charge_id="wo"),
     ]
@@ -164,6 +166,19 @@ def test_a_write_off_applies_to_the_oldest_bill_in_its_group_first() -> None:
 
     assert _bucket_cents(report, "31-60") == 0
     assert _bucket_cents(report, "0-30") == 5_000
+
+
+def test_a_retried_visit_ages_from_its_first_attempt() -> None:
+    """A declined charge retried months later is still an old debt."""
+    rows = [
+        _charge(status="failed", amount_cents=15_000, age_days=100, charge_id="first"),
+        _charge(status="failed", amount_cents=15_000, age_days=5, charge_id="retry"),
+    ]
+
+    report = aging_report(rows, as_of=_NOW)
+
+    assert _bucket_cents(report, "90+") == 15_000
+    assert _bucket_cents(report, "0-30") == 0
 
 
 def test_loose_rows_from_different_patients_do_not_share_a_bucket_group() -> None:
@@ -205,15 +220,24 @@ def _reference_total_owed(charges: list[PatientCharge], as_of: datetime) -> int:
         groups[(charge.patient_id, charge.appointment_id)].append(charge)
 
     total = 0
-    for rows in groups.values():
+    for (_, visit), rows in groups.items():
+        sessions = [r for r in rows if r.kind == "session"]
+        newest = max(sessions, key=lambda r: (r.created_at, r.id)) if sessions else None
         owed = sorted(
-            (r for r in rows if r.kind in ("session", "patient_resp")),
+            (
+                r
+                for r in rows
+                if r.kind == "patient_resp"
+                or (r.kind == "session" and (visit is None or r is newest))
+            ),
             key=lambda r: r.created_at,
         )
+        arrived = any(r.status in ("succeeded", "disputed") for r in sessions)
         remaining = []
         for row in owed:
             if row.kind == "session":
-                remaining.append(0 if row.status in ("succeeded", "disputed") else row.amount_cents)
+                paid = arrived if visit is not None else row.status in ("succeeded", "disputed")
+                remaining.append(0 if paid else row.amount_cents)
             else:
                 remaining.append(0 if row.settled_by_charge_id is not None else row.amount_cents)
 

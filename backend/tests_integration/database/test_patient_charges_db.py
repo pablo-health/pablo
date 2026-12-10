@@ -641,6 +641,41 @@ class TestOnePendingPaymentPerClient:
         )
 
 
+class TestPaidChargeKinds:
+    """The status filter behind Unbilled and the per-visit payment guards."""
+
+    @pytest.mark.parametrize(
+        ("status", "paid"),
+        [
+            ("succeeded", True),
+            ("disputed", True),
+            ("pending", False),
+            ("failed", False),
+            ("refunded", False),
+            ("dispute_lost", False),
+        ],
+    )
+    def test_a_visit_is_paid_while_a_charge_holds_its_money(
+        self, armed_conn: Connection, patient_a: str, status: str, paid: bool
+    ) -> None:
+        from app.repositories.postgres.patient_payment import PostgresPatientPaymentRepository
+        from sqlalchemy.orm import Session as OrmSession
+
+        visit = str(uuid.uuid4())
+        params = _charge_params(patient_a, status=status)
+        armed_conn.execute(_INSERT_CHARGE, params)
+        armed_conn.execute(
+            text("UPDATE patient_charges SET appointment_id = CAST(:v AS uuid) WHERE id = :id"),
+            {"v": visit, "id": params["id"]},
+        )
+
+        kinds = PostgresPatientPaymentRepository(OrmSession(bind=armed_conn)).paid_charge_kinds(
+            [visit]
+        )
+
+        assert kinds == ({visit: {"session"}} if paid else {})
+
+
 class TestClaimForeignKey:
     """``claim_id`` points at a real claim, and a deleted claim never takes money with it."""
 

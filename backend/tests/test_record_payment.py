@@ -357,6 +357,41 @@ def test_a_visit_already_paid_is_409() -> None:
     assert len(payments.charges) == 1
 
 
+def _card_attempt(status: str) -> PatientCharge:
+    """An earlier card charge on the visit, at its rate, that ended in ``status``."""
+    return PatientCharge(
+        id=f"card-{status}",
+        patient_id=_PATIENT_ID,
+        appointment_id=_APPOINTMENT_ID,
+        kind="session",
+        amount_cents=15_000,
+        currency="usd",
+        status=status,
+        method="card",
+        created_by_user_id=_USER_ID,
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+
+@pytest.mark.parametrize("status", ["failed", "refunded", "dispute_lost"])
+def test_a_check_after_a_card_that_collected_nothing_settles_the_visit(status: str) -> None:
+    """The check pays the visit's one bill; the card attempt is not a second bill."""
+    payments = _FakePayments([_card_attempt(status)])
+    client, _ = _visit_client(payments)
+
+    assert _pay_visit(client).status_code == 200
+    assert patient_balance(payments.charges).balance_cents == 0
+
+
+def test_a_visit_with_a_disputed_charge_is_409() -> None:
+    """The bank holds the money until the dispute closes; paying again pays twice."""
+    payments = _FakePayments([_card_attempt("disputed")])
+    client, _ = _visit_client(payments)
+
+    assert _pay_visit(client).status_code == 409
+    assert len(payments.charges) == 1
+
+
 def test_a_visit_whose_claim_was_paid_is_409() -> None:
     payments = _FakePayments()
     client, _ = _visit_client(payments, claims=_claims_on(_APPOINTMENT_ID, state="paid"))

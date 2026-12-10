@@ -931,8 +931,9 @@ def _reply_in_reply_to(w: _World) -> _Built:
 
 def _charge_appointment(w: _World) -> _Built:
     a, b = w.seed.avery, w.seed.blake
-    control_appt = w.appointment(_AVERY)
-    target = w.appointment(_AVERY)
+    priced = w.appointment_type(_AVERY, fee_cents=15000)
+    control_appt = w.appointment(_AVERY, priced)
+    target = w.appointment(_AVERY, priced)
 
     def body(appt: str) -> dict[str, Any]:
         return {"kind": "session", "amount_cents": 15000, "appointment_id": appt}

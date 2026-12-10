@@ -203,10 +203,11 @@ class PatientPaymentRepository(ABC):
         """
 
     @abstractmethod
-    def succeeded_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
-        """The kinds of succeeded charge on each appointment, keyed by id.
+    def paid_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
+        """The kinds of charge holding money on each appointment, keyed by id.
 
-        Appointments with no succeeded charge are absent. Kinds rather than a
+        Succeeded or disputed: a disputed visit is not offered for payment
+        again. Appointments with no such charge are absent. Kinds rather than a
         boolean because a session charge settles the visit while a copay is a
         part payment; the unbilled queue makes that judgement, not this query.
         """
