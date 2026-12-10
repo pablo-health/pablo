@@ -68,6 +68,20 @@ interface Scenario {
   answeredBy?: string
 }
 
+/**
+ * What a client pays, as the report reads it from the captured active 271
+ * (eligibility_271_active.json). Its copays are all scoped to other service
+ * types (physical therapy, specialist, urgent care), which the summary never
+ * reads for a psychotherapy visit, so the only amount is the plan-level
+ * deductible: $0 left. The CARVEOUT administrator's pass and THINMH's A6 pass
+ * answer with the same 271.
+ */
+const AMOUNTS = String.raw`Deductible \$0\.00 left\.`
+const ACTIVE_ACTION = new RegExp(String.raw`^Plan active as of [^ ]+\. ${AMOUNTS}$`)
+const CARVEOUT_ACTION = new RegExp(
+  String.raw`^Mental health is handled by EXAMPLE BEHAVIORAL HEALTH\. ${AMOUNTS}$`,
+)
+
 /** One client per answer the refresh sorts; the member id says which. */
 const SCENARIOS: Scenario[] = [
   {
@@ -76,7 +90,7 @@ const SCENARIOS: Scenario[] = [
     memberId: "ACTIVECOPAY",
     relationship: "self",
     group: "active",
-    action: /^Plan active as of .+\. Collect copay of \$/,
+    action: ACTIVE_ACTION,
     answeredBy: "Answered on the first check",
   },
   {
@@ -109,7 +123,7 @@ const SCENARIOS: Scenario[] = [
     memberId: "CARVEOUT",
     relationship: "self",
     group: "carveout",
-    action: /^Mental health is handled by EXAMPLE BEHAVIORAL HEALTH\. Collect copay of \$/,
+    action: CARVEOUT_ACTION,
     answeredBy: "Answered by the mental-health administrator",
   },
   {
@@ -126,7 +140,7 @@ const SCENARIOS: Scenario[] = [
     memberId: "THINMH",
     relationship: "self",
     group: "active",
-    action: /^Plan active as of .+\. Collect copay of \$/,
+    action: ACTIVE_ACTION,
     answeredBy: "Answered on a second service type",
   },
   {
