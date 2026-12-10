@@ -16,6 +16,8 @@ The rules, once, here:
   attempt leaves several. Only the newest one on a visit is owed
   (:func:`visit_bills`); every attempt still counts on the collected side.
   Two that both collected then read as a refund owed, not as nothing.
+  A declined ``session`` row on no visit bills nothing: no later attempt can
+  replace it, so a decline and its retry would otherwise bill twice.
 
   Getting that backwards is the bug this module had first. If a paid bill
   stopped being owed, a ``session`` row — both the bill and its own payment
@@ -58,6 +60,7 @@ if TYPE_CHECKING:
 
     from ..models.coverage import Payer
     from ..models.payments import PatientCharge
+    from ..repositories.patient_payment import PatientPaymentRepository
 
 
 def outcome_is_known(payer: Payer | None) -> bool:
@@ -87,6 +90,12 @@ OWED_KINDS = frozenset({"session", "patient_resp"})
 
 #: The kind that is a visit's bill and its own payment attempt at once.
 SESSION_KIND = "session"
+
+#: The charge kinds that mean a visit has been paid for. Only the full-rate
+#: session charge does: a copay is a part payment on a visit the payer has yet
+#: to be billed for, and the remaining kinds are money facts about a visit that
+#: was already claimed.
+SETTLING_CHARGE_KINDS = frozenset({SESSION_KIND})
 
 #: Kinds that represent money the client actually handed over.
 _COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
@@ -148,6 +157,12 @@ class _Bucket:
     credited: int = 0
 
 
+def visit_is_paid(payments: PatientPaymentRepository, appointment_id: str) -> bool:
+    """A session charge holds money for the visit: succeeded, or disputed until it resolves."""
+    kinds = payments.paid_charge_kinds([appointment_id]).get(appointment_id, set())
+    return bool(kinds & SETTLING_CHARGE_KINDS)
+
+
 def visit_bills(charges: Iterable[PatientCharge]) -> dict[tuple[str, str], PatientCharge]:
     """The ``session`` row that bills each visit, keyed by ``(patient_id, appointment_id)``.
 
@@ -167,10 +182,13 @@ def visit_bills(charges: Iterable[PatientCharge]) -> dict[tuple[str, str], Patie
 def is_owed(charge: PatientCharge, bills: dict[tuple[str, str], PatientCharge]) -> bool:
     """A bill, whether or not it has since been paid.
 
-    Does NOT consult ``status`` or ``settled_by_charge_id``: dropping a paid
-    bill while keeping its payment drives the balance below zero.
+    Does NOT consult ``settled_by_charge_id``, nor ``status`` beyond a
+    declined attempt on no visit: dropping a paid bill while keeping its payment
+    drives the balance below zero.
     """
-    if charge.kind == SESSION_KIND and charge.appointment_id is not None:
+    if charge.kind == SESSION_KIND:
+        if charge.appointment_id is None:
+            return charge.status != "failed"
         return bills[(charge.patient_id, charge.appointment_id)].id == charge.id
     return charge.kind in OWED_KINDS
 

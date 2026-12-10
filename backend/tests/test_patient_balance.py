@@ -186,12 +186,32 @@ def test_session_rows_on_two_visits_are_two_bills() -> None:
 def test_a_session_charge_on_no_visit_is_its_own_bill() -> None:
     summary = patient_balance(
         [
-            _charge(status="failed", charge_id="a", appointment_id=None, minute=0),
-            _charge(status="failed", charge_id="b", appointment_id=None, minute=5),
+            _charge(status="pending", charge_id="a", appointment_id=None, minute=0),
+            _charge(status="pending", charge_id="b", appointment_id=None, minute=5),
         ]
     )
 
     assert summary.owed_cents == 20_000
+
+
+def test_a_decline_then_a_retry_on_no_visit_leaves_nothing_owing() -> None:
+    """No later attempt replaces a visit-less row, so a declined one must not bill."""
+    summary = patient_balance(
+        [
+            _charge(status="failed", charge_id="declined", appointment_id=None, minute=0),
+            _charge(status="succeeded", charge_id="retry", appointment_id=None, minute=5),
+        ]
+    )
+
+    assert (summary.owed_cents, summary.collected_cents) == (10_000, 10_000)
+    assert summary.balance_cents == 0
+
+
+def test_a_declined_patient_resp_is_still_owed() -> None:
+    """Only a card attempt can be declined; a payer's bill is a bill whatever its status says."""
+    summary = patient_balance([_charge(kind="patient_resp", status="failed", appointment_id=None)])
+
+    assert summary.owed_cents == 10_000
 
 
 def test_a_succeeded_copay_is_collected_but_never_owed() -> None:
