@@ -48,6 +48,7 @@ from ..models.billing_queue import (
     UnbilledQueueResponse,
     UnbilledSessionItem,
 )
+from ..payments.balance import SETTLING_CHARGE_KINDS
 from ..payments.copay import copay_cents
 from ..permissions.clinician_roles import rate_visible
 from ..repositories import (
@@ -72,20 +73,6 @@ if TYPE_CHECKING:
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
 
 router = APIRouter(prefix="/api/billing", tags=["billing"])
-
-#: The charge kinds that mean this visit has been paid for and the row can
-#: go. Only the full-rate session charge does: a copay is a part payment on
-#: a visit the payer has yet to be billed for, and the remaining ledger
-#: kinds (a remittance's patient responsibility, an adjustment, a write-off,
-#: a credit) are money facts about a visit that was already claimed.
-_SETTLING_CHARGE_KINDS = frozenset({"session"})
-
-
-def visit_is_paid(payments: PatientPaymentRepository, appointment_id: str) -> bool:
-    """A session charge holds money for the visit: succeeded, or disputed until it resolves."""
-    kinds = payments.paid_charge_kinds([appointment_id]).get(appointment_id, set())
-    return bool(kinds & _SETTLING_CHARGE_KINDS)
-
 
 #: An order of magnitude above a busy year's unbilled sessions. The queue
 #: surfaces recent unbilled work, not a full practice history, so this caps
@@ -120,7 +107,7 @@ def get_unbilled_sessions(
     settled_appointment_ids = {
         appointment_id
         for appointment_id, kinds in paid_kinds.items()
-        if kinds & _SETTLING_CHARGE_KINDS
+        if kinds & SETTLING_CHARGE_KINDS
     }
     # The newest claim on each visit. A paid one settles the visit the way a
     # succeeded charge does; anything else keeps the row, showing where the

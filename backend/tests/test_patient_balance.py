@@ -138,6 +138,21 @@ def test_a_card_retry_after_a_decline_leaves_one_bill() -> None:
     assert [v.owed_cents for v in summary.by_visit] == [10_000]
 
 
+def test_a_paid_retry_after_a_decline_settles_the_visit() -> None:
+    summary = patient_balance(
+        [
+            _charge(status="failed", charge_id="declined", minute=0),
+            _charge(status="succeeded", charge_id="retry", minute=5),
+        ]
+    )
+
+    assert (summary.owed_cents, summary.collected_cents, summary.balance_cents) == (
+        10_000,
+        10_000,
+        0,
+    )
+
+
 def test_a_new_charge_after_a_refund_settles_the_visit() -> None:
     summary = patient_balance(
         [
@@ -192,6 +207,13 @@ def test_a_session_charge_on_no_visit_is_its_own_bill() -> None:
     )
 
     assert summary.owed_cents == 20_000
+
+
+def test_a_declined_patient_resp_is_still_owed() -> None:
+    """Only a card attempt can be declined; a payer's bill is a bill whatever its status says."""
+    summary = patient_balance([_charge(kind="patient_resp", status="failed", appointment_id=None)])
+
+    assert summary.owed_cents == 10_000
 
 
 def test_a_succeeded_copay_is_collected_but_never_owed() -> None:

@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from app.claims import eligibility_refresh
@@ -21,7 +22,13 @@ from app.claims.clearinghouse import (
     ClearinghouseError,
     ClearinghouseUnavailableError,
 )
-from app.claims.eligibility_refresh import UNCONFIRMED, collect, fail_run, start_run
+from app.claims.eligibility_refresh import (
+    UNCONFIRMED,
+    RefreshInterruptedError,
+    collect,
+    fail_run,
+    start_run,
+)
 from app.claims.eligibility_refresh_report import report_view
 from app.db.eligibility_refresh_models import EligibilityRefreshRunRow
 from app.db.models import PatientCoverageRow
@@ -41,8 +48,11 @@ from tests_integration.api.test_eligibility_refresh import (  # noqa: F401 — f
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from app.claims.eligibility import EligibilityDeps
     from app.claims.stedi import StediClearinghouseClient
+    from app.models.coverage import Payer
     from app.models.eligibility_refresh import BatchCheck
     from sqlalchemy.orm import Session
 
@@ -108,6 +118,7 @@ class _Refusing(_Batches):
         self.attempts = 0
 
     def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        self._assert_released()
         self.attempts += 1
         if self.attempts <= self.refusals:
             raise ClearinghouseBatchNotAcceptedError("refused")
@@ -151,6 +162,7 @@ class _KeyRefused(_Batches):
         self.attempts = 0
 
     def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        self._assert_released()
         self.attempts += 1
         raise ClearinghouseAccessDeniedError("the vendor refused the key: 401")
 
@@ -176,6 +188,7 @@ class _Unconfirmed(_Batches):
         self.attempts = 0
 
     def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        self._assert_released()
         self.attempts += 1
         if self.attempts == 1:
             raise self.error
@@ -256,3 +269,175 @@ def test_an_abandoned_pass_reports_an_unconfirmed_check_as_unconfirmed(
 
     fail_run(session, run_id, _START, "The admin who started this refresh left.")
     assert _report_codes(session, run_id, cov) == {"unsure": UNCONFIRMED, "sent": "no_answer"}
+
+
+class _TaskKilledError(Exception):
+    """The worker process dies: its open transaction goes with it."""
+
+
+def _dies_once_at(monkeypatch: pytest.MonkeyPatch, name: str, nth: int) -> None:
+    """The task dies at the ``nth`` call of the engine's ``name``, and only then."""
+    real = getattr(eligibility_refresh, name)
+    calls = 0
+
+    def dying(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == nth:
+            raise _TaskKilledError
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(eligibility_refresh, name, dying)
+
+
+def _killed_collect(db: Session, deps: EligibilityDeps, die: Callable[[], None]) -> str:
+    """Start a run whose submit is refused, kill the task that sends it, retry to the end."""
+    run, _ = start_run(db, deps, _USER, _START)
+    run_id = run.id
+    db.commit()  # the start request ends
+    die()
+    with pytest.raises(_TaskKilledError):
+        collect(db, deps, _USER, run_id, _START + timedelta(minutes=5))
+    db.rollback()
+    # The queue retries the task until the run settles.
+    assert _collect_until_settled(db, deps, run_id, _START) == "complete"
+    return run_id
+
+
+class _DiesAsTheSecondBatchIsTaken(_Refusing):
+    def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        batch_id = super().submit_eligibility_batch(checks, name=name)
+        if self.attempts == 3:
+            raise _TaskKilledError
+        return batch_id
+
+
+def test_a_task_killed_during_a_submit_never_sends_that_batch_again(
+    session: Session,  # noqa: F811 — the imported fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(eligibility_refresh, "BATCH_LIMIT", 1)
+    double = _DiesAsTheSecondBatchIsTaken(refusals=1)
+    cov = _seed(session, "ACTIVE", "FIXED")
+    run_id = _killed_collect(session, _deps(session, double), lambda: None)
+
+    assert double.attempts == 3
+    (taken,) = (c.request.subscriber.memberId for c in double.batches["batch-1"])
+    (unsure,) = (c.request.subscriber.memberId for c in double.batches["batch-2"])
+    items = _items(session, run_id)
+    assert items[cov[taken]].status == "done"
+    assert (items[cov[unsure]].status, items[cov[unsure]].error_code) == ("failed", UNCONFIRMED)
+
+
+def test_a_task_killed_after_the_vendor_answered_resumes_from_the_batch_id(
+    session: Session,  # noqa: F811 — the imported fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    double = _Refusing(refusals=1)
+    cov = _seed(session, "ACTIVE")
+    # The first call after the start is the one that follows the vendor's answer.
+    die = partial(_dies_once_at, monkeypatch, "poll_delay_seconds", 1)
+    run_id = _killed_collect(session, _deps(session, double), die)
+
+    assert (double.attempts, len(double.batches)) == (2, 1)
+    assert _items(session, run_id)[cov["ACTIVE"]].status == "done"
+
+
+def test_a_task_killed_between_two_batches_sends_the_second_on_retry(
+    session: Session,  # noqa: F811 — the imported fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(eligibility_refresh, "BATCH_LIMIT", 1)
+    double = _Refusing(refusals=1)
+    _seed(session, "ACTIVE", "FIXED")
+    # Marked, answered, then dead before the second batch is marked.
+    die = partial(_dies_once_at, monkeypatch, "_mark_sent", 3)
+    run_id = _killed_collect(session, _deps(session, double), die)
+
+    assert (double.attempts, len(double.batches)) == (3, 2)
+    assert {i.status for i in _items(session, run_id).values()} == {"done"}
+
+
+class _SearchFails(_Batches):
+    def __init__(self, error: ClearinghouseError) -> None:
+        super().__init__()
+        self.error = error
+
+    def search_payers(self, query: str) -> list[Payer]:
+        super().search_payers(query)
+        raise self.error
+
+
+def test_a_failed_administrator_search_reports_the_carve_out_without_one(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    double = _SearchFails(ClearinghouseError("server error"))
+    deps = _deps(session, double)
+    cov = _seed(session, "ACTIVE", "CARVE")
+
+    run, _ = start_run(session, deps, _USER, _START)
+    assert _collect_until_settled(session, deps, run.id, _START) == "complete"
+
+    assert double.searched == ["EXAMPLE BEHAVIORAL HEALTH"]
+    assert [kind for _, kind, _ in double.sent()] == ["MH", "MH"]  # no carve-out pass
+    carve = _items(session, run.id)[cov["CARVE"]]
+    assert (carve.status, carve.carveout_name, carve.carveout_payer_id) == (
+        "done",
+        "EXAMPLE BEHAVIORAL HEALTH",
+        None,
+    )
+    report = report_view(session, run.id)
+    assert report is not None
+    assert sorted(r.group for r in report.rows) == ["active", "carveout"]
+
+
+def test_an_unreachable_administrator_search_is_retried_by_the_queue(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    double = _SearchFails(ClearinghouseUnavailableError("timed out"))
+    deps = _deps(session, double)
+    _seed(session, "CARVE")
+
+    run, _ = start_run(session, deps, _USER, _START)
+    collect(session, deps, _USER, run.id, _START + timedelta(hours=1))
+    with pytest.raises(ClearinghouseUnavailableError):
+        collect(session, deps, _USER, run.id, _START + timedelta(hours=2))
+
+
+class _StartDies(_Batches):
+    """The start request dies inside its first submit; later submits are taken."""
+
+    died = False
+
+    def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        if not self.died:
+            self.died = True
+            raise _TaskKilledError
+        return super().submit_eligibility_batch(checks, name=name)
+
+
+def test_a_start_that_dies_mid_submit_is_resumed_by_a_collect(
+    session: Session,  # noqa: F811 — the imported fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(eligibility_refresh, "BATCH_LIMIT", 1)
+    double = _StartDies()
+    deps = _deps(session, double)
+    cov = _seed(session, "ACTIVE", "FIXED")
+
+    with pytest.raises(RefreshInterruptedError) as died:
+        start_run(session, deps, _USER, _START)
+    session.rollback()
+    run_id = died.value.run_id
+    assert session.get(EligibilityRefreshRunRow, run_id).status == "running"  # type: ignore[union-attr]
+
+    # The collect the route queues for it sends the unsent check and settles the run.
+    assert _collect_until_settled(session, deps, run_id, _START) == "complete"
+    (sent,) = (c.request.subscriber.memberId for c in double.batches["batch-1"])
+    (unsure,) = set(cov) - {sent}
+    items = _items(session, run_id)
+    assert items[cov[sent]].status == "done"
+    assert (items[cov[unsure]].status, items[cov[unsure]].error_code) == ("failed", UNCONFIRMED)
+    # And the practice can start again at once.
+    again, _ = start_run(session, deps, _USER, _START + timedelta(hours=3))
+    assert again.id != run_id

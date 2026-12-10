@@ -34,9 +34,14 @@ from ..auth.service import (
     require_cloud_tasks_invoker,
 )
 from ..claims.clearinghouse import (
+    ClearinghouseAccessDeniedError,
     ClearinghouseClient,
+    ClearinghouseError,
+    ClearinghouseNotProvisionedError,
     ClearinghouseRateLimitedError,
+    ClearinghouseTransactionSettingError,
     ClearinghouseUnavailableError,
+    describe_error,
 )
 from ..claims.eligibility import (
     BillingIdentity,
@@ -49,19 +54,19 @@ from ..claims.eligibility_refresh import (
     COLLECT_JOB_PATH,
     Disclosure,
     NothingToRecheckError,
+    RefreshInterruptedError,
     RefreshRunNotFoundError,
     RefreshRunOpenError,
     collect,
     fail_run,
-    latest_run_id,
     next_collect,
     recheck,
-    run_view,
     start_run,
 )
-from ..claims.eligibility_refresh_report import report_view
+from ..claims.eligibility_refresh_report import latest_run_id, report_view, run_view
 from ..claims.enrollment import clearinghouse_client_for_practice
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
+from ..db.eligibility_refresh_models import OPEN_RUN_STATUSES
 from ..db.tenant_session import tenant_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..models.eligibility_refresh import RefreshReportResponse, RefreshRunResponse
@@ -112,6 +117,13 @@ _RUN_NOT_FOUND = "No such eligibility refresh."
 _RUN_OPEN = "An eligibility refresh is already running. Wait for it to finish."
 _STILL_RUNNING = "This eligibility refresh is still running."
 _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix could change."
+_VENDOR_REFUSED = "The insurance network refused the request. Check the practice's billing setup."
+_VENDOR_ERROR = "The insurance network returned an error. Start the refresh again."
+_SETUP_ERRORS = (
+    ClearinghouseNotProvisionedError,
+    ClearinghouseAccessDeniedError,
+    ClearinghouseTransactionSettingError,
+)
 
 
 def _schedule_collect(
@@ -123,18 +135,19 @@ def _schedule_collect(
 ) -> None:
     """Queue the worker for when the open pass is due a poll.
 
-    AlreadyExists means another delivery queued this same poll. The checks are
-    already sent, so a queue failure must not roll their record back; the run
-    then stalls, and the next start or recheck closes it.
+    The run's state is committed first: the task polls from it, and the enqueue
+    is a network call. AlreadyExists means another delivery queued this same
+    poll. A queue failure leaves the run to stall; the next start or recheck
+    closes it.
     """
     from ..jobs.task_queue import enqueue
     from ..settings import get_settings
 
+    name, delay = next_collect(session, run_id, utc_now(), delivered_as=delivered_as)
+    session.commit()
     try:
-        name, delay = next_collect(session, run_id, utc_now(), delivered_as=delivered_as)
         settings = get_settings()
         if settings.is_development and settings.clearinghouse_base_url:
-            session.commit()  # the timer's worker reads the run from its own session
             _collect_in_process(
                 CollectRefreshJob(run_id=run_id, user_id=user_id), name, delay, http_request
             )
@@ -150,6 +163,17 @@ def _schedule_collect(
         logger.info("eligibility_refresh_collect_already_queued run_id=%s", run_id)
     except Exception:
         logger.warning("eligibility_refresh_schedule_failed run_id=%s", run_id, exc_info=True)
+
+
+def _resume_interrupted(session: Session, run_id: str, user_id: str, http_request: Request) -> None:
+    """Queue the collect for a run a failed start or recheck left open; it resumes the pass."""
+    try:
+        session.rollback()
+        view = run_view(session, run_id)
+        if view is not None and view.status in OPEN_RUN_STATUSES:
+            _schedule_collect(session, run_id, user_id, http_request)
+    except Exception:
+        logger.warning("eligibility_refresh_resume_failed run_id=%s", run_id, exc_info=True)
 
 
 #: The stand-in answers within seconds; the real poll schedule would outlast a local test.
@@ -224,6 +248,9 @@ def start_refresh_run(
     )
     try:
         run, disclosed = start_run(session, deps, user, utc_now())
+    except RefreshInterruptedError as exc:
+        _resume_interrupted(session, exc.run_id, user.id, request)
+        raise
     except RefreshRunOpenError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_RUN_OPEN) from exc
     except EligibilityNotPossibleError as exc:
@@ -314,6 +341,9 @@ def recheck_refresh_run(
     )
     try:
         run, disclosed = recheck(session, deps, user, run_id, utc_now())
+    except RefreshInterruptedError as exc:
+        _resume_interrupted(session, exc.run_id, user.id, request)
+        raise
     except RefreshRunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND) from exc
     except RefreshRunOpenError as exc:
@@ -359,8 +389,9 @@ def collect_refresh_job(
     """Worker: poll the run's open pass, record answers, send the next pass.
 
     While the run is open it queues itself again for the next poll and answers
-    ``200``; ``503`` only when the vendor is unreachable, so the queue retries.
-    A run this worker cannot move on is failed, never left open.
+    ``200``; ``503`` only when the vendor is unreachable or rate-limited, so the
+    queue retries. A run this worker cannot move on, including on any other
+    vendor error, is failed, never left open.
     """
     tenant = resolve_tenant_for_user(payload.user_id)
     if tenant is None:
@@ -395,6 +426,16 @@ def collect_refresh_job(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="clearinghouse unavailable"
         ) from exc
+    except ClearinghouseError as exc:
+        # Any other vendor error will not clear on a retry: close the run so a new one can start.
+        logger.warning(
+            "eligibility_refresh_vendor_error run_id=%s %s", payload.run_id, describe_error(exc)
+        )
+        session.rollback()
+        reason = _VENDOR_REFUSED if isinstance(exc, _SETUP_ERRORS) else _VENDOR_ERROR
+        fail_run(session, payload.run_id, utc_now(), reason)
+        session.commit()
+        return {"status": "failed"}
     for sent in disclosed:
         audit.log(
             AuditAction.PATIENT_COVERAGE_VERIFIED,

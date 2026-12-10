@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""The report on a settled eligibility refresh: each client, and what to do next.
+"""What the page reads about an eligibility refresh: the run's progress, and the
+report on a settled run (each client, and what to do next).
 
 Rows are read under the tenant session's patient-access policy, so the
 report and its counts hold only the clients the reader may see. The page
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, get_args
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..db.eligibility_refresh_models import (
     OPEN_RUN_STATUSES,
@@ -25,11 +26,13 @@ from ..db.models import PatientCoverageRow, PatientRow
 from ..models.eligibility import EligibilitySummary
 from ..models.eligibility_refresh import (
     PassKind,
+    RefreshPassResponse,
     RefreshReportResponse,
     RefreshReportRow,
+    RefreshRunResponse,
     ReportGroup,
 )
-from .eligibility_refresh import _ANSWERING, RefreshRunOpenError
+from .eligibility_refresh import _ANSWERING, RefreshRunOpenError, _passes
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -177,4 +180,57 @@ def report_view(session: Session, run_id: str) -> RefreshReportResponse | None:
         check_count=sum(1 for c in checks if c.batch_id is not None),
         needs_action=sum(1 for r in rows if r.group != "active"),
         rows=rows,
+    )
+
+
+def run_view(session: Session, run_id: str) -> RefreshRunResponse | None:
+    """The run and its passes, with progress counts; ``None`` for no such run."""
+    run = session.get(EligibilityRefreshRunRow, run_id)
+    if run is None:
+        return None
+    return RefreshRunResponse(
+        id=run.id,
+        status=run.status,
+        total=run.total,
+        check_count=run.check_count,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        passes=[
+            RefreshPassResponse(
+                pass_kind=p.pass_kind,  # type: ignore[arg-type]  # CHECK constraint
+                service_type=p.service_type,
+                ordinal=p.ordinal,
+                status=p.status,
+                check_count=p.submitted,
+                completed=p.completed,
+                failed=p.failed_count,
+                pending=_pending(session, p.id),
+                started_at=p.started_at,
+                finished_at=p.finished_at,
+            )
+            for p in _passes(session, run_id)
+        ],
+    )
+
+
+def latest_run_id(session: Session) -> str | None:
+    """The practice's most recently started run."""
+    return session.scalar(
+        select(EligibilityRefreshRunRow.id)
+        .order_by(EligibilityRefreshRunRow.started_at.desc())
+        .limit(1)
+    )
+
+
+def _pending(session: Session, pass_id: str) -> int:
+    return (
+        session.scalar(
+            select(func.count())
+            .select_from(EligibilityRefreshCheckRow)
+            .where(
+                EligibilityRefreshCheckRow.pass_id == pass_id,
+                EligibilityRefreshCheckRow.status == "pending",
+            )
+        )
+        or 0
     )

@@ -470,7 +470,10 @@ export default function SessionDetailPage({ params }: PageProps) {
 
           {noteIsSigned && (
             <div className="border-t border-neutral-200 pt-6">
-              <ChargeCardSection patientId={session.patient_id} />
+              <ChargeCardSection
+                patientId={session.patient_id}
+                appointmentId={session.appointment_id}
+              />
             </div>
           )}
         </section>
