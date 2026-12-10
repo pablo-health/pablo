@@ -139,12 +139,7 @@ class SchedulingService:
         return [c.message for c in result.conflicts if c.enforcement == EnforcementLevel.SOFT]
 
     def _record_overrides(self, hard: list[Conflict]) -> None:
-        """Note the hard rules an override pushed past, without duplicates.
-
-        A recurring series checks every occurrence against the same rules, so
-        without the de-duplication the same rule type would be recorded once
-        per week of the series.
-        """
+        """Note the hard rules an override pushed past, once each (a series checks every week)."""
         for conflict in hard:
             entry = {
                 "rule_type": conflict.rule_type,
@@ -199,14 +194,10 @@ class SchedulingService:
         *,
         exclude_appointment_id: str | None = None,
     ) -> None:
-        """Raise if a genuinely committed appointment already occupies this slot.
+        """Raise if a committed appointment, or a group meeting, already occupies this slot.
 
-        Unlike :meth:`_reject_if_overlapping`, ignores other PENDING requests.
-        Two holds racing for the same slot both hold it as pending at once —
-        that isn't a conflict to fail on, it's exactly the situation whichever
-        confirms first is meant to resolve. The loser finds out at its own,
-        later confirm attempt, once the winner has become a real, CONFIRMED
-        appointment.
+        Other PENDING requests are ignored: two holds racing for one slot are
+        what the first confirm resolves, and the loser learns at its own confirm.
         """
         conflicts = [
             c
