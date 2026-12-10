@@ -1192,8 +1192,19 @@ class TestCopay:
         assert response.json()["kind"] == "session"
         assert response.json()["claim_id"] is None
 
-    @pytest.mark.parametrize("state", ["validated", "submitted", "payer_accepted", "denied"])
-    def test_a_full_rate_charge_on_a_visit_with_an_open_claim_is_409(self, state: str) -> None:
+    @pytest.mark.parametrize(
+        ("state", "frequency_code"),
+        [
+            ("validated", "1"),
+            ("submitted", "1"),
+            ("payer_accepted", "1"),
+            ("denied", "1"),
+            ("draft", "7"),
+        ],
+    )
+    def test_a_full_rate_charge_on_a_visit_with_an_open_claim_is_409(
+        self, state: str, frequency_code: str
+    ) -> None:
         """The remittance bills the client's share; a full-rate bill beside it bills twice."""
         payments = _FakePayments(_stored_card())
         client = _client(
@@ -1201,7 +1212,11 @@ class TestCopay:
             _FakePatients(rate_cents=15000),
             appointments=_FakeAppointments(_appointment()),
             claims=_FakeClaims(
-                claim_fixture(state=state, lines=[line_fixture(appointment_id=_APPOINTMENT_ID)])
+                claim_fixture(
+                    state=state,
+                    frequency_code=frequency_code,
+                    lines=[line_fixture(appointment_id=_APPOINTMENT_ID)],
+                )
             ),
         )
 

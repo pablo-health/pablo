@@ -24,7 +24,7 @@ Covered here:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -410,20 +410,40 @@ def test_a_visit_whose_claim_was_paid_is_409() -> None:
     assert payments.charges == []
 
 
-def _claim_on_visit(harness: PipelineHarness, state: str, frequency_code: str = "1") -> Any:
+def _claim_on_visit(
+    harness: PipelineHarness,
+    state: str,
+    frequency_code: str = "1",
+    *,
+    claim_id: str = "claim-open",
+    **overrides: Any,
+) -> Any:
     return harness.add(
         state=state,
         frequency_code=frequency_code,
         patient_id=_PATIENT_ID,
         lines=[
             line(
-                id=f"line-{state}-{frequency_code}",
-                claim_id="claim-open",
+                id=f"line-{claim_id}",
+                claim_id=claim_id,
                 patient_id=_PATIENT_ID,
                 appointment_id=_APPOINTMENT_ID,
             )
         ],
-        id="claim-open",
+        id=claim_id,
+        **overrides,
+    )
+
+
+def _correction_of(harness: PipelineHarness, parent: Any) -> Any:
+    """The draft replacement `correct_claim` builds, now the visit's newest claim."""
+    return _claim_on_visit(
+        harness,
+        "draft",
+        "7",
+        claim_id="claim-correction",
+        parent_claim_id=parent.id,
+        created_at=parent.created_at + timedelta(hours=1),
     )
 
 
@@ -448,13 +468,22 @@ def _remit(
 
 
 @pytest.mark.parametrize(
-    "state", ["validated", "in_review", "submitted", "ch_accepted", "payer_accepted", "rejected"]
+    ("state", "frequency_code"),
+    [
+        ("validated", "1"),
+        ("in_review", "1"),
+        ("submitted", "1"),
+        ("ch_accepted", "1"),
+        ("payer_accepted", "1"),
+        ("rejected", "1"),
+        ("draft", "7"),
+    ],
 )
 def test_with_a_claim_open_the_payment_is_not_a_visit_bill(
-    harness: PipelineHarness, state: str
+    harness: PipelineHarness, state: str, frequency_code: str
 ) -> None:
     """The remittance bills the client's share, so a full-rate bill here would bill twice."""
-    claim = _claim_on_visit(harness, state)
+    claim = _claim_on_visit(harness, state, frequency_code)
     payments = _FakePayments()
     client, audit = _visit_client(payments, claims=harness.claims)
 
@@ -519,13 +548,43 @@ def test_a_payment_after_a_denial_pays_the_share_already_billed(harness: Pipelin
     assert patient_balance(payments.charges).balance_cents == 0
 
 
+def test_a_payment_after_a_denial_and_a_correction_pays_the_share_already_billed(
+    harness: PipelineHarness,
+) -> None:
+    """Deny, correct, pay at the desk: the replacement draft's parent already billed the share."""
+    parent = _claim_on_visit(harness, "payer_accepted")
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, claims=harness.claims)
+    _remit(harness, parent, payments, event="deny", paid_cents=0, share_cents=15_000)
+    _correction_of(harness, parent)
+
+    assert _pay_visit(client).status_code == 200
+
+    assert [row.kind for row in payments.charges] == ["patient_resp", "payment"]
+    assert patient_balance(payments.charges).balance_cents == 0
+
+
+def test_a_payment_while_a_correction_is_drafted_nets_against_the_parents_share(
+    harness: PipelineHarness,
+) -> None:
+    parent = _claim_on_visit(harness, "submitted")
+    payments = _FakePayments()
+    client, _ = _visit_client(payments, claims=harness.claims)
+    _correction_of(harness, parent)
+    assert _pay_visit(client).status_code == 200
+
+    _remit(harness, parent, payments, event="pay_partial", paid_cents=12_000, share_cents=3_000)
+
+    assert patient_balance(payments.charges).balance_cents == -12_000
+
+
 @pytest.mark.parametrize(
     ("state", "frequency_code"), [("submitted", "8"), ("draft", "1")], ids=["void", "draft"]
 )
 def test_a_void_or_draft_claim_leaves_the_visit_self_pay(
     harness: PipelineHarness, state: str, frequency_code: str
 ) -> None:
-    """A draft is with no payer, and the void route refuses it, so it must not block self-pay."""
+    """An original draft is with no payer, and the void route refuses it: self-pay stays open."""
     _claim_on_visit(harness, state, frequency_code=frequency_code)
     payments = _FakePayments()
     client, _ = _visit_client(payments, claims=harness.claims)

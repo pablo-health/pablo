@@ -254,10 +254,12 @@ describe("RecordPaymentDialog", () => {
       }
     }
 
-    it("does not offer a visit whose claim is open, and offers a voided or draft one", async () => {
+    it("offers a visit with no claim, a void or an original draft, and no other", async () => {
       mockUnbilled = [
         withClaim("appt-claim", "2026-03-01T15:00:00Z", "1"),
         withClaim("appt-void", "2026-03-02T15:00:00Z", "8"),
+        // A replacement draft's parent is with a payer.
+        withClaim("appt-correction", "2026-03-15T15:00:00Z", "7", "draft"),
         withClaim("appt-draft", "2026-04-01T15:00:00Z", "1", "draft"),
         unbilled("appt-self", "2026-05-01T15:00:00Z", 12_000),
       ]
