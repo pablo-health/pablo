@@ -153,6 +153,7 @@ def _schedule_collect(
 
 
 #: The stand-in answers within seconds; the real poll schedule would outlast a local test.
+# Also applies to a recording proxy in front of the real vendor: it is polled every 2 s.
 _IN_PROCESS_MAX_DELAY_SECONDS = 2
 _in_process_names: set[str] = set()
 _in_process_lock = threading.Lock()
@@ -174,11 +175,11 @@ def _collect_in_process(
 
 def _run_collect_in_process(job: CollectRefreshJob, name: str, http_request: Request) -> None:
     """The worker as the queue would deliver it; audited against the request that started it."""
-    tenant = resolve_tenant_for_user(job.user_id)
-    if tenant is None:
-        logger.warning("in-process collect: no active tenant for run %s", job.run_id)
-        return
     try:
+        tenant = resolve_tenant_for_user(job.user_id)
+        if tenant is None:
+            logger.warning("in-process collect: no active tenant for run %s", job.run_id)
+            return
         with tenant_db_session(tenant[1], job.user_id):
             collect_refresh_job(
                 job,
