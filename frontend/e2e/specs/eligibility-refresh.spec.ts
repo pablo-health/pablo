@@ -10,7 +10,7 @@
  *
  * One client per answer the fake clearinghouse gives by member id prefix
  * (SCENARIOS in scripts/fake_clearinghouse_eligibility.py): active with a
- * copay, inactive, plan changed, a failed check, a behavioral carve-out
+ * $15 mental health copay, inactive, plan changed, a failed check, a behavioral carve-out
  * whose administrator payer search finds, one it does not, thin mental
  * health benefits answered on a second service type, and prior authorization
  * required. Between them they reach all three passes.
@@ -70,16 +70,21 @@ interface Scenario {
 
 /**
  * What a client pays, as the report reads it from the captured active 271
- * (eligibility_271_active.json). Its copays are all scoped to other service
- * types (physical therapy, specialist, urgent care), which the summary never
- * reads for a psychotherapy visit, so the only amount is the plan-level
+ * (eligibility_271_active.json). The capture's copays are scoped to other
+ * service types (physical therapy, specialist, urgent care), which the summary
+ * never reads for a psychotherapy visit, so its only amount is the plan-level
  * deductible: $0 left. The CARVEOUT administrator's pass and THINMH's A6 pass
- * answer with the same 271.
+ * answer with that 271. ACTIVECOPAY's answer also scopes the capture's $15
+ * per-visit copay to mental health, so the copay reaches the report end to
+ * end: parsed, stored and rendered.
  */
-const AMOUNTS = String.raw`Deductible \$0\.00 left\.`
-const ACTIVE_ACTION = new RegExp(String.raw`^Plan active as of [^ ]+\. ${AMOUNTS}$`)
+const DEDUCTIBLE = String.raw`Deductible \$0\.00 left\.`
+const COPAY_ACTION = new RegExp(
+  String.raw`^Plan active as of [^ ]+\. Collect copay of \$15\.00\. ${DEDUCTIBLE}$`,
+)
+const ACTIVE_ACTION = new RegExp(String.raw`^Plan active as of [^ ]+\. ${DEDUCTIBLE}$`)
 const CARVEOUT_ACTION = new RegExp(
-  String.raw`^Mental health is handled by EXAMPLE BEHAVIORAL HEALTH\. ${AMOUNTS}$`,
+  String.raw`^Mental health is handled by EXAMPLE BEHAVIORAL HEALTH\. ${DEDUCTIBLE}$`,
 )
 
 /** One client per answer the refresh sorts; the member id says which. */
@@ -90,7 +95,7 @@ const SCENARIOS: Scenario[] = [
     memberId: "ACTIVECOPAY",
     relationship: "self",
     group: "active",
-    action: ACTIVE_ACTION,
+    action: COPAY_ACTION,
     answeredBy: "Answered on the first check",
   },
   {

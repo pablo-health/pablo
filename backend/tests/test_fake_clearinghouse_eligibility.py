@@ -91,6 +91,8 @@ def test_each_scenario_answers_as_listed(client: StediClearinghouseClient) -> No
 
     assert got["ACTIVECOPAY"].status == "active"
     assert got["ACTIVECOPAY"].deductible_remaining_cents is not None
+    assert got["ACTIVECOPAY"].copay_cents == 1500
+    assert got["PLAIN"].copay_cents is None
     assert got["PLAIN"].status == "active"
     assert got["INACTIVE"].status == "inactive"
     assert got["AAA72"].status == "error"
