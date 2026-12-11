@@ -26,6 +26,10 @@ NOTE_CHILD_TABLES: frozenset[str] = frozenset(
 #: client may also read. Writes stay with the row's ``user_id``.
 GRANT_READABLE_TABLES: frozenset[str] = frozenset({"therapy_sessions", "appointments"})
 
+#: Claim tables the practice's owner and admins may read and write on any
+#: client, grant or not (``is_practice_biller``, the SQL form of ``can_bill``).
+PRACTICE_BILLING_TABLES: frozenset[str] = frozenset({"claims", "claim_lines", "claim_events"})
+
 
 def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per tenant-table shape
     schema_name: str,
@@ -77,6 +81,7 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
     # changes no table's fingerprint: that hashes the CREATE statements only.
     statements.append(f"DROP POLICY IF EXISTS {OWNER_POLICY_NAME} ON {qualified}")
     statements.append(f"DROP POLICY IF EXISTS rls_grant_read ON {qualified}")
+    statements.append(f"DROP POLICY IF EXISTS rls_practice_billing ON {qualified}")
 
     # Additive: created before the clinician shape is chosen, because
     # several of those branches return early. Permissive policies OR
@@ -453,6 +458,15 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
             f"))"
         )
         description = "RLS (patient_access) enabled on %s"
+        if table_name in PRACTICE_BILLING_TABLES:
+            biller = (
+                f"{schema_name}.is_practice_biller(current_setting('app.current_user_id', true))"
+            )
+            statements.append(
+                f"CREATE POLICY rls_practice_billing ON {qualified} "
+                f"USING ({biller}) WITH CHECK ({biller})"
+            )
+            description = "RLS (patient_access; the practice's billers too) enabled on %s"
     elif table_name == "chat_messages":
         # chat_messages has neither user_id nor patient_id — gate
         # by the parent conversation's patient. Without this branch
