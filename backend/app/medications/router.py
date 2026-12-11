@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Query, status
 from ..api_errors import NotFoundError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..repositories import get_medication_repository as _repo_factory
+from ..routes._deps import patient_not_found, visible_patient
 from ..routes.patients import get_patient_repository
 from .schemas import (
     CreateMedicationRequest,
@@ -111,8 +112,7 @@ def list_medications(
     group ordered by ``started_at`` descending.  Use ``?status=active`` to
     filter to a specific status.  404 when the caller cannot see the patient.
     """
-    if patient_repo.get(patient_id, user.id) is None:
-        raise NotFoundError("Patient not found", {"patient_id": patient_id})
+    visible_patient(patient_repo, patient_id, user.id, patient_not_found)
     rows = service.list_by_patient(patient_id, user.id, status=status)
     meds = [MedicationService._build_response(r) for r in rows]
     return MedicationListResponse(data=meds, total=len(meds))

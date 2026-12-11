@@ -30,7 +30,7 @@ from ..repositories import (
     get_diagnostic_assessment_repository,
     get_diagnostic_definition_provider,
 )
-from ..routes._deps import require_linked_visit
+from ..routes._deps import patient_not_found, require_linked_visit, visible_patient
 from ..routes.patients import get_patient_repository, get_therapy_session_repository
 from ..routes.scheduling import get_appointment_repository
 from .schemas import (
@@ -199,7 +199,6 @@ def list_assessments(
 
     404 when the caller cannot see the patient.
     """
-    if patient_repo.get(patient_id, user.id) is None:
-        raise NotFoundError("Patient not found", {"patient_id": patient_id})
+    visible_patient(patient_repo, patient_id, user.id, patient_not_found)
     rows = service.list_for_patient(patient_id, user.id, instrument=instrument)
     return DiagnosticAssessmentListResponse(data=rows, total=len(rows))
