@@ -90,11 +90,13 @@ describe("note-type editors after a failed save", () => {
     )
 
     fireEvent.click(screen.getByRole("button", { name: "Save note type" }))
-    expect(screen.getByText("Keep instructions under 2000 characters.")).toBeInTheDocument()
+    expect(screen.getAllByText("Keep instructions under 2000 characters.")).not.toHaveLength(0)
+    expect(screen.getByLabelText(/Instructions to add/)).toHaveAttribute("aria-invalid", "true")
     expect(previewText()).toContain("Fix these in the note type first")
 
     fireEvent.change(screen.getByLabelText(/Instructions to add/), { target: { value: "Be brief." } })
     expect(screen.queryByText("Keep instructions under 2000 characters.")).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/Instructions to add/)).not.toHaveAttribute("aria-invalid")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     const text = previewText()
     expect(text).not.toContain("Fix these in the note type first")
