@@ -52,6 +52,11 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
   const resolve = useResolveNoteTypeSpec()
   const spec = specFromBasedDraft(draft)
   const base = draft.base
+  // Errors describe the draft that was checked; once it changes they may be stale.
+  const editDraft = (next: BasedDraft) => {
+    setDraft(next)
+    setErrors({})
+  }
 
   const handleSave = () => {
     setErrors({})
@@ -85,7 +90,7 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
       <SettingsCard title={draft.slug ? `Edit ${initial.label}` : "New note type"} description={`Based on ${base.label}`}>
         <div className="space-y-3">
           <Labelled label="Note type name" messages={errorsAt(errors, "label")}>
-            {(props) => <Input {...props} value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} />}
+            {(props) => <Input {...props} value={draft.label} onChange={(e) => editDraft({ ...draft, label: e.target.value })} />}
           </Labelled>
           <Labelled label="Description" hint="optional" messages={errorsAt(errors, "description")}>
             {(props) => (
@@ -94,7 +99,7 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
                 rows={2}
                 className="min-h-[56px]"
                 value={draft.description}
-                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                onChange={(e) => editDraft({ ...draft, description: e.target.value })}
               />
             )}
           </Labelled>
@@ -102,7 +107,7 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
       </SettingsCard>
 
       <SettingsCard title="Sections and fields" description="Hide what you don't use and add what you need.">
-        <BaseSections draft={draft} onChange={setDraft} />
+        <BaseSections draft={draft} onChange={editDraft} />
       </SettingsCard>
 
       <SettingsCard title="Appointment details" description="Filled in when you schedule a session with this note type.">
@@ -116,7 +121,7 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
         <InputsEditor
           inputs={draft.addedInputs}
           errors={inputErrors(errors)}
-          onChange={(addedInputs) => setDraft({ ...draft, addedInputs })}
+          onChange={(addedInputs) => editDraft({ ...draft, addedInputs })}
         />
       </SettingsCard>
 
@@ -127,7 +132,7 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
               {...props}
               rows={3}
               value={draft.instructions}
-              onChange={(e) => setDraft({ ...draft, instructions: e.target.value })}
+              onChange={(e) => editDraft({ ...draft, instructions: e.target.value })}
             />
           )}
         </Labelled>
