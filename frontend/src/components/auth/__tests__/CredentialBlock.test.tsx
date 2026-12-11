@@ -843,3 +843,30 @@ describe("CredentialBlock passkey step time limits", () => {
     expect(onCredential).toHaveBeenCalledWith(credential, "passkey")
   })
 })
+
+describe("CredentialBlock first sign-in hint", () => {
+  const HINT = "login-first-sign-in-hint"
+
+  async function failSignIn(code: string, props: Partial<CredentialBlockProps> = {}) {
+    signInWithEmailAndPassword.mockRejectedValue({ code })
+    const { container } = renderBlock(props)
+    await signInWithPassword(container)
+  }
+
+  it("follows a failed password sign-in, whatever the address", async () => {
+    await failSignIn("auth/invalid-credential")
+    expect(await screen.findByTestId(HINT)).toBeInTheDocument()
+  })
+
+  it("is not shown for another error", async () => {
+    await failSignIn("auth/network-request-failed")
+    await screen.findByText(/Network error/)
+    expect(screen.queryByTestId(HINT)).toBeNull()
+  })
+
+  it("is not shown when the host turns sign-up off", async () => {
+    await failSignIn("auth/invalid-credential", { allowSignUp: false })
+    await screen.findByText(/Invalid email or password/)
+    expect(screen.queryByTestId(HINT)).toBeNull()
+  })
+})

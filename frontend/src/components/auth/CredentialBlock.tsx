@@ -30,7 +30,7 @@ import { Fingerprint } from "lucide-react"
 import { getFirebaseAuth } from "@/lib/firebase"
 import { useConfig } from "@/lib/config"
 import { getUserStatus } from "@/lib/api/users"
-import { firebaseAuthErrorOutcome } from "@/lib/auth-errors"
+import { firebaseAuthErrorOutcome, INVALID_CREDENTIALS_MESSAGE } from "@/lib/auth-errors"
 import { clearFirebaseAuthStorage } from "@/lib/firebaseAuthRecovery"
 import { errorCode } from "@/lib/errors/errorCode"
 import { SupportContactLine } from "@/components/support/SupportContactLine"
@@ -595,6 +595,13 @@ export function CredentialBlock({
 
         {error && <AuthFeedback variant="error">{error}</AuthFeedback>}
         {error === PASSKEY_STUCK_MESSAGE && <PasskeyStuckActions onRetry={handlePasskeyLogin} />}
+        {/* Static, for any address: a practice set up for an address nobody has
+            signed in with has no password yet; Create account with it claims it. */}
+        {error === INVALID_CREDENTIALS_MESSAGE && allowSignUp && !isSignUp && (
+          <p data-testid="login-first-sign-in-hint" className="text-sm text-neutral-600">
+            Never signed in before? Choose Create account with this same email address.
+          </p>
+        )}
 
         {resetSent && (
           <AuthFeedback variant="success">

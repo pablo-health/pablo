@@ -15,6 +15,10 @@ export type AuthErrorOutcome =
   | { kind: "mfa-required" }
   | { kind: "popup-blocked" }
 
+/** Shown for every failed password sign-in, whether or not the account exists. */
+export const INVALID_CREDENTIALS_MESSAGE =
+  "Invalid email or password. If you signed up with Google, use the “Continue with Google” button above."
+
 function extractCodeMessage(err: unknown): { code: string | undefined; message: string | undefined } {
   const e = err as { code?: string; message?: string }
   return { code: e?.code, message: e?.message }
@@ -130,11 +134,7 @@ export function firebaseAuthErrorOutcome(err: unknown, variant: AuthErrorVariant
   ) {
     // Shown for every failed credential regardless of whether the account
     // exists, so the Google nudge can't be used to probe account existence.
-    return {
-      kind: "message",
-      message:
-        "Invalid email or password. If you signed up with Google, use the “Continue with Google” button above.",
-    }
+    return { kind: "message", message: INVALID_CREDENTIALS_MESSAGE }
   }
   if (code === "auth/too-many-requests") {
     return { kind: "message", message: "Too many attempts. Please try again later." }
