@@ -438,7 +438,7 @@ describe("PatientChartSection", () => {
   describe("renders each section's own component", () => {
     // What only that section's component puts on the page. A key missing here
     // (one a deployment added) renders none of them.
-    const MARKERS: Partial<Record<ChartSectionKey, () => HTMLElement | null>> = {
+    const MARKERS: Record<string, () => HTMLElement | null> = {
       notes: () => screen.queryByRole("link", { name: /view all notes/i }),
       documents: () => screen.queryByRole("button", { name: /upload document/i }),
       billing: () => screen.queryByRole("region", { name: "Payments" }),
