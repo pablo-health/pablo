@@ -25,8 +25,11 @@ from app.outcome_measures.router import (
     get_outcome_measure_service,
 )
 from app.outcome_measures.service import OutcomeMeasureService
+from app.repositories import InMemoryPatientRepository  # noqa: TC002 — runtime fixture type
 from app.repositories.outcome_measure import InMemoryOutcomeMeasureRepository
 from fastapi.testclient import TestClient  # noqa: TC002 — runtime fixture type
+
+from tests.patient_seeds import seed_patient
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -51,8 +54,11 @@ def restricted_repo() -> InMemoryOutcomeMeasureRepository:
 def client_with_repo(
     client: TestClient,
     outcome_repo: InMemoryOutcomeMeasureRepository,
+    mock_repo: InMemoryPatientRepository,
+    mock_user_id: str,
 ) -> TestClient:
-    """TestClient wired to the open-access outcome repo."""
+    """TestClient wired to the open-access outcome repo, the caller holding ``_PATIENT_ID``."""
+    seed_patient(mock_repo, mock_user_id, patient_id=_PATIENT_ID)
     app.dependency_overrides[get_outcome_measure_repository] = lambda: outcome_repo
     app.dependency_overrides[get_outcome_measure_service] = lambda: OutcomeMeasureService(
         outcome_repo
@@ -289,10 +295,14 @@ class TestListOutcomeMeasures:
         assert resp.status_code == 200
         assert resp.json()["total"] == 0
 
-    def test_list_empty_for_unknown_patient(self, client_with_repo: TestClient) -> None:
+    def test_list_404_for_unknown_patient(self, client_with_repo: TestClient) -> None:
         resp = client_with_repo.get(f"/api/patients/{uuid.uuid4()}/outcome-measures")
+        assert resp.status_code == 404
+
+    def test_list_empty_for_patient_with_no_measures(self, client_with_repo: TestClient) -> None:
+        resp = client_with_repo.get(f"/api/patients/{_PATIENT_ID}/outcome-measures")
         assert resp.status_code == 200
-        assert resp.json()["total"] == 0
+        assert resp.json() == {"data": [], "total": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -357,12 +367,13 @@ class TestSoftDelete:
 class TestPatientAccessEnforcement:
     """User A should NOT be able to read user B's patient's measures."""
 
-    def test_list_returns_empty_for_inaccessible_patient(
+    def test_list_404_for_inaccessible_patient(
         self,
         restricted_client: TestClient,
         restricted_repo: InMemoryOutcomeMeasureRepository,
+        mock_repo: InMemoryPatientRepository,
     ) -> None:
-        other_patient = str(uuid.uuid4())
+        other_patient = seed_patient(mock_repo, "someone-else").id
         now = datetime.now(UTC)
         # Seed a measure directly into the repo (bypassing access check)
         restricted_repo._rows["seed-id"] = {
@@ -382,10 +393,9 @@ class TestPatientAccessEnforcement:
             "updated_at": now,
             "deleted_at": None,
         }
-        # Current user has no grant for other_patient — should get empty list
         resp = restricted_client.get(f"/api/patients/{other_patient}/outcome-measures")
-        assert resp.status_code == 200
-        assert resp.json()["total"] == 0
+        assert resp.status_code == 404
+        assert "seed-id" not in resp.text
 
     def test_get_returns_404_for_inaccessible_measure(
         self,

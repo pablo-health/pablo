@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Query, status
 from ..api_errors import NotFoundError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..repositories import get_medication_repository as _repo_factory
+from ..routes.patients import get_patient_repository
 from .schemas import (
     CreateMedicationRequest,
     MedicationListResponse,
@@ -33,6 +34,7 @@ from .service import MedicationNotFoundError, MedicationService, PatientMedicati
 
 if TYPE_CHECKING:
     from ..models import User
+    from ..repositories.patient import PatientRepository
     from .repository import MedicationRepository
 
 logger = logging.getLogger(__name__)
@@ -101,14 +103,16 @@ def list_medications(
     ),
     user: User = Depends(require_baa_acceptance),
     service: MedicationService = Depends(get_medication_service),
+    patient_repo: PatientRepository = Depends(get_patient_repository),
 ) -> MedicationListResponse:
     """List medications for a patient.
 
     Returns active records first, then discontinued/on_hold, within each
     group ordered by ``started_at`` descending.  Use ``?status=active`` to
-    filter to a specific status.  Returns an empty list when the caller has
-    no access grant for the patient.
+    filter to a specific status.  404 when the caller cannot see the patient.
     """
+    if patient_repo.get(patient_id, user.id) is None:
+        raise NotFoundError("Patient not found", {"patient_id": patient_id})
     rows = service.list_by_patient(patient_id, user.id, status=status)
     meds = [MedicationService._build_response(r) for r in rows]
     return MedicationListResponse(data=meds, total=len(meds))
