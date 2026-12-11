@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { PatientChartSection } from "../PatientChartSection"
 import { CHART_SECTIONS, type ChartSectionKey } from "../chartSections"
@@ -460,8 +460,8 @@ describe("PatientChartSection", () => {
 
     it.each(Object.keys(CHART_SECTIONS) as ChartSectionKey[])("?tab=%s", async (key) => {
       render(<PatientChartSection patientId="p1" tab={key} />, { wrapper: createWrapper() })
-      // Let the notes query settle, so a Notes preview mounted by mistake shows its link.
-      await act(async () => {})
+      // A key with no marker (contact) never waits, so check Notes by its query, not its link.
+      if (key !== "notes") expect(notesApi.listNotesForPatient).not.toHaveBeenCalled()
 
       const own = MARKERS[key]
       if (own) await waitFor(() => expect(own()).toBeInTheDocument())
