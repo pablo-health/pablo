@@ -252,6 +252,14 @@ describe("the chart menu's scroll fade", () => {
     expect(bottom).toHaveAttribute("aria-hidden", "true")
     expect(bottom.className).toContain("pointer-events-none")
   })
+
+  it("scrolls a focused link clear of the fade, not under it", () => {
+    openChart()
+    scrollable(chartMenu(), 400, 700)
+    scrollTo(chartMenu(), 0)
+    expect(fade("bottom")!.className).toContain("h-8")
+    expect(chartMenu().className).toContain("scroll-py-8")
+  })
 })
 
 describe("chart routes and sections", () => {

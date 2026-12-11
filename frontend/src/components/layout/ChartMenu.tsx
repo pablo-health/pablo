@@ -80,7 +80,11 @@ export function ChartMenu({ patientId }: { patientId: string }) {
 
   return (
     <div className="relative min-h-0 flex-1">
-      <nav ref={navRef} aria-label="Chart" className="h-full overflow-y-auto px-3 py-4">
+      <nav
+        ref={navRef}
+        aria-label="Chart"
+        className="h-full scroll-py-8 overflow-y-auto px-3 py-4"
+      >
         <Link
           href="/dashboard/patients"
           className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900"
