@@ -7,9 +7,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { PatientChartSection } from "../PatientChartSection"
+import { CHART_SECTIONS, type ChartSectionKey } from "../chartSections"
 import { ToastProvider } from "@/components/ui/Toast"
 import { createMockNote } from "@/test/factories"
 import * as notesApi from "@/lib/api/notes"
@@ -54,6 +55,29 @@ vi.mock("@/components/patients/PatientChartExtras", () => ({
   PatientChartExtras: ({ section }: { section: string }) => (
     <p data-testid="chart-extras">{section}</p>
   ),
+}))
+// Sections whose component this file does not otherwise exercise render a stub
+// naming the component, so the table below can tell which one a key mounted.
+vi.mock("@/components/patients/IntakeCard", () => ({
+  IntakeCard: () => <p data-testid="IntakeCard" />,
+}))
+vi.mock("@/components/outcomeMeasures/OutcomeMeasuresTab", () => ({
+  OutcomeMeasuresTab: () => <p data-testid="OutcomeMeasuresTab" />,
+}))
+vi.mock("@/components/homework/HomeworkTab", () => ({
+  HomeworkTab: () => <p data-testid="HomeworkTab" />,
+}))
+vi.mock("@/components/problems/ProblemListTab", () => ({
+  ProblemListTab: () => <p data-testid="ProblemListTab" />,
+}))
+vi.mock("@/components/chartHistory/ChartHistoryTab", () => ({
+  ChartHistoryTab: () => <p data-testid="ChartHistoryTab" />,
+}))
+vi.mock("@/components/diagnoses/DiagnosesTab", () => ({
+  DiagnosesTab: () => <p data-testid="DiagnosesTab" />,
+}))
+vi.mock("@/components/medications/MedicationsTab", () => ({
+  MedicationsTab: () => <p data-testid="MedicationsTab" />,
 }))
 vi.mock("@/components/patients/chartSections.extensions", async () => {
   const { Bell } = await import("lucide-react")
@@ -409,5 +433,41 @@ describe("PatientChartSection", () => {
     render(<PatientChartSection patientId="p1" tab="contact" />, { wrapper: createWrapper() })
     expect(screen.getByRole("heading", { level: 2, name: "Contact" })).toBeInTheDocument()
     expect(screen.queryByRole("link", { name: /view all notes/i })).not.toBeInTheDocument()
+  })
+
+  describe("renders each section's own component", () => {
+    // What only that section's component puts on the page. A key missing here
+    // (one a deployment added) renders none of them.
+    const MARKERS: Partial<Record<ChartSectionKey, () => HTMLElement | null>> = {
+      notes: () => screen.queryByRole("link", { name: /view all notes/i }),
+      documents: () => screen.queryByRole("button", { name: /upload document/i }),
+      billing: () => screen.queryByRole("region", { name: "Payments" }),
+      intake: () => screen.queryByTestId("IntakeCard"),
+      measures: () => screen.queryByTestId("OutcomeMeasuresTab"),
+      homework: () => screen.queryByTestId("HomeworkTab"),
+      problems: () => screen.queryByTestId("ProblemListTab"),
+      history: () => screen.queryByTestId("ChartHistoryTab"),
+      diagnoses: () => screen.queryByTestId("DiagnosesTab"),
+      medications: () => screen.queryByTestId("MedicationsTab"),
+    }
+
+    it("has a marker for every base section", () => {
+      const added = "contact" // the deployment section mocked above
+      expect(Object.keys(MARKERS).sort()).toEqual(
+        Object.keys(CHART_SECTIONS).filter((key) => key !== added).sort(),
+      )
+    })
+
+    it.each(Object.keys(CHART_SECTIONS) as ChartSectionKey[])("?tab=%s", async (key) => {
+      render(<PatientChartSection patientId="p1" tab={key} />, { wrapper: createWrapper() })
+      // Let the notes query settle, so a Notes preview mounted by mistake shows its link.
+      await act(async () => {})
+
+      const own = MARKERS[key]
+      if (own) await waitFor(() => expect(own()).toBeInTheDocument())
+      for (const [other, marker] of Object.entries(MARKERS)) {
+        if (other !== key) expect(marker(), `${other} under ?tab=${key}`).toBeNull()
+      }
+    })
   })
 })
