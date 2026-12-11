@@ -100,7 +100,7 @@ export function ItemScreen({
               artifacts={artifacts}
               readOnly={offline.readOnly}
             />
-            <p data-testid="forms-item-offline" className="mt-3 text-sm text-neutral-500">
+            <p data-testid="forms-item-offline" className="mt-3 text-sm text-neutral-600">
               {offline.note}
             </p>
           </>
@@ -168,7 +168,7 @@ function PartHeader({ place }: { place: PartPlace }) {
   return (
     <div data-testid="forms-part-header" className="flex flex-col gap-0.5">
       {place.parts > 1 && (
-        <p data-testid="forms-part-count" className="text-xs text-neutral-500">
+        <p data-testid="forms-part-count" className="text-xs text-neutral-600">
           {partPosition(place.part, place.parts)}
         </p>
       )}
@@ -179,12 +179,12 @@ function PartHeader({ place }: { place: PartPlace }) {
           )}
           {title !== null && <span data-testid="forms-part-title">{title}</span>}
           {title !== null && question !== null && (
-            <span aria-hidden="true" className="text-neutral-400">
+            <span aria-hidden="true" className="text-neutral-600">
               {" · "}
             </span>
           )}
           {progress !== null && (
-            <span data-testid="forms-progress" className="font-normal text-neutral-500">
+            <span data-testid="forms-progress" className="font-normal text-neutral-600">
               {progress}
             </span>
           )}
