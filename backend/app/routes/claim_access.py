@@ -29,9 +29,12 @@ if TYPE_CHECKING:
 _CLAIM_NOT_FOUND = "Claim not found."
 
 
-def get_claim_source_reader(
-    user: Annotated[User, Depends(require_baa_acceptance)],
-) -> Callable[[str], ClaimSource | None] | None:
+# A string inside a module-level alias, as the claim routes declare theirs: a name
+# the signature cannot resolve at run time is read as a query parameter.
+CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
+
+
+def get_claim_source_reader(user: CurrentUser) -> Callable[[str], ClaimSource | None] | None:
     """The billing read of any visit in the practice, or ``None`` when ``user`` may not bill."""
     practice = practice_row_for(user)
     if practice is None or not can_bill(practice, user):

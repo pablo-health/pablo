@@ -4,7 +4,7 @@
 
 ``claims``, ``claim_lines`` and ``claim_events`` follow the client's grants,
 and ``rls_practice_billing`` adds the practice's owner and admins
-(``is_practice_biller``, the SQL form of ``billing_access.can_bill``). Built
+(``practice_biller_sql``, the SQL form of ``billing_access.can_bill``). Built
 with the real ``create_practice_schema`` under the NOBYPASSRLS ``pablo`` role.
 
 The cast: the CLINICIAN who treats the client, the OWNER and an ADMIN who do
@@ -212,11 +212,13 @@ def test_the_sql_biller_test_and_can_bill_agree(
 ) -> None:
     from app.billing_access import can_bill
     from app.db.platform_models import PracticeRow
+    from app.db.rls_inference.table import practice_biller_sql
     from app.models import User
     from app.repositories.postgres.practice_admin import PostgresPracticeAdminRepository
 
     with _session(engine, practice, user_id) as session:
-        in_sql = session.execute(text("SELECT is_practice_biller(:u)"), {"u": user_id}).scalar_one()
+        predicate = practice_biller_sql(practice.schema, "claims")
+        in_sql = session.execute(text(f"SELECT {predicate}")).scalar_one()
         row = session.get(PracticeRow, practice.practice_id)
         assert row is not None
         user = User(
