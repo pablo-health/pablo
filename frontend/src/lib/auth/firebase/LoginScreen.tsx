@@ -17,7 +17,7 @@ import Image from "next/image"
 import { useRouter } from "next/navigation"
 import type { UserCredential } from "firebase/auth"
 import { getFirebaseAuth } from "@/lib/firebase"
-import { clearStaleSession, sessionSyncHeaders } from "./client"
+import { clearStaleSession, postSessionSync } from "./client"
 import { useAuth } from "@/lib/auth-context"
 import { safeReturnTo } from "@/lib/auth/returnTo"
 import {
@@ -172,17 +172,18 @@ export function FirebaseLoginScreen() {
   const finishLogin = async (credential: UserCredential) => {
     const idToken = await credential.user.getIdToken()
     // The server starts the session from the refresh token, and refuses a
-    // login without one.
-    await fetch("/api/login", {
-      method: "POST",
-      headers: sessionSyncHeaders(idToken, credential.user.refreshToken),
-    })
+    // login without one. Without the cookie every gated page bounces back
+    // here, so a failed sync is a failed sign-in: the block shows its error.
+    const response = await postSessionSync(idToken, credential.user.refreshToken)
+    if (!response.ok) throw new Error(`Session cookie sync refused: ${response.status}`)
     // Back to the page the logout interrupted, not unconditionally to the
     // dashboard. Safe even when we arrived here from a forced logout: unlike
     // the "already authenticated" effect above — which fires on a session that
     // may still be the stale one being cleared — this runs only after a
     // credential has actually resolved, so the session behind it is fresh.
-    router.push(destination ?? postLoginDestination())
+    // A full load: the router can hold a redirect to /login cached before the
+    // cookie existed, and Next's refresh() keeps its route entries.
+    window.location.assign(destination ?? postLoginDestination())
   }
 
   return (

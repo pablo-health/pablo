@@ -261,6 +261,18 @@ describe("CredentialBlock Google gating", () => {
 })
 
 describe("CredentialBlock credential resolution", () => {
+  // The login screen's host rejects when it could not start the session.
+  it("shows the sign-in error when the host cannot finish the sign-in", async () => {
+    signInWithEmailAndPassword.mockResolvedValue({ user: { uid: "u1" } } as unknown as UserCredential)
+    const onCredential = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))
+    const { container } = renderBlock({ onCredential })
+
+    await signInWithPassword(container)
+
+    expect(await screen.findByText("Login failed. Please try again.")).not.toBeNull()
+    expect(onCredential).toHaveBeenCalledOnce()
+  })
+
   it("calls onCredential exactly once with method 'email' on password sign-in", async () => {
     const credential = { user: { uid: "u1" } } as unknown as UserCredential
     signInWithEmailAndPassword.mockResolvedValue(credential)
