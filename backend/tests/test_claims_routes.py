@@ -822,6 +822,15 @@ class TestBillerWithNoGrant:
         assert resp.status_code == 409, resp.text
         assert harness["claims"].get(built["id"]).state == "draft"
 
+    def test_a_visit_the_billing_read_misses_falls_back_to_the_charges(
+        self, harness: dict[str, Any]
+    ) -> None:
+        built = _build(harness)
+        _client_paid_the_visit(harness)
+        harness["billing"]["reader"] = lambda _wanted: None
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 409, resp.text
+
     def test_an_unpaid_visit_validates(self, harness: dict[str, Any]) -> None:
         built = _build(harness)
         _as_owner_with_no_grant(harness, may_bill=True, visit_paid=False)
