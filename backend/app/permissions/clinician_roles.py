@@ -49,6 +49,7 @@ class ClinicianAction(StrEnum):
     DISCHARGE = "discharge"
     TRANSFER = "transfer"
     GRANT_ACCESS = "grant_access"
+    CODE_VISIT = "code_visit"
 
 
 _P = ClinicianRole.PRIMARY
@@ -67,12 +68,23 @@ ALLOWED: Mapping[ClinicianAction, frozenset[ClinicianRole]] = MappingProxyType(
         ClinicianAction.DISCHARGE: frozenset({_P}),
         ClinicianAction.TRANSFER: frozenset({_P}),
         ClinicianAction.GRANT_ACCESS: frozenset({_P}),
+        ClinicianAction.CODE_VISIT: frozenset({_P, _CT, _C}),
     }
 )
 
 #: What the practice owner or an admin may do on any client, grant or not.
 OWNER_OR_ADMIN: frozenset[ClinicianAction] = frozenset(
-    {ClinicianAction.DISCHARGE, ClinicianAction.TRANSFER, ClinicianAction.GRANT_ACCESS}
+    {
+        ClinicianAction.DISCHARGE,
+        ClinicianAction.TRANSFER,
+        ClinicianAction.GRANT_ACCESS,
+        ClinicianAction.CODE_VISIT,
+    }
+)
+
+#: The visit fields a claim and a superbill bill from; CODE_VISIT guards them.
+BILLING_CODE_FIELDS: frozenset[str] = frozenset(
+    {"service_code", "modifiers", "unit_count", "diagnosis_codes"}
 )
 
 
@@ -196,6 +208,12 @@ def for_client(user: User, patient_id: str) -> ClientPermissions:
     """The caller's permissions on *patient_id*."""
     role = roles_held(user.id, [patient_id]).get(patient_id)
     return ClientPermissions(user, patient_id, role)
+
+
+def require_visit_coding(user: User, patient_id: str, fields: Iterable[str]) -> None:
+    """403 when *fields* name a billing code and the caller may not code this client's visits."""
+    if not BILLING_CODE_FIELDS.isdisjoint(fields):
+        for_client(user, patient_id).require(ClinicianAction.CODE_VISIT)
 
 
 def for_clients(user: User, patient_ids: Iterable[str]) -> dict[str, ClientPermissions]:

@@ -23,6 +23,26 @@ vi.mock("@/hooks/useClaims", () => ({
   useClaim: (...args: unknown[]) => mockUseClaim(...args),
 }))
 
+const mockUseAppointment = vi.fn()
+vi.mock("@/hooks/useAppointments", () => ({
+  useAppointment: (...args: unknown[]) => mockUseAppointment(...args),
+}))
+// The editor's gates and save are its own (VisitCodesEditor.test.tsx); here it saves on a click.
+vi.mock("../../VisitCodesEditor", () => ({
+  VisitCodesSection: ({ appointment, onSaved }: { appointment: { id: string }; onSaved: () => void }) => (
+    <button type="button" onClick={onSaved}>
+      Save codes on {appointment.id}
+    </button>
+  ),
+}))
+
+const NO_SERVICE_CODE = {
+  severity: "blocking",
+  code: "missing_field",
+  message: "Line 1 has no service code.",
+  field: "lines[0].cpt",
+} as const
+
 describe("ClaimReviewDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -31,6 +51,7 @@ describe("ClaimReviewDialog", () => {
       data: claimId ? claimDetail() : undefined,
       isLoading: false,
     }))
+    mockUseAppointment.mockReturnValue({ data: { id: "appt-1" } })
   })
 
   function renderOpen(props: Partial<React.ComponentProps<typeof ClaimReviewDialog>> = {}) {
@@ -125,6 +146,56 @@ describe("ClaimReviewDialog", () => {
     renderOpen({ claimId: "claim-1" })
     await screen.findByText("Claim 88659891")
     expect(screen.queryByTestId("fix-profile-link")).not.toBeInTheDocument()
+  })
+
+  it("offers the visit's codes where the claim has no service code, and rebuilds once they are saved", async () => {
+    mockBuild.mockResolvedValueOnce({ id: "claim-1" }).mockResolvedValueOnce({ id: "claim-2" })
+    mockUseClaim.mockImplementation((claimId: string | undefined) => ({
+      data:
+        claimId === "claim-1"
+          ? claimDetail({ findings: [NO_SERVICE_CODE] })
+          : claimId
+            ? claimDetail({ id: claimId })
+            : undefined,
+      isLoading: false,
+    }))
+    renderOpen()
+    expect(await screen.findByText("Line 1 has no service code.")).toBeInTheDocument()
+    expect(mockUseAppointment).toHaveBeenCalledWith("appt-1")
+    expect(screen.getByTestId("review-and-file")).toBeDisabled()
+
+    await userEvent.click(screen.getByRole("button", { name: "Save codes on appt-1" }))
+
+    await waitFor(() => expect(mockBuild).toHaveBeenCalledTimes(2))
+    expect(mockBuild).toHaveBeenLastCalledWith({ appointmentId: "appt-1" })
+    await waitFor(() => expect(screen.getByTestId("review-and-file")).toBeEnabled())
+    expect(screen.queryByRole("button", { name: /Save codes/ })).not.toBeInTheDocument()
+  })
+
+  it.each(["diagnosis_codes", "diagnosis_codes[0]", "lines[0].dx_pointers", "lines[1].units"])(
+    "offers the visit's codes for a blocking finding on %s",
+    async (field) => {
+      mockUseClaim.mockReturnValue({
+        data: claimDetail({ findings: [{ ...NO_SERVICE_CODE, field }] }),
+        isLoading: false,
+      })
+      renderOpen({ claimId: "claim-1" })
+      expect(await screen.findByRole("button", { name: /Save codes/ })).toBeInTheDocument()
+    },
+  )
+
+  it.each([
+    { field: "lines[0].modifiers", severity: "warning" as const },
+    { field: "place_of_service", severity: "blocking" as const },
+    { field: "billing_provider.npi", severity: "blocking" as const },
+  ])("does not offer the visit's codes for $severity on $field", async (finding) => {
+    mockUseClaim.mockReturnValue({
+      data: claimDetail({ findings: [{ ...NO_SERVICE_CODE, ...finding }] }),
+      isLoading: false,
+    })
+    renderOpen({ claimId: "claim-1" })
+    await screen.findByText("Claim 88659891")
+    expect(screen.queryByRole("button", { name: /Save codes/ })).not.toBeInTheDocument()
   })
 
   it("says so when the claim cannot be built", async () => {

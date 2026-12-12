@@ -907,6 +907,40 @@ class TestVisitCodingAtNoteCreation:
         assert stored.place_of_service == "02"
         assert stored.diagnosis_codes == ["F41.1", "F32.9"]
 
+    def test_a_supervisor_cannot_code_the_visit_with_a_note(
+        self,
+        client: TestClient,
+        mock_repo: InMemoryPatientRepository,
+        mock_notes_repo: InMemoryNotesRepository,
+        mock_user_id: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Refused before the note is written, so a 403 leaves neither a note nor a code."""
+        from app.models.enums import ClinicianRole
+        from app.permissions import clinician_roles
+
+        patient = seed_patient(mock_repo, mock_user_id)
+        appt_repo = InMemoryAppointmentRepository()
+        _seed_appointment(appt_repo, user_id=mock_user_id, patient_id=patient.id)
+        app.dependency_overrides[get_notes_scheduling_service] = lambda: SchedulingService(
+            appt_repo
+        )
+        supervisor = ClinicianRole.SUPERVISOR
+        monkeypatch.setattr(
+            clinician_roles, "roles_held", lambda _u, ids: dict.fromkeys(ids, supervisor)
+        )
+
+        response = client.post(
+            f"/api/patients/{patient.id}/notes",
+            json={"note_type": "soap", "appointment_id": "appt-1", "service_code": "90837"},
+        )
+
+        assert response.status_code == 403, response.text
+        stored = appt_repo.get("appt-1", mock_user_id)
+        assert stored is not None
+        assert stored.service_code is None
+        assert mock_notes_repo._notes == {}
+
     def test_note_creation_without_codes_leaves_visit_unset(
         self,
         client: TestClient,

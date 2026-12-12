@@ -1166,6 +1166,71 @@ def test_patch_appointment_round_trips_billing_codes(write_client: TestClient) -
     assert fetched.json()["diagnosis_codes"] == ["F41.1", "F32.9"]
 
 
+def _hold_role(monkeypatch: pytest.MonkeyPatch, role: str) -> None:
+    from app.models.enums import ClinicianRole
+    from app.permissions import clinician_roles
+
+    held = ClinicianRole(role)
+    monkeypatch.setattr(clinician_roles, "roles_held", lambda _u, ids: dict.fromkeys(ids, held))
+
+
+@pytest.mark.parametrize(
+    "codes", [{"service_code": "90837"}, {"diagnosis_codes": ["F41.1"]}, {"unit_count": 2}]
+)
+def test_a_supervisor_cannot_code_the_visit(
+    write_client: TestClient, monkeypatch: pytest.MonkeyPatch, codes: dict[str, Any]
+) -> None:
+    """A supervisor reads only: a billing code from them is refused and nothing is written."""
+    appt_id = write_client.post("/api/appointments", json=_create_payload()).json()["id"]
+    _hold_role(monkeypatch, "supervisor")
+
+    response = write_client.patch(f"/api/appointments/{appt_id}", json=codes)
+
+    assert response.status_code == 403, response.text
+    assert response.json()["error"]["code"] == "CLINICIAN_ROLE_FORBIDS"
+    stored = write_client.get(f"/api/appointments/{appt_id}").json()
+    assert (stored["service_code"], stored["diagnosis_codes"], stored["unit_count"]) == (
+        None,
+        None,
+        None,
+    )
+
+
+def test_a_supervisor_still_edits_what_is_not_a_billing_code(
+    write_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    appt_id = write_client.post("/api/appointments", json=_create_payload()).json()["id"]
+    _hold_role(monkeypatch, "supervisor")
+
+    response = write_client.patch(
+        f"/api/appointments/{appt_id}", json={"place_of_service": "02", "title": "Moved online"}
+    )
+
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("role", ["co_treating", "covering"])
+def test_a_treating_role_codes_the_visit(
+    write_client: TestClient, monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    appt_id = write_client.post("/api/appointments", json=_create_payload()).json()["id"]
+    _hold_role(monkeypatch, role)
+
+    response = write_client.patch(f"/api/appointments/{appt_id}", json={"service_code": "90834"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["service_code"] == "90834"
+
+
+def test_the_response_names_the_visits_type(write_client: TestClient) -> None:
+    """The visit-codes editor starts an uncoded visit from its type's service code."""
+    created = write_client.post(
+        "/api/appointments", json=_create_payload(appointment_type_id="type-intake")
+    )
+
+    assert created.json()["appointment_type_id"] == "type-intake"
+
+
 def test_patch_appointment_rejects_unknown_icd10_code(write_client: TestClient) -> None:
     """A diagnosis code absent from the bundled ICD-10-CM catalog is
     rejected with a message naming the offending code."""

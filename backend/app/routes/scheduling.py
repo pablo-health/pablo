@@ -103,6 +103,7 @@ from ..models.scheduling import (
 )
 from ..notes import NoteTypeAuthorizer, get_default_registry, get_note_type_authorizer
 from ..notes.practice_types import validate_note_inputs
+from ..permissions.clinician_roles import BILLING_CODE_FIELDS, require_visit_coding
 from ..problems.dependencies import get_problem_service
 from ..rate_limit import get_availability_parse_limiter
 from ..repositories import (
@@ -1008,6 +1009,7 @@ def _to_response(
         ehr_appointment_url=appt.ehr_appointment_url,
         outside_source=appt.outside_source,
         outside_event_id=appt.outside_event_id,
+        appointment_type_id=appt.appointment_type_id,
         session_id=appt.session_id,
         session_status=session_status,
         service_code=appt.service_code,
@@ -1239,6 +1241,19 @@ def _require_reachable_ids(
         visible_patient(patient_repo, request.patient_id, user_id, patient_not_found)
 
 
+def _require_coding_rights(
+    service: SchedulingService, appointment_id: str, user: User, updates: dict[str, object]
+) -> None:
+    """403 when the edit writes a billing code and the caller's role may not code the visit."""
+    if BILLING_CODE_FIELDS.isdisjoint(updates):
+        return
+    try:
+        coded = service.get_appointment(appointment_id, user.id)
+    except AppointmentNotFoundError as e:
+        raise NotFoundError(str(e)) from e
+    require_visit_coding(user, coded.patient_id, updates)
+
+
 @router.patch("/api/appointments/{appointment_id}", response_model=AppointmentResponse)
 def update_appointment(
     appointment_id: str,
@@ -1266,6 +1281,7 @@ def update_appointment(
     # records who actually made the room, which is decided after the write.
     requested_provider = payload.pop("provider", None)
     updates = {k: v for k, v in payload.items() if v is not None}
+    _require_coding_rights(service, appointment_id, user, updates)
     if request.note_inputs is not None:
         # Checked against the note type the appointment will have after this
         # update, which may be the one already on it.

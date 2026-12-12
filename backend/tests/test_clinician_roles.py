@@ -37,6 +37,7 @@ EXPECTED: dict[ClinicianAction, set[object]] = {
     A.DISCHARGE: {P, OWNER},
     A.TRANSFER: {P, OWNER},
     A.GRANT_ACCESS: {P, OWNER},
+    A.CODE_VISIT: {P, CT, C, OWNER},
 }
 
 
@@ -82,4 +83,15 @@ def test_refusal_is_403_on_a_client_the_caller_sees_and_404_on_one_they_do_not(
 
 
 def test_abilities_list_what_the_role_may_do(mock_user: User) -> None:
-    assert ClientPermissions(mock_user, "p", CT).abilities() == [A.EDIT_OWN_NOTE, A.VIEW_RATES]
+    assert ClientPermissions(mock_user, "p", CT).abilities() == [
+        A.EDIT_OWN_NOTE,
+        A.VIEW_RATES,
+        A.CODE_VISIT,
+    ]
+
+
+def test_an_owner_holding_a_supervisor_grant_codes_the_visit(mock_user: User) -> None:
+    """The owner bills any visit in the practice, so may code one they only supervise."""
+    owner = ClientPermissions(mock_user, "p", S)
+    owner.__dict__["owner_or_admin"] = True
+    assert owner.may(A.CODE_VISIT)

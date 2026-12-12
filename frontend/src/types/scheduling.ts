@@ -47,6 +47,14 @@ export interface AppointmentResponse {
   meeting_external_id?: string | null
   /** The visit's place-of-service code ("11" office, "02"/"10" telehealth). */
   place_of_service?: string | null
+  /** The type the visit was booked as. */
+  appointment_type_id?: string | null
+  /** The visit's billing codes, which a claim and a superbill are built from. */
+  service_code?: string | null
+  modifiers?: string[] | null
+  unit_count?: number | null
+  /** ICD-10 codes, primary first. */
+  diagnosis_codes?: string[] | null
   notes: string | null
   note_type: string
   /** Values for the note type's declared inputs. */
@@ -119,6 +127,11 @@ export interface CreateAppointmentRequest {
   provider?: string | null
   /** Where the visit happens: "11" office, "02" or "10" telehealth. */
   place_of_service?: "11" | "02" | "10" | null
+  /** Billing codes; an omitted field leaves the visit's code as it is. */
+  service_code?: string
+  modifiers?: string[]
+  unit_count?: number
+  diagnosis_codes?: string[]
   notes?: string | null
   note_type?: string
   /** Values for the note type's declared inputs. */

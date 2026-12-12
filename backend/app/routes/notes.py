@@ -63,6 +63,7 @@ from ..notes.chart_context import chart_context_for
 from ..notes.chart_fields import compose_from_chart, rendered_fields
 from ..notes.practice_types import validate_note_inputs
 from ..people_term_lookup import worker_people_term_lookup
+from ..permissions.clinician_roles import require_visit_coding
 from ..problems.dependencies import get_problem_service
 from ..repositories import (
     ChartHistoryRepository,
@@ -706,6 +707,7 @@ def create_standalone_note(
                 "Appointment does not belong to this patient",
                 {"appointment_id": request.appointment_id},
             )
+        require_visit_coding(user, patient.id, request.model_dump(exclude_none=True))
 
     try:
         note_inputs = validate_note_inputs(definition, request.note_inputs)

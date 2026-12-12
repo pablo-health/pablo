@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -512,6 +512,39 @@ class TestWhatEachRoleMayDo:
         acting["id"] = who
         edit = api.patch(f"/api/notes/{note_id}", json={"content_edited": {"plan": "changed"}})
         assert edit.status_code == status, edit.text
+
+    @pytest.mark.parametrize(("who", "status"), [(_A, 200), (_B, 200), (_OUTSIDER, 200), (_C, 403)])
+    def test_every_role_but_the_supervisor_codes_the_visit(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        team: str,
+        who: str,
+        status: int,
+    ) -> None:
+        appointment_id = str(uuid.uuid4())
+        # A's calendar refuses overlapping visits, so each case books its own hour.
+        start = datetime(2026, 3, 2, 9, tzinfo=UTC) + timedelta(hours=list(_CLINICIANS).index(who))
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            conn.execute(
+                text(
+                    "INSERT INTO appointments (id, user_id, patient_id, title, start_at, end_at, "
+                    "duration_minutes, status, session_type, is_exception, reminder_24h_sent, "
+                    "reminder_1h_sent, created_at) VALUES (CAST(:id AS uuid), CAST(:u AS uuid), "
+                    "CAST(:p AS uuid), 'Session', :s, :s + interval '50 minutes', 50, "
+                    "'completed', 'individual', false, false, false, now())"
+                ),
+                {"id": appointment_id, "u": _A, "p": team, "s": start},
+            )
+        acting["id"] = who
+        assert ("code_visit" in api.get(f"/api/patients/{team}").json()["abilities"]) is (
+            status == 200
+        )
+        coded = api.patch(f"/api/appointments/{appointment_id}", json={"service_code": "90837"})
+        assert coded.status_code == status, coded.text
 
     @pytest.mark.parametrize(("who", "status"), [(_B, 403), (_C, 403), (_OUTSIDER, 403), (_A, 200)])
     def test_only_the_primary_closes_and_reopens_the_chart(
