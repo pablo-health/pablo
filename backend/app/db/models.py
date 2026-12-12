@@ -5379,6 +5379,7 @@ class ImportRecordRow(Base):
 
 # Tables kept in their own module, imported here so they are on ``Base``.
 from . import (  # noqa: E402, F401
+    coverage_upload_models,
     eligibility_refresh_models,
     good_faith_estimate_models,
     group_session_models,

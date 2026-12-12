@@ -1093,6 +1093,9 @@ class Settings(TestIdentitySettings):
             "the patient_documents API surface."
         ),
     )
+    # Days a coverage CSV upload is kept in the documents bucket so a bad import can be
+    # re-run; 0 keeps none.
+    coverage_upload_retention_days: int = Field(default=30, ge=0)
     # Signed-URL TTLs. Upload URL only needs to live for the browser's
     # PUT round-trip; download URL is consumed immediately by a 302
     # redirect. 5 min on both keeps the window of misuse small. The

@@ -132,6 +132,10 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         # policy on ``group_leaders`` reading itself could not be.
         "groups",
         "group_leaders",
+        # Coverage CSV uploads: who uploaded which file, its size and row counts.
+        # No client column; the file itself is in storage, read only server side.
+        # Listing, re-running and deleting are a practice admin's acts.
+        "coverage_uploads",
     }
 )
 

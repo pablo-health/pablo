@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, cast, get_args
 from ...models.coverage import SubscriberRelationship
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
 FIRST_NAME = "First Name"
 LAST_NAME = "Last Name"
@@ -125,8 +125,12 @@ def template_csv() -> str:
     return out.getvalue()
 
 
-def read_coverage_csv(content: bytes) -> CoverageCsv:
-    """Every filled-in row, each either typed or reported with what to fix."""
+def read_coverage_csv(content: bytes, mapping: Mapping[str, str] | None = None) -> CoverageCsv:
+    """Every filled-in row, each either typed or reported with what to fix.
+
+    ``mapping`` names a column of ours for a header of theirs (``{"DOB": "Date of
+    Birth"}``); a mapped header wins over one already named like ours.
+    """
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -141,7 +145,7 @@ def read_coverage_csv(content: bytes) -> CoverageCsv:
     if not lines:
         msg = "The file is empty."
         raise CoverageCsvError(msg)
-    index = _column_index(lines[0])
+    index = _column_index(lines[0], mapping or {})
 
     result = CoverageCsv()
     for row_number, cells in enumerate(lines[1:], start=2):
@@ -161,13 +165,19 @@ def read_coverage_csv(content: bytes) -> CoverageCsv:
     return result
 
 
-def _column_index(header: list[str]) -> dict[str, int]:
+def _column_index(header: list[str], mapping: Mapping[str, str]) -> dict[str, int]:
     by_name = {column.lower(): column for column in COLUMNS}
+    unknown = [ours for ours in mapping.values() if ours.lower() not in by_name]
+    if unknown:
+        msg = f"Not a Pablo column: {', '.join(unknown)}. Use one of: {', '.join(COLUMNS)}."
+        raise CoverageCsvError(msg)
+    mapped = {theirs.strip().lower(): by_name[ours.lower()] for theirs, ours in mapping.items()}
     index: dict[str, int] = {}
-    for at, name in enumerate(header):
-        column = by_name.get(name.strip().lower())
-        if column is not None and column not in index:
-            index[column] = at
+    for names in (mapped, by_name):
+        for at, name in enumerate(header):
+            column = names.get(name.strip().lower())
+            if column is not None and column not in index and at not in index.values():
+                index[column] = at
     missing = [column for column in _REQUIRED_COLUMNS if column not in index]
     if PAYER_NAME not in index and PAYER_ID not in index:
         missing.append(f"{PAYER_NAME} or {PAYER_ID}")
