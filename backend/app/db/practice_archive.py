@@ -55,10 +55,10 @@ to a weaker check. Objects must end up owned by the role that owns practice
 schemas, as provisioning leaves them, so the role must also be able to
 ``SET ROLE`` to that owner. All of this is checked before anything changes.
 
-``pg_dump`` and ``pg_restore`` must have the server's major version. They
-connect with the engine's own address (its URL), the password passed through
-``PGPASSWORD`` rather than the command line. An engine built with a connection
-creator has no such address; pass ``connection=`` explicitly.
+``pg_dump`` and ``pg_restore`` must be on ``PATH`` at the server's major version;
+the production image does not include them. They connect with the engine's own
+address (its URL), the password in ``PGPASSWORD`` rather than the command line.
+An engine built with a connection creator has none; pass ``connection=``.
 """
 
 from __future__ import annotations
@@ -314,8 +314,8 @@ class PgClientTools:
         missing = sorted(name for name, path in found.items() if path is None)
         if missing:
             msg = (
-                f"{' and '.join(missing)} not found on PATH. Archiving a practice needs the "
-                "PostgreSQL client programs at the server's major version."
+                f"{' and '.join(missing)} not found on PATH. Archiving or restoring a practice "
+                "needs the PostgreSQL client at the server's major version; install it first."
             )
             raise PracticeArchiveError(msg)
         return cls(pg_dump=str(found["pg_dump"]), pg_restore=str(found["pg_restore"]))
