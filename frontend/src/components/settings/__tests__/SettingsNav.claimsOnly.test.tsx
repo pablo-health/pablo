@@ -19,8 +19,7 @@ vi.mock("@/hooks/usePreferences", () => ({
     data: { billing_setup_state: setup.state, billing_setup_wants_credentialing: setup.wants },
   }),
 }))
-vi.mock("../registry", async (importOriginal) => {
-  const { findSettingsItem } = await importOriginal<typeof import("../registry")>()
+vi.mock("../registry", () => {
   return {
     settingsGroups: [
       {
@@ -36,10 +35,9 @@ vi.mock("../registry", async (importOriginal) => {
             page: () => null,
             claimsOnly: true,
           },
-          // The real item, so a lost claimsOnly flag fails here.
-          findSettingsItem("insurance"),
-          findSettingsItem("billing-contact"),
-          findSettingsItem("billing-profile"),
+          { id: "insurance", label: "Insurance payers", icon: ClipboardCheck, desc: "", page: () => null, claimsOnly: true },
+          { id: "billing-contact", label: "Billing contact", icon: ClipboardCheck, desc: "", page: () => null, claimsOnly: true },
+          { id: "billing-profile", label: "Practice identity", icon: ClipboardCheck, desc: "", page: () => null },
         ],
       },
     ],

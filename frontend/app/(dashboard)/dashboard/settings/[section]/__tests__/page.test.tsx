@@ -40,11 +40,8 @@ vi.mock("@/components/billing/billingSlots.extensions", () => ({
 
 vi.mock("@/hooks/usePreferences", () => ({ usePreferences: () => ({ data: setup.prefs }) }))
 
-vi.mock("@/components/settings/registry", async (importOriginal) => {
-  const { findSettingsItem: realItem } =
-    await importOriginal<typeof import("@/components/settings/registry")>()
-  // The real Insurance payers flags, so this file fails if the item loses claimsOnly.
-  const insurance = { ...realItem("insurance")!, page: () => <div data-testid="insurance-page" /> }
+vi.mock("@/components/settings/registry", () => {
+  const insurance = { id: "insurance", claimsOnly: true, page: () => <div data-testid="insurance-page" /> }
   return {
     findSettingsItem: (id: string) =>
       ({

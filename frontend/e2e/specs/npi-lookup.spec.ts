@@ -20,7 +20,7 @@ import type { Page } from "@playwright/test"
 import type { ApiClient } from "../fixtures/api"
 import { expect, test } from "../fixtures/auth"
 
-const SETUP = "/dashboard/settings/credentialing"
+const SETUP = "/dashboard/billing/setup/credentialing"
 
 /**
  * Open the screen on the form, from a known starting point.

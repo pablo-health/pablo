@@ -128,7 +128,7 @@ export function PayersStep() {
  * Mounts `CredentialingWizard` rather than rebuilding it, for the reason
  * PayersStep mounts PayersCard: two editors for one record is how the two
  * drift, and this record is the one a payer application is filled in from.
- * Settings > Credentialing is the same screen, reachable afterwards.
+ * Billing > Credentialing is the same screen, reachable afterwards.
  *
  * The lede says "reuse" because that is the actual payoff. Every payer
  * application asks for the same twenty facts in a different order; answering

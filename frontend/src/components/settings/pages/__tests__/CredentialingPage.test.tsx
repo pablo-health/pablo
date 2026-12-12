@@ -9,7 +9,7 @@
  * thread six months later, where one surface validates an NPI and the other
  * does not.
  *
- * Also guards the shape of the entry: a settings item under Billing, never a
+ * Also guards the shape of the entry: an item under Billing, never a
  * nav item of its own. Credentialing had a place in the sidebar for a few
  * hours and it was taken back out deliberately.
  */
@@ -17,8 +17,8 @@
 import { describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import { CredentialingPage } from "../CredentialingPage"
-import { CredentialingStartPage } from "../CredentialingStartPage"
-import { findSettingsItem, settingsGroups } from "../../registry"
+import { BILLING_SECTION_GROUPS, BILLING_SECTIONS } from "@/components/billing/billingSections"
+import { findSettingsItem, movedSettingsHref, settingsGroups } from "../../registry"
 import { CREDENTIALING_LEGACY_SETTINGS_ID, CREDENTIALING_SETTINGS_ID } from "../../paths"
 
 vi.mock("@/components/credentialing/CredentialingWizard", () => ({
@@ -44,23 +44,25 @@ describe("where it lives", () => {
   })
 
   it("offers the new flow only where the deployment turns credentialing on", () => {
-    expect(findSettingsItem(CREDENTIALING_SETTINGS_ID)?.feature).toBe("credentialing")
+    expect(BILLING_SECTIONS.credentialing.feature).toBe("credentialing")
   })
 
   it("says deprecated in its label, where someone will actually read it", () => {
     expect(findSettingsItem(CREDENTIALING_LEGACY_SETTINGS_ID)?.label).toMatch(/deprecated/i)
   })
 
-  it("no longer owns the plain credentialing id — the new flow does", () => {
-    expect(findSettingsItem(CREDENTIALING_SETTINGS_ID)?.page).toBe(CredentialingStartPage)
+  it("sends the plain credentialing id on to the new flow in Billing setup", () => {
+    expect(findSettingsItem(CREDENTIALING_SETTINGS_ID)).toBeUndefined()
+    expect(movedSettingsHref(CREDENTIALING_SETTINGS_ID, null)).toBe("/dashboard/billing/setup/credentialing")
   })
 
   it("both sit under Billing, with the rest of getting paid", () => {
     const billing = settingsGroups.find((group) => group.id === "billing")
-    const ids = billing?.items.map((item) => item.id)
 
-    expect(ids).toContain(CREDENTIALING_SETTINGS_ID)
-    expect(ids).toContain(CREDENTIALING_LEGACY_SETTINGS_ID)
+    expect(billing?.items.map((item) => item.id)).toContain(CREDENTIALING_LEGACY_SETTINGS_ID)
+    expect(BILLING_SECTION_GROUPS.find((group) => group.name === "Setup")?.sections).toContain(
+      "credentialing",
+    )
   })
 
   it("is in no other group", () => {
