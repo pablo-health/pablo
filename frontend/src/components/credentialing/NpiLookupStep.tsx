@@ -319,7 +319,7 @@ export function NpiLookupStep({ onConfirmed }: { onConfirmed?: (npi: string) => 
           </div>
           <p className="mt-3 text-xs text-stone-500">
             {saved
-              ? "Saved to your record. Change it any time in Settings."
+              ? "Saved to your record. Change it any time in Billing, under Practice identity."
               : "Confirming copies these onto your record. We never write what the registry says until you say it is right."}
           </p>
         </div>

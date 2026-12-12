@@ -28,8 +28,6 @@ const FULL_MENU: [string, string][] = [
 ]
 const SELF_PAY_MENU = ["Unbilled visits", "Client balances", "Reports", "Billing setup", "Practice identity"]
 
-const escape = (path: string) => path.replace(/[/]/g, "\\/")
-
 // One clinician serves every spec, and a self-pay-only answer hides claims work.
 test.afterEach(async ({ api }) => {
   await api.request("PUT", PREFERENCES, { billing_setup_state: null })
@@ -57,7 +55,7 @@ test("the Billing menu moves between its items and back to the main menu", async
 
   for (const [label, path] of FULL_MENU) {
     await billingMenuLink(page, label).click()
-    await expect(page).toHaveURL(new RegExp(`${escape(path)}$`))
+    await expect(page).toHaveURL((url) => url.pathname === path)
     await expect(billingMenuLink(page, label)).toHaveAttribute("aria-current", "page")
     if (label !== "Billing setup") {
       await expect(page.getByRole("heading", { level: 1, name: label, exact: true })).toBeVisible()

@@ -2,7 +2,6 @@
 
 "use client"
 
-import { BillingPanel } from "@/components/billing/BillingPanel"
 import { UnbilledPanel } from "@/components/billing/UnbilledPanel"
 
 export default function UnbilledPage() {

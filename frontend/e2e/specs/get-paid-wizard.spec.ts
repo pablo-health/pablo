@@ -284,7 +284,7 @@ test("finishing setup puts the billing page's invitation away", async ({
     (r) => r.url().includes("/api/credentialing/checklist") && r.status() === 200,
   )
   await page.goto("/dashboard/billing")
-  await expect(page.getByRole("tab", { name: "Unbilled" })).toBeVisible()
+  await expect(page.getByRole("heading", { level: 1, name: "Unbilled visits" })).toBeVisible()
   await decided
   await page.waitForTimeout(1000)
 
