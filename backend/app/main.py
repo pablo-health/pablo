@@ -399,6 +399,7 @@ app.include_router(coverage.router)
 app.include_router(coverage.jobs_router)
 app.include_router(eligibility_refresh.router)
 app.include_router(eligibility_refresh.jobs_router)
+app.include_router(eligibility_refresh.profiles_router)
 # The export router mounts ``/api/claims/export.csv`` and must come before
 # the claims router, whose ``/api/claims/{claim_id}`` would otherwise match it.
 app.include_router(claims_export.router)
