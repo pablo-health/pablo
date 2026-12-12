@@ -47,7 +47,8 @@ class ClaimSource:
 
     The coverage fields are ``None`` when the client has no active coverage,
     the fee when the visit has no type, the NPI and taxonomy when the
-    clinician has no profile.
+    clinician has no profile. ``visit_paid`` is ``None`` when the source was
+    read through grants, whose caller reads the client's charges itself.
     """
 
     appointment_id: str
@@ -90,6 +91,7 @@ class ClaimSource:
     default_fee_cents: int | None
     npi_number: str | None
     taxonomy_code: str | None
+    visit_paid: bool | None = None
 
 
 _IDS = frozenset(

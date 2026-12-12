@@ -746,8 +746,14 @@ def test_the_whole_flow_audits_identifiers_only(harness: dict[str, Any]) -> None
 _OWNER_ID = "99999999-9999-4999-8999-999999999999"
 
 
-def _as_owner_with_no_grant(harness: dict[str, Any], *, may_bill: bool) -> None:
-    """Sign in as someone with no grant on the client; ``may_bill`` hands them the billing read."""
+def _as_owner_with_no_grant(
+    harness: dict[str, Any], *, may_bill: bool, visit_paid: bool | None = None
+) -> None:
+    """Sign in as someone with no grant on the client; ``may_bill`` hands them the billing read.
+
+    The fake payments repository shows every caller every charge, so a paid visit the
+    biller's own reads cannot see is ``visit_paid`` on the billing read, with no charge row.
+    """
     from app.claims.assembly import claim_source_of
 
     appointments, patients = harness["appointments"], harness["patients"]
@@ -759,6 +765,7 @@ def _as_owner_with_no_grant(harness: dict[str, Any], *, may_bill: bool) -> None:
         AppointmentType(id=_TYPE_ID, user_id=_USER_ID, name="Individual", default_fee_cents=15000),
         harness["profiles"].get(_USER_ID),
     )
+    visit = dataclasses.replace(visit, visit_paid=visit_paid)
     users = InMemoryUserRepository()
     users.update(_user())
     harness["app"].dependency_overrides[get_user_repository] = lambda: users
@@ -798,6 +805,28 @@ class TestBillerWithNoGrant:
         assert corrected.json()["frequency_code"] == "7"
         voided = harness["client"].post(f"/api/claims/{validated['id']}/void")
         assert voided.status_code == 201, voided.text
+
+    def test_a_visit_the_client_paid_is_409_at_build(self, harness: dict[str, Any]) -> None:
+        _as_owner_with_no_grant(harness, may_bill=True, visit_paid=True)
+        resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
+        assert resp.status_code == 409, resp.text
+        assert "already paid" in resp.json()["detail"]
+        assert harness["claims"].list_by_patient(_PATIENT_ID) == []
+
+    def test_a_visit_the_client_paid_since_is_409_at_validate(
+        self, harness: dict[str, Any]
+    ) -> None:
+        built = _build(harness)
+        _as_owner_with_no_grant(harness, may_bill=True, visit_paid=True)
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 409, resp.text
+        assert harness["claims"].get(built["id"]).state == "draft"
+
+    def test_an_unpaid_visit_validates(self, harness: dict[str, Any]) -> None:
+        built = _build(harness)
+        _as_owner_with_no_grant(harness, may_bill=True, visit_paid=False)
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 200, resp.text
 
     def test_without_the_billing_read_it_stays_404(self, harness: dict[str, Any]) -> None:
         built = _build(harness)

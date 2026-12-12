@@ -89,6 +89,8 @@ CLAIM_COVERAGE_COLUMNS = (
     "created_at",
 )
 CLAIM_APPOINTMENT_TYPE_COLUMNS = ("id", "user_id", "default_fee_cents")
+#: Enough of the client's charges to say whether one already paid the visit.
+CLAIM_CHARGE_COLUMNS = ("appointment_id", "kind", "status")
 #: What the enrollment lookup reads from the platform table. Its grant and
 #: policy are on the platform chain, not here: the table is not per practice.
 ENROLLMENT_COLUMNS = ("user_id", "practice_id", "payer_id", "status")
@@ -154,7 +156,8 @@ _OUTSIDE_APPOINTMENT_SQL = """
 
 # One visit, as a claim names it. The coverage is the client's active one,
 # newest first, as the coverage repository picks it; the type and the
-# profile are those of the clinician who held the session.
+# profile are those of the clinician who held the session. ``visit_paid`` is
+# ``payments.balance.visit_is_paid``: a session charge holding money.
 _CLAIM_SOURCE_SQL = """
     CREATE OR REPLACE FUNCTION __SCHEMA__.practice_claim_source(p_appointment_id uuid)
     RETURNS TABLE (
@@ -197,7 +200,8 @@ _CLAIM_SOURCE_SQL = """
         subscriber_postal_code character varying,
         default_fee_cents integer,
         npi_number character varying,
-        taxonomy_code character varying
+        taxonomy_code character varying,
+        visit_paid boolean
     )
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
@@ -212,7 +216,12 @@ _CLAIM_SOURCE_SQL = """
                c.subscriber_last_name, c.subscriber_date_of_birth, c.subscriber_sex,
                c.subscriber_address_line1, c.subscriber_address_line2,
                c.subscriber_city, c.subscriber_state, c.subscriber_postal_code,
-               t.default_fee_cents, cp.npi_number, cp.taxonomy_code
+               t.default_fee_cents, cp.npi_number, cp.taxonomy_code,
+               EXISTS (
+                   SELECT 1 FROM __SCHEMA__.patient_charges ch
+                   WHERE ch.appointment_id = a.id AND ch.kind = 'session'
+                     AND ch.status IN ('succeeded', 'disputed')
+               )
         FROM __SCHEMA__.appointments a
         JOIN __SCHEMA__.patients p
           ON p.id = a.patient_id AND p.deleted_at IS NULL
@@ -301,6 +310,7 @@ _CLAIM_SOURCE = _Definer(
         ("patient_coverage", CLAIM_COVERAGE_COLUMNS),
         ("appointment_types", CLAIM_APPOINTMENT_TYPE_COLUMNS),
         ("clinician_profiles", CLAIM_CLINICIAN_COLUMNS),
+        ("patient_charges", CLAIM_CHARGE_COLUMNS),
     ),
 )
 _ENROLLMENT = _Definer(

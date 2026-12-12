@@ -102,7 +102,6 @@ from ..models.claims_holds import (
     RemittanceHoldResponse,
     ResolveHoldRequest,
 )
-from ..payments.balance import visit_is_paid
 from ..people_term_lookup import practice_row_for
 from ..repositories import (
     get_appointment_repository,
@@ -121,7 +120,7 @@ from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
-from .claim_access import ClaimSourceReader, client_name, require_claim
+from .claim_access import ClaimSourceReader, client_name, require_claim, visit_paid
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -338,7 +337,7 @@ def build_claim(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail
         ) from exc
-    if visit_is_paid(charges, appointment_id):
+    if visit_paid(charges, sources.claim_source, appointment_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
 
     created = claims.create(claim)
@@ -771,7 +770,7 @@ def validate_claim(
         )
     # A draft does not stop self-pay on its visit, so the visit may have been paid since.
     visits = {line.appointment_id for line in claim.lines if line.appointment_id is not None}
-    if claim.frequency_code != "8" and any(visit_is_paid(charges, v) for v in visits):
+    if claim.frequency_code != "8" and any(visit_paid(charges, claim_source, v) for v in visits):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
     try:
         validated = advance(claim, "validate", now=utc_now())

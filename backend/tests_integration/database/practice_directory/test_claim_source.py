@@ -200,3 +200,80 @@ def test_read_claim_source_types_the_row_for_someone_who_may_bill(
     assert (source.clinician_id, source.coverage_id) == (_B, visit["coverage"])
     assert source.appointment_type_id == visit["type"]
     assert source.service_code == "90837"
+
+
+def test_visit_paid_is_what_visit_is_paid_says_even_without_a_grant(
+    engine: Engine, visit: dict[str, str]
+) -> None:
+    """A's own reads see none of B's charges; the claim source still says which visit is paid."""
+    from app.payments.balance import visit_is_paid
+    from app.repositories.postgres.patient_payment import PostgresPatientPaymentRepository
+
+    schema = visit["schema"]
+    charges = {  # (kind, status) of the one charge on each visit; None is no charge
+        "session_succeeded": ("session", "succeeded"),
+        "session_disputed": ("session", "disputed"),
+        "session_failed": ("session", "failed"),
+        "copay_succeeded": ("copay", "succeeded"),
+        "no_charge": None,
+    }
+    visits = {label: str(uuid.uuid4()) for label in charges}
+    conn = _as(engine, schema, _B)
+    try:
+        for day, (label, appointment) in enumerate(visits.items(), start=10):
+            conn.execute(
+                text(
+                    "INSERT INTO appointments (id, user_id, patient_id, title, start_at, end_at, "
+                    "duration_minutes, status, session_type, is_exception, reminder_24h_sent, "
+                    "reminder_1h_sent, created_at, updated_at) VALUES (CAST(:a AS uuid), :u, "
+                    "CAST(:pid AS uuid), 'Session', now() + make_interval(days => :d), "
+                    "now() + make_interval(days => :d, mins => 50), 50, "
+                    "'completed', 'individual', false, false, false, now(), now())"
+                ),
+                {"a": appointment, "u": _B, "pid": visit["patient"], "d": day},
+            )
+            if charges[label] is None:
+                continue
+            kind, status = charges[label]
+            conn.execute(
+                text(
+                    "INSERT INTO patient_charges (id, patient_id, appointment_id, amount_cents, "
+                    "status, kind, method, created_by_user_id, created_at) VALUES "
+                    "(CAST(gen_random_uuid() AS text), CAST(:pid AS uuid), CAST(:a AS uuid), "
+                    "15000, :status, :kind, 'card', :u, now())"
+                ),
+                {
+                    "pid": visit["patient"],
+                    "a": appointment,
+                    "status": status,
+                    "kind": kind,
+                    "u": _B,
+                },
+            )
+        conn.commit()
+        session = Session(bind=conn)
+        expected = {
+            label: visit_is_paid(PostgresPatientPaymentRepository(session), appointment)
+            for label, appointment in visits.items()
+        }
+        session.close()
+    finally:
+        conn.close()
+
+    assert expected == {
+        "session_succeeded": True,
+        "session_disputed": True,
+        "session_failed": False,
+        "copay_succeeded": False,
+        "no_charge": False,
+    }
+    conn = _as(engine, schema, _A)
+    try:
+        assert conn.execute(text("SELECT count(*) FROM patient_charges")).scalar() == 0
+    finally:
+        conn.close()
+    seen = {
+        label: _source(engine, schema, _A, appointment)[0]["visit_paid"]
+        for label, appointment in visits.items()
+    }
+    assert seen == expected

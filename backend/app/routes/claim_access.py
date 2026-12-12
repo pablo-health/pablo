@@ -17,6 +17,7 @@ from fastapi import Depends, HTTPException, status
 from ..auth.service import require_baa_acceptance
 from ..billing_access import ClaimSource, can_bill, read_claim_source
 from ..db import get_db_session
+from ..payments.balance import visit_is_paid
 from ..people_term_lookup import practice_row_for
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from ..models.patient import Patient
     from ..repositories.claims import ClaimRepository
     from ..repositories.patient import PatientRepository
+    from ..repositories.patient_payment import PatientPaymentRepository
 
 _CLAIM_NOT_FOUND = "Claim not found."
 
@@ -67,6 +69,21 @@ def require_claim(
     if patient is None and billing is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_CLAIM_NOT_FOUND)
     return claim, patient
+
+
+def visit_paid(
+    charges: PatientPaymentRepository,
+    billing: Callable[[str], ClaimSource | None] | None,
+    appointment_id: str,
+) -> bool:
+    """Whether the client already paid the visit in full.
+
+    The client's charges follow their grants, so a biller asks the billing read.
+    """
+    source = billing(appointment_id) if billing is not None else None
+    if source is not None and source.visit_paid is not None:
+        return source.visit_paid
+    return visit_is_paid(charges, appointment_id)
 
 
 def client_name(claim: Claim, patient: Patient | None) -> str:

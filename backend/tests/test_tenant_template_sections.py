@@ -88,6 +88,7 @@ def test_every_policy_in_the_section_is_forced_and_fingerprinted() -> None:
         "__TENANT_SCHEMA__.appointment_types",
         "__TENANT_SCHEMA__.appointments",
         "__TENANT_SCHEMA__.clinician_profiles",
+        "__TENANT_SCHEMA__.patient_charges",
         "__TENANT_SCHEMA__.patient_clinicians",
         "__TENANT_SCHEMA__.patient_coverage",
         "__TENANT_SCHEMA__.patients",
@@ -131,6 +132,7 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "patient_coverage",
         "appointment_types",
         "clinician_profiles",
+        "patient_charges",
     ):
         assert sql.count(f" ON practice_x.{table} TO {DIRECTORY_ROLE};") == 1
     for function in (
