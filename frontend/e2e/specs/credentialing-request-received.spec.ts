@@ -24,7 +24,7 @@
 import { expect, test } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
 
-const CREDENTIALING = "/dashboard/settings/credentialing"
+const CREDENTIALING = "/dashboard/billing/setup/credentialing"
 
 /** Set just the credentialing flag, leaving every other preference intact. */
 async function setWantsCredentialing(api: ApiClient, wants: boolean): Promise<void> {

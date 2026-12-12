@@ -1,17 +1,50 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Billing page tests
- *
- * The setup checklist is guidance, not a gate: with nothing set up it appears
- * above the Claims tab and the tracker still renders under it, and the unbilled
- * queue is untouched.
+ * Billing's pages: each menu item's route renders only its own panel, with no
+ * tab row; Billing itself opens Unbilled visits, with the prompts that need an
+ * answer at its top; a claims item's address is a 404 for a practice that does
+ * not file claims; and an old `?tab=` link lands on its item.
  */
 
-import { describe, expect, it, vi } from "vitest"
+import type { ComponentType, ReactNode } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
 import BillingPage from "../page"
+import UnbilledPage from "../unbilled/page"
+import ClaimsPage from "../claims/page"
+import PaymentsFromPayersPage from "../payments/page"
+import BalancesPage from "../balances/page"
+import EligibilityPage from "../eligibility/page"
+import ReportsPage from "../reports/page"
+import InsurancePayersPage from "../setup/payers/page"
+import PracticeIdentityPage from "../setup/identity/page"
+import BillingContactPage from "../setup/contact/page"
+import CredentialingPage from "../setup/credentialing/page"
+
+const nav = vi.hoisted(() => ({
+  search: new URLSearchParams(),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND")
+  }),
+  redirect: vi.fn((href: string) => {
+    throw new Error(`NEXT_REDIRECT ${href}`)
+  }),
+}))
+vi.mock("next/navigation", () => ({
+  notFound: nav.notFound,
+  redirect: nav.redirect,
+  useSearchParams: () => nav.search,
+}))
+
+const features = vi.hoisted(() => ({ credentialing: true as boolean | null }))
+vi.mock("@/lib/featureGates", () => ({
+  useSettledFeature: (name: string | undefined) => (name ? features.credentialing : true),
+}))
+vi.mock("@/hooks/usePeopleTerm", async () => {
+  const { peopleWords } = await import("@/lib/peopleTerm")
+  return { usePeopleTerm: () => peopleWords("clients") }
+})
 
 const filesClaims = vi.hoisted(() => ({ value: true as boolean | undefined }))
 vi.mock("@/components/billing/billingSlots.extensions", () => ({
@@ -39,17 +72,39 @@ const PANELS_UNANSWERED = {
   fields: [{ key: "payer_participation", answered: false }],
 }
 
-vi.mock("@/components/billing/UnbilledQueue", () => ({
-  UnbilledQueue: () => <div data-testid="unbilled-queue" />,
+const stub = vi.hoisted(() => (testId: string) => {
+  const Stub = () => <div data-testid={testId} />
+  return Stub
+})
+// A deployment's setup gate may stand in for the work panels, never for setup.
+vi.mock("@/components/billing/BillingSetupGate", () => ({
+  BillingSetupGate: ({ children }: { children: ReactNode }) => (
+    <div data-testid="setup-gate">{children}</div>
+  ),
 }))
-vi.mock("@/components/billing/BillerExport", () => ({
-  BillerExport: () => <div data-testid="biller-export" />,
-}))
+vi.mock("@/components/billing/UnbilledQueue", () => ({ UnbilledQueue: stub("unbilled-queue") }))
+vi.mock("@/components/billing/BillerExport", () => ({ BillerExport: stub("biller-export") }))
 vi.mock("@/components/billing/claims/RemittanceHolds", () => ({
-  RemittanceHolds: () => <div data-testid="remittance-holds" />,
+  RemittanceHolds: stub("remittance-holds"),
 }))
-vi.mock("@/components/billing/claims/ClaimsTracker", () => ({
-  ClaimsTracker: () => <div data-testid="claims-tracker" />,
+vi.mock("@/components/billing/claims/ClaimReminders", () => ({
+  ClaimReminders: stub("claim-reminders"),
+}))
+vi.mock("@/components/billing/claims/ClaimsTracker", () => ({ ClaimsTracker: stub("claims-tracker") }))
+vi.mock("@/components/billing/BalancesView", () => ({ BalancesView: stub("balances-view") }))
+vi.mock("@/components/billing/ReportsView", () => ({ ReportsView: stub("reports-view") }))
+vi.mock("@/components/settings/pages/RefreshEligibilityPage", () => ({
+  RefreshEligibilityPage: stub("eligibility-page"),
+}))
+vi.mock("@/components/settings/pages/InsurancePage", () => ({ InsurancePage: stub("payers-page") }))
+vi.mock("@/components/settings/pages/BillingProfilePage", () => ({
+  BillingProfilePage: stub("identity-page"),
+}))
+vi.mock("@/components/settings/pages/BillingContactPage", () => ({
+  BillingContactPage: stub("contact-page"),
+}))
+vi.mock("@/components/settings/pages/CredentialingStartPage", () => ({
+  CredentialingStartPage: stub("credentialing-page"),
 }))
 
 // A practice that has set nothing up, so every checklist step is outstanding.
@@ -60,164 +115,171 @@ vi.mock("@/components/settings/useSettingsPreferences", () => ({
   useSettingsUserStatus: () => ({ data: { npi_number: null, taxonomy_code: null } }),
 }))
 vi.mock("@/hooks/useCoverage", () => ({ usePayers: () => ({ data: { data: [], total: 0 } }) }))
+vi.mock("@/hooks/useClaims", () => ({ useClaims: () => ({ data: { data: [], total: 0 } }) }))
 vi.mock("@/hooks/useBilling", () => ({ useUnbilledQueue: () => ({ data: { items: [] } }) }))
-vi.mock("@/hooks/useClaims", () => ({
-  useClaims: () => ({ data: { data: [], total: 0 } }),
-  // The page also mounts ClaimReminders above the tabs, for the same reason it
-  // mounts RemittanceHolds there: noticing that a payer wants something should
-  // not depend on picking the right tab. Empty here so it renders nothing.
-  useClaimReminders: () => ({ data: { data: [], total: 0 }, isLoading: false, isError: false }),
-  useCompleteClaimReminder: () => ({ mutate: vi.fn(), isPending: false }),
-}))
 
-describe("BillingPage", () => {
-  it("shows the checklist above the tracker without replacing it", async () => {
-    const user = userEvent.setup()
-    render(<BillingPage />)
+beforeEach(() => {
+  nav.search = new URLSearchParams()
+  nav.notFound.mockClear()
+  nav.redirect.mockClear()
+})
+afterEach(() => {
+  filesClaims.value = true
+  setup.state = null
+  setup.complete = false
+  checklist.data = undefined
+  features.credentialing = true
+})
 
-    await user.click(screen.getByTestId("billing-tab-claims"))
+const ROUTES: [string, ComponentType, string, string][] = [
+  ["/unbilled", UnbilledPage, "Unbilled visits", "unbilled-queue"],
+  ["/claims", ClaimsPage, "Claims", "claims-tracker"],
+  ["/payments", PaymentsFromPayersPage, "Payments from payers", "payments-empty"],
+  ["/balances", BalancesPage, "Client balances", "balances-view"],
+  ["/eligibility", EligibilityPage, "Eligibility", "eligibility-page"],
+  ["/reports", ReportsPage, "Reports", "reports-view"],
+  ["/setup/payers", InsurancePayersPage, "Insurance payers", "payers-page"],
+  ["/setup/identity", PracticeIdentityPage, "Practice identity", "identity-page"],
+  ["/setup/contact", BillingContactPage, "Billing contact", "contact-page"],
+  ["/setup/credentialing", CredentialingPage, "Credentialing", "credentialing-page"],
+]
+const PANEL_IDS = ROUTES.map(([, , , panel]) => panel)
 
-    expect(screen.getByTestId("claims-setup-checklist")).toBeInTheDocument()
-    expect(screen.getByTestId("claims-tracker")).toBeInTheDocument()
-  })
+describe("each Billing route", () => {
+  it.each(ROUTES)("%s shows its own panel under its title, and no other", (_path, Page, title, panel) => {
+    render(<Page />)
 
-  it("leaves the unbilled queue alone", () => {
-    render(<BillingPage />)
-
-    expect(screen.getByTestId("unbilled-queue")).toBeInTheDocument()
-    expect(screen.getByTestId("biller-export")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeInTheDocument()
+    expect(screen.getByTestId(panel)).toBeInTheDocument()
+    for (const other of PANEL_IDS.filter((id) => id !== panel)) {
+      expect(screen.queryByTestId(other), other).not.toBeInTheDocument()
+    }
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
   })
 })
 
-describe("a client whose bill is held", () => {
-  it("is surfaced without the therapist having to pick the right tab", () => {
-    // The panel renders nothing when nothing is held, so placing it above
-    // the tabs costs an empty node on almost every day — and on the day it
-    // matters, a client has stopped being billed and nobody has to have
-    // gone looking.
+describe("the setup gate", () => {
+  const BEHIND = ["/unbilled", "/claims", "/payments", "/balances", "/reports"]
+
+  it.each(ROUTES)("%s is behind it only if it was one of Billing's tabs", (path, Page, _title, panel) => {
+    render(<Page />)
+
+    const gate = screen.queryByTestId("setup-gate")
+    if (BEHIND.includes(path)) {
+      expect(gate).toContainElement(screen.getByTestId(panel))
+    } else {
+      expect(gate).not.toBeInTheDocument()
+    }
+  })
+})
+
+describe("Billing itself", () => {
+  it("opens Unbilled visits, with the prompts that need an answer at its top", () => {
     render(<BillingPage />)
 
-    expect(screen.getByTestId("remittance-holds")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 1, name: "Unbilled visits" })).toBeInTheDocument()
+    for (const id of ["remittance-holds", "claim-reminders", "unbilled-queue", "biller-export"]) {
+      expect(screen.getByTestId(id), id).toBeInTheDocument()
+    }
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
     expect(screen.queryByTestId("claims-tracker")).not.toBeInTheDocument()
   })
-})
-
-
-describe("a practice that files no claims", () => {
-  it.each([false, undefined])("sees card payments, balances and reports, and nothing about claims, when the slot answers %s", (answer) => {
-    filesClaims.value = answer
-    try {
-      render(<BillingPage />)
-
-      expect(screen.getByTestId("unbilled-queue")).toBeInTheDocument()
-      expect(screen.getByTestId("billing-tab-balances")).toBeInTheDocument()
-      expect(screen.getByTestId("billing-tab-reports")).toBeInTheDocument()
-      for (const id of [
-        "billing-tab-claims",
-        "billing-tab-remittances",
-        "remittance-holds",
-        "biller-export",
-      ]) {
-        expect(screen.queryByTestId(id), id).not.toBeInTheDocument()
-      }
-      expect(screen.queryByText(/claims filed/)).not.toBeInTheDocument()
-      expect(screen.getByText("Sessions that happened and haven’t been charged yet.")).toBeInTheDocument()
-    } finally {
-      filesClaims.value = true
-    }
-  })
-})
-
-describe("a practice that answered self-pay only", () => {
-  it("sees no claims, remittances or biller export, and the page says what is left", () => {
-    setup.state = ["self_pay"]
-    try {
-      render(<BillingPage />)
-
-      expect(screen.getByTestId("unbilled-queue")).toBeInTheDocument()
-      expect(screen.getByTestId("billing-tab-balances")).toBeInTheDocument()
-      expect(screen.getByTestId("billing-tab-reports")).toBeInTheDocument()
-      for (const id of ["billing-tab-claims", "billing-tab-remittances", "biller-export"]) {
-        expect(screen.queryByTestId(id), id).not.toBeInTheDocument()
-      }
-      expect(
-        screen.getByText("Sessions that happened and haven’t been paid yet."),
-      ).toBeInTheDocument()
-    } finally {
-      setup.state = null
-    }
-  })
-
-  it.each([[["self_pay", "own_insurance"]], [["platform"]], [null], [[]]])(
-    "keeps claims work for the answer %j",
-    (state) => {
-      setup.state = state
-      try {
-        render(<BillingPage />)
-
-        expect(screen.getByTestId("billing-tab-claims")).toBeInTheDocument()
-        expect(screen.getByTestId("billing-tab-remittances")).toBeInTheDocument()
-        expect(screen.getByTestId("biller-export")).toBeInTheDocument()
-        expect(screen.getByText(/and the claims filed for them/)).toBeInTheDocument()
-      } finally {
-        setup.state = null
-      }
-    },
-  )
-})
-
-describe("the way into billing setup", () => {
-  const setupLink = () => screen.getByRole("link", { name: "Billing setup" })
 
   it.each([
-    ["incomplete", false, true],
-    ["complete", true, true],
-    ["incomplete, filing no claims", false, false],
-    ["complete, filing no claims", true, false],
-  ])("is in the header with setup %s", (_label, complete, files) => {
-    setup.complete = complete
-    filesClaims.value = files
-    try {
-      render(<BillingPage />)
+    ["unbilled", "/dashboard/billing/unbilled"],
+    ["balances", "/dashboard/billing/balances"],
+    ["claims", "/dashboard/billing/claims"],
+    ["remittances", "/dashboard/billing/payments"],
+    ["reports", "/dashboard/billing/reports"],
+  ])("sends an old ?tab=%s link to %s", (tab, href) => {
+    nav.search = new URLSearchParams({ tab })
 
-      expect(setupLink()).toHaveAttribute("href", "/dashboard/billing/setup")
-    } finally {
-      setup.complete = false
-      filesClaims.value = true
-    }
+    expect(() => render(<BillingPage />)).toThrow(`NEXT_REDIRECT ${href}`)
+  })
+
+  it("ignores a ?tab= it never had", () => {
+    nav.search = new URLSearchParams({ tab: "nonsense" })
+    render(<BillingPage />)
+
+    expect(nav.redirect).not.toHaveBeenCalled()
+    expect(screen.getByTestId("unbilled-queue")).toBeInTheDocument()
   })
 
   it("offers the setup card to a practice that files no claims", () => {
     filesClaims.value = false
     checklist.data = PANELS_UNANSWERED
-    try {
-      render(<BillingPage />)
+    render(<BillingPage />)
 
-      expect(screen.getByText("Set up how you get paid.")).toBeInTheDocument()
-      expect(
-        screen.getByText("A few questions about your practice and your rates."),
-      ).toBeInTheDocument()
-      expect(screen.getByRole("link", { name: "Set up billing" })).toHaveAttribute(
-        "href",
-        "/dashboard/billing/setup",
-      )
-    } finally {
-      filesClaims.value = true
-      checklist.data = undefined
-    }
+    expect(screen.getByText("Set up how you get paid.")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Set up billing" })).toHaveAttribute(
+      "href",
+      "/dashboard/billing/setup",
+    )
+  })
+})
+
+describe("Claims", () => {
+  it("shows the setup checklist above the tracker without replacing it", () => {
+    render(<ClaimsPage />)
+
+    expect(screen.getByTestId("claims-setup-checklist")).toBeInTheDocument()
+    expect(screen.getByTestId("claims-tracker")).toBeInTheDocument()
+  })
+})
+
+const CLAIMS_ONLY = ROUTES.filter(([path]) =>
+  ["/claims", "/payments", "/eligibility", "/setup/payers", "/setup/contact", "/setup/credentialing"].includes(path),
+)
+const FOR_EVERYONE = ROUTES.filter((route) => !CLAIMS_ONLY.includes(route))
+
+describe.each([
+  ["does not file claims", () => (filesClaims.value = false)],
+  ["answered self-pay only", () => (setup.state = ["self_pay"])],
+])("a practice that %s", (_label, arrange) => {
+  it.each(CLAIMS_ONLY)("gets a 404 at %s", (_path, Page) => {
+    arrange()
+
+    expect(() => render(<Page />)).toThrow("NEXT_NOT_FOUND")
   })
 
-  it("keeps the header link once setup is done and the card has gone", () => {
-    setup.complete = true
-    checklist.data = PANELS_UNANSWERED
-    try {
-      render(<BillingPage />)
+  it.each(FOR_EVERYONE)("still has %s", (_path, Page, _title, panel) => {
+    arrange()
+    render(<Page />)
 
-      expect(screen.queryByText("Set up how you get paid.")).not.toBeInTheDocument()
-      expect(setupLink()).toHaveAttribute("href", "/dashboard/billing/setup")
-    } finally {
-      setup.complete = false
-      checklist.data = undefined
-    }
+    expect(screen.getByTestId(panel)).toBeInTheDocument()
+  })
+
+  it("sees no claims work on Unbilled visits", () => {
+    arrange()
+    render(<BillingPage />)
+
+    expect(screen.getByTestId("unbilled-queue")).toBeInTheDocument()
+    expect(screen.queryByTestId("biller-export")).not.toBeInTheDocument()
+  })
+})
+
+describe("before the practice's answer is in", () => {
+  it.each(CLAIMS_ONLY)("%s renders nothing rather than refusing", (_path, Page) => {
+    filesClaims.value = undefined
+    const { container } = render(<Page />)
+
+    expect(nav.notFound).not.toHaveBeenCalled()
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe("Credentialing", () => {
+  it("is a 404 where the deployment does not offer it", () => {
+    features.credentialing = false
+
+    expect(() => render(<CredentialingPage />)).toThrow("NEXT_NOT_FOUND")
+  })
+
+  it("waits for the account's answer before refusing", () => {
+    features.credentialing = null
+    const { container } = render(<CredentialingPage />)
+
+    expect(nav.notFound).not.toHaveBeenCalled()
+    expect(container).toBeEmptyDOMElement()
   })
 })

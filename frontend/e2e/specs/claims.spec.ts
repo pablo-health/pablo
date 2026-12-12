@@ -29,6 +29,7 @@ import {
   givePracticeReadyToBill,
   giveVisitReadyToBill,
 } from "../fixtures/scenarios"
+import { billingMenuLink } from "../fixtures/billing"
 
 /** A routine 50-minute psychotherapy visit, coded to full specificity. */
 const ROUTINE_VISIT = {
@@ -98,7 +99,7 @@ test.describe.serial("filing a claim", () => {
 
     // The claim is on the tracker, and the copy never says "Sent" before it
     // has been: it is queued, and still ours, until the clearinghouse has it.
-    await page.getByTestId("billing-tab-claims").click()
+    await billingMenuLink(page, "Claims").click()
     const claim = page.getByTestId("claims-tracker-row").first()
     await expect(claim).toBeVisible()
     await expect(claim).toHaveAttribute("data-state", "validated")
@@ -125,7 +126,7 @@ test.describe.serial("filing a claim", () => {
 
     const stateNow = async () => {
       await page.reload()
-      await page.getByTestId("billing-tab-claims").click()
+      await billingMenuLink(page, "Claims").click()
       return (await claim.getAttribute("data-state")) ?? ""
     }
 

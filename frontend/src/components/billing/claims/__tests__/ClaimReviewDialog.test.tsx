@@ -117,7 +117,7 @@ describe("ClaimReviewDialog", () => {
     expect(await screen.findByText("billing_provider.tax_id_last4 is required.")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "practice profile" })).toHaveAttribute(
       "href",
-      "/dashboard/settings/billing-profile",
+      "/dashboard/billing/setup/identity",
     )
   })
 

@@ -3,6 +3,11 @@
 "use client"
 
 import Link from "next/link"
+import {
+  BILLING_PROFILE_SETTINGS_PATH,
+  CREDENTIALING_SETTINGS_PATH,
+  INSURANCE_PAYERS_SETTINGS_PATH,
+} from "@/components/settings/paths"
 import { SetupStepHead } from "@/components/setup"
 import { billingProfileGaps } from "@/components/settings/billingProfileGaps"
 import { useSettingsUserStatus } from "@/components/settings/useSettingsPreferences"
@@ -122,7 +127,7 @@ export function DoneStep({
             <li>
               If a payer needs something from you, it shows up on that payer in{" "}
               <Link
-                href="/dashboard/settings/insurance"
+                href={INSURANCE_PAYERS_SETTINGS_PATH}
                 className="font-medium underline underline-offset-4"
               >
                 Insurance payers
@@ -140,7 +145,7 @@ export function DoneStep({
               Pablo prepares and tracks applications. If one needs your signature or a document,
               you&rsquo;ll see it in{" "}
               <Link
-                href="/dashboard/settings/credentialing"
+                href={CREDENTIALING_SETTINGS_PATH}
                 className="font-medium underline underline-offset-4"
               >
                 Credentialing
@@ -173,7 +178,7 @@ export function DoneStep({
         <p className="text-[12.5px] text-muted-foreground" data-testid="setup-incomplete">
           A few details are still missing. You can see what&rsquo;s left in{" "}
           <Link
-            href="/dashboard/settings/billing-profile"
+            href={BILLING_PROFILE_SETTINGS_PATH}
             className="font-medium underline underline-offset-4"
           >
             Practice identity

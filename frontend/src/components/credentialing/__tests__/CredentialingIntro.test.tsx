@@ -52,6 +52,6 @@ describe("CredentialingIntro", () => {
     render(<CredentialingIntro onStart={vi.fn()} />)
 
     const link = screen.getByRole("link", { name: /tell us which ones/i })
-    expect(link).toHaveAttribute("href", "/dashboard/settings/insurance")
+    expect(link).toHaveAttribute("href", "/dashboard/billing/setup/payers")
   })
 })

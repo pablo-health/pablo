@@ -24,6 +24,7 @@ import {
   givePracticeReadyToBill,
   giveVisitReadyToBill,
 } from "../fixtures/scenarios"
+import { billingMenuLink } from "../fixtures/billing"
 
 const ROUTINE_VISIT = {
   service_code: "90834",
@@ -77,7 +78,7 @@ test.describe.serial("a remittance that contradicts itself", () => {
     await row.getByTestId("file-claim").click()
     await page.getByTestId("review-and-file").click()
 
-    await page.getByTestId("billing-tab-claims").click()
+    await billingMenuLink(page, "Claims").click()
     const claim = page.getByTestId("claims-tracker-row").first()
     await expect(claim).toBeVisible()
     const claimId = await claim.getAttribute("data-claim-id")
