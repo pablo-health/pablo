@@ -216,8 +216,8 @@ describe("firebase middleware CSP", () => {
 
   it("allows the hosts Stripe documents for Elements", async () => {
     // Each of these is silent when missing: the dialog still opens and the
-    // card field simply never appears, or — worse for the wildcard and the
-    // 3-D Secure host — it works until the load where it doesn't, because
+    // card field simply never appears, or — worse for the frame wildcard and
+    // the 3-D Secure host — it works until the load where it doesn't, because
     // whether Stripe starts a frame on a subdomain or a bank demands a
     // challenge is not our decision. Pinned so nobody trims the list back to
     // whatever one local page load happened to need.
@@ -231,7 +231,6 @@ describe("firebase middleware CSP", () => {
     const frameSrc = namedDirective(csp, "frame-src")
 
     expect(scriptSrc).toContain("https://js.stripe.com")
-    expect(scriptSrc).toContain("https://*.js.stripe.com")
 
     expect(frameSrc).toContain("https://js.stripe.com")
     expect(frameSrc).toContain("https://*.js.stripe.com")
@@ -311,6 +310,32 @@ describe("firebase middleware CSP", () => {
     expect(response.headers.get("Content-Security-Policy")).toContain(
       "form-action 'self' https://accounts.google.com"
     )
+  })
+
+  it("names no wildcard host in script-src", async () => {
+    // The page's own scripts are the ones that can read a session token, so
+    // every host they load from is named.
+    const { default: firebaseAuthMiddleware } = await import("../middleware")
+    const request = new NextRequest("https://app.example.com/")
+
+    const csp = (await firebaseAuthMiddleware(request)).headers.get(
+      "Content-Security-Policy"
+    )!
+
+    expect(namedDirective(csp, "script-src")).not.toContain("*")
+  })
+
+  it("refuses to be framed, which default-src does not cover", async () => {
+    // next.config.ts sends frame-ancestors too, but this header replaces it
+    // on every page the middleware answers.
+    const { default: firebaseAuthMiddleware } = await import("../middleware")
+    const request = new NextRequest("https://app.example.com/portal/acme")
+
+    const csp = (await firebaseAuthMiddleware(request)).headers.get(
+      "Content-Security-Policy"
+    )!
+
+    expect(namedDirective(csp, "frame-ancestors")).toBe("frame-ancestors 'none'")
   })
 
   it("keeps object-src 'none'", async () => {
