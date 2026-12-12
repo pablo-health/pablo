@@ -127,11 +127,6 @@ export interface CreateAppointmentRequest {
   provider?: string | null
   /** Where the visit happens: "11" office, "02" or "10" telehealth. */
   place_of_service?: "11" | "02" | "10" | null
-  /** Billing codes; an omitted field leaves the visit's code as it is. */
-  service_code?: string
-  modifiers?: string[]
-  unit_count?: number
-  diagnosis_codes?: string[]
   notes?: string | null
   note_type?: string
   /** Values for the note type's declared inputs. */
@@ -183,6 +178,11 @@ export interface UpdateAppointmentRequest {
   provider?: string | null
   /** Where the visit happens: "11" office, "02" or "10" telehealth. */
   place_of_service?: "11" | "02" | "10" | null
+  /** Billing codes; an omitted field leaves the visit's code as it is. */
+  service_code?: string
+  modifiers?: string[]
+  unit_count?: number
+  diagnosis_codes?: string[]
   notes?: string | null
   note_type?: string
   /**
