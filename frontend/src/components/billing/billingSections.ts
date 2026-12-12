@@ -11,6 +11,7 @@ import { CREDENTIALING_FEATURE } from "@/components/settings/paths"
 export const BILLING_HREF = "/dashboard/billing"
 
 export interface BillingSection {
+  /** May hold `{people}`-style placeholders; render it through `sayPeople`. */
   label: string
   /** Path under `/dashboard/billing`; "" is Billing itself. */
   path: string
@@ -26,7 +27,7 @@ export const BILLING_SECTIONS = {
   unbilled: { label: "Unbilled visits", path: "/unbilled" },
   claims: { label: "Claims", path: "/claims", claimsOnly: true },
   payments: { label: "Payments from payers", path: "/payments", claimsOnly: true },
-  balances: { label: "Client balances", path: "/balances" },
+  balances: { label: "{Person} balances", path: "/balances" },
   eligibility: {
     label: "Eligibility",
     path: "/eligibility",

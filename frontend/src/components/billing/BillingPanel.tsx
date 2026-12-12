@@ -50,7 +50,7 @@ export function BillingPanel({ section, desc, children }: BillingPanelProps) {
       <div className="space-y-6">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-display font-semibold text-neutral-900">{item.label}</h1>
+            <h1 className="text-3xl font-display font-semibold text-neutral-900">{sayPeople(item.label, people)}</h1>
             {line && <p className="mt-1 text-sm text-neutral-600">{sayPeople(line, people)}</p>}
           </div>
           <SavedIndicator saved={saved} />

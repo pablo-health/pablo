@@ -10,8 +10,10 @@ import {
   billingSectionHref,
   showsBillingSection,
 } from "@/components/billing/billingSections"
+import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { useFeaturePredicate } from "@/lib/featureGates"
+import { sayPeople } from "@/lib/peopleTerm"
 import { SectionMenu } from "./SectionMenu"
 
 /** The sidebar on every Billing page: back to the main menu, and Billing's sections. */
@@ -20,12 +22,13 @@ export function BillingMenu() {
   // Claims items stay hidden until the answer is in, rather than flashing in and out.
   const showsClaims = useShowsClaimsWork() === true
   const isOn = useFeaturePredicate()
+  const people = usePeopleTerm()
 
   const groups = BILLING_SECTION_GROUPS.map((group) => ({
     name: group.name,
     items: group.sections
       .filter((key) => showsBillingSection(key, showsClaims, isOn))
-      .map((key) => ({ key, label: BILLING_SECTIONS[key].label, href: billingSectionHref(key) })),
+      .map((key) => ({ key, label: sayPeople(BILLING_SECTIONS[key].label, people), href: billingSectionHref(key) })),
   })).filter((group) => group.items.length > 0)
 
   return (
