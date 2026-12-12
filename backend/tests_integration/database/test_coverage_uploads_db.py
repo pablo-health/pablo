@@ -301,3 +301,20 @@ def test_the_daily_job_expires_a_practice_in_its_own_session(
     assert expire_tenant(tenant, store.storage, store.bucket, limit=10) == 1
     assert not _object(harness, upload_id).exists()
     assert _only_upload(harness)["deleted_at"] is not None
+
+
+def test_the_row_decides_a_file_is_gone_even_if_storage_still_has_it(
+    harness: dict[str, Any],
+) -> None:
+    _upload(harness, _csv())
+    upload_id = _only_upload(harness)["id"]
+    harness["session"].execute(
+        update(CoverageUploadRow)
+        .where(CoverageUploadRow.id == upload_id)
+        .values(deleted_at=utc_now())
+    )
+    assert _object(harness, upload_id).exists()
+
+    resp = harness["client"].post(f"{_URL}/uploads/{upload_id}/import", json={})
+
+    assert resp.status_code == 409
