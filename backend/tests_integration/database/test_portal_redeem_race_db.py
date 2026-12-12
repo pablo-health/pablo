@@ -16,6 +16,7 @@ Run: ``make test-integration``.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import threading
 import time
@@ -99,10 +100,8 @@ class _ReadThenWait(DbPortalAuthStore):
 
     def get_challenge(self, jti: str) -> InviteChallenge | None:
         challenge = super().get_challenge(jti)
-        try:
+        with contextlib.suppress(threading.BrokenBarrierError):
             self._barrier.wait()
-        except threading.BrokenBarrierError:
-            pass
         return challenge
 
 
@@ -239,9 +238,7 @@ def test_a_right_code_racing_a_wrong_one_on_the_last_guess(engine: Engine, schem
     }
 
 
-def test_a_resend_in_the_middle_of_wrong_codes_buys_no_guesses(
-    engine: Engine, schema: str
-) -> None:
+def test_a_resend_in_the_middle_of_wrong_codes_buys_no_guesses(engine: Engine, schema: str) -> None:
     token = _invitation(engine, schema, attempts=_CAP - 2)
 
     def resend(service: PortalAuthService) -> None:
