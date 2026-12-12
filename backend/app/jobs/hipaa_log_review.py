@@ -31,7 +31,7 @@ from typing import Any, NamedTuple
 from ..logging_config import configure_job_logging
 from ..reliability import LLM_JOB, RetryPolicy
 from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
-from .log_review_practice import practice_record, practice_roster, report_header
+from .log_review_practice import practice_labels, practice_record, practice_roster, report_header
 from .log_review_windows import (
     ReviewWindow,
     mark_reviewed,
@@ -589,6 +589,8 @@ def _load_review_payload(
         out = payload.to_dict()
         out["practice"] = {k: v for k, v in practice.items() if k != "owner_email"}
         out["people"] = payload.people
+        # Read last: a source whose query fails leaves the transaction aborted.
+        out["practice_labels"] = practice_labels(session, practice_schema)
         return out
     finally:
         session.close()
@@ -622,8 +624,8 @@ def _ask_model(
     # Thinking models spend part of the output budget on reasoning before
     # emitting the report; size generously so the narrative isn't truncated.
     max_output_tokens = int(os.environ.get("HIPAA_REVIEW_MAX_OUTPUT_TOKENS", "8192"))
-    # Names stay out of the model's input; the report header adds them.
-    model_input = {k: v for k, v in payload.items() if k != "people"}
+    # Names and labels stay out of the model's input; the report header adds them.
+    model_input = {k: v for k, v in payload.items() if k not in ("people", "practice_labels")}
     monthly = review_mode == "monthly"
     default_timeout = MONTHLY_TIMEOUT_SECONDS if monthly else DEFAULT_VERTEX_TIMEOUT_SECONDS
     timeout_seconds = float(os.environ.get("HIPAA_REVIEW_TIMEOUT_SECONDS", default_timeout))

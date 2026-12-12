@@ -48,14 +48,14 @@ export function ReceiptScreen({ receipt, onClose }: ReceiptScreenProps) {
       <p className="mt-2 text-sm text-neutral-700">{RECEIPT_BODY}</p>
 
       <div className="mt-4 rounded-md border border-neutral-200 p-4">
-        <p className="text-xs font-medium text-neutral-500">{RECEIPT_CODE_LABEL}</p>
+        <p className="text-xs font-medium text-neutral-600">{RECEIPT_CODE_LABEL}</p>
         <p
           data-testid="forms-receipt-code"
           className="mt-1 font-mono text-lg tracking-widest text-neutral-900"
         >
           {receipt.receipt_code}
         </p>
-        <p className="mt-2 text-xs text-neutral-500">{RECEIPT_CODE_NOTE}</p>
+        <p className="mt-2 text-xs text-neutral-600">{RECEIPT_CODE_NOTE}</p>
       </div>
 
       {notes.length > 0 && (
