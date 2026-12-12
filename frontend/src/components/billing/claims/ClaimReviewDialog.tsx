@@ -114,10 +114,14 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
 
   const { mutateAsync: buildClaim } = build
 
+  // The old claim's refusal stays up until the rebuilt claim replaces it, so
+  // File never validates the claim that was just found wanting.
   function rebuild() {
-    setBlocked(null)
     buildClaim({ appointmentId })
-      .then((built) => setClaimId(built.id))
+      .then((built) => {
+        setClaimId(built.id)
+        setBlocked(null)
+      })
       .catch(() => setFailure("The claim could not be rebuilt. Try again in a moment."))
   }
 

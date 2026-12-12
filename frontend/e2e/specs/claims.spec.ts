@@ -185,7 +185,16 @@ test.describe.serial("filing a claim", () => {
     // Saving the codes rebuilds the claim, and the rebuilt one is clean.
     await expect(file).toBeEnabled()
     await file.click()
-    await expect(dialog.getByTestId("claim-state")).toContainText("Queued to send")
+    // Filing takes the visit off the queue, and the dialog with its row, so
+    // the outcome is read from the client's claims: one filed, coded 90837.
+    await expect
+      .poll(async () => {
+        const { data } = await api.get<{
+          data: { state: string; lines: { cpt: string | null }[] }[]
+        }>(`/api/patients/${patient.id}/claims`)
+        return data.filter((c) => c.state !== "draft").map((c) => c.lines.map((l) => l.cpt))
+      })
+      .toEqual([["90837"]])
 
     // The superbill reads the same codes off the visit's claim.
     const day = (offset: number) =>

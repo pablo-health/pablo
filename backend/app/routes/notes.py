@@ -707,7 +707,7 @@ def create_standalone_note(
                 "Appointment does not belong to this patient",
                 {"appointment_id": request.appointment_id},
             )
-        require_visit_coding(user, patient.id, request.model_dump(exclude_none=True))
+        require_visit_coding(user, appointment, request.model_dump(exclude_none=True))
 
     try:
         note_inputs = validate_note_inputs(definition, request.note_inputs)

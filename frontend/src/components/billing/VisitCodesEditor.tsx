@@ -14,6 +14,7 @@ import { useFilesClaims } from "./billingSlots.extensions"
 import { useAppointmentTypes } from "@/hooks/useAppointmentTypes"
 import { useUpdateAppointment } from "@/hooks/useAppointments"
 import { usePatientAbility } from "@/hooks/usePatients"
+import { useUserProfile } from "@/hooks/useUserProfile"
 import {
   COMMON_SERVICE_CODES,
   describeServiceCode,
@@ -54,13 +55,18 @@ interface VisitCodesEditorProps {
   onSaved?: (saved: AppointmentResponse) => void
 }
 
-/** The editor, shown only where the practice files claims and the caller may code the visit. */
+/**
+ * The editor, shown only where the practice files claims, the caller's role may
+ * code, and the visit is on the caller's own calendar: the server refuses the rest.
+ */
 export function VisitCodesSection(props: VisitCodesEditorProps) {
   const filesClaims = useFilesClaims() === true
   const mayCode = usePatientAbility(props.appointment.patient_id, "code_visit", {
     untilLoaded: false,
   })
-  if (!filesClaims || !mayCode) return null
+  const { data: me } = useUserProfile()
+  const ownVisit = me !== undefined && me.id === props.appointment.user_id
+  if (!filesClaims || !mayCode || !ownVisit) return null
   return <VisitCodesEditor {...props} />
 }
 

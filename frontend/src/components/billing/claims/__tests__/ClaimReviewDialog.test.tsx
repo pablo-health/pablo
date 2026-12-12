@@ -7,7 +7,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { ApiError } from "@/lib/api/client"
 import { ClaimReviewDialog } from "../ClaimReviewDialog"
@@ -170,6 +170,35 @@ describe("ClaimReviewDialog", () => {
     expect(mockBuild).toHaveBeenLastCalledWith({ appointmentId: "appt-1" })
     await waitFor(() => expect(screen.getByTestId("review-and-file")).toBeEnabled())
     expect(screen.queryByRole("button", { name: /Save codes/ })).not.toBeInTheDocument()
+  })
+
+  it("keeps File disabled after a refusal until the rebuilt claim is in, then files that one", async () => {
+    let finishBuild: (built: { id: string }) => void = () => {}
+    mockBuild.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishBuild = resolve
+      }),
+    )
+    mockValidate.mockRejectedValueOnce(
+      new ApiError(
+        "CLAIM_VALIDATION_FAILED",
+        "The claim has blocking findings and stays a draft.",
+        { findings: [NO_SERVICE_CODE] },
+        422,
+      ),
+    )
+    renderOpen({ claimId: "claim-1" })
+    const file = await screen.findByTestId("review-and-file")
+    await userEvent.click(file)
+    await userEvent.click(await screen.findByRole("button", { name: "Save codes on appt-1" }))
+
+    expect(mockBuild).toHaveBeenCalledWith({ appointmentId: "appt-1" })
+    expect(file).toBeDisabled()
+
+    await act(async () => finishBuild({ id: "claim-2" }))
+    await waitFor(() => expect(file).toBeEnabled())
+    await userEvent.click(file)
+    expect(mockValidate).toHaveBeenLastCalledWith({ claimId: "claim-2" })
   })
 
   it.each(["diagnosis_codes", "diagnosis_codes[0]", "lines[0].dx_pointers", "lines[1].units"])(

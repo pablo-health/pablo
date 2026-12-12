@@ -6,7 +6,11 @@ import userEvent from "@testing-library/user-event"
 import type { AppointmentResponse } from "@/types/scheduling"
 import { VisitCodesSection, codesToSave } from "../VisitCodesEditor"
 
-const gates = { filesClaims: true as boolean | undefined, mayCode: true }
+const gates = {
+  filesClaims: true as boolean | undefined,
+  mayCode: true,
+  me: { id: "me" } as { id: string } | undefined,
+}
 const mockUpdate = vi.fn()
 const mockAbility = vi.fn()
 const updateState = { isPending: false, error: null as Error | null }
@@ -18,6 +22,7 @@ vi.mock("@/hooks/usePatients", () => ({
     return gates.mayCode
   },
 }))
+vi.mock("@/hooks/useUserProfile", () => ({ useUserProfile: () => ({ data: gates.me }) }))
 vi.mock("@/hooks/useAppointmentTypes", () => ({
   useAppointmentTypes: () => ({
     data: { data: [{ id: "type-60", cpt: "90837" }], total: 1, migrated: false },
@@ -30,6 +35,7 @@ vi.mock("@/hooks/useAppointments", () => ({
 function visit(overrides: Partial<AppointmentResponse> = {}): AppointmentResponse {
   return {
     id: "appt-1",
+    user_id: "me",
     patient_id: "client-1",
     appointment_type_id: "type-60",
     service_code: null,
@@ -49,6 +55,7 @@ describe("VisitCodesSection", () => {
     vi.clearAllMocks()
     gates.filesClaims = true
     gates.mayCode = true
+    gates.me = { id: "me" }
     updateState.isPending = false
     updateState.error = null
   })
@@ -64,6 +71,17 @@ describe("VisitCodesSection", () => {
     render(<VisitCodesSection appointment={visit()} />)
     expect(screen.queryByTestId("visit-codes")).not.toBeInTheDocument()
     expect(mockAbility).toHaveBeenCalledWith("client-1", "code_visit", { untilLoaded: false })
+  })
+
+  it("is not offered on a colleague's visit, nor before the caller is known", () => {
+    const { rerender } = render(<VisitCodesSection appointment={visit({ user_id: "a-colleague" })} />)
+    expect(screen.queryByTestId("visit-codes")).not.toBeInTheDocument()
+    gates.me = undefined
+    rerender(<VisitCodesSection appointment={visit()} />)
+    expect(screen.queryByTestId("visit-codes")).not.toBeInTheDocument()
+    gates.me = { id: "me" }
+    rerender(<VisitCodesSection appointment={visit()} />)
+    expect(screen.getByTestId("visit-codes")).toBeInTheDocument()
   })
 
   it("starts an uncoded visit from its type's service code and saves it with the diagnoses", async () => {

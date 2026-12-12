@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from ..models import User
     from ..models.note import Note
+    from ..scheduling_engine.models.appointment import Appointment
 
 
 #: The patient fields that are the client's rate, shown only where VIEW_RATES allows.
@@ -82,7 +83,8 @@ OWNER_OR_ADMIN: frozenset[ClinicianAction] = frozenset(
     }
 )
 
-#: The visit fields a claim and a superbill bill from; CODE_VISIT guards them.
+#: The visit fields a claim and a superbill bill from. CODE_VISIT guards them,
+#: and only on the caller's own visits (:func:`require_visit_coding`).
 BILLING_CODE_FIELDS: frozenset[str] = frozenset(
     {"service_code", "modifiers", "unit_count", "diagnosis_codes"}
 )
@@ -210,10 +212,21 @@ def for_client(user: User, patient_id: str) -> ClientPermissions:
     return ClientPermissions(user, patient_id, role)
 
 
-def require_visit_coding(user: User, patient_id: str, fields: Iterable[str]) -> None:
-    """403 when *fields* name a billing code and the caller may not code this client's visits."""
-    if not BILLING_CODE_FIELDS.isdisjoint(fields):
-        for_client(user, patient_id).require(ClinicianAction.CODE_VISIT)
+def require_visit_coding(user: User, visit: Appointment, fields: Iterable[str]) -> None:
+    """403 when *fields* name a billing code the caller may not write on *visit*.
+
+    Only the visit's own clinician may: the appointments row is writable by its
+    ``user_id`` alone, so anyone else's save would match no row.
+    """
+    if BILLING_CODE_FIELDS.isdisjoint(fields):
+        return
+    for_client(user, visit.patient_id).require(ClinicianAction.CODE_VISIT)
+    if visit.user_id != user.id:
+        raise ForbiddenError(
+            "Only the visit's own clinician can change its billing codes",
+            {"action": ClinicianAction.CODE_VISIT.value},
+            code="CLINICIAN_ROLE_FORBIDS",
+        )
 
 
 def for_clients(user: User, patient_ids: Iterable[str]) -> dict[str, ClientPermissions]:

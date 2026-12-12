@@ -1175,7 +1175,13 @@ def _hold_role(monkeypatch: pytest.MonkeyPatch, role: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "codes", [{"service_code": "90837"}, {"diagnosis_codes": ["F41.1"]}, {"unit_count": 2}]
+    "codes",
+    [
+        {"service_code": "90837"},
+        {"diagnosis_codes": ["F41.1"]},
+        {"unit_count": 2},
+        {"modifiers": ["95"]},
+    ],
 )
 def test_a_supervisor_cannot_code_the_visit(
     write_client: TestClient, monkeypatch: pytest.MonkeyPatch, codes: dict[str, Any]
@@ -1189,11 +1195,9 @@ def test_a_supervisor_cannot_code_the_visit(
     assert response.status_code == 403, response.text
     assert response.json()["error"]["code"] == "CLINICIAN_ROLE_FORBIDS"
     stored = write_client.get(f"/api/appointments/{appt_id}").json()
-    assert (stored["service_code"], stored["diagnosis_codes"], stored["unit_count"]) == (
-        None,
-        None,
-        None,
-    )
+    assert [stored[f] for f in ("service_code", "diagnosis_codes", "unit_count", "modifiers")] == [
+        None
+    ] * 4
 
 
 def test_a_supervisor_still_edits_what_is_not_a_billing_code(
@@ -1213,6 +1217,7 @@ def test_a_supervisor_still_edits_what_is_not_a_billing_code(
 def test_a_treating_role_codes_the_visit(
     write_client: TestClient, monkeypatch: pytest.MonkeyPatch, role: str
 ) -> None:
+    """On a visit on their own calendar; a colleague's is refused (test_clinician_roles)."""
     appt_id = write_client.post("/api/appointments", json=_create_payload()).json()["id"]
     _hold_role(monkeypatch, role)
 
@@ -1220,6 +1225,29 @@ def test_a_treating_role_codes_the_visit(
 
     assert response.status_code == 200, response.text
     assert response.json()["service_code"] == "90834"
+
+
+def test_moving_the_visit_checks_the_new_clients_role_too(
+    write_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codes sent with a move to a client the caller only supervises are refused."""
+    from app.models.enums import ClinicianRole
+    from app.permissions import clinician_roles
+
+    appt_id = write_client.post("/api/appointments", json=_create_payload()).json()["id"]
+    roles = {"patient-1": ClinicianRole.PRIMARY, "patient-2": ClinicianRole.SUPERVISOR}
+    monkeypatch.setattr(
+        clinician_roles, "roles_held", lambda _u, ids: {i: roles[i] for i in ids if i in roles}
+    )
+
+    response = write_client.patch(
+        f"/api/appointments/{appt_id}",
+        json={"patient_id": "patient-2", "service_code": "90837", "diagnosis_codes": ["F41.1"]},
+    )
+
+    assert response.status_code == 403, response.text
+    stored = write_client.get(f"/api/appointments/{appt_id}").json()
+    assert (stored["patient_id"], stored["service_code"]) == ("patient-1", None)
 
 
 def test_the_response_names_the_visits_type(write_client: TestClient) -> None:

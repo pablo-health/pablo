@@ -1244,14 +1244,20 @@ def _require_reachable_ids(
 def _require_coding_rights(
     service: SchedulingService, appointment_id: str, user: User, updates: dict[str, object]
 ) -> None:
-    """403 when the edit writes a billing code and the caller's role may not code the visit."""
+    """403 when the edit writes a billing code the caller may not write on this visit.
+
+    A visit moved to another client in the same edit is checked on both clients.
+    """
     if BILLING_CODE_FIELDS.isdisjoint(updates):
         return
     try:
         coded = service.get_appointment(appointment_id, user.id)
     except AppointmentNotFoundError as e:
         raise NotFoundError(str(e)) from e
-    require_visit_coding(user, coded.patient_id, updates)
+    require_visit_coding(user, coded, updates)
+    if "patient_id" in updates:
+        moved = dataclasses.replace(coded, patient_id=str(updates["patient_id"]))
+        require_visit_coding(user, moved, updates)
 
 
 @router.patch("/api/appointments/{appointment_id}", response_model=AppointmentResponse)
