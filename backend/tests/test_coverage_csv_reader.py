@@ -170,3 +170,29 @@ def test_the_template_reads_back_as_one_good_row() -> None:
     (row,) = parsed.rows
     assert row.relationship == "child"
     assert row.subscriber_last_name == "Parent"
+
+
+def test_a_mapping_names_our_column_for_their_header() -> None:
+    header = _HEADER.replace("Date of Birth", "DOB").replace("Member ID", "Subscriber No")
+    content = _csv(_row(), header=header)
+    with pytest.raises(CoverageCsvError):
+        read_coverage_csv(content)
+
+    result = read_coverage_csv(content, {" dob ": "date of birth", "Subscriber No": "Member ID"})
+
+    (row,) = result.rows
+    assert (row.date_of_birth, row.member_id) == (date(1990, 1, 31), _MEMBER_ID)
+
+
+def test_a_mapped_header_wins_over_one_named_like_ours() -> None:
+    header = _HEADER + ",Member Number"
+    content = _csv(_row() + ",M-REAL", header=header)
+
+    (row,) = read_coverage_csv(content, {"Member Number": "Member ID"}).rows
+
+    assert row.member_id == "M-REAL"
+
+
+def test_a_mapping_to_a_column_we_do_not_have_is_refused() -> None:
+    with pytest.raises(CoverageCsvError, match="Not a Pablo column: Insurer"):
+        read_coverage_csv(_csv(_row()), {"Carrier": "Insurer"})

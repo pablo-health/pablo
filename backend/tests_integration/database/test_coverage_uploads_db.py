@@ -48,8 +48,8 @@ from app.utcnow import utc_now
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import update
-
 from tests.user_fakes import clinician
+
 from tests_integration.database.test_coverage_import_db import (  # noqa: F401 — fixtures, used by name
     _CLINICIAN_A,
     _client,
@@ -269,7 +269,8 @@ def test_an_expired_upload_not_yet_swept_cannot_be_reimported(harness: dict[str,
 
 
 def test_the_job_skips_a_row_a_reimport_holds(
-    harness: dict[str, Any], as_clinician: Any  # noqa: F811
+    harness: dict[str, Any],
+    as_clinician: Any,  # noqa: F811
 ) -> None:
     _upload(harness, _csv())
     upload_id = _only_upload(harness)["id"]
@@ -283,3 +284,20 @@ def test_the_job_skips_a_row_a_reimport_holds(
     assert expire_uploads(job, store.storage, store.bucket, utc_now(), 100) == 0
     job.rollback()
     assert _object(harness, upload_id).exists()
+
+
+def test_the_daily_job_expires_a_practice_in_its_own_session(
+    harness: dict[str, Any],
+    tenant: str,  # noqa: F811
+) -> None:
+    from app.jobs.coverage_upload_expiry import expire_tenant
+
+    _upload(harness, _csv())
+    upload_id = _only_upload(harness)["id"]
+    _backdate(harness["session"], upload_id)
+    harness["session"].commit()
+
+    store = harness["store"]
+    assert expire_tenant(tenant, store.storage, store.bucket, limit=10) == 1
+    assert not _object(harness, upload_id).exists()
+    assert _only_upload(harness)["deleted_at"] is not None
