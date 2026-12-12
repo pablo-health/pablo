@@ -37,6 +37,7 @@ _DIRECTORY_TABLES = {
     "appointment_types",
     "appointments",
     "clinician_profiles",
+    "patient_charges",
     "patient_clinicians",
     "patient_coverage",
     "patients",

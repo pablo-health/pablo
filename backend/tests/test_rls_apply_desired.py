@@ -69,6 +69,7 @@ def test_the_committed_template_reads_whole() -> None:
         "appointment_types",
         "appointments",
         "clinician_profiles",
+        "patient_charges",
         "patient_clinicians",
         "patient_coverage",
         "patients",
