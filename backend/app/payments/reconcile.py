@@ -66,14 +66,17 @@ class _Transition(NamedTuple):
 #: in order: a dispute can close before it opens, and a refund can land mid-
 #: dispute. A status in neither tuple is the same or a later state than the
 #: event's, so refusing it is the right answer and a redelivery would change
-#: nothing. ``refunded`` and ``dispute_lost`` are never left.
+#: nothing. ``refunded`` and ``dispute_lost`` are never left, and a late part
+#: refund does not move a row a full one already reached.
 _TRANSITIONS: dict[str, _Transition] = {
     "payment_intent.succeeded": _Transition(("pending", "failed")),
     "payment_intent.payment_failed": _Transition(("pending",)),
     # From ``failed``: money came back either way, and the success that
     # follows is refused from ``refunded``, so the row ends where the money is.
-    "charge.refunded": _Transition(("succeeded", "failed", "refunded", "disputed"), ("pending",)),
-    "charge.dispute.created": _Transition(("succeeded",), ("pending", "failed")),
+    "charge.refunded": _Transition(
+        ("succeeded", "failed", "refunded", "part_refunded", "disputed"), ("pending",)
+    ),
+    "charge.dispute.created": _Transition(("succeeded", "part_refunded"), ("pending", "failed")),
     # From ``succeeded`` too: the close can arrive before the open.
     "charge.dispute.closed": _Transition(("succeeded", "disputed"), ("pending", "failed")),
 }
@@ -211,10 +214,11 @@ def extract_charge_fields(event_type: str, obj: dict[str, Any]) -> tuple[str, st
         return new_status, (outcome or None), _dispute_payment_intent_id(obj)
 
     if event_type == "charge.refunded":
-        # Partial and full refunds both land here. The ledger records that a
-        # refund happened and leaves the amounts to the processor, which is
-        # where a practice issues and reads them.
-        return "refunded", None, str(obj.get("payment_intent") or "")
+        # Partial and full refunds both land here; ``refunded`` is Stripe's own "all of it".
+        # With no amount on the event there is nothing to keep, so it reads as all of it.
+        part = extract_refunded_cents(event_type, obj) is not None and obj.get("refunded") is False
+        new_status = "part_refunded" if part else "refunded"
+        return new_status, None, str(obj.get("payment_intent") or "")
 
     if event_type == "payment_intent.succeeded":
         return "succeeded", None, str(obj.get("id") or "")
@@ -222,6 +226,14 @@ def extract_charge_fields(event_type: str, obj: dict[str, Any]) -> tuple[str, st
     error = obj.get("last_payment_error") or {}
     detail = error.get("decline_code") or error.get("code")
     return "failed", (str(detail) if detail else None), str(obj.get("id") or "")
+
+
+def extract_refunded_cents(event_type: str, obj: dict[str, Any]) -> int | None:
+    """The Charge's cumulative ``amount_refunded`` on a refund event, else ``None``."""
+    refunded = obj.get("amount_refunded")
+    if event_type != "charge.refunded" or not isinstance(refunded, int):
+        return None
+    return refunded
 
 
 def event_metadata(event_type: str, obj: dict[str, Any]) -> dict[str, Any]:
@@ -383,6 +395,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
     acting_user_id: str,
     fee_cents: int | None = None,
     net_cents: int | None = None,
+    refunded_cents: int | None = None,
 ) -> ChargeApply:
     """Update the practice's ledger row for ``payment_intent_id``.
 
@@ -411,7 +424,8 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
     row's current value rather than overwritten outright: most events that
     reach this function carry neither (a dispute closing has nothing to say
     about the fee), and a bare overwrite would blow away a fee already
-    recorded from an earlier event.
+    recorded from an earlier event. ``refunded_cents`` is cumulative, so it only
+    grows: a part refund delivered after a later one changes nothing.
     """
     _validate_schema_name(schema_name)
     engine = get_engine()
@@ -444,7 +458,8 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
         if prior_status in transition.early_from:
             return ChargeApply(ChargeOutcome.EARLY)
         reopens = event_type == "charge.dispute.created" and prior_detail in _CLOSED_OUTCOMES
-        if prior_status not in allowed or reopens:
+        unrefunds = prior_status == "refunded" and new_status == "part_refunded"
+        if prior_status not in allowed or reopens or unrefunds:
             return ChargeApply(ChargeOutcome.STALE)
 
         updated = conn.execute(
@@ -455,6 +470,8 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
                        status_detail = :status_detail,
                        fee_cents = COALESCE(:fee_cents, fee_cents),
                        net_cents = COALESCE(:net_cents, net_cents),
+                       refunded_cents = LEAST(amount_cents, GREATEST(
+                           refunded_cents, COALESCE(:refunded_cents, refunded_cents))),
                        updated_at = :now
                  WHERE stripe_payment_intent_id = :pi
                    AND status = ANY(:allowed)
@@ -466,6 +483,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
                 "status_detail": status_detail,
                 "fee_cents": fee_cents,
                 "net_cents": net_cents,
+                "refunded_cents": refunded_cents,
                 "now": datetime.now(UTC),
                 "pi": payment_intent_id,
                 "allowed": list(allowed),

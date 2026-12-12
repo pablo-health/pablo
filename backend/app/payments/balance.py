@@ -23,9 +23,9 @@ The rules, once, here:
   side, and every client who had paid would read as owed a refund. Keeping
   both sides makes a paid session net to zero.
 * **Collected** — ``session``, ``copay`` and ``payment`` rows in a status
-  where the practice holds the funds. ``refunded``, ``failed`` and
-  ``dispute_lost`` collected nothing; ``disputed`` is money held but at risk
-  and counts as collected until it resolves.
+  where the practice holds the funds, less what was refunded. ``refunded``,
+  ``failed`` and ``dispute_lost`` collected nothing; ``disputed`` is money held
+  but at risk and counts as collected until it resolves.
 * ``payment`` exists so money can be collected against a bill somebody else
   raised. A ``session`` charge cannot: it is itself a bill, so settling a
   ``patient_resp`` with one would re-bill the amount it was paying off.
@@ -101,7 +101,7 @@ _COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
 #: Statuses in which money is in the practice's hands. ``disputed`` is here
 #: deliberately: the funds are held pending the cardholder's bank, and the
 #: ledger has a distinct ``dispute_lost`` for the outcome where they are not.
-MONEY_ARRIVED = frozenset({"succeeded", "disputed"})
+MONEY_ARRIVED = frozenset({"succeeded", "part_refunded", "disputed"})
 
 
 @dataclass(frozen=True)
@@ -188,8 +188,11 @@ def is_owed(charge: PatientCharge, bills: dict[tuple[str, str], PatientCharge]) 
     return charge.kind in OWED_KINDS
 
 
-def _is_collected(charge: PatientCharge) -> bool:
-    return charge.kind in _COLLECTED_KINDS and charge.status in MONEY_ARRIVED
+def collected_cents(charge: PatientCharge) -> int:
+    """What this row put in the practice's hands and it still holds."""
+    if charge.kind not in _COLLECTED_KINDS or charge.status not in MONEY_ARRIVED:
+        return 0
+    return charge.amount_cents - charge.refunded_cents
 
 
 def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:
@@ -211,9 +214,9 @@ def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:
         if is_owed(charge, bills):
             totals.owed += amount
             bucket.owed += amount
-        if _is_collected(charge):
-            totals.collected += amount
-            bucket.collected += amount
+        collected = collected_cents(charge)
+        totals.collected += collected
+        bucket.collected += collected
         if charge.kind == "write_off":
             totals.written_off += amount
             bucket.written_off += amount

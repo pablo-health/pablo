@@ -27,8 +27,9 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+import pytest
 from app.payments import reconcile
 from app.routes import payment_webhooks
 from app.services.payment_dispute_hooks import (
@@ -50,9 +51,6 @@ from tests.payment_webhook_fakes import (  # noqa: F401 — the *_fixture names 
     sign,
     update_call,
 )
-
-if TYPE_CHECKING:
-    import pytest
 
 
 def _event(event_type: str, obj: dict[str, Any], *, event_id: str = "evt_1") -> dict[str, Any]:
@@ -343,6 +341,35 @@ class TestReconciliation:
         assert params["pi"] == "pi_ours"
         assert params["status_detail"] is None
 
+    @pytest.mark.parametrize(
+        ("refunded", "amount_refunded", "status"),
+        [(False, 3000, "part_refunded"), (True, 15000, "refunded")],
+    )
+    def test_a_refund_records_its_cumulative_amount(
+        self, harness: dict[str, Any], refunded: bool, amount_refunded: int, status: str
+    ) -> None:
+        harness["conn"].current_status = "succeeded"
+        charge = {"id": "ch_1", "payment_intent": "pi_ours", "amount": 15000}
+        charge |= {"refunded": refunded, "amount_refunded": amount_refunded}
+
+        response = post(harness, _event("charge.refunded", _ours(charge)))
+
+        assert response.status_code == 200
+        _, params = update_call(harness["conn"])
+        assert (params["new_status"], params["refunded_cents"]) == (status, amount_refunded)
+
+    def test_a_part_refund_after_the_whole_is_stale(self, harness: dict[str, Any]) -> None:
+        """Stripe does not deliver in order; a full refund is never undone by an earlier part."""
+        harness["conn"].current_status = "refunded"
+        charge = {"id": "ch_1", "payment_intent": "pi_ours", "amount": 15000}
+        charge |= {"refunded": False, "amount_refunded": 3000}
+
+        response = post(harness, _event("charge.refunded", _ours(charge)))
+
+        assert response.status_code == 200
+        assert harness["conn"].current_status == "refunded"
+        assert not any("UPDATE patient_charges" in sql for sql, _ in harness["conn"].statements)
+
     def test_an_unhandled_event_type_is_acknowledged_without_touching_a_practice(
         self, harness: dict[str, Any]
     ) -> None:
@@ -426,9 +453,8 @@ class TestDisputes:
         assert params["new_status"] == "disputed"
         assert params["status_detail"] == "fraudulent"
         assert params["pi"] == "pi_ours"
-        # A dispute can only ever open against a charge that succeeded — never
-        # un-refund or re-dispute a row.
-        assert params["allowed"] == ["succeeded"]
+        # A dispute can only open against money still held — never un-refund or re-dispute a row.
+        assert params["allowed"] == ["succeeded", "part_refunded"]
 
     def test_a_dispute_closed_won_returns_the_row_to_succeeded(
         self, harness: dict[str, Any]

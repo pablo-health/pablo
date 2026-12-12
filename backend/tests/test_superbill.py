@@ -251,6 +251,10 @@ class TestPayments:
         assert superbill.total_paid_cents == 0
         assert superbill.charge_ids == ()
 
+    def test_a_part_refund_leaves_the_rest_paid(self) -> None:
+        superbill = _build(charges=[_charge(status="part_refunded", refunded_cents=3000)])
+        assert superbill.total_paid_cents == 12000
+
     def test_a_charge_with_no_visit_is_not_on_the_document(self) -> None:
         superbill = _build(charges=[_charge(appointment_id=None)])
         assert superbill.total_paid_cents == 0

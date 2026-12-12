@@ -1352,6 +1352,7 @@ class TestLedgerRead:
         assert set(rows[0]) == {
             "id",
             "amount_cents",
+            "refunded_cents",
             "currency",
             "status",
             "status_detail",
@@ -1455,7 +1456,7 @@ class TestOneBillPerVisit:
             appointments=_FakeAppointments(_appointment()),
         )
 
-    @pytest.mark.parametrize("status", ["succeeded", "disputed"])
+    @pytest.mark.parametrize("status", ["succeeded", "disputed", "part_refunded"])
     @pytest.mark.parametrize("kind", ["session", "copay"])
     def test_a_visit_holding_a_payment_is_refused(self, status: str, kind: str) -> None:
         payments = _FakePayments(_stored_card())

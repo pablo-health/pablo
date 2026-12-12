@@ -139,6 +139,7 @@ def _to_charge_response(charge: PatientCharge) -> ChargeResponse:
     return ChargeResponse(
         id=charge.id,
         amount_cents=charge.amount_cents,
+        refunded_cents=charge.refunded_cents,
         currency=charge.currency,
         status=charge.status,
         status_detail=charge.status_detail,

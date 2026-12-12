@@ -69,6 +69,8 @@ class PatientCharge(BaseModel):
     payment_reference: str | None = None
     settled_by_charge_id: str | None = None
     amount_cents: int
+    #: How much of ``amount_cents`` the processor has refunded.
+    refunded_cents: int = 0
     currency: str
     status: str
     status_detail: str | None = None
@@ -223,6 +225,7 @@ class ChargeResponse(BaseModel):
 
     id: str
     amount_cents: int
+    refunded_cents: int = 0
     currency: str
     status: str
     status_detail: str | None = None
