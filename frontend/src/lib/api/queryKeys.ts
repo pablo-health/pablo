@@ -180,6 +180,7 @@ const baseQueryKeys = {
   user: {
     all: ["user"] as const,
     preferences: () => [...baseQueryKeys.user.all, "preferences"] as const,
+    profile: () => [...baseQueryKeys.user.all, "profile"] as const,
     // Enrolled companion installs for the current user (desktop handoff).
     devices: () => [...baseQueryKeys.user.all, "devices"] as const,
     // The user's own access trail. One key for the whole paged history —

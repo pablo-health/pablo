@@ -44,6 +44,7 @@ import {
   type VisitPlace,
 } from "./VisitPlaceField"
 import { AvailabilitySlotPicker } from "./AvailabilitySlotPicker"
+import { VisitCodesSection } from "@/components/billing/VisitCodesEditor"
 import { RuleOverrideDialog } from "./RuleOverrideDialog"
 import { CancelAppointmentDialog } from "./CancelAppointmentDialog"
 import { SESSION_TYPE_LABELS, SessionTypeField } from "./SessionTypeField"
@@ -1045,6 +1046,8 @@ function AppointmentForm({
             </div>
           </div>
         )}
+
+        {isEditing && <VisitCodesSection appointment={appointment} />}
 
         {/* Repeats — create mode only */}
         {!isEditing && (

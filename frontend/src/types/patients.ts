@@ -168,3 +168,4 @@ export type PatientAbility =
   | "discharge"
   | "transfer"
   | "grant_access"
+  | "code_visit"

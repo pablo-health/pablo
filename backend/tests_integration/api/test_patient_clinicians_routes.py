@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -384,6 +384,25 @@ class TestNoSay:
         assert listed.json()["can_manage"] is True
 
 
+def _visit_of_a(engine: Engine, tenant_schema: str, patient_id: str, hour: int) -> str:
+    """A completed visit on A's calendar, *hour* hours after 09:00 on 2026-03-02."""
+    appointment_id = str(uuid.uuid4())
+    start = datetime(2026, 3, 2, 9, tzinfo=UTC) + timedelta(hours=hour)
+    with engine.begin() as conn:
+        _scoped(conn, tenant_schema, _A)
+        conn.execute(
+            text(
+                "INSERT INTO appointments (id, user_id, patient_id, title, start_at, end_at, "
+                "duration_minutes, status, session_type, is_exception, reminder_24h_sent, "
+                "reminder_1h_sent, created_at) VALUES (CAST(:id AS uuid), CAST(:u AS uuid), "
+                "CAST(:p AS uuid), 'Session', :s, :s + interval '50 minutes', 50, "
+                "'completed', 'individual', false, false, false, now())"
+            ),
+            {"id": appointment_id, "u": _A, "p": patient_id, "s": start},
+        )
+    return appointment_id
+
+
 @pytest.fixture
 def blank_owner_email(engine: Engine, tenant_schema: str) -> Iterator[None]:
     """The practice as the deployment's own is made: no owner email, the owner recorded by id."""
@@ -512,6 +531,48 @@ class TestWhatEachRoleMayDo:
         acting["id"] = who
         edit = api.patch(f"/api/notes/{note_id}", json={"content_edited": {"plan": "changed"}})
         assert edit.status_code == status, edit.text
+
+    @pytest.mark.parametrize(
+        ("who", "codes_own_visits", "status"),
+        [
+            (_A, True, 200),
+            (_B, True, 403),
+            (_OUTSIDER, True, 403),
+            (_C, False, 403),
+            (_OWNER, False, 404),
+        ],
+    )
+    def test_only_the_visits_own_clinician_codes_it(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        team: str,
+        who: str,
+        codes_own_visits: bool,
+        status: int,
+    ) -> None:
+        """A's visit: anyone else is refused, never a save the row's policy would drop."""
+        # A's calendar refuses overlapping visits, so each case books its own hour.
+        appointment_id = _visit_of_a(engine, tenant_schema, team, list(_CLINICIANS).index(who))
+        acting["id"] = who
+        abilities = api.get(f"/api/patients/{team}").json().get("abilities", [])
+        assert ("code_visit" in abilities) is codes_own_visits
+        coded = api.patch(f"/api/appointments/{appointment_id}", json={"service_code": "90837"})
+        assert coded.status_code == status, coded.text
+
+    def test_a_note_cannot_code_a_colleagues_visit(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str, team: str
+    ) -> None:
+        appointment_id = _visit_of_a(engine, tenant_schema, team, 8)
+        acting["id"] = _B
+        written = api.post(
+            f"/api/patients/{team}/notes",
+            json={"note_type": "soap", "appointment_id": appointment_id, "service_code": "90837"},
+        )
+        assert written.status_code == 403, written.text
+        assert written.json()["error"]["code"] == "CLINICIAN_ROLE_FORBIDS"
 
     @pytest.mark.parametrize(("who", "status"), [(_B, 403), (_C, 403), (_OUTSIDER, 403), (_A, 200)])
     def test_only_the_primary_closes_and_reopens_the_chart(

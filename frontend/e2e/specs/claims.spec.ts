@@ -154,4 +154,55 @@ test.describe.serial("filing a claim", () => {
     expect(paid.total_paid_cents).toBe(paid.total_charge_cents)
   })
 
+  // Last: the claim it queues is sent on the pipeline's own interval, and the
+  // cases above count what reaches the clearinghouse.
+  test("a visit with no service code is coded from the review, then files", async ({
+    api,
+    signedInPage: page,
+  }) => {
+    await givePracticeReadyToBill(api)
+    const patient = await giveInsurablePatient(api, { rate_cents: RATE_CENTS })
+    await giveCoverage(api, patient.id)
+    await api.patch(`/api/patients/${patient.id}`, { superbill_includes_diagnosis: true })
+    // What a booked and noted visit carries today: diagnoses from the problem
+    // list, and no service code, since no screen used to set one.
+    const { diagnosis_codes, place_of_service, unit_count } = ROUTINE_VISIT
+    await giveVisitReadyToBill(api, patient.id, { diagnosis_codes, place_of_service, unit_count })
+
+    await page.goto("/dashboard/billing")
+    const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })
+    await row.getByTestId("file-claim").click()
+
+    const dialog = page.getByRole("dialog")
+    await expect(dialog.getByText("Line 1 has no service code.")).toBeVisible()
+    const file = page.getByTestId("review-and-file")
+    await expect(file).toBeDisabled()
+
+    const codes = dialog.getByTestId("visit-codes")
+    await codes.getByLabel("Service code").fill("90837")
+    await codes.getByRole("button", { name: "Save codes" }).click()
+
+    // Saving the codes rebuilds the claim, and the rebuilt one is clean.
+    await expect(file).toBeEnabled()
+    await file.click()
+    // Filing takes the visit off the queue, and the dialog with its row, so
+    // the outcome is read from the client's claims: one filed, coded 90837.
+    await expect
+      .poll(async () => {
+        const { data } = await api.get<{
+          data: { state: string; lines: { cpt: string | null }[] }[]
+        }>(`/api/patients/${patient.id}/claims`)
+        return data.filter((c) => c.state !== "draft").map((c) => c.lines.map((l) => l.cpt))
+      })
+      .toEqual([["90837"]])
+
+    // The superbill reads the same codes off the visit's claim.
+    const day = (offset: number) =>
+      new Date(Date.now() + offset * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    const pdf = await api.getBytes(
+      `/api/patients/${patient.id}/superbill?start=${day(-7)}&end=${day(1)}`,
+    )
+    expect(pdf.toString("latin1")).toContain("90837")
+    expect(pdf.toString("latin1")).toContain("F41.1")
+  })
 })

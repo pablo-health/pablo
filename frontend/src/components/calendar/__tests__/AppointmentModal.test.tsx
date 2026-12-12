@@ -163,6 +163,13 @@ function providersAnswer(
 const MEET_DEFAULT = providersAnswer({ google_meet: true, zoom: true, manual: true }, "google_meet")
 const NOTHING_CONNECTED = providersAnswer({ google_meet: false, manual: true }, null)
 
+// The editor's own gates and save are tested in VisitCodesEditor.test.tsx.
+vi.mock("@/components/billing/VisitCodesEditor", () => ({
+  VisitCodesSection: ({ appointment }: { appointment: AppointmentResponse }) => (
+    <div data-testid="visit-codes-section">{appointment.id}</div>
+  ),
+}))
+
 vi.mock("@/lib/config", () => ({
   useConfig: () => ({ dataMode: "api" }),
 }))
@@ -401,6 +408,15 @@ describe("AppointmentModal", () => {
       screen.getByRole("button", { name: /cancel appointment/i }),
     ).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument()
+  })
+
+  it("offers the visit's billing codes only on an appointment that exists", () => {
+    const { rerender } = render(<AppointmentModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    })
+    expect(screen.queryByTestId("visit-codes-section")).not.toBeInTheDocument()
+    rerender(<AppointmentModal open onClose={vi.fn()} appointment={baseAppointment} />)
+    expect(screen.getByTestId("visit-codes-section")).toHaveTextContent("a1")
   })
 
   it("calls onClose when the secondary footer button is clicked", async () => {
