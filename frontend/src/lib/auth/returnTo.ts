@@ -15,24 +15,25 @@
  *
  *   - it must be same-origin, i.e. a bare path. An absolute URL would send the
  *     user to another site straight out of our login screen.
- *   - the protocol-relative `//host/path` form is rejected explicitly. It
- *     passes a naive `startsWith("/")` check and the browser still resolves it
- *     as an absolute URL to another origin — the subtle half of an open
- *     redirect.
+ *   - it is resolved the way a browser would and must stay on the origin.
+ *     `//host`, `/\host` and `/<tab>/host` all pass a `startsWith("/")`
+ *     check, and the browser still takes each to another site.
  *   - `/login` is rejected so a boot that fires on the login screen can't
  *     round-trip into itself and strand the user there.
  */
 export const DEFAULT_POST_LOGIN_DESTINATION = "/dashboard"
 
+// Any origin works: it only tells a path apart from a URL that leaves the site.
+const RETURN_TO_BASE = "https://return-to.invalid"
+
 export function safeReturnTo(value: string | null | undefined): string {
-  if (!value) return DEFAULT_POST_LOGIN_DESTINATION
-  if (!value.startsWith("/") || value.startsWith("//")) {
+  if (!value?.startsWith("/")) return DEFAULT_POST_LOGIN_DESTINATION
+  const path = sameOriginPath(value, RETURN_TO_BASE)
+  if (path === null) return DEFAULT_POST_LOGIN_DESTINATION
+  if (path === "/login" || path.startsWith("/login?") || path.startsWith("/login/")) {
     return DEFAULT_POST_LOGIN_DESTINATION
   }
-  if (value === "/login" || value.startsWith("/login?") || value.startsWith("/login/")) {
-    return DEFAULT_POST_LOGIN_DESTINATION
-  }
-  return value
+  return path
 }
 
 /**
@@ -57,16 +58,21 @@ export function safeContinuePath(
   fallback = "/login",
 ): string {
   if (!value) return fallback
-  if (value.startsWith("/")) {
-    return value.startsWith("//") ? fallback : value
-  }
+  return sameOriginPath(value, origin) ?? fallback
+}
+
+/**
+ * The path, query and hash of `value`, or null unless it lands on `origin`.
+ * A value starting with `/` is resolved against `origin` the way a browser
+ * does, which catches `/\host` and `/<tab>/host`; anything else must be a full URL.
+ */
+function sameOriginPath(value: string, origin: string): string | null {
   let parsed: URL
   try {
-    parsed = new URL(value)
+    parsed = value.startsWith("/") ? new URL(value, origin) : new URL(value)
   } catch {
-    return fallback
+    return null
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return fallback
-  if (parsed.origin !== origin) return fallback
+  if (parsed.origin !== origin) return null
   return `${parsed.pathname}${parsed.search}${parsed.hash}`
 }
