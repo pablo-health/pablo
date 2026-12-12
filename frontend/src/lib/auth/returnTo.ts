@@ -65,6 +65,7 @@ export function safeContinuePath(
  * The path, query and hash of `value`, or null unless it lands on `origin`.
  * A value starting with `/` is resolved against `origin` the way a browser
  * does, which catches `/\host` and `/<tab>/host`; anything else must be a full URL.
+ * A result that starts with `//` is refused: `/..//host` resolves to one.
  */
 function sameOriginPath(value: string, origin: string): string | null {
   let parsed: URL
@@ -74,5 +75,9 @@ function sameOriginPath(value: string, origin: string): string | null {
     return null
   }
   if (parsed.origin !== origin) return null
-  return `${parsed.pathname}${parsed.search}${parsed.hash}`
+  const path = `${parsed.pathname}${parsed.search}${parsed.hash}`
+  // Resolving collapses dot segments, so "/..//host" comes back as "//host",
+  // which a browser reads as another site.
+  if (path.startsWith("//")) return null
+  return path
 }

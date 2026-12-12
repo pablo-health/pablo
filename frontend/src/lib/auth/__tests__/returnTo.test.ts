@@ -32,8 +32,16 @@ describe("safeReturnTo", () => {
 
   it("rejects a path a browser reads as another host", () => {
     // Browsers read a backslash as a slash and drop tabs, so each of these
-    // starts with one "/" and still resolves to https://evil.example/.
-    for (const value of ["/\\evil.example", "/\t/evil.example", decodeURIComponent("/%5Cevil.example")]) {
+    // starts with one "/" and still resolves to https://evil.example/. The
+    // dot-segment forms resolve to the path "//evil.example", which a browser
+    // then reads as another host.
+    for (const value of [
+      "/\\evil.example",
+      "/\t/evil.example",
+      decodeURIComponent("/%5Cevil.example"),
+      "/..//evil.example",
+      "/.//evil.example",
+    ]) {
       expect(safeReturnTo(value)).toBe(DEFAULT_POST_LOGIN_DESTINATION)
     }
   })
@@ -87,10 +95,17 @@ describe("safeContinuePath", () => {
 
   it("rejects the protocol-relative form", () => {
     expect(safeContinuePath("//evil.example/login", origin)).toBe("/login")
+    expect(safeContinuePath(`${origin}/..//evil.example`, origin)).toBe("/login")
   })
 
   it("rejects a bare path a browser reads as another host", () => {
-    for (const value of ["/\\evil.example/login", "/\t/evil.example/login", decodeURIComponent("/%5Cevil.example")]) {
+    for (const value of [
+      "/\\evil.example/login",
+      "/\t/evil.example/login",
+      decodeURIComponent("/%5Cevil.example"),
+      "/..//evil.example",
+      "/.//evil.example",
+    ]) {
       expect(safeContinuePath(value, origin)).toBe("/login")
     }
   })
