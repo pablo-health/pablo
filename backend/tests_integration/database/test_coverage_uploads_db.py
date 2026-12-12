@@ -266,6 +266,9 @@ def test_an_expired_upload_not_yet_swept_cannot_be_reimported(harness: dict[str,
     resp = harness["client"].post(f"{_URL}/uploads/{upload_id}/import", json={})
     assert resp.status_code == 409
     assert _object(harness, upload_id).exists()
+    # Deleting it now does not wait for the job.
+    assert harness["client"].delete(f"{_URL}/uploads/{upload_id}").status_code == 204
+    assert not _object(harness, upload_id).exists()
 
 
 def test_the_job_skips_a_row_a_reimport_holds(
