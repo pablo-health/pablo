@@ -46,6 +46,7 @@ class TestTheTemplateCarriesTheAccess:
         from app.db.practice_directory_definitions import (
             CLAIM_APPOINTMENT_COLUMNS,
             CLAIM_APPOINTMENT_TYPE_COLUMNS,
+            CLAIM_CHARGE_COLUMNS,
             CLAIM_CLINICIAN_COLUMNS,
             CLAIM_COVERAGE_COLUMNS,
             CLAIM_PATIENT_COLUMNS,
@@ -72,6 +73,7 @@ class TestTheTemplateCarriesTheAccess:
                         ("patient_coverage", CLAIM_COVERAGE_COLUMNS),
                         ("appointment_types", CLAIM_APPOINTMENT_TYPE_COLUMNS),
                         ("clinician_profiles", CLAIM_CLINICIAN_COLUMNS),
+                        ("patient_charges", CLAIM_CHARGE_COLUMNS),
                     )
                     for column in columns
                 }
@@ -84,6 +86,7 @@ class TestTheTemplateCarriesTheAccess:
                 ("appointment_types", "SELECT", [_ROLE]),
                 ("appointments", "SELECT", [_ROLE]),
                 ("clinician_profiles", "SELECT", [_ROLE]),
+                ("patient_charges", "SELECT", [_ROLE]),
                 ("patient_clinicians", "SELECT", [_ROLE]),
                 ("patient_coverage", "SELECT", [_ROLE]),
                 ("patients", "SELECT", [_ROLE]),

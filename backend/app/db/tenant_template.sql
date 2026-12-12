@@ -73,7 +73,7 @@ CREATE FUNCTION __TENANT_SCHEMA__.has_patient_access(p_patient_id uuid, p_user_i
 
 
 
-CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) RETURNS TABLE(appointment_id uuid, clinician_id uuid, patient_id uuid, appointment_type_id uuid, start_at timestamp with time zone, service_code character varying, unit_count integer, modifiers jsonb, diagnosis_codes jsonb, place_of_service character varying, video_link text, first_name character varying, last_name character varying, date_of_birth date, sex character varying, address_line1 character varying, address_line2 character varying, city character varying, state character varying, postal_code character varying, phone character varying, rate_cents integer, coverage_id uuid, payer_id uuid, member_id character varying, group_number character varying, plan_name character varying, subscriber_relationship character varying, subscriber_first_name character varying, subscriber_last_name character varying, subscriber_date_of_birth date, subscriber_sex character varying, subscriber_address_line1 character varying, subscriber_address_line2 character varying, subscriber_city character varying, subscriber_state character varying, subscriber_postal_code character varying, default_fee_cents integer, npi_number character varying, taxonomy_code character varying)
+CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) RETURNS TABLE(appointment_id uuid, clinician_id uuid, patient_id uuid, appointment_type_id uuid, start_at timestamp with time zone, service_code character varying, unit_count integer, modifiers jsonb, diagnosis_codes jsonb, place_of_service character varying, video_link text, first_name character varying, last_name character varying, date_of_birth date, sex character varying, address_line1 character varying, address_line2 character varying, city character varying, state character varying, postal_code character varying, phone character varying, rate_cents integer, coverage_id uuid, payer_id uuid, member_id character varying, group_number character varying, plan_name character varying, subscriber_relationship character varying, subscriber_first_name character varying, subscriber_last_name character varying, subscriber_date_of_birth date, subscriber_sex character varying, subscriber_address_line1 character varying, subscriber_address_line2 character varying, subscriber_city character varying, subscriber_state character varying, subscriber_postal_code character varying, default_fee_cents integer, npi_number character varying, taxonomy_code character varying, visit_paid boolean)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
@@ -87,7 +87,12 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) R
                c.subscriber_last_name, c.subscriber_date_of_birth, c.subscriber_sex,
                c.subscriber_address_line1, c.subscriber_address_line2,
                c.subscriber_city, c.subscriber_state, c.subscriber_postal_code,
-               t.default_fee_cents, cp.npi_number, cp.taxonomy_code
+               t.default_fee_cents, cp.npi_number, cp.taxonomy_code,
+               EXISTS (
+                   SELECT 1 FROM __TENANT_SCHEMA__.patient_charges ch
+                   WHERE ch.appointment_id = a.id AND ch.kind = 'session'
+                     AND ch.status IN ('succeeded', 'disputed')
+               )
         FROM __TENANT_SCHEMA__.appointments a
         JOIN __TENANT_SCHEMA__.patients p
           ON p.id = a.patient_id AND p.deleted_at IS NULL
@@ -4466,11 +4471,11 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.chat_conversations IS 
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.claim_events USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
-COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.claim_events IS 'rls-fingerprint-v1-6e5b1bdbaa65a591990fb1d6be4720ee39b98be05b18e6af9ee8f77fab95b126';
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.claim_events IS 'rls-fingerprint-v1-102e431a1c686560da614f0e7259089114e7fa556333b562ff147a11d3503160';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.claim_lines USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
-COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.claim_lines IS 'rls-fingerprint-v1-876f9dd1418ae5300e7b13e51d91ae779bbfddced6d7e941fc9de47c89d8e806';
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.claim_lines IS 'rls-fingerprint-v1-348d5ac7f432354a6697369b1609fa0ace904c48f8a60f5528939b24931660c6';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.claim_reminders USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
@@ -4478,7 +4483,7 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.claim_reminders IS 'rl
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.claims USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
-COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.claims IS 'rls-fingerprint-v1-7eb533a1eb9a0a588da844a4f2b66482d3d27b65a97fc233eba4ddbce872eb9a';
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.claims IS 'rls-fingerprint-v1-9fecdc91cc0ab2cf8344f7e8a157643dbc8a320d33c1cc1d797ca328b60eb375';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.client_ai_consent_events USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
@@ -5054,11 +5059,49 @@ CREATE POLICY rls_practice_answers ON __TENANT_SCHEMA__.patient_source_mappings 
 
 COMMENT ON POLICY rls_practice_answers ON __TENANT_SCHEMA__.patient_source_mappings IS 'rls-fingerprint-v1-bc8d9708a09ae42abf5743aa22b7049ae939ca0813f7077247a98f0c0c14b40a';
 
+CREATE POLICY rls_practice_billing ON __TENANT_SCHEMA__.claim_events USING (((EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.practice_admins pa
+  WHERE ((pa.user_id)::text = current_setting('app.current_user_id'::text, true)))) OR (EXISTS ( SELECT 1
+   FROM platform.practices p
+  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.claim_events'::text)))::oid = ('__TENANT_SCHEMA__.claim_events'::regclass)::oid)))))) WITH CHECK (((EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.practice_admins pa
+  WHERE ((pa.user_id)::text = current_setting('app.current_user_id'::text, true)))) OR (EXISTS ( SELECT 1
+   FROM platform.practices p
+  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.claim_events'::text)))::oid = ('__TENANT_SCHEMA__.claim_events'::regclass)::oid))))));
+
+COMMENT ON POLICY rls_practice_billing ON __TENANT_SCHEMA__.claim_events IS 'rls-fingerprint-v1-102e431a1c686560da614f0e7259089114e7fa556333b562ff147a11d3503160';
+
+CREATE POLICY rls_practice_billing ON __TENANT_SCHEMA__.claim_lines USING (((EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.practice_admins pa
+  WHERE ((pa.user_id)::text = current_setting('app.current_user_id'::text, true)))) OR (EXISTS ( SELECT 1
+   FROM platform.practices p
+  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.claim_lines'::text)))::oid = ('__TENANT_SCHEMA__.claim_lines'::regclass)::oid)))))) WITH CHECK (((EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.practice_admins pa
+  WHERE ((pa.user_id)::text = current_setting('app.current_user_id'::text, true)))) OR (EXISTS ( SELECT 1
+   FROM platform.practices p
+  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.claim_lines'::text)))::oid = ('__TENANT_SCHEMA__.claim_lines'::regclass)::oid))))));
+
+COMMENT ON POLICY rls_practice_billing ON __TENANT_SCHEMA__.claim_lines IS 'rls-fingerprint-v1-348d5ac7f432354a6697369b1609fa0ace904c48f8a60f5528939b24931660c6';
+
+CREATE POLICY rls_practice_billing ON __TENANT_SCHEMA__.claims USING (((EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.practice_admins pa
+  WHERE ((pa.user_id)::text = current_setting('app.current_user_id'::text, true)))) OR (EXISTS ( SELECT 1
+   FROM platform.practices p
+  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.claims'::text)))::oid = ('__TENANT_SCHEMA__.claims'::regclass)::oid)))))) WITH CHECK (((EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.practice_admins pa
+  WHERE ((pa.user_id)::text = current_setting('app.current_user_id'::text, true)))) OR (EXISTS ( SELECT 1
+   FROM platform.practices p
+  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.claims'::text)))::oid = ('__TENANT_SCHEMA__.claims'::regclass)::oid))))));
+
+COMMENT ON POLICY rls_practice_billing ON __TENANT_SCHEMA__.claims IS 'rls-fingerprint-v1-9fecdc91cc0ab2cf8344f7e8a157643dbc8a320d33c1cc1d797ca328b60eb375';
+
 CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.appointment_types FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
 
 CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.appointments FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
 
 CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.clinician_profiles FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
+
+CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.patient_charges FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
 
 CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.patient_clinicians FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
 
@@ -5161,6 +5204,8 @@ GRANT SELECT (id, patient_id, payer_id, member_id, group_number, plan_name, subs
 GRANT SELECT (id, user_id, default_fee_cents) ON __TENANT_SCHEMA__.appointment_types TO pablo_practice_directory;
 
 GRANT SELECT (user_id, npi_number, taxonomy_code) ON __TENANT_SCHEMA__.clinician_profiles TO pablo_practice_directory;
+
+GRANT SELECT (appointment_id, kind, status) ON __TENANT_SCHEMA__.patient_charges TO pablo_practice_directory;
 
 ALTER FUNCTION __TENANT_SCHEMA__.practice_client_directory() SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
 

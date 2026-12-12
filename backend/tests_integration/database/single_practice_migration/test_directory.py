@@ -68,6 +68,7 @@ def test_the_practice_directory_reaches_the_renamed_schema(old_shape: Engine) ->
             "appointment_types",
             "appointments",
             "clinician_profiles",
+            "patient_charges",
             "patient_clinicians",
             "patient_coverage",
             "patients",

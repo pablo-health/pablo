@@ -24,13 +24,14 @@ clinician only their own rows, so the link needs this.
 
 ``practice_claim_source(appointment_id)`` is what claim assembly reads for
 one visit, whoever held it: the visit's codes, the client's claim
-demographics, the active coverage, the visit type's fee and the treating
-clinician's NPI and taxonomy. It lets someone who bills for the practice
-build a claim for a colleague's session without a grant on the client. Its
-own guard is the armed clinician, like the others'; who may bill is decided
-in the app, by ``app.billing_access.can_bill``, before the call. The
-practice owner is recorded on the platform practice row by email, which this
-schema cannot see, so the function cannot make that check itself.
+demographics, the active coverage, the visit type's fee, the treating
+clinician's NPI and taxonomy, and whether the client already paid the visit.
+It lets someone who bills for the practice build a claim for a colleague's
+session without a grant on the client. Its own guard is the armed
+clinician, like the others'; who may bill is decided in the app, by
+``app.billing_access.can_bill``, before the call. The practice owner is
+recorded on the platform practice row by email, which this schema cannot
+see, so the function cannot make that check itself.
 
 ``practice_enrollment_status(appointment_id, payer_id)`` is the status of
 the visit's clinician with that payer in this practice, from

@@ -32,6 +32,8 @@ from .helpers import (
 )
 
 _DB_URL = os.environ.get("DATABASE_URL", "")
+_VISIT_PAID_PARENT = "a9d4e7c2f163"
+
 pytestmark = pytest.mark.skipif(
     not _DB_URL or os.environ.get("DATABASE_BACKEND") != "postgres",
     reason=(
@@ -84,6 +86,54 @@ class TestRewalkingTheRevision:
                 "patient_coverage",
                 "appointment_types",
                 "clinician_profiles",
+                "patient_charges",
             }
+        finally:
+            _drop(engine, schema)
+
+
+def _claim_source_catalog(engine: Engine, schema: str) -> tuple[str | None, list[str] | None]:
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT pg_get_userbyid(proowner), proconfig FROM pg_proc "
+                "WHERE oid = to_regprocedure(:fn)"
+            ),
+            {"fn": f"{schema}.practice_claim_source(uuid)"},
+        ).one()
+    return row[0], row[1]
+
+
+def _claim_source_columns(engine: Engine, schema: str) -> list[str]:
+    conn = _as(engine, schema, _A)
+    try:
+        return list(
+            conn.execute(
+                text("SELECT * FROM practice_claim_source(CAST(:a AS uuid))"),
+                {"a": "00000000-0000-0000-0000-000000000000"},
+            ).keys()
+        )
+    finally:
+        conn.close()
+
+
+class TestTheVisitPaidRevision:
+    """It replaces a claim source the directory role already owns."""
+
+    def test_it_downgrades_and_upgrades_a_role_owned_claim_source(self, engine: Engine) -> None:
+        schema = _new_schema(engine, "visit_paid")
+        pinned = [f"search_path=pg_catalog, {schema}, pg_temp"]
+        try:
+            assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
+
+            _walk(engine, schema, "downgrade", _VISIT_PAID_PARENT)
+            assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
+            assert "visit_paid" not in _claim_source_columns(engine, schema)
+            assert "patient_charges" not in _directory_policies(engine, schema)
+
+            _walk(engine, schema, "upgrade", "head")
+            assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
+            assert _claim_source_columns(engine, schema)[-1] == "visit_paid"
+            assert "patient_charges" in _directory_policies(engine, schema)
         finally:
             _drop(engine, schema)
