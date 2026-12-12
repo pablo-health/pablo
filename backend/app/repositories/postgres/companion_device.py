@@ -112,6 +112,21 @@ class PostgresCompanionDeviceRepository(CompanionDeviceRepository):
             for row in rows
         ]
 
+    def revoke(self, user_id: str, install_id: str, when: datetime | None = None) -> bool:
+        stmt = (
+            update(CompanionDeviceRow)
+            .where(
+                CompanionDeviceRow.install_id == install_id,
+                CompanionDeviceRow.user_id == user_id,
+                CompanionDeviceRow.revoked_at.is_(None),
+            )
+            .values(revoked_at=when or utc_now())
+            .returning(CompanionDeviceRow.install_id)
+        )
+        revoked = self._session.execute(stmt).first() is not None
+        self._session.flush()
+        return revoked
+
     def touch_last_seen(self, user_id: str, install_id: str, when: datetime | None = None) -> None:
         ts = when or utc_now()
         # SKIP LOCKED rather than a plain UPDATE: a companion sends several

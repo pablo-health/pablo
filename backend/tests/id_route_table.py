@@ -316,6 +316,7 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "GET /api/tasks/{task_id}/documents": _OPERATIONS,
     "POST /api/tasks/{task_id}/documents": _OPERATIONS,
     "GET /api/users/baa/{version}": Exempt(_BAA),
+    "DELETE /api/users/me/devices/{install_id}": Exempt(_OWN_ROWS),
     "DELETE /api/waitlist/{entry_id}": _SCHEDULING,
     "PATCH /api/waitlist/{entry_id}": _SCHEDULING,
 }
