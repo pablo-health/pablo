@@ -415,3 +415,24 @@ class CoverageImportResponse(BaseModel):
     unchanged: int
     rejected: int
     rows: list[CoverageImportProblem]
+
+
+class CoverageUploadResponse(BaseModel):
+    """One kept coverage CSV. ``deleted_at`` is set once the file is gone."""
+
+    id: str
+    uploaded_by_user_id: str
+    uploaded_at: datetime
+    file_name: str
+    size_bytes: int
+    rows_imported: int
+    rows_needing_look: int
+    file_problem: str | None
+    delete_after: datetime
+    deleted_at: datetime | None
+
+
+class CoverageReimportRequest(BaseModel):
+    """Their header to our column, for a file whose headers did not match ours."""
+
+    column_mapping: dict[str, str] = Field(default_factory=dict, max_length=50)

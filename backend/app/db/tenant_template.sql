@@ -547,6 +547,22 @@ CREATE TABLE __TENANT_SCHEMA__.compliance_documents (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.coverage_uploads (
+    id uuid NOT NULL,
+    uploaded_by_user_id uuid NOT NULL,
+    uploaded_at timestamp with time zone NOT NULL,
+    file_name character varying(255) NOT NULL,
+    size_bytes integer NOT NULL,
+    object_name character varying(512) NOT NULL,
+    rows_imported integer NOT NULL,
+    rows_needing_look integer NOT NULL,
+    file_problem text,
+    delete_after timestamp with time zone NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.diagnostic_assessments (
     id uuid NOT NULL,
     patient_id uuid NOT NULL,
@@ -2177,6 +2193,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.compliance_documents
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.coverage_uploads
+    ADD CONSTRAINT coverage_uploads_pkey PRIMARY KEY (id);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.diagnostic_assessments
     ADD CONSTRAINT diagnostic_assessments_pkey PRIMARY KEY (id);
 
@@ -2891,6 +2912,10 @@ CREATE INDEX ix_compliance_documents_compliance_item_id ON __TENANT_SCHEMA__.com
 
 
 CREATE INDEX ix_compliance_documents_uploaded_by_user_id ON __TENANT_SCHEMA__.compliance_documents USING btree (uploaded_by_user_id);
+
+
+
+CREATE INDEX ix_coverage_uploads_kept_until ON __TENANT_SCHEMA__.coverage_uploads USING btree (delete_after) WHERE (deleted_at IS NULL);
 
 
 
