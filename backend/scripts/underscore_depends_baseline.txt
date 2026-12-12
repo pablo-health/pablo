@@ -227,7 +227,6 @@ app/routes/users.py:get_current_user_profile:_
 app/routes/users.py:get_preferences:_
 app/routes/users.py:list_my_audit_log:_
 app/routes/users.py:list_my_audit_log:_ctx
-app/routes/users.py:list_my_devices:_
 app/routes/users.py:resign_baa:_
 app/routes/users.py:save_preferences:_
 app/routes/users.py:save_theme_preference:_
