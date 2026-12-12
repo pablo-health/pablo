@@ -146,6 +146,20 @@ export function sessionSyncHeaders(idToken: string, refreshToken: string | undef
 }
 
 /**
+ * POST the ``/api/login`` cookie sync, sent a second time when the first got
+ * no answer at all: a dropped connection is what a fresh request fixes.
+ */
+export async function postSessionSync(idToken: string, refreshToken: string | undefined): Promise<Response> {
+  const send = () =>
+    fetch("/api/login", { method: "POST", headers: sessionSyncHeaders(idToken, refreshToken) })
+  try {
+    return await send()
+  } catch {
+    return send()
+  }
+}
+
+/**
  * Reconcile a single ``onIdTokenChanged`` tick into the provider-neutral
  * user and the SSR session cookie. Extracted from the hook so the
  * credential-vs-cookie failure handling below can be unit tested without
@@ -194,14 +208,9 @@ export async function syncAuthTick(
   // by navigation — is non-fatal: the SDK session is still valid and the next
   // token tick re-syncs, so keep the user rather than signing them out.
   try {
+    // The deadline covers the retry too, so the splash bound is unchanged.
     await withTimeout(
-      fetch("/api/login", {
-        method: "POST",
-        // The refresh token as well, as the login screen and passkey step-up
-        // send it: the server starts the session from it. This sync fires
-        // first, so without it the user reaches /dashboard with no cookie.
-        headers: sessionSyncHeaders(idToken, firebaseUser.refreshToken),
-      }),
+      postSessionSync(idToken, firebaseUser.refreshToken),
       AUTH_SYNC_TIMEOUT_MS,
       "/api/login",
     )

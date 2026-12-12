@@ -220,9 +220,38 @@ describe("syncAuthTick", () => {
     expect(console.error).not.toHaveBeenCalled()
   })
 
+  it("sends the sync again when the first gets no answer, then surfaces the user", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ ok: true } as Response)
+    global.fetch = fetchMock
+    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/login",
+      expect.objectContaining({ method: "POST", headers: expect.objectContaining({ Authorization: "Bearer tok" }) }),
+    )
+    expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))
+    expect(setUser.mock.invocationCallOrder[0]).toBeGreaterThan(fetchMock.mock.invocationCallOrder[1])
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
+  it("does not resend a sync the server answered", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 } as Response)
+    global.fetch = fetchMock
+    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it("keeps the session when only the cookie sync fails (transient abort)", async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))
     await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Session cookie sync failed"),
+      expect.any(TypeError),
+    )
     // The user is still surfaced and the session is NOT torn down — this is
     // the regression that signed users out and tripped the smoke guard.
     expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))
