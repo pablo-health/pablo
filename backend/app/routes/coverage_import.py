@@ -30,7 +30,7 @@ from ..auth.service import (
     require_active_subscription,
     require_baa_acceptance,
 )
-from ..db import get_db_session
+from ..db import create_standalone_session, get_db_session
 from ..migration.readers.coverage_csv import CoverageCsvError, read_coverage_csv, template_csv
 from ..models.audit import AuditAction, ResourceType
 from ..models.coverage import (
@@ -88,6 +88,7 @@ def get_coverage_upload_store(
         return None
     return CoverageUploadStore(
         session=session,
+        open_session=lambda: create_standalone_session(tenant.practice_schema),
         storage=file_storage_from_settings(settings),
         bucket=bucket,
         prefix=tenant.practice_schema or "default",

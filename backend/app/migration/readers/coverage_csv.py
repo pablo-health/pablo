@@ -176,7 +176,7 @@ def _column_index(header: list[str], mapping: Mapping[str, str]) -> dict[str, in
     for names in (mapped, by_name):
         for at, name in enumerate(header):
             column = names.get(name.strip().lower())
-            if column is not None and column not in index:
+            if column is not None and column not in index and at not in index.values():
                 index[column] = at
     missing = [column for column in _REQUIRED_COLUMNS if column not in index]
     if PAYER_NAME not in index and PAYER_ID not in index:

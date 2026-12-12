@@ -25,9 +25,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def _store(tmp_path: Path, session: Any, retention_days: int = 30) -> CoverageUploadStore:
+def _store(tmp_path: Path, own: Any = None, retention_days: int = 30) -> CoverageUploadStore:
     return CoverageUploadStore(
-        session=session,
+        session=MagicMock(),
+        open_session=lambda: own if own is not None else MagicMock(),
         storage=LocalFileStorage(),
         bucket=str(tmp_path),
         prefix="practice_x",
@@ -41,36 +42,35 @@ def _kept_files(tmp_path: Path) -> list[Path]:
 
 def test_a_kept_file_sits_in_the_practice_folder_until_its_date(tmp_path: Path) -> None:
     now = utc_now()
-    row = _store(tmp_path, MagicMock()).keep(
-        user_id="u-1", file_name="plans.csv", data=b"a,b", now=now
-    )
+    own = MagicMock()
+    _store(tmp_path, own).keep(user_id="u-1", file_name="plans.csv", data=b"a,b", now=now)
 
-    assert row is not None
+    (row,) = own.add.call_args.args
     assert (row.delete_after - now).days == 30
+    own.commit.assert_called_once()
     (kept,) = _kept_files(tmp_path)
     assert kept.relative_to(tmp_path).parts[:2] == ("practice_x", "coverage-imports")
     assert kept.read_bytes() == b"a,b"
 
 
 def test_a_retention_of_zero_keeps_nothing(tmp_path: Path) -> None:
-    session = MagicMock()
-    store = _store(tmp_path, session, retention_days=0)
+    own = MagicMock()
+    store = _store(tmp_path, own, retention_days=0)
 
     assert store.keep(user_id="u-1", file_name="plans.csv", data=b"a,b", now=utc_now()) is None
     assert _kept_files(tmp_path) == []
-    session.add.assert_not_called()
+    own.add.assert_not_called()
 
 
-def test_a_row_that_cannot_be_written_takes_its_file_with_it(tmp_path: Path) -> None:
-    session = MagicMock()
-    session.flush.side_effect = RuntimeError("insert failed")
+def test_a_row_that_cannot_be_committed_means_no_file(tmp_path: Path) -> None:
+    own = MagicMock()
+    own.commit.side_effect = RuntimeError("insert failed")
 
     with pytest.raises(RuntimeError):
-        _store(tmp_path, session).keep(
-            user_id="u-1", file_name="plans.csv", data=b"a,b", now=utc_now()
-        )
+        _store(tmp_path, own).keep(user_id="u-1", file_name="plans.csv", data=b"a,b", now=utc_now())
 
     assert _kept_files(tmp_path) == []
+    own.close.assert_called_once()
 
 
 def _settings(bucket: str | None) -> Any:

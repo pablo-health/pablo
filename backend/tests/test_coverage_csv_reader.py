@@ -193,6 +193,14 @@ def test_a_mapped_header_wins_over_one_named_like_ours() -> None:
     assert row.member_id == "M-REAL"
 
 
+def test_a_header_the_mapping_sends_elsewhere_is_not_also_read_by_name() -> None:
+    header = _HEADER.replace("Group Number", "Unused")
+    content = _csv(_row(), header=header)
+
+    with pytest.raises(CoverageCsvError, match="missing: Member ID"):
+        read_coverage_csv(content, {"Member ID": "Group Number"})
+
+
 def test_a_mapping_to_a_column_we_do_not_have_is_refused() -> None:
     with pytest.raises(CoverageCsvError, match="Not a Pablo column: Insurer"):
         read_coverage_csv(_csv(_row()), {"Carrier": "Insurer"})

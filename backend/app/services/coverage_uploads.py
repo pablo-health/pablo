@@ -20,6 +20,7 @@ from sqlalchemy import select
 from ..db.coverage_upload_models import CoverageUploadRow
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import datetime
 
     from sqlalchemy.orm import Session
@@ -37,6 +38,8 @@ class CoverageUploadGoneError(Exception):
 @dataclass(frozen=True)
 class CoverageUploadStore:
     session: Session
+    #: Opens a session in the practice's schema for the row ``keep`` commits on its own.
+    open_session: Callable[[], Session]
     storage: FileStorageProvider
     bucket: str
     #: The practice's folder in the bucket, its schema name.
@@ -46,33 +49,38 @@ class CoverageUploadStore:
     def keep(
         self, *, user_id: str, file_name: str, data: bytes, now: datetime
     ) -> CoverageUploadRow | None:
-        """Store the file and its row; None when the deployment keeps no uploads."""
+        """Store the file and its row; None when the deployment keeps no uploads.
+
+        The row commits first, on its own, so a request that fails later cannot
+        leave a file that no row names and nothing would ever delete.
+        """
         if self.retention_days == 0:
             return None
         upload_id = str(uuid.uuid4())
         object_name = f"{self.prefix}/{_FOLDER}/{upload_id}.csv"
+        own = self.open_session()
+        try:
+            own.add(
+                CoverageUploadRow(
+                    id=upload_id,
+                    uploaded_by_user_id=user_id,
+                    uploaded_at=now,
+                    file_name=file_name[-255:],
+                    size_bytes=len(data),
+                    object_name=object_name,
+                    rows_imported=0,
+                    rows_needing_look=0,
+                    delete_after=now + timedelta(days=self.retention_days),
+                )
+            )
+            own.commit()
+        finally:
+            own.close()
+        # A row whose file never arrived reads as deleted and expires on its date.
         self.storage.upload_bytes(
             bucket=self.bucket, object_name=object_name, data=data, content_type="text/csv"
         )
-        row = CoverageUploadRow(
-            id=upload_id,
-            uploaded_by_user_id=user_id,
-            uploaded_at=now,
-            file_name=file_name[-255:],
-            size_bytes=len(data),
-            object_name=object_name,
-            rows_imported=0,
-            rows_needing_look=0,
-            delete_after=now + timedelta(days=self.retention_days),
-        )
-        try:
-            self.session.add(row)
-            self.session.flush()
-        except Exception:
-            # No row means nothing would ever find the object to delete it.
-            self.storage.delete(bucket=self.bucket, object_name=object_name)
-            raise
-        return row
+        return self.session.get(CoverageUploadRow, upload_id)
 
     def list(self) -> list[CoverageUploadRow]:
         """The practice's uploads, newest first, deleted ones included."""

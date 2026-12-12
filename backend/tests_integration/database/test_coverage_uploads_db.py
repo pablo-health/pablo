@@ -47,7 +47,8 @@ from app.services.file_storage import LocalFileStorage
 from app.utcnow import utc_now
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import text, update
+from sqlalchemy.orm import Session as OrmSession
 from tests.user_fakes import clinician
 
 from tests_integration.database.test_coverage_import_db import (  # noqa: F401 â€” fixtures, used by name
@@ -58,6 +59,7 @@ from tests_integration.database.test_coverage_import_db import (  # noqa: F401 â
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy import Engine
     from sqlalchemy.orm import Session
 
 _db_url = os.environ.get("DATABASE_URL", "")
@@ -84,11 +86,23 @@ def _csv(*, dob_header: str = "Date of Birth") -> bytes:
 
 
 @pytest.fixture
-def harness(as_clinician: Any, tenant: str, tmp_path: Path) -> dict[str, Any]:  # noqa: F811
+def harness(
+    as_clinician: Any,  # noqa: F811
+    tenant: str,  # noqa: F811
+    tmp_path: Path,
+    engine: Engine,
+) -> dict[str, Any]:
     session: Session = as_clinician(_CLINICIAN_A)
     patient_id = _client(session, _CLINICIAN_A, "Ada", "Lovelace", "1990-01-31")
+
+    def open_session() -> Session:
+        own = OrmSession(bind=engine)
+        own.execute(text(f"SET search_path = {tenant}, platform, public"))
+        return own
+
     store = CoverageUploadStore(
         session=session,
+        open_session=open_session,
         storage=LocalFileStorage(),
         bucket=str(tmp_path),
         prefix=tenant,
@@ -318,6 +332,40 @@ def test_the_row_decides_a_file_is_gone_even_if_storage_still_has_it(
     )
     assert _object(harness, upload_id).exists()
 
+    resp = harness["client"].post(f"{_URL}/uploads/{upload_id}/import", json={})
+
+    assert resp.status_code == 409
+
+
+def _boom(*_args: Any, **_kwargs: Any) -> Any:
+    raise RuntimeError("failed mid-request")
+
+
+def test_a_request_that_fails_after_keeping_leaves_a_row_that_expires_the_file(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(coverage_import, "import_coverage", _boom)
+    with pytest.raises(RuntimeError):
+        _upload(harness, _csv())
+    harness["session"].rollback()  # what the request middleware does on an exception
+
+    upload_id = _only_upload(harness)["id"]
+    assert _object(harness, upload_id).exists()
+    _backdate(harness["session"], upload_id)
+    store = harness["store"]
+    assert expire_uploads(harness["session"], store.storage, store.bucket, utc_now(), 10) == 1
+    assert not _object(harness, upload_id).exists()
+
+
+def test_a_file_that_never_reached_storage_reads_as_deleted(
+    harness: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(harness["store"].storage, "upload_bytes", _boom)
+    with pytest.raises(RuntimeError):
+        _upload(harness, _csv())
+    harness["session"].rollback()
+
+    upload_id = _only_upload(harness)["id"]
     resp = harness["client"].post(f"{_URL}/uploads/{upload_id}/import", json={})
 
     assert resp.status_code == 409
