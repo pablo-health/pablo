@@ -60,6 +60,29 @@ def _carveout(load: Callable[[str], Any], name: str, member_id: str | None) -> d
     return body
 
 
+#: The copay the ACTIVECOPAY client's plan charges per mental health visit.
+COPAY_DOLLARS = "15"
+
+
+def _active_copay(load: Callable[[str], Any], _member_id: str) -> dict[str, Any]:
+    """The active 271, with its in-network per-visit $15 copay also scoped to MH.
+
+    The recording prints that copay for other service types only, which the
+    summary rightly never reads, so without this no copay would reach a report.
+    """
+    body = load(_ACTIVE)
+    for line in body["benefitsInformation"]:
+        if (
+            line["code"] == "B"
+            and line.get("benefitAmount") == COPAY_DOLLARS
+            and line.get("inPlanNetworkIndicatorCode") == "Y"
+        ):
+            line["serviceTypeCodes"] = [*line["serviceTypeCodes"], "MH"]
+            line["serviceTypes"] = [*line.get("serviceTypes", []), "Mental Health"]
+            break
+    return body
+
+
 def _thin(load: Callable[[str], Any], _member_id: str) -> dict[str, Any]:
     body = load(_ACTIVE)
     body["benefitsInformation"] = [
@@ -90,7 +113,7 @@ def _prior_auth(load: Callable[[str], Any], _member_id: str) -> dict[str, Any]:
 #: Member id prefix → (what the payer answers, the 271 it answers with).
 #: The one list the batch proof names.
 SCENARIOS: dict[str, tuple[str, Callable[[Callable[[str], Any], str], dict[str, Any]]]] = {
-    "ACTIVECOPAY": ("active, with mental health amounts", lambda load, _m: load(_ACTIVE)),
+    "ACTIVECOPAY": ("active, with a $15 mental health copay", _active_copay),
     "INACTIVE": ("coverage ended", lambda load, _m: load("eligibility_271_inactive.json")),
     "PLANCHANGED": ("active, but the payer's member id and plan differ", _plan_changed),
     "AAA72": (

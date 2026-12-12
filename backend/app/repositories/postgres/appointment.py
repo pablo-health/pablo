@@ -209,6 +209,11 @@ class PostgresAppointmentRepository(AppointmentRepository):
         rows = self._session.execute(query.order_by(AppointmentRow.start_at)).scalars().all()
         return [_row_to_appointment(r) for r in rows]
 
+    def group_meeting_clash(self, user_id: str, start: datetime, end: datetime) -> datetime | None:
+        from ...groups.service import meeting_led_by  # noqa: PLC0415 — groups imports this package
+
+        return meeting_led_by(self._session, user_id, start, end)
+
     def list_by_patient(self, user_id: str, patient_id: str) -> list[Appointment]:
         """List all appointments for a patient that ``user_id`` can see.
 
@@ -478,6 +483,7 @@ class PostgresAppointmentRepository(AppointmentRepository):
         # The practice's answer, past this clinician's row policy: see
         # ``app.db.practice_directory``.
         found = self._session.execute(
+            # nosemgrep: avoid-sqlalchemy-text -- a constant function name; values are bound
             text(f"SELECT {OUTSIDE_APPOINTMENT_FUNCTION}(:source, :calendar_id, :event_id)"),
             {"source": source, "calendar_id": calendar_id, "event_id": event_id},
         ).scalar()

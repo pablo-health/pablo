@@ -59,6 +59,8 @@ from ..utcnow import utc_now
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from .codes.lookup import Category
+
 logger = logging.getLogger(__name__)
 
 ClaimEventKind = Literal[
@@ -96,7 +98,8 @@ class ClaimEventDetail:
 
     Codes and dates only. ``payer_instructions`` is set on enrollment
     events, where the payer's own wording of what it needs is the whole
-    point; ``amount_cents`` on paid and partial events.
+    point; ``amount_cents`` on paid and partial events. ``follow_up`` on
+    denied and partial events names what the reason codes ask for.
 
     ``filing_refused`` marks a ``stalled`` event raised while the claim was
     being sent rather than after it left: the clearinghouse refused the
@@ -113,6 +116,7 @@ class ClaimEventDetail:
     payer_instructions: str | None = None
     amount_cents: int | None = None
     filing_refused: bool = False
+    follow_up: Category | None = None
 
 
 @dataclass(frozen=True)
@@ -161,6 +165,7 @@ class ClaimEvent:
                 "payer_instructions": detail.payer_instructions,
                 "amount_cents": detail.amount_cents,
                 "filing_refused": detail.filing_refused,
+                "follow_up": detail.follow_up,
             },
         }
 
@@ -230,6 +235,20 @@ _KIND_PHRASES: dict[ClaimEventKind, str] = {
 #: is slow, when the claim never left.
 _FILING_REFUSED_PHRASE = "could not be filed with {payer}"
 
+#: The next step a remittance's reason codes point to. Routine categories
+#: need no step and have no entry.
+_FOLLOW_UP_PHRASES: dict[Category, str] = {
+    "coding": "The payer wants a corrected claim.",
+    "eligibility": "Check the client's coverage for this service.",
+    "needs_records": "The payer wants an authorization or records.",
+    "bundling": "The payer paid this as part of another service.",
+    "coordination_of_benefits": "Another plan should pay first.",
+    "duplicate": "The payer treated this as a duplicate claim.",
+    "timely_filing": "The payer says the claim was filed late.",
+    "enrollment": "Check your enrollment with this payer.",
+    "other": "Read the payer's codes to decide the next step.",
+}
+
 
 #: The kinds raised with no claim behind them, and the reason the listener
 #: has two arms.
@@ -273,15 +292,17 @@ def _label(event: ClaimEvent) -> str:
 
 
 def _notes(event: ClaimEvent) -> str | None:
-    """What the payer said, for a person to read.
+    """What the payer said, for a person to read, led by the next step its codes point to.
 
-    Nothing but that. Notes used to lead with the control number, on both arms,
+    Nothing more. Notes used to lead with the control number, on both arms,
     because the lookup needed somewhere to find it — a foreign key does that
     for a claim reminder now and ``source_ref`` for an enrollment one, so the
     field holds only what it says it holds.
     """
     detail = event.detail
     lines: list[str] = []
+    if detail.follow_up in _FOLLOW_UP_PHRASES:
+        lines.append(_FOLLOW_UP_PHRASES[detail.follow_up])
     descriptions = [
         code.description or f"{code.system.upper()} {code.code}" for code in detail.codes
     ]

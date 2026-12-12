@@ -12,20 +12,23 @@
  * when it goes through, and a hand-written one would read identically on a
  * statement while having no charge behind it. The server refuses it too.
  *
- * The amount defaults to the balance but is not capped at it. Paying ahead
+ * The amount defaults to the balance but is not capped at it; with no balance
+ * (a role that does not see the client's amounts) it starts empty. Paying ahead
  * for a block of sessions is ordinary, and the credit it leaves is real —
  * clamping it here would make the ledger disagree with the bank.
  *
  * "For" names the signed, unbilled visit being paid, which settles it. Only
  * the visit's full rate can settle it (the server refuses anything else), so
- * a different amount moves the choice to "No specific visit".
+ * a different amount moves the choice to "No specific visit". A visit with a
+ * claim a payer has (anything but an original draft or a void) is not offered:
+ * the payer's answer bills the client's share.
  */
 
 "use client"
 
 import { useMemo, useState } from "react"
 import { useSearchParams } from "next/navigation"
-import { AlertCircle } from "lucide-react"
+import { AlertCircle, Banknote } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -45,6 +48,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { useUnbilledQueue } from "@/hooks/useBilling"
 import { useRecordPayment } from "@/hooks/usePayments"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
@@ -87,13 +91,16 @@ interface PayableVisit {
   rateCents: number
 }
 
-/** This client's signed, unbilled visits that have a rate, oldest first. */
+/** This client's signed, unbilled visits that have a rate and no claim a payer has, oldest first. */
 function usePayableVisits(patientId: string): PayableVisit[] {
   const { data } = useUnbilledQueue()
   return useMemo(() => {
     const visits: PayableVisit[] = []
     for (const item of data?.items ?? []) {
       if (item.patient_id !== patientId || !item.appointment_id || !item.amount_cents) continue
+      const claim = item.claim
+      const originalDraft = claim?.state === "draft" && claim.frequency_code === "1"
+      if (claim !== null && claim.frequency_code !== "8" && !originalDraft) continue
       visits.push({
         appointmentId: item.appointment_id,
         sessionDate: item.session_date,
@@ -106,9 +113,34 @@ function usePayableVisits(patientId: string): PayableVisit[] {
 
 interface RecordPaymentDialogProps {
   patientId: string
-  balanceCents: number
+  /** Null when the caller's role does not see the client's amounts. */
+  balanceCents: number | null
   open: boolean
   onOpenChange: (open: boolean) => void
+}
+
+/** The "Record payment" button and its dialog; nothing in read-only mode. */
+export function RecordPaymentAction({
+  patientId,
+  balanceCents,
+}: Pick<RecordPaymentDialogProps, "patientId" | "balanceCents">) {
+  const { readOnly } = useReadOnlyMode()
+  const [open, setOpen] = useState(false)
+  if (readOnly) return null
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Banknote className="mr-2 h-4 w-4" />
+        Record payment
+      </Button>
+      <RecordPaymentDialog
+        patientId={patientId}
+        balanceCents={balanceCents}
+        open={open}
+        onOpenChange={setOpen}
+      />
+    </>
+  )
 }
 
 export function RecordPaymentDialog({
@@ -138,7 +170,7 @@ function RecordPaymentForm({
   onDone,
 }: {
   patientId: string
-  balanceCents: number
+  balanceCents: number | null
   onDone: () => void
 }) {
   const recordPayment = useRecordPayment()
@@ -155,13 +187,21 @@ function RecordPaymentForm({
   const [note, setNote] = useState("")
   const [problem, setProblem] = useState<string | null>(null)
 
-  const defaultVisit = visits.find((v) => v.appointmentId === requestedVisit) ?? visits[0]
+  // A requested visit that is not payable here gets no visit, never a different one.
+  const defaultVisit = requestedVisit
+    ? visits.find((v) => v.appointmentId === requestedVisit)
+    : visits[0]
   const visitId = chosenVisit ?? defaultVisit?.appointmentId ?? NO_VISIT
   const visit = visits.find((v) => v.appointmentId === visitId)
   // Without a visit the amount defaults to the balance, but only when one is
   // owed: a client in credit would otherwise see a negative figure pre-filled.
   const amount =
-    typedAmount ?? centsToDollars(visit ? visit.rateCents : Math.max(balanceCents, 0))
+    typedAmount ??
+    (visit
+      ? centsToDollars(visit.rateCents)
+      : balanceCents === null
+        ? ""
+        : centsToDollars(Math.max(balanceCents, 0)))
 
   function chooseVisit(value: string) {
     setChosenVisit(value)

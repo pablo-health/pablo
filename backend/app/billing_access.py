@@ -119,6 +119,7 @@ def read_claim_source(
         wanted = uuid.UUID(appointment_id)
     except ValueError:
         return None
+    # nosemgrep: avoid-sqlalchemy-text -- a constant function name; values are bound
     statement = text(f"SELECT * FROM {CLAIM_SOURCE_FUNCTION}(:id)")  # noqa: S608 — a constant
     row = db.execute(statement, {"id": wanted}).mappings().first()
     if row is None:
@@ -148,6 +149,7 @@ def read_enrollment_status(
         ids = {"appointment": uuid.UUID(visit), "payer": uuid.UUID(claim.payer_id)}
     except ValueError:
         return None
+    # nosemgrep: avoid-sqlalchemy-text -- a constant function name; values are bound
     statement = text(
         f"SELECT status FROM {ENROLLMENT_FUNCTION}(:appointment, :payer)"  # noqa: S608 — a constant
     )

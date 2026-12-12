@@ -50,7 +50,7 @@ from ..db import get_db_session
 from ..db.models import DEFAULT_CHARGE_CURRENCY, PAYMENT_METHODS, WRITE_OFF_REASONS
 from ..models.audit import AuditAction, ResourceType
 from ..models.payments import ChargeResponse, CreateWriteOffRequest, RecordPaymentRequest
-from ..payments.balance import outcome_is_known, patient_balance
+from ..payments.balance import outcome_is_known, patient_balance, visit_is_paid
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -64,8 +64,7 @@ from ..repositories.patient_payment import WriteOffExceedsBalanceError
 from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
-from .billing_queue import _SETTLING_CHARGE_KINDS
-from .patient_payments import _effective_rate_cents, _to_charge_response
+from .patient_payments import _effective_rate_cents, _to_charge_response, open_claim_on_visit
 
 if TYPE_CHECKING:
     from ..models import Patient, User
@@ -286,17 +285,20 @@ def record_payment(
             detail="Say what this payment was — one recorded as 'other' needs a reference.",
         )
 
+    claim_id = None
     if payload.appointment_id is not None:
-        _check_visit_payment(
+        claim_id = _check_visit_payment(
             payload, patient, user.id, appointments, appointment_types, payments, claims
         )
 
     # Against a visit the row is a ``session``: the bill and its payment in
     # one row, which nets to zero (``payments/balance.py``) and settles the visit.
+    # With a claim open the payer's remittance raises the bill, so this only pays toward it.
     charge = payments.add_ledger_row(
         patient_id=patient_id,
-        kind="payment" if payload.appointment_id is None else "session",
+        kind="payment" if payload.appointment_id is None or claim_id else "session",
         appointment_id=payload.appointment_id,
+        claim_id=claim_id,
         amount_cents=payload.amount_cents,
         currency=DEFAULT_CHARGE_CURRENCY,
         user_id=user.id,
@@ -315,6 +317,7 @@ def record_payment(
             "method": payload.method,
             "amount_cents": payload.amount_cents,
             "appointment_id": payload.appointment_id,
+            "claim_id": claim_id,
         },
     )
     return _to_charge_response(charge)
@@ -328,11 +331,12 @@ def _check_visit_payment(
     appointment_types: AppointmentTypeRepository,
     payments: PatientPaymentRepository,
     claims: ClaimRepository,
-) -> None:
-    """Refuse a payment that cannot settle the visit it names.
+) -> str | None:
+    """Refuse a payment that cannot settle the visit it names; the visit's open claim id.
 
     404 for a visit that is not this client's or not the caller's to see, 409
-    for one already settled, 422 for any amount but the visit's full rate.
+    for one already settled. With a claim open any amount pays toward it;
+    otherwise 422 for any amount but the visit's full rate.
     """
     if payload.appointment_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Visit not found.")
@@ -340,12 +344,14 @@ def _check_visit_payment(
         appointments, payload.appointment_id, patient.id, user_id, visit_not_found
     )
     # Settled the way the Unbilled queue reads it: a settling charge or a paid claim.
-    charged = payments.succeeded_charge_kinds([appointment.id]).get(appointment.id, set())
     claim = claims.latest_by_appointment([appointment.id]).get(appointment.id)
-    if charged & _SETTLING_CHARGE_KINDS or (claim is not None and claim.state == "paid"):
+    if visit_is_paid(payments, appointment.id) or (claim is not None and claim.state == "paid"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="This visit has already been paid."
         )
+    claim_open = open_claim_on_visit(claims, appointment.id)
+    if claim_open is not None:
+        return claim_open.id
     # A part or over-payment against a visit would net it to a balance while
     # dropping it from Unbilled, so those keep the visit-less path.
     rate_cents = _effective_rate_cents(
@@ -356,3 +362,4 @@ def _check_visit_payment(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Record a different amount without picking a visit.",
         )
+    return None

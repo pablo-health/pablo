@@ -11,6 +11,11 @@ The rules, once, here:
 * **Owed** — ``session`` (the full-rate visit charge) and ``patient_resp``
   (what the payer says the client owes). A bill stays a bill; a payment
   CANCELS it rather than erasing it.
+* **One bill per visit.** A ``session`` row is the bill and an attempt to pay
+  it, so a declined card, a refund or a lost dispute followed by a fresh
+  attempt leaves several. Only the newest one on a visit is owed
+  (:func:`visit_bills`); every attempt still counts on the collected side.
+  Two that both collected then read as a refund owed, not as nothing.
 
   Getting that backwards is the bug this module had first. If a paid bill
   stopped being owed, a ``session`` row — both the bill and its own payment
@@ -53,6 +58,7 @@ if TYPE_CHECKING:
 
     from ..models.coverage import Payer
     from ..models.payments import PatientCharge
+    from ..repositories.patient_payment import PatientPaymentRepository
 
 
 def outcome_is_known(payer: Payer | None) -> bool:
@@ -78,7 +84,16 @@ def outcome_is_known(payer: Payer | None) -> bool:
 
 #: Kinds that put money on the client's tab. Owed regardless of status: a
 #: bill is a bill until it is paid off, written off or credited away.
-_OWED_KINDS = frozenset({"session", "patient_resp"})
+OWED_KINDS = frozenset({"session", "patient_resp"})
+
+#: The kind that is a visit's bill and its own payment attempt at once.
+SESSION_KIND = "session"
+
+#: The charge kinds that mean a visit has been paid for. Only the full-rate
+#: session charge does: a copay is a part payment on a visit the payer has yet
+#: to be billed for, and the remaining kinds are money facts about a visit that
+#: was already claimed.
+SETTLING_CHARGE_KINDS = frozenset({SESSION_KIND})
 
 #: Kinds that represent money the client actually handed over.
 _COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
@@ -86,7 +101,7 @@ _COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
 #: Statuses in which money is in the practice's hands. ``disputed`` is here
 #: deliberately: the funds are held pending the cardholder's bank, and the
 #: ledger has a distinct ``dispute_lost`` for the outcome where they are not.
-_MONEY_ARRIVED = frozenset({"succeeded", "disputed"})
+MONEY_ARRIVED = frozenset({"succeeded", "disputed"})
 
 
 @dataclass(frozen=True)
@@ -140,21 +155,41 @@ class _Bucket:
     credited: int = 0
 
 
-def _is_owed(charge: PatientCharge) -> bool:
+def visit_is_paid(payments: PatientPaymentRepository, appointment_id: str) -> bool:
+    """A session charge holds money for the visit: succeeded, or disputed until it resolves."""
+    kinds = payments.paid_charge_kinds([appointment_id]).get(appointment_id, set())
+    return bool(kinds & SETTLING_CHARGE_KINDS)
+
+
+def visit_bills(charges: Iterable[PatientCharge]) -> dict[tuple[str, str], PatientCharge]:
+    """The ``session`` row that bills each visit, keyed by ``(patient_id, appointment_id)``.
+
+    The newest one: earlier rows on the visit are attempts it replaced.
+    """
+    bills: dict[tuple[str, str], PatientCharge] = {}
+    for charge in charges:
+        if charge.kind != SESSION_KIND or charge.appointment_id is None:
+            continue
+        key = (charge.patient_id, charge.appointment_id)
+        held = bills.get(key)
+        if held is None or (held.created_at, held.id) < (charge.created_at, charge.id):
+            bills[key] = charge
+    return bills
+
+
+def is_owed(charge: PatientCharge, bills: dict[tuple[str, str], PatientCharge]) -> bool:
     """A bill, whether or not it has since been paid.
 
-    Deliberately does NOT consult ``status`` or ``settled_by_charge_id``.
-    Both were tried and both were wrong for the same reason: they removed the
-    bill while leaving the payment, so the balance went negative by the amount
-    collected instead of to zero. Payment is subtracted by the collected side;
-    settlement is provenance for the statement (which charge paid which bill),
-    not an input to the arithmetic.
+    Does NOT consult ``status`` or ``settled_by_charge_id``: dropping a paid
+    bill while keeping its payment drives the balance below zero.
     """
-    return charge.kind in _OWED_KINDS
+    if charge.kind == SESSION_KIND and charge.appointment_id is not None:
+        return bills[(charge.patient_id, charge.appointment_id)].id == charge.id
+    return charge.kind in OWED_KINDS
 
 
 def _is_collected(charge: PatientCharge) -> bool:
-    return charge.kind in _COLLECTED_KINDS and charge.status in _MONEY_ARRIVED
+    return charge.kind in _COLLECTED_KINDS and charge.status in MONEY_ARRIVED
 
 
 def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:
@@ -164,14 +199,16 @@ def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:
     chart header, the statement PDF and the practice-wide balances list can
     all render from the same arithmetic without a query apiece.
     """
+    rows = list(charges)
+    bills = visit_bills(rows)
     totals = _Bucket()
     per_visit: dict[str | None, _Bucket] = defaultdict(_Bucket)
 
-    for charge in charges:
+    for charge in rows:
         bucket = per_visit[charge.appointment_id]
         amount = charge.amount_cents
 
-        if _is_owed(charge):
+        if is_owed(charge, bills):
             totals.owed += amount
             bucket.owed += amount
         if _is_collected(charge):

@@ -47,7 +47,11 @@ from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.test_patient_payments import _FakeAppointments, _FakeAppointmentTypes
+from tests.test_patient_payments import (
+    _FakeAppointments,
+    _FakeAppointmentTypes,
+    _paid_charge_kinds,
+)
 
 _USER_ID = "user-1"
 _PATIENT_ID = "11111111-1111-4111-8111-111111111111"
@@ -135,12 +139,8 @@ class _FakePayments:
             note=note,
         )
 
-    def succeeded_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
-        kinds: dict[str, set[str]] = {}
-        for c in self.charges:
-            if c.appointment_id in appointment_ids and c.status == "succeeded":
-                kinds.setdefault(c.appointment_id, set()).add(c.kind)
-        return kinds
+    def paid_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
+        return _paid_charge_kinds(self.charges, appointment_ids)
 
     def balance_cents(self, patient_id: str) -> int:
         return patient_balance(self.list_charges(patient_id)).balance_cents

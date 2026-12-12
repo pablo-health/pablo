@@ -11,6 +11,7 @@ the administrator's profile. Nothing here logs or keeps a client field.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -18,6 +19,12 @@ from sqlalchemy import select
 from ..db.eligibility_refresh_models import EligibilityRefreshItemRow, EligibilityRefreshRunRow
 from ..db.models import PatientCoverageRow
 from ..models.eligibility import EligibilitySummary
+from .clearinghouse import (
+    ClearinghouseError,
+    ClearinghouseRateLimitedError,
+    ClearinghouseUnavailableError,
+    describe_error,
+)
 from .eligibility import routing_payer_id
 from .eligibility_refresh_plan import is_thin
 from .payer_profiles import (
@@ -39,6 +46,8 @@ if TYPE_CHECKING:
     from .eligibility_refresh_plan import PassState
     from .payer_profiles import PayerProfile, PayerProfileProvider
 
+
+logger = logging.getLogger(__name__)
 
 _PAYER_ID_QUALIFIER = "PI"
 _PRIMARY = "primary"
@@ -212,23 +221,38 @@ def administrator_member_id(response: EligibilityResponse, name: str) -> str | N
 
 
 def resolve_carveout_payers(
-    deps: EligibilityDeps, items: dict[str, EligibilityRefreshItemRow]
+    session: Session, deps: EligibilityDeps, items: dict[str, EligibilityRefreshItemRow]
 ) -> None:
     """Find the administrator's payer id by name, for carve-outs the 271 gave no id for."""
     assert deps.client is not None  # noqa: S101 — _require_can_ask ran first
+    wanting = [
+        (item, name)
+        for item in items.values()
+        if (name := item.carveout_name) is not None
+        and item.carveout_payer_id is None
+        and item.status == "done"
+    ]
+    names = list(dict.fromkeys(name for _, name in wanting))
+    if not names:
+        return
+    session.commit()
     found: dict[str, str | None] = {}
-    for item in items.values():
-        name = item.carveout_name
-        if name is None or item.carveout_payer_id is not None or item.status != "done":
-            continue
-        if name not in found:
+    for name in names:
+        try:
             hits = deps.client.search_payers(name)
-            found[name] = next(
-                (
-                    hit.primaryPayerId
-                    for hit in hits
-                    if hit.transactionSupport.get("eligibilityCheck") != "NOT_SUPPORTED"
-                ),
-                None,
-            )
+        except (ClearinghouseUnavailableError, ClearinghouseRateLimitedError):
+            raise
+        except ClearinghouseError as exc:
+            # The administrator was not found: reported like a carve-out with no payer listed.
+            logger.warning("eligibility_refresh_payer_search_failed %s", describe_error(exc))
+            hits = []
+        found[name] = next(
+            (
+                hit.primaryPayerId
+                for hit in hits
+                if hit.transactionSupport.get("eligibilityCheck") != "NOT_SUPPORTED"
+            ),
+            None,
+        )
+    for item, name in wanting:
         item.carveout_payer_id = found[name]

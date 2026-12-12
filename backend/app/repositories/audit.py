@@ -35,6 +35,14 @@ DEFAULT_BASELINE_DAYS = 90
 MIN_USER_BASELINE_DAYS = 7
 
 
+def review_window(
+    window_hours: float, since: datetime | None, until: datetime | None
+) -> tuple[datetime, datetime]:
+    """A review's ``[start, end)``: ``since`` to ``until``, each defaulting from now."""
+    end = until or datetime.now(UTC)
+    return since or end - timedelta(hours=window_hours), end
+
+
 class AuditRepository(ABC):
     """Abstract audit log repository."""
 
@@ -92,9 +100,16 @@ class AuditRepository(ABC):
 
     @abstractmethod
     def metadata_for_review(
-        self, window_hours: int = 24, baseline_days: int = DEFAULT_BASELINE_DAYS
+        self,
+        window_hours: int = 24,
+        baseline_days: int = DEFAULT_BASELINE_DAYS,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> list[dict]:
-        """Return audit rows from the last `window_hours` as plain dicts.
+        """Return audit rows from ``since`` up to ``until`` as plain dicts.
+
+        Without them the window is the last ``window_hours`` before now.
 
         Each row is enriched with ``is_novel_user_patient``: true when
         this user has >= MIN_USER_BASELINE_DAYS of prior activity AND
@@ -158,10 +173,14 @@ class InMemoryAuditRepository(AuditRepository):
         return out
 
     def metadata_for_review(
-        self, window_hours: int = 24, baseline_days: int = DEFAULT_BASELINE_DAYS
+        self,
+        window_hours: int = 24,
+        baseline_days: int = DEFAULT_BASELINE_DAYS,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
     ) -> list[dict]:
-        now = datetime.now(UTC)
-        window_start = now - timedelta(hours=window_hours)
+        window_start, now = review_window(window_hours, since, until)
         baseline_start = now - timedelta(days=baseline_days)
         min_baseline_cutoff = now - timedelta(days=MIN_USER_BASELINE_DAYS)
 
@@ -169,6 +188,8 @@ class InMemoryAuditRepository(AuditRepository):
         baseline_rows: list[AuditLogEntry] = []
         for e in self._entries:
             ts = datetime.fromisoformat(e.timestamp)
+            if ts >= now:
+                continue
             if ts >= window_start:
                 window_rows.append(e)
             elif ts >= baseline_start:

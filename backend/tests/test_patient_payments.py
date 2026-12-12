@@ -41,6 +41,7 @@ from app.models.coverage import PatientCoverage, Payer
 from app.models.patient import Patient
 from app.models.payments import CardOnFile, PatientCharge
 from app.payments import stripe_api
+from app.payments.balance import MONEY_ARRIVED, patient_balance
 from app.payments.provider import PaymentCredentials, register_payment_credential_provider
 from app.repositories import (
     get_appointment_repository,
@@ -109,8 +110,21 @@ class _FakePatients:
         return self.patient
 
 
+def _paid_charge_kinds(
+    charges: list[PatientCharge], appointment_ids: list[str]
+) -> dict[str, set[str]]:
+    kinds: dict[str, set[str]] = {}
+    for c in charges:
+        if c.appointment_id in appointment_ids and c.status in MONEY_ARRIVED:
+            kinds.setdefault(c.appointment_id, set()).add(c.kind)
+    return kinds
+
+
 class _FakePayments:
     """In-memory card-on-file and ledger, recording each commit boundary."""
+
+    def paid_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
+        return _paid_charge_kinds(self.charges, appointment_ids)
 
     def __init__(self, card: CardOnFile | None = None) -> None:
         self.card = card
@@ -1150,10 +1164,19 @@ class TestCopay:
 
         assert response.json()["claim_id"] is None
 
-    def test_a_full_rate_charge_is_never_linked_to_a_claim(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("state", "frequency_code"), [("submitted", "8"), ("draft", "1")], ids=["void", "draft"]
+    )
+    def test_a_full_rate_charge_after_a_void_or_on_a_draft_is_a_session(
+        self, monkeypatch: pytest.MonkeyPatch, state: str, frequency_code: str
     ) -> None:
-        claims = _FakeClaims(claim_fixture(lines=[line_fixture(appointment_id=_APPOINTMENT_ID)]))
+        claims = _FakeClaims(
+            claim_fixture(
+                state=state,
+                frequency_code=frequency_code,
+                lines=[line_fixture(appointment_id=_APPOINTMENT_ID)],
+            )
+        )
         client = _client(
             _FakePayments(_stored_card()),
             _FakePatients(rate_cents=15000),
@@ -1168,8 +1191,41 @@ class TestCopay:
 
         assert response.json()["kind"] == "session"
         assert response.json()["claim_id"] is None
-        # Not even asked: a self-pay charge has no claim behind it.
-        assert claims.asked_for == []
+
+    @pytest.mark.parametrize(
+        ("state", "frequency_code"),
+        [
+            ("validated", "1"),
+            ("submitted", "1"),
+            ("payer_accepted", "1"),
+            ("denied", "1"),
+            ("draft", "7"),
+        ],
+    )
+    def test_a_full_rate_charge_on_a_visit_with_an_open_claim_is_409(
+        self, state: str, frequency_code: str
+    ) -> None:
+        """The remittance bills the client's share; a full-rate bill beside it bills twice."""
+        payments = _FakePayments(_stored_card())
+        client = _client(
+            payments,
+            _FakePatients(rate_cents=15000),
+            appointments=_FakeAppointments(_appointment()),
+            claims=_FakeClaims(
+                claim_fixture(
+                    state=state,
+                    frequency_code=frequency_code,
+                    lines=[line_fixture(appointment_id=_APPOINTMENT_ID)],
+                )
+            ),
+        )
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 409
+        assert payments.charges == []
 
     def test_a_ledger_only_kind_cannot_be_raised_as_a_card_charge(self) -> None:
         payments = _FakePayments(_stored_card())
@@ -1376,6 +1432,105 @@ class TestLedgerRead:
 # ---------------------------------------------------------------------------
 
 
+class TestOneBillPerVisit:
+    """A new card charge on a visit pays its one bill, or is refused if it is paid."""
+
+    def _visit_client(self, payments: _FakePayments, status: str) -> TestClient:
+        payments.charges.append(
+            PatientCharge(
+                id=f"earlier-{status}",
+                patient_id=_PATIENT_ID,
+                appointment_id=_APPOINTMENT_ID,
+                kind="session",
+                amount_cents=15000,
+                currency="usd",
+                status=status,
+                created_by_user_id=_USER_ID,
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+        return _client(
+            payments,
+            _FakePatients(rate_cents=15000),
+            appointments=_FakeAppointments(_appointment()),
+        )
+
+    @pytest.mark.parametrize("status", ["succeeded", "disputed"])
+    @pytest.mark.parametrize("kind", ["session", "copay"])
+    def test_a_visit_holding_a_payment_is_refused(self, status: str, kind: str) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, status)
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges",
+            json={"kind": kind, "appointment_id": _APPOINTMENT_ID},
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "This visit has already been paid."
+        assert len(payments.charges) == 1
+
+    @pytest.mark.parametrize("status", ["failed", "refunded", "dispute_lost"])
+    def test_a_new_charge_after_one_that_collected_nothing_settles_the_visit(
+        self, status: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, status)
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 200
+        summary = patient_balance(payments.charges)
+        assert (summary.owed_cents, summary.balance_cents) == (15000, 0)
+
+    def test_a_part_amount_on_a_declined_visit_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "failed")
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges",
+            json={"appointment_id": _APPOINTMENT_ID, "amount_cents": 5000},
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "Charge a different amount without picking a visit."
+        assert seen == []
+        assert patient_balance(payments.charges).balance_cents == 15000
+
+    def test_the_visits_rate_typed_as_an_amount_is_charged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "failed")
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges",
+            json={"appointment_id": _APPOINTMENT_ID, "amount_cents": 15000},
+        )
+
+        assert response.status_code == 200
+        assert patient_balance(payments.charges).balance_cents == 0
+
+    def test_a_won_dispute_leaves_one_succeeded_charge(self) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "disputed")
+        refused = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+        payments.charges[0].status = "succeeded"  # the webhook's won-dispute outcome
+
+        assert refused.status_code == 409
+        assert [c.status for c in payments.charges] == ["succeeded"]
+        assert patient_balance(payments.charges).balance_cents == 0
+
+
 class TestChargeAmountPreview:
     def test_previews_the_clients_own_rate(self) -> None:
         client = _client(_FakePayments(_stored_card()), _FakePatients(rate_cents=17500))
@@ -1388,6 +1543,7 @@ class TestChargeAmountPreview:
             "currency": DEFAULT_CHARGE_CURRENCY,
             "application_fee_bps": 0,
             "application_fee_cents": 0,
+            "rate_hidden": False,
         }
 
     def test_previews_the_appointment_types_default_fee(self) -> None:

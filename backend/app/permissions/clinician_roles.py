@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 from functools import cached_property
+from itertools import batched
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -28,7 +29,7 @@ from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.patient import _is_uuid
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Iterator, Mapping
 
     from ..models import User
     from ..models.note import Note
@@ -107,6 +108,21 @@ def roles_held(user_id: str, patient_ids: Iterable[str]) -> dict[str, ClinicianR
         )
     )
     return {str(pid): ClinicianRole(role) for pid, role in rows}
+
+
+def rate_visible(user_id: str, patient_ids: Iterable[str]) -> set[str]:
+    """Which of *patient_ids* the caller may see amounts for (VIEW_RATES), in one read."""
+    held = roles_held(user_id, patient_ids)
+    return {pid for pid, role in held.items() if may(ClinicianAction.VIEW_RATES, role)}
+
+
+def only_rate_visible[T](
+    user_id: str, items: Iterable[T], patient_id: Callable[[T], str]
+) -> Iterator[T]:
+    """*items* whose client the caller may see amounts for, in order; lazy, for streamed exports."""
+    for batch in batched(items, 500, strict=False):
+        visible = rate_visible(user_id, {patient_id(item) for item in batch})
+        yield from (item for item in batch if patient_id(item) in visible)
 
 
 def caller_is_owner_or_admin(user: User) -> bool:

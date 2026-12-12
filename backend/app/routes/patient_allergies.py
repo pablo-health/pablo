@@ -17,9 +17,10 @@ from ..api_errors import NotFoundError
 from ..auth.service import require_baa_acceptance
 from ..models import AuditAction, PatientResponse, User
 from ..models.patient import UpdateAllergiesRequest  # noqa: TC001 — runtime annotation (body)
+from ..permissions.clinician_roles import for_client
 from ..services import AuditService, get_audit_service
 from ._deps import require_source_note
-from .patients import get_notes_repository, get_patient_repository
+from .patients import _as_seen_by, get_notes_repository, get_patient_repository
 
 if TYPE_CHECKING:
     from ..repositories import PatientRepository
@@ -58,4 +59,4 @@ def update_allergies(
         patient,
         changes={"changed_fields": ["allergies"]},
     )
-    return PatientResponse.from_patient(patient)
+    return _as_seen_by(patient, for_client(user, patient_id))

@@ -22,8 +22,22 @@ from app.auth.service import (
     require_baa_acceptance,
     require_cloud_tasks_invoker,
 )
+from app.claims.clearinghouse import (
+    ClearinghouseAccessDeniedError,
+    ClearinghouseError,
+    ClearinghouseNotFoundError,
+    ClearinghouseNotProvisionedError,
+    ClearinghouseRateLimitedError,
+    ClearinghouseTransactionSettingError,
+    ClearinghouseUnavailableError,
+    ClearinghouseValidationError,
+)
 from app.claims.eligibility import EligibilityNotPossibleError
-from app.claims.eligibility_refresh import Disclosure, RefreshRunOpenError
+from app.claims.eligibility_refresh import (
+    Disclosure,
+    RefreshInterruptedError,
+    RefreshRunOpenError,
+)
 from app.db import get_db_session
 from app.models import User
 from app.models.coverage import PatientCoverage
@@ -232,7 +246,11 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     app.dependency_overrides[get_user_repository] = lambda: users
     app.dependency_overrides[get_audit_service] = lambda: AuditService(InMemoryAuditRepository())
     monkeypatch.setattr(routes, "resolve_tenant_for_user", lambda _u: ("practice-1", "practice_x"))
-    monkeypatch.setattr(routes, "get_db_session", MagicMock)
+    order: list[str] = []
+    session = MagicMock()
+    session.commit.side_effect = lambda: order.append("commit")
+    session.rollback.side_effect = lambda: order.append("rollback")
+    monkeypatch.setattr(routes, "get_db_session", lambda: session)
     for name in ("set_tenant_schema", "arm_current_user_id", "clearinghouse_client_for_practice"):
         monkeypatch.setattr(routes, name, MagicMock())
     monkeypatch.setattr(routes, "load_billing_identity", MagicMock())
@@ -243,11 +261,26 @@ def worker(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         if any(q["dedup_key"] == kw["dedup_key"] for q in queued):
             raise AlreadyExists(kw["dedup_key"])
         queued.append(payload | kw)
+        order.append("enqueue")
 
     monkeypatch.setattr("app.jobs.task_queue.enqueue", enqueue)
     failed: list[str] = []
-    monkeypatch.setattr(routes, "fail_run", lambda _s, run_id, _now, _why: failed.append(run_id))
-    return {"client": TestClient(app), "users": users, "queued": queued, "failed": failed}
+    reasons: list[str] = []
+
+    def fail_run(_s: object, run_id: str, _now: datetime, why: str) -> None:
+        failed.append(run_id)
+        reasons.append(why)
+        order.append("fail_run")
+
+    monkeypatch.setattr(routes, "fail_run", fail_run)
+    return {
+        "client": TestClient(app),
+        "users": users,
+        "queued": queued,
+        "failed": failed,
+        "reasons": reasons,
+        "order": order,
+    }
 
 
 _JOB = {"run_id": "run-1", "user_id": "user-1"}
@@ -261,6 +294,60 @@ def test_a_pass_still_running_queues_the_next_poll_and_answers_200(
     resp = worker["client"].post("/api/internal/jobs/collect-eligibility-refresh", json=_JOB)
     assert (resp.status_code, resp.json()) == (200, {"status": "waiting"})
     assert worker["queued"] == [_JOB | {"dedup_key": _TASK, "delay_seconds": 240}]
+
+
+def test_the_next_poll_is_queued_only_after_the_run_is_committed(
+    worker: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes, "collect", lambda *_a, **_kw: ("waiting", []))
+    worker["client"].post("/api/internal/jobs/collect-eligibility-refresh", json=_JOB)
+    assert worker["order"] == ["commit", "enqueue"]
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ClearinghouseValidationError("bad request"), routes._VENDOR_ERROR),
+        (ClearinghouseNotFoundError("no such batch"), routes._VENDOR_ERROR),
+        (ClearinghouseError("something else"), routes._VENDOR_ERROR),
+        (ClearinghouseNotProvisionedError("not enrolled"), routes._VENDOR_REFUSED),
+        (ClearinghouseAccessDeniedError("key refused"), routes._VENDOR_REFUSED),
+        (ClearinghouseTransactionSettingError("setting off"), routes._VENDOR_REFUSED),
+    ],
+)
+def test_any_other_vendor_error_fails_the_run_with_a_reason_and_stops_the_queue(
+    worker: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: ClearinghouseError,
+    reason: str,
+) -> None:
+    def vendor_error(*_a: Any, **_kw: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(routes, "collect", vendor_error)
+    with caplog.at_level(logging.INFO, logger=routes.logger.name):
+        resp = worker["client"].post("/api/internal/jobs/collect-eligibility-refresh", json=_JOB)
+    assert (resp.status_code, resp.json()) == (200, {"status": "failed"})
+    assert (worker["failed"], worker["reasons"], worker["queued"]) == (["run-1"], [reason], [])
+    assert worker["order"] == ["rollback", "fail_run", "commit"]
+    assert type(error).__name__ in caplog.text
+    assert str(error) not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error", [ClearinghouseUnavailableError("timed out"), ClearinghouseRateLimitedError("429")]
+)
+def test_an_unreachable_or_busy_vendor_is_503_and_leaves_the_run_open(
+    worker: dict[str, Any], monkeypatch: pytest.MonkeyPatch, error: ClearinghouseError
+) -> None:
+    def vendor_error(*_a: Any, **_kw: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(routes, "collect", vendor_error)
+    resp = worker["client"].post("/api/internal/jobs/collect-eligibility-refresh", json=_JOB)
+    assert resp.status_code == 503
+    assert (worker["failed"], worker["queued"]) == ([], [])
 
 
 def test_a_duplicate_delivery_queues_one_successor_and_logs_no_failure(
@@ -363,3 +450,33 @@ def test_a_queue_failure_still_answers_201_with_the_run(
     _started(monkeypatch, queue_down)
     resp = harness["client"].post("/api/eligibility/refresh-runs")
     assert (resp.status_code, resp.json()["id"]) == (201, "run-1")
+
+
+@pytest.mark.parametrize(
+    ("engine", "path"),
+    [
+        ("start_run", "/api/eligibility/refresh-runs"),
+        ("recheck", "/api/eligibility/refresh-runs/run-1/recheck"),
+    ],
+)
+@pytest.mark.parametrize(("left", "queued"), [("running", ["run-1"]), ("complete", [])])
+def test_a_request_that_dies_mid_send_queues_the_collect_for_a_run_it_left_open(
+    harness: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    engine: str,
+    path: str,
+    left: str,
+    queued: list[str],
+) -> None:
+    def dies(*_a: Any) -> Any:
+        raise RefreshInterruptedError("run-1") from RuntimeError("connection lost")
+
+    enqueued: list[str] = []
+    _started(monkeypatch, lambda _q, _p, payload, **_kw: enqueued.append(payload["run_id"]))
+    monkeypatch.setattr(routes, engine, dies)
+    view = routes.run_view(MagicMock(), "run-1")
+    monkeypatch.setattr(routes, "run_view", lambda *_a: view.model_copy(update={"status": left}))
+
+    with pytest.raises(RefreshInterruptedError):
+        harness["client"].post(path)
+    assert enqueued == queued

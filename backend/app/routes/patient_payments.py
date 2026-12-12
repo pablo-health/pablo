@@ -64,6 +64,7 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
+from ..claims.watchdog import OPEN_STATES
 from ..db.models import DEFAULT_CHARGE_CURRENCY
 from ..models.audit import AuditAction, ResourceType
 from ..models.payments import (
@@ -79,11 +80,17 @@ from ..models.payments import (
     PatientCharge,
     VisitBalanceResponse,
 )
-from ..payments.balance import BalanceSummary, outcome_is_known, patient_balance
+from ..payments.balance import (
+    BalanceSummary,
+    outcome_is_known,
+    patient_balance,
+    visit_is_paid,
+)
 from ..payments.charge import take_the_money
 from ..payments.copay import copay_cents
 from ..payments.provider import PaymentCredentials, get_payment_credential_provider
 from ..payments.stripe_api import stripe_request
+from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -100,6 +107,7 @@ from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_
 
 if TYPE_CHECKING:
     from ..models import Patient, User
+    from ..models.claims import Claim
     from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
     from ..repositories.patient import PatientRepository
@@ -290,6 +298,24 @@ def _claim_on_visit(payload: CreateChargeRequest, claims: ClaimRepository) -> st
         return None
     claim = claims.latest_by_appointment([payload.appointment_id]).get(payload.appointment_id)
     return claim.id if claim is not None else None
+
+
+def open_claim_on_visit(claims: ClaimRepository, appointment_id: str) -> Claim | None:
+    """The visit's newest claim while the payer may still bill the client a share of it.
+
+    A void or a paid claim is not open: a void leaves the visit self-pay, and paid is settled.
+    Nor is an original draft (frequency 1): no payer has it, and a draft cannot be voided.
+    A replacement draft (frequency 7) stays open, because its parent is with a payer.
+    """
+    claim = claims.latest_by_appointment([appointment_id]).get(appointment_id)
+    if (
+        claim is None
+        or claim.frequency_code == "8"
+        or (claim.state == "draft" and claim.frequency_code == "1")
+        or claim.state not in OPEN_STATES
+    ):
+        return None
+    return claim
 
 
 @router.post("/{patient_id}/payment-method/setup", response_model=CardSetupResponse)
@@ -531,9 +557,14 @@ def get_charge_amount(
     """
     credentials = _require_credentials(tenant.practice_id)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
-
-    amount_cents = _effective_rate_cents(
-        patient, appointment_id, user.id, appointments, appointment_types
+    # A covering clinician still takes a payment: they type the amount, as with no rate set.
+    rate_hidden = not for_client(user, patient_id).may(ClinicianAction.VIEW_RATES)
+    amount_cents = (
+        None
+        if rate_hidden
+        else _effective_rate_cents(
+            patient, appointment_id, user.id, appointments, appointment_types
+        )
     )
 
     audit.log(
@@ -550,6 +581,7 @@ def get_charge_amount(
         application_fee_cents=(
             None if amount_cents is None else credentials.application_fee_cents(amount_cents)
         ),
+        rate_hidden=rate_hidden,
     )
 
 
@@ -579,11 +611,36 @@ def create_charge(
     attempt succeeded as an operation, it is the card that said no, and the
     clinician needs the ledger row and the reason rather than an exception that
     discards both.
+
+    422 for a ``session`` amount on a visit that is not the visit's rate, as
+    :func:`app.routes.patient_write_offs._check_visit_payment` does. 409 for a
+    ``session`` charge on a visit with an open claim (:func:`open_claim_on_visit`).
     """
     credentials = _require_credentials(tenant.practice_id)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
     if payload.appointment_id is not None:
         visit_on_client(appointments, payload.appointment_id, patient.id, user.id, visit_not_found)
+        if visit_is_paid(payments, payload.appointment_id):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, detail="This visit has already been paid."
+            )
+        # The remittance bills the client's share, so a full-rate bill beside it bills twice.
+        if payload.kind == "session" and open_claim_on_visit(claims, payload.appointment_id):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail="This visit has an insurance claim open. Charge the copay instead.",
+            )
+        # A visit's bill is its newest session attempt (balance.visit_bills), so a
+        # part-amount on the visit would replace the bill rather than pay toward it.
+        if payload.kind == "session" and payload.amount_cents is not None:
+            rate_cents = _effective_rate_cents(
+                patient, payload.appointment_id, user.id, appointments, appointment_types
+            )
+            if payload.amount_cents != rate_cents:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Charge a different amount without picking a visit.",
+                )
 
     card = payments.get_card_on_file(patient_id)
     if card is None or not card.chargeable:
@@ -807,10 +864,8 @@ def _bills_this_payment_clears(ledger: list[PatientCharge]) -> list[PatientCharg
     the bills a payment exists to clear: a payer said the client owes this
     much, and nothing on the row itself ever collects it.
 
-    A ``session`` row is deliberately not stamped. It is its own payment
-    attempt, so "which charge paid it" is already answered by its own status —
-    and a declined one is retried as a fresh session charge from the note,
-    which is a different act from paying down a balance.
+    A ``session`` row is not stamped: it is its own payment attempt, and a
+    declined one is retried as a fresh session charge on the same visit bill.
     """
     return [
         row for row in ledger if row.kind == "patient_resp" and row.settled_by_charge_id is None
@@ -835,6 +890,7 @@ def list_charges(
     the history of one that had taken cards and since disconnected.
     """
     visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
 
     audit.log(
         AuditAction.PATIENT_CHARGES_VIEWED,
@@ -867,6 +923,7 @@ def get_patient_balance(
     nobody asked.
     """
     visible_patient(patients, patient_id, user.id, client_not_found)
+    for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
 
     # The same disclosure as the ledger read beside it, over strictly fewer
     # facts — the totals are derived from exactly those rows — so it is

@@ -216,6 +216,8 @@ export interface SessionResponse {
   source_signer?: string | null
   /** The client document keeping the file an imported note was read from. */
   source_document_id?: string | null
+  /** The visit this session was recorded for; set on the single-session read. */
+  appointment_id?: string | null
   // Embedded note (None when this session has no generated note yet).
   note: Note | null
   /**

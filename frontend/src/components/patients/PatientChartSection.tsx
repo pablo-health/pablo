@@ -208,16 +208,18 @@ export function PatientChartSection({ patientId, tab }: PatientChartSectionProps
       {section === "medications" && <MedicationsTab patientId={patientId} />}
       {section === "billing" && (
         <div className="space-y-8">
-          <BillingSection section="balance" title="Balance">
-            <BalanceTab patientId={patientId} />
-          </BillingSection>
           {seesRate && (
-            <BillingSection section="rate" title="Rate">
-              <ClientRateSection patientId={patientId} />
-            </BillingSection>
+            <>
+              <BillingSection section="balance" title="Balance">
+                <BalanceTab patientId={patientId} />
+              </BillingSection>
+              <BillingSection section="rate" title="Rate">
+                <ClientRateSection patientId={patientId} />
+              </BillingSection>
+            </>
           )}
           <BillingSection section="payments" title="Payments">
-            <PaymentsTab patientId={patientId} />
+            <PaymentsTab patientId={patientId} showsCharges={seesRate} />
           </BillingSection>
           {showsInsurance && (
             <BillingSection section="insurance" title="Insurance">

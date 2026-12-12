@@ -25,8 +25,8 @@ from fastapi import APIRouter, Depends, Query, status
 from ..api_errors import BadRequestError, NotFoundError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..repositories import get_outcome_measure_repository as _repo_factory
-from ..routes._deps import require_linked_visit
-from ..routes.patients import get_therapy_session_repository
+from ..routes._deps import patient_not_found, require_linked_visit, visible_patient
+from ..routes.patients import get_patient_repository, get_therapy_session_repository
 from ..routes.scheduling import get_appointment_repository
 from .instruments import InstrumentValidationError
 from .schemas import CreateOutcomeMeasureRequest, OutcomeMeasureListResponse, OutcomeMeasureResponse
@@ -35,6 +35,7 @@ from .service import OutcomeMeasureNotFoundError, OutcomeMeasureService, Unknown
 if TYPE_CHECKING:
     from ..models import User
     from ..repositories.outcome_measure import OutcomeMeasureRepository
+    from ..repositories.patient import PatientRepository
     from ..repositories.session import TherapySessionRepository
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
 
@@ -164,12 +165,14 @@ def list_outcome_measures(
     instrument: str | None = Query(default=None, description="Filter by instrument code"),
     user: User = Depends(require_baa_acceptance),
     service: OutcomeMeasureService = Depends(get_outcome_measure_service),
+    patient_repo: PatientRepository = Depends(get_patient_repository),
 ) -> OutcomeMeasureListResponse:
     """List outcome measures for a patient, ordered by administered_at ascending.
 
     Use ``?instrument=phq9`` to filter to a single instrument (e.g. for a
-    trend chart).  Returns an empty list when the caller has no access grant
-    for the patient — consistent with the notes list endpoint behaviour.
+    trend chart).  404 when the caller cannot see the patient, as the notes
+    list does.
     """
+    visible_patient(patient_repo, patient_id, user.id, patient_not_found)
     measures = service.list_for_patient(patient_id, user.id, instrument=instrument)
     return OutcomeMeasureListResponse(data=measures, total=len(measures))

@@ -87,7 +87,7 @@ export function ReviewScreen({
     .filter((group) => group.rows.length > 0)
 
   return (
-    <div data-testid="forms-review" className="flex flex-col">
+    <div data-testid="forms-review" className="portal-tap-targets flex flex-col">
       <h2 className="text-lg font-semibold text-neutral-900">
         {correction ? correctionHeading(correction.item_ids.length) : REVIEW_HEADING}
       </h2>
@@ -200,7 +200,7 @@ function ReviewRow({
   return (
     <li data-testid={`forms-review-row-${item.id}`} className="flex gap-3 py-3">
       <div className="flex-1">
-        <p data-testid="forms-review-label" className="text-xs font-medium text-neutral-500">
+        <p data-testid="forms-review-label" className="text-xs font-medium text-neutral-600">
           {ReviewLabel ? (
             <ReviewLabel item={item} sessionToken={sessionToken} heading={heading} />
           ) : (
@@ -208,13 +208,13 @@ function ReviewRow({
           )}
         </p>
         <p className="mt-1 whitespace-pre-line text-sm text-neutral-800">
-          {summary ?? <span className="text-neutral-500">{REVIEW_UNANSWERED}</span>}
+          {summary ?? <span className="text-neutral-600">{REVIEW_UNANSWERED}</span>}
         </p>
       </div>
       <button
         type="button"
         data-testid="forms-review-edit"
-        className="self-start text-sm font-medium text-primary-700 underline"
+        className="self-start text-sm font-medium text-primary-800 underline max-md:min-w-11"
         onClick={() => onEdit(item.id)}
       >
         {EDIT}

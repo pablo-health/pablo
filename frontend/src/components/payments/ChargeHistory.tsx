@@ -22,14 +22,14 @@ interface ChargeHistoryProps {
 }
 
 export function ChargeHistory({ patientId }: ChargeHistoryProps) {
-  const { data: charges, isLoading, error } = usePatientCharges(patientId)
+  const { data: charges, isLoading, isPending, error } = usePatientCharges(patientId)
   // The ledger reads fine without a card processor; this only decides
   // whether an empty ledger is worth a "No charges yet."
   const takesCards = useCardPaymentsConfigured()
   const people = usePeopleTerm()
   const empty = !charges || charges.length === 0
 
-  if (isLoading || (empty && takesCards === undefined)) {
+  if (isLoading || isPending || (empty && takesCards === undefined)) {
     return (
       <div className="space-y-2">
         <Skeleton className="h-10 w-full" />

@@ -11,7 +11,8 @@
 * ``POST /api/eligibility/refresh-runs/{run_id}/recheck`` — re-run the items
   that failed for a fixable reason, as a new pass.
 * ``POST /api/internal/jobs/collect-eligibility-refresh`` — the Cloud Tasks
-  worker that polls the open pass and starts the next.
+  worker that polls the open pass and starts the next. The local stack has no
+  queue, so there the same worker runs on a timer in this process.
 * ``GET /api/eligibility/payer-profiles/{payer_id}`` — what refreshes have
   learned about one payer: payer-level counts, no client.
 
@@ -22,9 +23,10 @@ check sent discloses a client to a payer, so each is audited when it goes out.
 from __future__ import annotations
 
 import logging
+import threading
 from typing import TYPE_CHECKING, Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from google.api_core.exceptions import AlreadyExists
 from pydantic import BaseModel
 
@@ -34,9 +36,14 @@ from ..auth.service import (
     require_cloud_tasks_invoker,
 )
 from ..claims.clearinghouse import (
+    ClearinghouseAccessDeniedError,
     ClearinghouseClient,
+    ClearinghouseError,
+    ClearinghouseNotProvisionedError,
     ClearinghouseRateLimitedError,
+    ClearinghouseTransactionSettingError,
     ClearinghouseUnavailableError,
+    describe_error,
 )
 from ..claims.eligibility import (
     BillingIdentity,
@@ -49,20 +56,21 @@ from ..claims.eligibility_refresh import (
     COLLECT_JOB_PATH,
     Disclosure,
     NothingToRecheckError,
+    RefreshInterruptedError,
     RefreshRunNotFoundError,
     RefreshRunOpenError,
     collect,
     fail_run,
-    latest_run_id,
     next_collect,
     recheck,
-    run_view,
     start_run,
 )
-from ..claims.eligibility_refresh_report import report_view
+from ..claims.eligibility_refresh_report import latest_run_id, report_view, run_view
 from ..claims.enrollment import clearinghouse_client_for_practice
 from ..claims.payer_profiles import PayerProfileProvider, payer_profile_provider
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
+from ..db.eligibility_refresh_models import OPEN_RUN_STATUSES
+from ..db.tenant_session import tenant_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..models.eligibility_refresh import PayerProfile, RefreshReportResponse, RefreshRunResponse
 from ..repositories import (
@@ -126,24 +134,43 @@ _RUN_OPEN = "An eligibility refresh is already running. Wait for it to finish."
 _STILL_RUNNING = "This eligibility refresh is still running."
 _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix could change."
 _NO_PROFILE = "Nothing has been learned about this payer yet."
+_VENDOR_REFUSED = "The insurance network refused the request. Check the practice's billing setup."
+_VENDOR_ERROR = "The insurance network returned an error. Start the refresh again."
+_SETUP_ERRORS = (
+    ClearinghouseNotProvisionedError,
+    ClearinghouseAccessDeniedError,
+    ClearinghouseTransactionSettingError,
+)
 
 
 def _schedule_collect(
-    session: Session, run_id: str, user_id: str, delivered_as: str | None = None
+    session: Session,
+    run_id: str,
+    user_id: str,
+    http_request: Request,
+    delivered_as: str | None = None,
 ) -> None:
     """Queue the worker for when the open pass is due a poll.
 
-    AlreadyExists means another delivery queued this same poll. The checks are
-    already sent, so a queue failure must not roll their record back; the run
-    then stalls, and the next start or recheck closes it.
+    The run's state is committed first: the task polls from it, and the enqueue
+    is a network call. AlreadyExists means another delivery queued this same
+    poll. A queue failure leaves the run to stall; the next start or recheck
+    closes it.
     """
     from ..jobs.task_queue import enqueue
     from ..settings import get_settings
 
+    name, delay = next_collect(session, run_id, utc_now(), delivered_as=delivered_as)
+    session.commit()
     try:
-        name, delay = next_collect(session, run_id, utc_now(), delivered_as=delivered_as)
+        settings = get_settings()
+        if settings.is_development and settings.clearinghouse_base_url:
+            _collect_in_process(
+                CollectRefreshJob(run_id=run_id, user_id=user_id), name, delay, http_request
+            )
+            return
         enqueue(
-            get_settings().eligibility_check_task_queue,
+            settings.eligibility_check_task_queue,
             COLLECT_JOB_PATH,
             {"run_id": run_id, "user_id": user_id},
             dedup_key=name,
@@ -153,6 +180,62 @@ def _schedule_collect(
         logger.info("eligibility_refresh_collect_already_queued run_id=%s", run_id)
     except Exception:
         logger.warning("eligibility_refresh_schedule_failed run_id=%s", run_id, exc_info=True)
+
+
+def _resume_interrupted(session: Session, run_id: str, user_id: str, http_request: Request) -> None:
+    """Queue the collect for a run a failed start or recheck left open; it resumes the pass."""
+    try:
+        session.rollback()
+        view = run_view(session, run_id)
+        if view is not None and view.status in OPEN_RUN_STATUSES:
+            _schedule_collect(session, run_id, user_id, http_request)
+    except Exception:
+        logger.warning("eligibility_refresh_resume_failed run_id=%s", run_id, exc_info=True)
+
+
+#: The stand-in answers within seconds; the real poll schedule would outlast a local test.
+# Also applies to a recording proxy in front of the real vendor: it is polled every 2 s.
+_IN_PROCESS_MAX_DELAY_SECONDS = 2
+_in_process_names: set[str] = set()
+_in_process_lock = threading.Lock()
+
+
+def _collect_in_process(
+    job: CollectRefreshJob, name: str, delay: int, http_request: Request
+) -> None:
+    """Run the worker on a timer, refusing a name already used, as the queue does."""
+    with _in_process_lock:
+        if name in _in_process_names:
+            raise AlreadyExists(name)
+        _in_process_names.add(name)
+    delay = min(delay, _IN_PROCESS_MAX_DELAY_SECONDS)
+    timer = threading.Timer(delay, _run_collect_in_process, (job, name, http_request))
+    timer.daemon = True
+    timer.start()
+
+
+def _run_collect_in_process(job: CollectRefreshJob, name: str, http_request: Request) -> None:
+    """The worker as the queue would deliver it; audited against the request that started it."""
+    try:
+        tenant = resolve_tenant_for_user(job.user_id)
+        if tenant is None:
+            logger.warning("in-process collect: no active tenant for run %s", job.run_id)
+            return
+        with tenant_db_session(tenant[1], job.user_id):
+            collect_refresh_job(
+                job,
+                http_request,
+                get_patient_coverage_repository(),
+                get_payer_repository(),
+                get_patient_repository(),
+                get_user_repository(),
+                get_audit_service(),
+                delivered_as=name,
+            )
+    except Exception:
+        logger.warning(
+            "eligibility_refresh_in_process_collect_failed run_id=%s", job.run_id, exc_info=True
+        )
 
 
 def _audit_changes(run_id: str, sent: Disclosure) -> dict[str, object]:
@@ -182,6 +265,9 @@ def start_refresh_run(
     )
     try:
         run, disclosed = start_run(session, deps, user, utc_now())
+    except RefreshInterruptedError as exc:
+        _resume_interrupted(session, exc.run_id, user.id, request)
+        raise
     except RefreshRunOpenError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_RUN_OPEN) from exc
     except EligibilityNotPossibleError as exc:
@@ -197,7 +283,7 @@ def start_refresh_run(
             actor_type=ACTOR_TYPE_CLINICIAN,
         )
     if run.status == "running":
-        _schedule_collect(session, run.id, user.id)
+        _schedule_collect(session, run.id, user.id, request)
     view = run_view(session, run.id)
     assert view is not None  # noqa: S101 — created above
     return view
@@ -277,6 +363,9 @@ def recheck_refresh_run(
     )
     try:
         run, disclosed = recheck(session, deps, user, run_id, utc_now())
+    except RefreshInterruptedError as exc:
+        _resume_interrupted(session, exc.run_id, user.id, request)
+        raise
     except RefreshRunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND) from exc
     except RefreshRunOpenError as exc:
@@ -295,7 +384,7 @@ def recheck_refresh_run(
             actor_type=ACTOR_TYPE_CLINICIAN,
         )
     if run.status == "running":
-        _schedule_collect(session, run.id, user.id)
+        _schedule_collect(session, run.id, user.id, request)
     view = run_view(session, run.id)
     assert view is not None  # noqa: S101 — found above
     return view
@@ -326,12 +415,14 @@ def collect_refresh_job(
     patients: PatientsRepo,
     user_repo: UsersRepo,
     audit: AuditService = Depends(get_audit_service),
+    delivered_as: Annotated[str | None, Header(alias="X-CloudTasks-TaskName")] = None,
 ) -> dict[str, str]:
     """Worker: poll the run's open pass, record answers, send the next pass.
 
     While the run is open it queues itself again for the next poll and answers
-    ``200``; ``503`` only when the vendor is unreachable, so the queue retries.
-    A run this worker cannot move on is failed, never left open.
+    ``200``; ``503`` only when the vendor is unreachable or rate-limited, so the
+    queue retries. A run this worker cannot move on, including on any other
+    vendor error, is failed, never left open.
     """
     tenant = resolve_tenant_for_user(payload.user_id)
     if tenant is None:
@@ -353,7 +444,6 @@ def collect_refresh_job(
         payers=payers,
         patients=patients,
     )
-    delivered_as = http_request.headers.get("X-CloudTasks-TaskName")
     try:
         state, disclosed = collect(
             session, deps, user, payload.run_id, utc_now(), delivered_as=delivered_as
@@ -367,6 +457,16 @@ def collect_refresh_job(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="clearinghouse unavailable"
         ) from exc
+    except ClearinghouseError as exc:
+        # Any other vendor error will not clear on a retry: close the run so a new one can start.
+        logger.warning(
+            "eligibility_refresh_vendor_error run_id=%s %s", payload.run_id, describe_error(exc)
+        )
+        session.rollback()
+        reason = _VENDOR_REFUSED if isinstance(exc, _SETUP_ERRORS) else _VENDOR_ERROR
+        fail_run(session, payload.run_id, utc_now(), reason)
+        session.commit()
+        return {"status": "failed"}
     for sent in disclosed:
         audit.log(
             AuditAction.PATIENT_COVERAGE_VERIFIED,
@@ -378,5 +478,5 @@ def collect_refresh_job(
             actor_type=ACTOR_TYPE_SYSTEM,
         )
     if state in ("waiting", "running"):
-        _schedule_collect(session, payload.run_id, payload.user_id, delivered_as)
+        _schedule_collect(session, payload.run_id, payload.user_id, http_request, delivered_as)
     return {"status": state}

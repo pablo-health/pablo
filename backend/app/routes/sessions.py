@@ -84,6 +84,7 @@ from ..repositories import (
     PatientRepository,
     TherapySessionRepository,
     UserRepository,
+    get_appointment_repository,
     get_user_repository,
 )
 from ..repositories import (
@@ -107,6 +108,7 @@ from ..repositories import (
 from ..repositories import (
     get_session_repository as _session_repo_factory,
 )
+from ..scheduling_engine.repositories.appointment import AppointmentRepository
 from ..services import (
     AuditService,
     InvalidSessionStatusError,
@@ -1013,6 +1015,7 @@ def get_session(
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     notes_repo: NotesRepository = Depends(get_notes_repository),
+    appointment_repo: AppointmentRepository = Depends(get_appointment_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> SessionResponse:
     """
@@ -1032,9 +1035,11 @@ def get_session(
     patient_name = patient.display_name if patient else "Unknown"
     note = notes_repo.get_by_session_id(session.id, user.id)
 
+    visit = appointment_repo.get_by_session_ids([session.id], user.id).get(session.id)
     audit.log_session_action(AuditAction.SESSION_VIEWED, user, request, session, patient)
 
-    return SessionResponse.from_session(session, patient_name, _embed_note(note))
+    response = SessionResponse.from_session(session, patient_name, _embed_note(note))
+    return response.model_copy(update={"appointment_id": visit.id if visit else None})
 
 
 @router.post("/api/sessions/{session_id}/restore")

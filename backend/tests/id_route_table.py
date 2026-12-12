@@ -51,6 +51,10 @@ _GRANTS = (
     "test_an_outsider_gets_404_for_a_real_client_and_a_made_up_one"
 )
 
+_GROUPS = (
+    "api/test_groups_routes.py::TestWhoMay::test_only_leaders_and_admins_read_or_change_a_group"
+)
+
 _OWN_ROWS = (
     "The handler looks the parameter up only among the caller's own rows (it passes the "
     "caller's user id), so a colleague's id finds nothing to reach."
@@ -195,6 +199,11 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "GET /api/patients/{patient_id}/clinicians": Case(_GRANTS),
     "PUT /api/patients/{patient_id}/clinicians/{user_id}": Case(_GRANTS),
     "DELETE /api/patients/{patient_id}/clinicians/{user_id}": Case(_GRANTS),
+    "GET /api/groups/{group_id}": Case(_GROUPS),
+    "PATCH /api/groups/{group_id}": Case(_GROUPS),
+    "POST /api/groups/{group_id}/end": Case(_GROUPS),
+    "POST /api/groups/{group_id}/members": Case(_GROUPS),
+    "DELETE /api/groups/{group_id}/members/{patient_id}": Case(_GROUPS),
     "POST /api/patients/{patient_id}/close-chart": _RECORD,
     "POST /api/patients/{patient_id}/coverage": _BILLING,
     "DELETE /api/patients/{patient_id}/coverage": _BILLING,

@@ -4,8 +4,9 @@ import { formatTime } from "@/lib/dates"
 
 /**
  * When a calendar was last read, the way the rest of the app shows a time:
- * "3:42 PM" for today, "Oct 3, 3:42 PM" for an earlier day. `timeZone` is
- * the practice's zone when known, so the time matches the calendar beside it.
+ * "3:42 PM" for today, "Oct 3, 3:42 PM" for an earlier day, in the
+ * device's zone unless `timeZone` names another. The calendar page leaves it
+ * unset, because the calendar beside it is drawn in the device's zone.
  */
 export function formatLastRead(iso: string, now: Date = new Date(), timeZone?: string): string {
   const read = new Date(iso)

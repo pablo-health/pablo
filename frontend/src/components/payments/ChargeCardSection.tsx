@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
+import { ApiError } from "@/lib/api/client"
 import { dollarsToCents, feeCents, formatCents } from "@/lib/money"
 import { declineReason, formatCard, platformFeeLine } from "@/lib/paymentDisplay"
 import {
@@ -40,12 +41,14 @@ import { ChargePreviewError } from "./ChargePreviewError"
 
 interface ChargeCardSectionProps {
   patientId: string
+  /** The visit the session was recorded for, so the charge settles it. */
+  appointmentId?: string | null
 }
 
-export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
+export function ChargeCardSection({ patientId, appointmentId }: ChargeCardSectionProps) {
   const takesCards = useCardPaymentsConfigured()
   const card = usePatientCard(patientId)
-  const amount = useChargeAmount(patientId)
+  const amount = useChargeAmount(patientId, appointmentId ?? undefined)
   const people = usePeopleTerm()
   const charge = useCreateCharge()
   const { readOnly } = useReadOnlyMode()
@@ -87,11 +90,21 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
         // resolves it again from the same rule, and sending the previewed
         // figure would let a stale one be charged. An amount is sent only when
         // the clinician typed one, which is the case the backend has no answer
-        // for.
-        data: resolvedCents === null ? { amount_cents: chargeCents } : {},
+        // for. A typed amount goes without the visit, which only takes its own rate.
+        data:
+          resolvedCents === null
+            ? { amount_cents: chargeCents }
+            : appointmentId
+              ? { appointment_id: appointmentId }
+              : {},
       })
       setResult(row)
-    } catch {
+    } catch (error) {
+      // A refusal (the visit is paid, or has a claim open) charged nothing and says why.
+      if (error instanceof ApiError && error.status === 409 && error.message) {
+        setFailure(error.message)
+        return
+      }
       // A decline comes back as a `failed` row, not an exception — reaching
       // here means the attempt itself did not complete, so it is not known
       // whether anything was charged and the ledger is where to look.
@@ -167,8 +180,9 @@ export function ChargeCardSection({ patientId }: ChargeCardSectionProps) {
             className="max-w-40"
           />
           <p className="text-xs text-neutral-500">
-            No rate is set for this {people.one}, so there is nothing to charge by
-            default.
+            {amount.data?.rate_hidden
+              ? `Your role with this ${people.one} doesn't show their rate. Enter the amount to charge.`
+              : `No rate is set for this ${people.one}, so there is nothing to charge by default.`}
           </p>
         </div>
       )}

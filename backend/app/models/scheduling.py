@@ -1124,30 +1124,30 @@ class PatientSlotResponse(BaseModel):
 class PatientSlotListResponse(BaseModel):
     """The openings a patient could book on one date.
 
-    ``configured`` is deliberately absent. The engine distinguishes "this
-    clinician has no availability rules at all" from "the rules leave nothing
-    open today", and that difference is operational — it tells a clinician to
-    go set their hours. To a patient both mean "nothing to book", and saying
-    which would leak whether the practice has finished setting itself up.
+    ``configured`` is deliberately absent. "No availability rules at all" and
+    "nothing open today" both mean nothing to book to a patient, and telling
+    them apart would leak whether the practice has finished setting itself up.
     """
 
     data: list[PatientSlotResponse]
     total: int
+    max_horizon_days: int  # the window's reach, so the picker stops where the server does
 
 
 class PatientBookableTypeResponse(BaseModel):
     """A kind of appointment this practice lets its patients book for themselves.
 
-    Name and length, because those are the two things a patient chooses
-    between. Deliberately NOT a projection of
+    Name, length and the window a booking of it answers to (the stricter of the
+    type's and the practice's). Deliberately NOT a projection of
     :class:`~app.scheduling_engine.models.appointment_type.AppointmentType`:
-    that carries ``default_fee_cents``, ``cpt`` and the per-type offer windows,
-    none of which a patient picking a time is being asked to reason about, and
-    the fee in particular is resolved per patient elsewhere.
+    that carries ``default_fee_cents`` and ``cpt``, which a patient picking a
+    time is not asked to reason about; the fee is resolved per patient elsewhere.
     """
 
     name: str
     duration_minutes: int
+    min_notice_hours: int
+    max_horizon_days: int
 
 
 class PatientBookingOptionsResponse(BaseModel):

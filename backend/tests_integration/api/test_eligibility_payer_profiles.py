@@ -14,8 +14,8 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from app.claims.eligibility_refresh import collect, latest_run_id, run_view, start_run
-from app.claims.eligibility_refresh_report import report_view
+from app.claims.eligibility_refresh import collect, start_run
+from app.claims.eligibility_refresh_report import latest_run_id, report_view, run_view
 from app.claims.payer_profiles import TablePayerProfileProvider
 from app.db import arm_current_user_id, set_tenant_schema
 from app.db.eligibility_refresh_models import EligibilityRefreshItemRow

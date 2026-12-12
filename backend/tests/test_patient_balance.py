@@ -30,6 +30,7 @@ def _charge(
     settled_by_charge_id: str | None = None,
     write_off_reason: str | None = None,
     charge_id: str = "charge-1",
+    minute: int = 0,
 ) -> PatientCharge:
     return PatientCharge(
         id=charge_id,
@@ -42,7 +43,7 @@ def _charge(
         currency="usd",
         status=status,
         created_by_user_id="user-1",
-        created_at=datetime.now(UTC),
+        created_at=datetime(2026, 6, 1, 9, minute, tzinfo=UTC),
     )
 
 
@@ -76,7 +77,11 @@ def test_a_paid_session_nets_to_zero_rather_than_a_credit() -> None:
 
 
 def test_a_failed_session_charge_is_still_owed() -> None:
-    """A declined card does not settle a debt."""
+    """A declined card does not settle a debt.
+
+    It stays the visit's one bill until a later attempt replaces it; see the
+    one-bill-per-visit tests below for why it is not owed alongside that one.
+    """
     summary = patient_balance([_charge(kind="session", status="failed")])
 
     assert summary.owed_cents == 10_000
@@ -101,6 +106,113 @@ def test_a_lost_dispute_collected_nothing() -> None:
     summary = patient_balance([_charge(kind="session", status="dispute_lost")])
 
     assert summary.collected_cents == 0
+    assert summary.owed_cents == 10_000
+
+
+# One bill per visit. A session row is the bill and an attempt to pay it, so a
+# visit can carry several; only the newest is owed, or a retried visit bills twice.
+
+
+def test_a_check_recorded_after_a_declined_card_settles_the_visit() -> None:
+    summary = patient_balance(
+        [
+            _charge(status="failed", charge_id="card", minute=0),
+            _charge(status="succeeded", charge_id="check", minute=5),
+        ]
+    )
+
+    assert summary.owed_cents == 10_000
+    assert summary.balance_cents == 0
+
+
+def test_a_card_retry_after_a_decline_leaves_one_bill() -> None:
+    summary = patient_balance(
+        [
+            _charge(status="failed", charge_id="declined", minute=0),
+            _charge(status="pending", charge_id="retry", minute=5),
+        ]
+    )
+
+    assert summary.owed_cents == 10_000
+    assert summary.balance_cents == 10_000
+    assert [v.owed_cents for v in summary.by_visit] == [10_000]
+
+
+def test_a_paid_retry_after_a_decline_settles_the_visit() -> None:
+    summary = patient_balance(
+        [
+            _charge(status="failed", charge_id="declined", minute=0),
+            _charge(status="succeeded", charge_id="retry", minute=5),
+        ]
+    )
+
+    assert (summary.owed_cents, summary.collected_cents, summary.balance_cents) == (
+        10_000,
+        10_000,
+        0,
+    )
+
+
+def test_a_new_charge_after_a_refund_settles_the_visit() -> None:
+    summary = patient_balance(
+        [
+            _charge(status="refunded", charge_id="refunded", minute=0),
+            _charge(status="succeeded", charge_id="again", minute=5),
+        ]
+    )
+
+    assert summary.balance_cents == 0
+
+
+def test_a_visit_paid_twice_reads_as_a_refund_owed() -> None:
+    """Two attempts that both collected are one bill paid twice, not two bills."""
+    summary = patient_balance(
+        [
+            _charge(status="succeeded", charge_id="first", minute=0),
+            _charge(status="succeeded", charge_id="second", minute=5),
+        ]
+    )
+
+    assert summary.balance_cents == -10_000
+
+
+def test_the_newest_attempt_is_the_bill() -> None:
+    summary = patient_balance(
+        [
+            _charge(status="failed", amount_cents=9_000, charge_id="old-rate", minute=0),
+            _charge(status="pending", amount_cents=12_000, charge_id="new-rate", minute=5),
+        ]
+    )
+
+    assert summary.owed_cents == 12_000
+
+
+def test_session_rows_on_two_visits_are_two_bills() -> None:
+    summary = patient_balance(
+        [
+            _charge(status="failed", charge_id="a", minute=0),
+            _charge(status="failed", charge_id="b", appointment_id=_OTHER_VISIT, minute=5),
+        ]
+    )
+
+    assert summary.owed_cents == 20_000
+
+
+def test_a_session_charge_on_no_visit_is_its_own_bill() -> None:
+    summary = patient_balance(
+        [
+            _charge(status="failed", charge_id="a", appointment_id=None, minute=0),
+            _charge(status="failed", charge_id="b", appointment_id=None, minute=5),
+        ]
+    )
+
+    assert summary.owed_cents == 20_000
+
+
+def test_a_declined_patient_resp_is_still_owed() -> None:
+    """Only a card attempt can be declined; a payer's bill is a bill whatever its status says."""
+    summary = patient_balance([_charge(kind="patient_resp", status="failed", appointment_id=None)])
+
     assert summary.owed_cents == 10_000
 
 

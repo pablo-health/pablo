@@ -37,6 +37,7 @@ the row would otherwise claim a disclosure that did not finish.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
+from operator import attrgetter
 from typing import TYPE_CHECKING, Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -51,6 +52,7 @@ from ..payments.period_export import (
     stream_claims_csv,
     stream_payments_csv,
 )
+from ..permissions.clinician_roles import only_rate_visible
 from ..repositories import (
     get_claim_repository,
     get_patient_payment_repository,
@@ -66,6 +68,9 @@ if TYPE_CHECKING:
     from ..repositories.claims import ClaimRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..repositories.user import UserRepository
+
+#: Each row is one client's; only those whose amounts the caller's role shows go out.
+_CLIENT = attrgetter("patient_id")
 
 router = APIRouter(prefix="/api/billing", tags=["billing"])
 
@@ -97,7 +102,9 @@ def export_period(
     tally = ExportTally()
     if kind == "claims":
         body: Iterator[str] = stream_claims_csv(
-            claims.iter_for_period(from_date, to_date), timezone=timezone, tally=tally
+            only_rate_visible(user.id, claims.iter_for_period(from_date, to_date), _CLIENT),
+            timezone=timezone,
+            tally=tally,
         )
     else:
         # A calendar window becomes a pair of moments in the practice's own
@@ -105,9 +112,13 @@ def export_period(
         # window begins. Anything else either drops a row recorded in the last
         # second of the last day or counts one twice.
         body = stream_payments_csv(
-            payments.iter_ledger_for_period(
-                start=datetime.combine(from_date, time.min, tzinfo=timezone),
-                end=datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=timezone),
+            only_rate_visible(
+                user.id,
+                payments.iter_ledger_for_period(
+                    start=datetime.combine(from_date, time.min, tzinfo=timezone),
+                    end=datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=timezone),
+                ),
+                _CLIENT,
             ),
             timezone=timezone,
             tally=tally,

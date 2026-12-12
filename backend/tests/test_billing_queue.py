@@ -63,7 +63,7 @@ class _FakePayments:
     def __init__(self, succeeded: set[tuple[str, str]] | None = None) -> None:
         self._succeeded = succeeded or set()
 
-    def succeeded_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
+    def paid_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
         kinds: dict[str, set[str]] = {}
         for appointment_id, kind in self._succeeded:
             if appointment_id in appointment_ids:
@@ -739,3 +739,25 @@ def test_queue_rows_and_order_are_unchanged_by_batching(
 
     assert [item["session_id"] for item in items] == ["sess-unbilled", "sess-claimed"]
     assert items[1]["claim"]["state"] == "submitted"
+
+
+@pytest.mark.parametrize("role", ["covering", "supervisor"])
+def test_a_role_without_rates_gets_the_row_and_copay_but_not_the_rate(
+    client, one_finalized_visit, monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    from app.models.enums import ClinicianRole
+    from app.permissions import clinician_roles
+
+    held = ClinicianRole(role)
+    monkeypatch.setattr(clinician_roles, "roles_held", lambda _u, ids: dict.fromkeys(ids, held))
+    _wire(appt_repo=one_finalized_visit, coverage=_covered(copay_override_cents=3000))
+
+    row = client.get("/api/billing/unbilled-sessions").json()["items"][0]
+    assert (row["amount_cents"], row["rate_hidden"], row["copay_cents"]) == (None, True, 3000)
+
+
+def test_the_primary_sees_the_rate(client, one_finalized_visit) -> None:
+    _wire(appt_repo=one_finalized_visit)
+
+    row = client.get("/api/billing/unbilled-sessions").json()["items"][0]
+    assert (row["amount_cents"], row["rate_hidden"]) == (15000, False)

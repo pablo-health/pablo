@@ -279,6 +279,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # rows say what a form MAY ask, never what anybody answered. The two
         # writes are audited; this read is the catalogue.
         ("get", "/api/intake/instruments"),  # lists instruments and their rights
+        ("get", "/api/intake/instruments/wording"),  # a measure's questions, for a preview
         ("get", "/api/intake/documents"),  # lists the practice's own documents
         ("post", "/api/intake/documents"),  # starts a document, no patient data
         ("get", "/api/intake/documents/{document_id}"),  # one version and its rendering

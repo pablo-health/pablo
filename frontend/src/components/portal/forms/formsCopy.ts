@@ -279,7 +279,6 @@ export const CONSENT_REVIEW_LABEL = "Consent document"
  * file it claims to be, because the fix is to send a different one.
  */
 export const UPLOAD_CHOOSE = "Choose a file"
-export const UPLOAD_TAKE_PHOTO = "Take a photo"
 export const UPLOAD_SENDING = "Sending…"
 export const UPLOAD_REMOVE = "Remove"
 export const UPLOAD_SENT = "Sent"

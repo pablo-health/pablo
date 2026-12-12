@@ -16,9 +16,9 @@
 # status change) lands in that private database and never reaches the
 # shared server.
 #
-# This script copies the main checkout's actual metadata.json and
-# config.yaml into the worktree and re-applies skip-worktree there, so the
-# worktree talks to the same beads database the main checkout does. Run
+# This script copies the main checkout's actual metadata.json, config.yaml
+# and dolt-server.port into the worktree and re-applies skip-worktree there,
+# so the worktree talks to the same beads database the main checkout does. Run
 # from the main checkout it does nothing and exits 0.
 set -eu
 
@@ -50,6 +50,10 @@ fi
 cp -f "$main_beads/metadata.json" "$worktree_beads/metadata.json"
 if [ -f "$main_beads/config.yaml" ]; then
   cp -f "$main_beads/config.yaml" "$worktree_beads/config.yaml"
+fi
+# Gitignored, so a fresh worktree never has it, and bd then dials port 0.
+if [ -f "$main_beads/dolt-server.port" ]; then
+  cp -f "$main_beads/dolt-server.port" "$worktree_beads/dolt-server.port"
 fi
 
 # Match the main checkout: these two files carry a local override and

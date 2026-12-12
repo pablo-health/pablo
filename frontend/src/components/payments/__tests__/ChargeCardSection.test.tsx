@@ -16,6 +16,7 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 import { ChargeCardSection } from "../ChargeCardSection"
+import { ApiError } from "@/lib/api/client"
 import type { CardOnFileResponse, ChargeResponse } from "@/types/payments"
 
 const mockUsePatientCard = vi.fn()
@@ -254,5 +255,90 @@ describe("ChargeCardSection", () => {
     const { container } = render(<ChargeCardSection patientId="patient-1" />)
 
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it("asks a role that does not see the rate for the amount, saying why", async () => {
+    const user = userEvent.setup()
+    mockUseChargeAmount.mockReturnValue({
+      data: {
+        amount_cents: null,
+        currency: "usd",
+        application_fee_bps: 0,
+        application_fee_cents: null,
+        rate_hidden: true,
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<ChargeCardSection patientId="patient-1" />)
+
+    expect(screen.getByText(/doesn't show their rate/)).toBeInTheDocument()
+    expect(screen.queryByText(/No rate is set/)).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText("Amount"), "40")
+    await user.click(screen.getByRole("button", { name: "Charge $40.00" }))
+    expect(mockCharge).toHaveBeenCalledWith({
+      patientId: "patient-1",
+      data: { amount_cents: 4000 },
+    })
+  })
+
+  it("charges against the session's visit, previewing that visit's rate", async () => {
+    const user = userEvent.setup()
+    mockCharge.mockResolvedValueOnce(
+      charge({ status: "failed", status_detail: "insufficient_funds" }),
+    )
+    render(<ChargeCardSection patientId="patient-1" appointmentId="visit-1" />)
+
+    expect(mockUseChargeAmount).toHaveBeenCalledWith("patient-1", "visit-1")
+    await user.click(screen.getByRole("button", { name: "Charge $150.00" }))
+    await user.click(await screen.findByRole("button", { name: "Try again" }))
+
+    // The decline and the retry both name the visit, so the ledger holds one bill for it.
+    await waitFor(() => expect(mockCharge).toHaveBeenCalledTimes(2))
+    for (const call of mockCharge.mock.calls) {
+      expect(call[0]).toEqual({ patientId: "patient-1", data: { appointment_id: "visit-1" } })
+    }
+  })
+
+  it("sends a typed amount without the visit, which only takes its own rate", async () => {
+    const user = userEvent.setup()
+    mockUseChargeAmount.mockReturnValue({
+      data: {
+        amount_cents: null,
+        currency: "usd",
+        application_fee_bps: 0,
+        application_fee_cents: null,
+      },
+      isLoading: false,
+      error: null,
+    })
+    render(<ChargeCardSection patientId="patient-1" appointmentId="visit-1" />)
+
+    await user.type(screen.getByLabelText("Amount"), "90")
+    await user.click(screen.getByRole("button", { name: "Charge $90.00" }))
+
+    expect(mockCharge).toHaveBeenCalledWith({
+      patientId: "patient-1",
+      data: { amount_cents: 9000 },
+    })
+  })
+
+  it("says why a visit with a claim open is refused", async () => {
+    const user = userEvent.setup()
+    mockCharge.mockRejectedValue(
+      new ApiError(
+        "CONFLICT",
+        "This visit has an insurance claim open. Charge the copay instead.",
+        undefined,
+        409,
+      ),
+    )
+    render(<ChargeCardSection patientId="patient-1" appointmentId="visit-1" />)
+
+    await user.click(screen.getByRole("button", { name: "Charge $150.00" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This visit has an insurance claim open. Charge the copay instead.",
+    )
   })
 })

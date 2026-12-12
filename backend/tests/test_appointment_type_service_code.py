@@ -31,8 +31,8 @@ from app.models.scheduling import (
     UpdateAppointmentTypeRequest,
 )
 from app.repositories.postgres.appointment_type import _SCHEDULING_FIELDS
-from app.routes.scheduling import _SEED_APPOINTMENT_TYPES, _ensure_default_appointment_types
-from app.scheduling_engine.models.appointment_type import AppointmentType
+from app.routes.scheduling import _ensure_default_appointment_types
+from app.scheduling_engine.models.appointment_type import SEED_APPOINTMENT_TYPES, AppointmentType
 from app.scheduling_engine.repositories.appointment_type import (
     InMemoryAppointmentTypeRepository,
 )
@@ -65,7 +65,7 @@ class TestNothingChoosesACode:
         assert CreateAppointmentTypeRequest(name=name).cpt is None
 
     def test_the_seeded_types_arrive_without_one(self) -> None:
-        assert all("cpt" not in seed for seed in _SEED_APPOINTMENT_TYPES)
+        assert all("cpt" not in seed for seed in SEED_APPOINTMENT_TYPES)
 
     def test_a_brand_new_practice_gets_types_with_no_codes(self) -> None:
         repo = InMemoryAppointmentTypeRepository()

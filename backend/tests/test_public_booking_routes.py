@@ -438,6 +438,8 @@ def test_public_link_card_returns_display_fields(
         "captcha_site_key": None,
         "slot": None,
         "accepts_insurance": True,
+        # The type's default 10-day horizon, inside the practice's 60.
+        "bookable_through": (utc_now() + timedelta(days=10)).date().isoformat(),
     }
 
 
@@ -518,6 +520,80 @@ def test_slots_reject_out_of_window_dates(
     for bad_date in (past, far):
         resp = public_client.get(f"/api/public/booking-links/intro-call/slots?date={bad_date}")
         assert resp.status_code == 400
+
+
+# ------------------------------------------------------- public: booking window
+
+
+def _days_out(days: int) -> str:
+    return (utc_now().date() + timedelta(days=days)).isoformat()
+
+
+def test_slots_stop_at_the_types_horizon(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    """The type's 10 days is stricter than the practice's 60, so it holds."""
+    link_repo.create(_link())
+    near, far = _days_out(5), _days_out(20)
+    public_client.rule_repo.create(_working_hours_rule(near))
+    public_client.rule_repo.create(_working_hours_rule(far))
+
+    def starts(day: str) -> list[str]:
+        resp = public_client.get(f"/api/public/booking-links/intro-call/slots?date={day}")
+        assert resp.status_code == 200
+        return [s["start"] for s in resp.json()["slots"]]
+
+    assert starts(near)
+    assert starts(far) == []
+    public_client.type_repo.update(_appointment_type(horizon=30))
+    assert starts(far)
+
+
+def test_slots_inside_the_types_notice_are_not_offered(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link())
+    near = _days_out(5)
+    public_client.rule_repo.create(_working_hours_rule(near))
+    public_client.type_repo.update(_appointment_type(min_notice_hours=24 * 30))
+
+    resp = public_client.get(f"/api/public/booking-links/intro-call/slots?date={near}")
+    assert resp.json()["slots"] == []
+
+
+def test_a_booking_past_the_types_horizon_is_refused_as_not_offered(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link(require_email_confirmation=False))
+    far = _days_out(20)
+    public_client.rule_repo.create(_working_hours_rule(far))
+
+    resp = _book(public_client, "intro-call", f"{far}T09:30:00Z")
+
+    assert resp.status_code == 409
+    assert resp.json()["error"]["message"] == public_booking_module._SLOT_NO_LONGER_AVAILABLE
+    assert list(public_client.appt_repo._appointments.values()) == []
+
+
+def test_a_booking_inside_the_types_horizon_books(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link(require_email_confirmation=False))
+    near = _days_out(5)
+    public_client.rule_repo.create(_working_hours_rule(near))
+
+    assert _book(public_client, "intro-call", f"{near}T09:30:00Z").status_code == 201
+
+
+def test_the_card_names_the_last_bookable_date_from_the_stricter_horizon(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    link_repo.create(_link())
+    public_client.policy["max_horizon_days"] = 7
+
+    body = public_client.get("/api/public/booking-links/intro-call").json()
+
+    assert body["bookable_through"] == _days_out(7)
 
 
 # ------------------------------------------------------------- public: booking
@@ -2551,6 +2627,7 @@ def test_card_says_whether_the_practice_takes_insurance(
         "captcha_site_key",
         "slot",
         "accepts_insurance",
+        "bookable_through",
     }
 
 

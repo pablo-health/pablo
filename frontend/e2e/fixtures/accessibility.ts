@@ -21,3 +21,9 @@ export async function expectNoAccessibilityViolations(page: Page): Promise<void>
 
   expect(summary).toEqual([])
 }
+
+/** Fail on any text below AA contrast, listing the elements that fall short. */
+export async function expectReadableContrast(page: Page): Promise<void> {
+  const { violations } = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze()
+  expect(violations.flatMap(({ nodes }) => nodes.map(({ target }) => target))).toEqual([])
+}

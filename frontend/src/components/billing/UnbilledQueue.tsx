@@ -127,7 +127,11 @@ function QueueRow({ item, timeZone }: { item: UnbilledSessionItem; timeZone: str
 
       <div className="flex shrink-0 items-center gap-2">
         <span className="text-sm font-medium text-neutral-900">
-          {item.amount_cents !== null ? formatCents(item.amount_cents, item.currency) : "No rate set"}
+          {item.amount_cents !== null
+            ? formatCents(item.amount_cents, item.currency)
+            : item.rate_hidden
+              ? "Rate not shown"
+              : "No rate set"}
         </span>
         {filed && claim && (
           <Link href={`/dashboard/billing/claims/${claim.id}`} data-testid="queue-claim-link">

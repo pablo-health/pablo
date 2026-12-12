@@ -75,6 +75,7 @@ os.environ.setdefault("ENVIRONMENT", "development")
 _TENANT_EMAIL = "e2e-cross-clinician-body@example.com"
 _AVERY = "a7e1c0de-0000-4000-8000-0000000000a3"
 _BLAKE = "b1a4e0de-0000-4000-8000-0000000000b4"
+_ELSEWHERE = "e15e0de0-0000-4000-8000-0000000000e5"  # a clinician of another practice
 _NOW = datetime(2026, 6, 1, 15, 0, tzinfo=UTC)
 # Each seeded appointment gets its own hour: a clinician's live bookings may
 # not overlap, and the practice outlives a single test.
@@ -575,6 +576,11 @@ def world(
     monkeypatch.setattr("app.routes.patient_payments.stripe_request", stripe.stripe_request)
     monkeypatch.setattr("app.payments.charge.payment_intent_request", stripe.payment_intent_request)
 
+    # Both sign in with the practice's one address, which membership is read by.
+    monkeypatch.setattr(
+        "app.groups.service.practice_clinicians", lambda _session, _schema: [_AVERY, _BLAKE]
+    )
+
     fastapi_app.dependency_overrides[get_current_user_id] = lambda: caller.user.id
     fastapi_app.dependency_overrides[get_current_user] = _user_now
     fastapi_app.dependency_overrides[get_current_user_no_mfa] = _user_now
@@ -931,8 +937,9 @@ def _reply_in_reply_to(w: _World) -> _Built:
 
 def _charge_appointment(w: _World) -> _Built:
     a, b = w.seed.avery, w.seed.blake
-    control_appt = w.appointment(_AVERY)
-    target = w.appointment(_AVERY)
+    priced = w.appointment_type(_AVERY, fee_cents=15000)
+    control_appt = w.appointment(_AVERY, priced)
+    target = w.appointment(_AVERY, priced)
 
     def body(appt: str) -> dict[str, Any]:
         return {"kind": "session", "amount_cents": 15000, "appointment_id": appt}
@@ -1059,6 +1066,46 @@ def _linked_record(
     return build
 
 
+def _group(w: _World, who: str, *members: str) -> str:
+    gid = w.via_api(
+        who, "POST", "/api/groups", {"name": "Group", "weekday": 2, "start_time": "06:00"}
+    )
+    for patient in members:
+        added = w.client.post(f"/api/groups/{gid}/members", json={"patient_id": patient})
+        assert added.status_code == 200, added.text
+    return gid
+
+
+def _group_member(w: _World) -> _Built:
+    avery_group, blake_group = _group(w, _AVERY), _group(w, _BLAKE)
+    ctl = _Request(
+        "POST", f"/api/groups/{avery_group}/members", {"patient_id": w.seed.avery.patient}
+    )
+    return (
+        ctl,
+        lambda foreign: _Request(
+            "POST", f"/api/groups/{blake_group}/members", {"patient_id": foreign}
+        ),
+        w.seed.avery.patient,
+        [],
+    )
+
+
+def _group_leaders(w: _World) -> _Built:
+    # Avery's group has no member, so the control gives Blake no access to Xavier.
+    avery_group = _group(w, _AVERY)
+    blake_group = _group(w, _BLAKE, w.seed.blake.patient)
+    ctl = _Request("PATCH", f"/api/groups/{avery_group}", {"leader_ids": [_AVERY, _BLAKE]})
+    return (
+        ctl,
+        lambda foreign: _Request(
+            "PATCH", f"/api/groups/{blake_group}", {"leader_ids": [_BLAKE, foreign]}
+        ),
+        _ELSEWHERE,
+        [blake_group],
+    )
+
+
 def _intake_correction(w: _World) -> _Built:
     a, b = w.seed.avery, w.seed.blake
     control_form, control_item = w.intake_form(_AVERY)
@@ -1174,6 +1221,9 @@ _CASES = (
         "POST /api/patients/{patient_id}/diagnostic-assessments",
         _linked_record("diagnostic-assessments", _assessment_body, "appointment_id"),
     ),
+    _Case("group_member_patient", "POST /api/groups/{group_id}/members", _group_member),
+    # A leader from outside the practice, which Blake cannot reach either.
+    _Case("group_leader_ids", "PATCH /api/groups/{group_id}", _group_leaders),
     _Case(
         "intake_correction",
         "POST /api/patients/{patient_id}/intake-assignments/{assignment_id}/request-correction",

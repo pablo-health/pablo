@@ -81,10 +81,19 @@ export interface PatientSlot {
   duration_minutes: number
 }
 
+/** One day's openings, and the furthest day ahead the window they were listed in reaches. */
+export interface PatientSlotPage {
+  slots: PatientSlot[]
+  maxHorizonDays: number
+}
+
 /** A kind of appointment the practice lets its patients book. */
 export interface PatientBookableType {
   name: string
   duration_minutes: number
+  /** The window a booking of this type answers to: the stricter of the type's and the practice's. */
+  min_notice_hours: number
+  max_horizon_days: number
 }
 
 /**
@@ -214,16 +223,28 @@ export async function getPatientSlots(args: {
   token: string
   date: string
   durationMinutes?: number
-}): Promise<PatientApiResult<PatientSlot[]>> {
+  /** A self-bookable type's name: the openings are then that type's, inside its window. */
+  sessionType?: string
+  /** The appointment being moved: its own type's window, as the reschedule applies it. */
+  appointmentId?: string
+}): Promise<PatientApiResult<PatientSlotPage>> {
   const query = new URLSearchParams({ date: args.date })
   if (args.durationMinutes !== undefined) {
     query.set("duration_minutes", String(args.durationMinutes))
   }
-  const result = await patientFetch<{ data: PatientSlot[] }>(
+  if (args.sessionType !== undefined) {
+    query.set("session_type", args.sessionType)
+  }
+  if (args.appointmentId !== undefined) {
+    query.set("appointment_id", args.appointmentId)
+  }
+  const result = await patientFetch<{ data: PatientSlot[]; max_horizon_days: number }>(
     `/api/patient/booking/slots?${query.toString()}`,
     { token: args.token },
   )
-  return result.ok ? { ok: true, data: result.data.data } : result
+  return result.ok
+    ? { ok: true, data: { slots: result.data.data, maxHorizonDays: result.data.max_horizon_days } }
+    : result
 }
 
 /**

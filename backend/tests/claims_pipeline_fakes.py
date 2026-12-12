@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+import pytest
 from app.claims.clearinghouse import ClearinghouseNotFoundError
 from app.claims.events import (
     ClaimEvent,
@@ -47,6 +48,8 @@ from app.repositories.remittance_hold import InMemoryRemittanceHoldRepository
 from tests.claims_fixtures import BUILT_AT, PAYER_ROW_ID, USER_ID, claim, line
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from app.models.claims import Claim
     from sqlalchemy.orm import Session
 
@@ -403,3 +406,11 @@ def make_harness(*, now: datetime = NOW, principal: str = USER_ID) -> PipelineHa
 def restore_listeners() -> None:
     clear_claim_event_listeners()
     register_claim_event_listener(compliance_reminder_listener)
+
+
+@pytest.fixture(name="harness")
+def harness_fixture() -> Iterator[PipelineHarness]:
+    """The pipeline on fakes, its event listeners restored afterwards."""
+    made = make_harness()
+    yield made
+    restore_listeners()
