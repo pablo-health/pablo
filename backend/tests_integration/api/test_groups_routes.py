@@ -244,6 +244,32 @@ class TestMeetings:
         other = api.get("/api/dashboard/summary", params=params).json()["today_group_sessions"]
         assert group["id"] not in {s["group_id"] for s in other}
 
+    def test_a_today_range_wider_than_two_days_lists_and_writes_no_meetings(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        # 5am, an hour no other test's group meets at.
+        group = _create(api, acting, _A, starts_on=_NEXT_WEEK.isoformat(), start_time="05:00")
+        day = datetime.combine(_NEXT_WEEK, time(0), tzinfo=_NY)
+        params = {
+            "today_start": day.isoformat(),
+            "today_end": (day + timedelta(days=3650)).isoformat(),
+            "week_start": day.isoformat(),
+            "week_end": (day + timedelta(days=7)).isoformat(),
+        }
+        summary = api.get("/api/dashboard/summary", params=params)
+        assert summary.status_code == 200, summary.text
+        assert summary.json()["today_group_sessions"] == []
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            count = conn.execute(
+                text("SELECT count(*) FROM group_sessions WHERE group_id = CAST(:g AS uuid)"),
+                {"g": group["id"]},
+            ).scalar_one()
+        assert count == 0
+        params["today_end"] = (day + timedelta(days=1)).isoformat()
+        one_day = api.get("/api/dashboard/summary", params=params).json()["today_group_sessions"]
+        assert group["id"] in {s["group_id"] for s in one_day}
+
     def test_an_appointment_over_a_meeting_the_clinician_leads_is_refused(
         self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
     ) -> None:

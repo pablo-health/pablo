@@ -21,7 +21,7 @@ audited; the chart audits the proposals when it is opened. Today's group
 meetings are audited ``group_viewed``, as the calendar's read of them is.
 """
 
-from datetime import datetime, tzinfo
+from datetime import datetime, timedelta, tzinfo
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
@@ -59,6 +59,8 @@ router = APIRouter()
 
 # Rows shown inline on the dashboard; the rest live on the Review worklist.
 AWAITING_REVIEW_LIMIT = 5
+# A "today" range longer than this lists no group meetings (a DST day is 25 hours).
+TODAY_MAX = timedelta(days=2)
 
 
 class AwaitingReviewItem(BaseModel):
@@ -132,13 +134,12 @@ def get_dashboard_summary(
     )
     pending_chart_updates_total = proposals.count_patients_with_pending(user.id)
 
+    # Listing meetings writes them, so only a day-sized range is read here.
     today_groups: list[CalendarGroupSession] = []
-    if groups:
-        today_groups = calendar_sessions(
-            groups,
-            datetime.fromisoformat(_to_utc(today_start, tz)),
-            datetime.fromisoformat(_to_utc(today_end, tz)),
-        )
+    day_from = datetime.fromisoformat(_to_utc(today_start, tz))
+    day_to = datetime.fromisoformat(_to_utc(today_end, tz))
+    if groups and day_from < day_to <= day_from + TODAY_MAX:
+        today_groups = calendar_sessions(groups, day_from, day_to)
     if today_groups:
         audit.log(
             AuditAction.GROUP_VIEWED,
