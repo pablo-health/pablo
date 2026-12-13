@@ -124,10 +124,8 @@ export function useDeletePatient(token?: string) {
 }
 
 /**
- * Restore a soft-deleted patient (THERAPY-yg2).
- *
- * Invalidates both the live and recently-deleted listings so the patient
- * row hops from the "Recently deleted" tab back to the live tab.
+ * Reactivate an archived patient. Invalidates both listings so the row
+ * moves from Archived back to the live tab.
  */
 export function useRestorePatient(token?: string) {
   return useAuthMutation({

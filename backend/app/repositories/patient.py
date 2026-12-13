@@ -196,42 +196,34 @@ class PatientRepository(ABC):
         pass
 
     @abstractmethod
-    def list_recently_deleted(
-        self,
-        user_id: str,
-        *,
-        window_days: int = 30,
-    ) -> list[tuple[Patient, datetime]]:
-        """List soft-deleted patients still inside the undo window.
+    def list_archived(
+        self, user_id: str, *, page: int = 1, page_size: int = 20
+    ) -> tuple[list[tuple[Patient, datetime]], int]:
+        """One page of archived (soft-deleted) patients and the total count.
 
-        Returns ``(patient, deleted_at)`` pairs for patients whose
-        ``deleted_at`` is non-NULL and within the last ``window_days``.
-        Used by the ``include_deleted=recent`` listing path that powers
-        the "Recently deleted" UI tab (THERAPY-yg2). After
-        ``window_days`` rows remain on disk until the day-30 hard-purge
-        cron (THERAPY-cgy) physically removes them, but they no longer
-        appear in this listing. ``deleted_at`` is returned out-of-band
-        because it does not live on the ``Patient`` dataclass — only
-        the soft-delete-aware paths need it.
+        Returns ``(patient, deleted_at)`` pairs, sorted by name, for every
+        soft-deleted patient the caller may see; an archived row stays until
+        the hard-purge cron removes it after the audit retention period.
+        ``deleted_at`` is returned out-of-band because it does not live on the
+        ``Patient`` dataclass.
         """
         pass
 
     @abstractmethod
-    def restore(self, patient_id: str, user_id: str, *, window_days: int = 30) -> Patient | None:
+    def restore(
+        self, patient_id: str, user_id: str, *, window_days: int | None = None
+    ) -> Patient | None:
         """Undo a soft-delete by clearing ``deleted_at``.
 
-        Returns the restored ``Patient`` on success, ``None`` if the
-        patient is not soft-deleted, not owned by ``user_id``, or its
-        ``deleted_at`` is already past the ``window_days`` cutoff (in
-        which case the row is awaiting hard-purge and must not be
-        revived).
+        Returns the restored ``Patient``, or ``None`` if the patient is not
+        soft-deleted, not owned by ``user_id``, or (when ``window_days`` is
+        given) was deleted ``window_days`` or more ago. Without a window an
+        archived patient can be restored until it is purged.
 
-        Cascade order mirrors ``delete()``: clears ``deleted_at`` on
-        the patient and on its therapy sessions / notes that were
-        cascaded by the original soft-delete. Session numbers are
-        preserved — ``get_session_number_for_patient`` deliberately
-        ignores ``deleted_at`` so numbering stays stable across the
-        delete/restore cycle (THERAPY-nyb).
+        Cascade mirrors ``delete()``: the therapy sessions and notes the
+        original soft-delete stamped come back with the patient. Session
+        numbers are preserved (``get_session_number_for_patient`` ignores
+        ``deleted_at``).
         """
         pass
 
@@ -243,7 +235,7 @@ class PatientRepository(ABC):
 
         Sets ``chart_closed_at = NOW()`` and ``chart_closure_reason`` on
         the patient row. Orthogonal to soft-delete: chart closure does
-        NOT advance the day-30 hard-purge clock and does NOT hide the
+        NOT start the hard-purge clock and does NOT hide the
         row from list/get reads. Returns the updated patient, or
         ``None`` if not found / not owned / soft-deleted.
         """
@@ -444,35 +436,32 @@ class InMemoryPatientRepository(PatientRepository):
         self._deleted_at[patient_id] = utc_now()
         return True
 
-    def list_recently_deleted(
-        self,
-        user_id: str,
-        *,
-        window_days: int = 30,
-    ) -> list[tuple[Patient, datetime]]:
-        """List soft-deleted patients still inside the undo window."""
-        cutoff = utc_now() - timedelta(days=window_days)
+    def list_archived(
+        self, user_id: str, *, page: int = 1, page_size: int = 20
+    ) -> tuple[list[tuple[Patient, datetime]], int]:
+        """One page of archived patients and the total count."""
         rows = [
             (self._patients[pid], stamp)
             for pid, stamp in self._deleted_at.items()
             if pid in self._patients
             and self._patients[pid].status != "pending"
             and self._can_access(pid, user_id)
-            and stamp > cutoff
         ]
         rows.sort(key=lambda pair: (pair[0].last_name_lower, pair[0].first_name_lower))
-        return rows
+        start = (page - 1) * page_size
+        return rows[start : start + page_size], len(rows)
 
-    def restore(self, patient_id: str, user_id: str, *, window_days: int = 30) -> Patient | None:
-        """Undo a soft-delete if still inside the undo window."""
+    def restore(
+        self, patient_id: str, user_id: str, *, window_days: int | None = None
+    ) -> Patient | None:
+        """Undo a soft-delete, inside ``window_days`` when one is given."""
         patient = self._patients.get(patient_id)
         if patient is None or not self._can_access(patient_id, user_id):
             return None
         stamp = self._deleted_at.get(patient_id)
         if stamp is None:
             return None
-        cutoff = utc_now() - timedelta(days=window_days)
-        if stamp <= cutoff:
+        if window_days is not None and stamp <= utc_now() - timedelta(days=window_days):
             return None
         del self._deleted_at[patient_id]
         return patient

@@ -129,12 +129,10 @@ export async function updateAllergies(
 }
 
 /**
- * Delete a patient and all their sessions.
- *
- * Soft-delete that enters the 30-day undo window (THERAPY-yg2). Backend
- * requires `acknowledged_retention_obligation: true` in the request body
+ * Archive a patient and their sessions (a soft-delete; the chart is kept
+ * and can be reactivated until the retention purge). Backend requires `acknowledged_retention_obligation: true` in the request body
  * (THERAPY-9ig); pass the user's attestation through from the delete
- * confirmation modal.
+ * archive confirmation.
  *
  * @param patientId - Patient ID
  * @param acknowledgedRetentionObligation - User attestation that they have
@@ -159,8 +157,7 @@ export async function deletePatient(
 }
 
 /**
- * Restore a soft-deleted patient inside the 30-day undo window
- * (THERAPY-yg2).
+ * Reactivate an archived (soft-deleted) patient. There is no window.
  *
  * Reverses a prior `deletePatient` call: clears `deleted_at` on the
  * patient and on the therapy sessions / notes that were cascaded with
@@ -170,9 +167,8 @@ export async function deletePatient(
  * @param patientId - Patient ID
  * @param token - Optional auth token for server-side calls
  * @returns The restored patient (with `deleted_at: null`)
- * @throws ApiError with code "NOT_FOUND" if the patient is not
- *   soft-deleted, doesn't belong to the caller, or is past the 30-day
- *   undo window (already awaiting hard-purge).
+ * @throws ApiError with code "NOT_FOUND" if the patient is not archived
+ *   or doesn't belong to the caller.
  */
 export async function restorePatient(
   patientId: string,
