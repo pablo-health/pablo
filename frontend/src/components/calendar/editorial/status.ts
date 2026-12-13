@@ -10,6 +10,7 @@ import {
   SkipForward,
   type LucideIcon,
 } from "lucide-react"
+import type { GroupSessionStatus } from "@/types/groups"
 import type { AppointmentResponse, AppointmentStatus } from "@/types/scheduling"
 
 /**
@@ -93,6 +94,29 @@ export function calendarShowing(
   return appointment.status === "cancelled" && appointment.skipped
     ? "skipped"
     : appointment.status
+}
+
+const GROUP_SHOWING: Record<GroupSessionStatus, CalendarShowing> = {
+  scheduled: "confirmed",
+  in_progress: "confirmed",
+  ended: "completed",
+  cancelled: "cancelled",
+}
+
+const GROUP_LABELS: Record<GroupSessionStatus, string> = {
+  scheduled: "Scheduled",
+  in_progress: "In progress",
+  ended: "Ended",
+  cancelled: "Cancelled",
+}
+
+/** The appointment status a group meeting shows as: its colours and its filter. */
+export function groupShowing(status: GroupSessionStatus): CalendarShowing {
+  return GROUP_SHOWING[status] ?? "confirmed"
+}
+
+export function groupStatusMeta(status: GroupSessionStatus): EditorialStatusMeta {
+  return { ...editorialStatusMeta(groupShowing(status)), label: GROUP_LABELS[status] ?? status }
 }
 
 /**

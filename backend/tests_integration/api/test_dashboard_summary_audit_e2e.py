@@ -157,6 +157,7 @@ def e2e_client(
         InMemoryNotesRepository,
     )
     from app.repositories.postgres.audit import PostgresAuditRepository
+    from app.routes.groups import practice_group_service
     from app.routes.scheduling import get_scheduling_service
     from app.routes.sessions import (
         get_notes_repository as get_sessions_notes_repository,
@@ -197,6 +198,8 @@ def e2e_client(
         practice_schema="practice",
     )
     fastapi_app.dependency_overrides[get_audit_service] = _audit_service
+    # No groups here: the audit this pins is the sessions', not group_viewed.
+    fastapi_app.dependency_overrides[practice_group_service] = lambda: None
 
     try:
         yield TestClient(fastapi_app)

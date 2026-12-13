@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { screen } from "@testing-library/react"
+import { screen, within } from "@testing-library/react"
+import type { CalendarGroupSession } from "@/types/groups"
 import type { AppointmentResponse } from "@/types/scheduling"
 import { renderWithProviders } from "@/test/renderWithProviders"
 import { TodayPanel, formatLastVisit } from "../TodayPanel"
@@ -93,6 +94,85 @@ describe("TodayPanel", () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
+  })
+
+  it("lists a group's meeting in time order among the appointments", () => {
+    const meeting: CalendarGroupSession = {
+      id: "s1",
+      group_id: "g1",
+      // 6 PM in New York, between the two appointments.
+      start_at: "2026-05-07T22:00:00Z",
+      end_at: "2026-05-07T23:30:00Z",
+      status: "scheduled",
+      group_name: "Tuesday group",
+      place: "in_person",
+      room: "Room 2",
+      present_count: 0,
+      active_count: 8,
+    }
+    useDashboardSummary.mockReturnValue({
+      data: {
+        today_appointments: [
+          makeAppointment({
+            id: "late",
+            title: "Late client",
+            start_at: "2026-05-07T23:45:00Z",
+            end_at: "2026-05-08T00:35:00Z",
+          }),
+          makeAppointment({ id: "early", title: "Early client" }),
+        ],
+        today_group_sessions: [meeting],
+        last_visit_by_patient: {},
+      },
+      isLoading: false,
+    })
+
+    renderPanel()
+
+    const rows = screen.getAllByRole("listitem")
+    expect(rows.map((r) => r.textContent?.match(/Early client|Tuesday group|Late client/)?.[0])).toEqual(
+      ["Early client", "Tuesday group", "Late client"],
+    )
+    const group = within(rows[1])
+    expect(group.getByText("6:00 PM")).toBeInTheDocument()
+    expect(group.getByText(/90 min · 8 members · Room 2/)).toBeInTheDocument()
+    expect(group.getByRole("link", { name: "Start session" })).toHaveAttribute(
+      "href",
+      "/dashboard/groups/g1/sessions/s1",
+    )
+  })
+
+  it("does not count the day empty while a group meets", () => {
+    useDashboardSummary.mockReturnValue({
+      data: {
+        today_appointments: [],
+        today_group_sessions: [
+          {
+            id: "s1",
+            group_id: "g1",
+            start_at: "2026-05-07T22:00:00Z",
+            end_at: "2026-05-07T23:30:00Z",
+            status: "ended",
+            group_name: "Tuesday group",
+            place: "video",
+            room: null,
+            present_count: 6,
+            active_count: 8,
+          },
+        ],
+        last_visit_by_patient: {},
+      },
+      isLoading: false,
+    })
+
+    renderPanel()
+
+    expect(screen.queryByText(/no sessions today/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/6 of 8 members · Video/)).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      "/dashboard/groups/g1/sessions/s1",
+    )
   })
 
   it("shows the empty state with Pablo when there are no appointments", () => {

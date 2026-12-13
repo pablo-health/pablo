@@ -27,6 +27,8 @@ export interface Group {
   weekday: number
   /** "HH:MM:SS" on the group's own calendar. */
   start_time: string
+  /** The zone `weekday` and `start_time` are kept in, e.g. "America/New_York". */
+  time_zone: string
   duration_minutes: number
   starts_on: string
   ends_on: string | null
@@ -60,6 +62,23 @@ export interface GroupSession {
   start_at: string
   end_at: string
   status: string
+}
+
+export type GroupSessionStatus = "scheduled" | "in_progress" | "ended" | "cancelled"
+
+/** One meeting as the calendar and Today show it. */
+export interface CalendarGroupSession extends GroupSession {
+  status: GroupSessionStatus
+  group_name: string
+  place: GroupPlace
+  room: string | null
+  /** Members marked present or late. */
+  present_count: number
+  active_count: number
+}
+
+export interface GroupSessions {
+  sessions: CalendarGroupSession[]
 }
 
 export interface GroupDetail extends Group {

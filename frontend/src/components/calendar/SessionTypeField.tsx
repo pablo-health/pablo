@@ -2,6 +2,7 @@
 
 "use client"
 
+import Link from "next/link"
 import type { SessionType } from "@/types/scheduling"
 
 const SESSION_TYPES: { value: SessionType; label: string }[] = [
@@ -12,10 +13,11 @@ const SESSION_TYPES: { value: SessionType; label: string }[] = [
 export const SESSION_TYPE_LABELS: Record<string, string> = Object.fromEntries(
   SESSION_TYPES.map((s) => [s.value, s.label]),
 )
-// One appointment holds one person today, so a shared session is booked per person.
+// One appointment holds one person, so a couple is booked per person. A group
+// meets as one session of its own, set up in Groups; "Group" stays only on an
+// appointment booked that way before.
 const SESSION_TYPE_HINTS: Record<string, string> = {
   couples: "Book the second person as their own appointment at this time.",
-  group: "Book each member as their own appointment at this time.",
 }
 
 /** The session-type segmented control and the booking hint under it. */
@@ -27,6 +29,8 @@ export function SessionTypeField({
   onChange: (value: SessionType) => void
 }) {
   const hint = SESSION_TYPE_HINTS[sessionType]
+  const options =
+    sessionType === "group" ? SESSION_TYPES : SESSION_TYPES.filter((s) => s.value !== "group")
   return (
     <>
       <div
@@ -38,7 +42,7 @@ export function SessionTypeField({
           backgroundColor: "var(--ed-field-bg)",
         }}
       >
-        {SESSION_TYPES.map((s) => {
+        {options.map((s) => {
           const active = sessionType === s.value
           return (
             <button
@@ -58,11 +62,17 @@ export function SessionTypeField({
           )
         })}
       </div>
-      {hint && (
-        <p className="mt-1.5 text-[12px]" style={{ color: "var(--ed-ink-soft)" }}>
-          {hint}
-        </p>
-      )}
+      <p className="mt-1.5 text-[12px]" style={{ color: "var(--ed-ink-soft)" }}>
+        {hint ?? (
+          <>
+            For a group,{" "}
+            <Link href="/dashboard/groups/new" className="underline underline-offset-2">
+              set it up in Groups
+            </Link>
+            .
+          </>
+        )}
+      </p>
     </>
   )
 }
