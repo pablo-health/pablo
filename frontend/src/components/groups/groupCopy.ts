@@ -2,8 +2,15 @@
 
 /** Words the groups screens share: kinds, places, the weekly time, and attendance labels. */
 
-import { civilDate } from "@/lib/dates"
-import type { AttendanceMark, AttendanceStatus, Group, GroupKind } from "@/types/groups"
+import { zonedInstant } from "@/components/calendar/editorial/schedule"
+import { civilDate, clockToMinutes } from "@/lib/dates"
+import type {
+  AttendanceMark,
+  AttendanceStatus,
+  CalendarGroupSession,
+  Group,
+  GroupKind,
+} from "@/types/groups"
 
 export const KINDS: { value: GroupKind; label: string; notes: string }[] = [
   { value: "therapy", label: "Therapy", notes: "A shared summary and a short note for each member." },
@@ -43,24 +50,38 @@ export function weeklyTime(group: Pick<Group, "weekday" | "start_time">): string
   return `${WEEKDAYS[group.weekday]}s at ${clockTime(group.start_time)}`
 }
 
-/** The date of the next meeting from `now`, or null when the group has ended or runs out. */
+/** The next meeting from `now` on the group's own calendar, or null when the group has ended or runs out. */
 export function nextMeeting(
-  group: Pick<Group, "status" | "weekday" | "start_time" | "starts_on" | "ends_on">,
+  group: Pick<Group, "status" | "weekday" | "start_time" | "starts_on" | "ends_on" | "time_zone">,
   now: Date,
 ): Date | null {
   if (group.status === "ended") return null
-  const [h, m] = group.start_time.split(":").map(Number)
-  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m)
-  if (civilDate(day) < group.starts_on) {
-    const [y, mo, d] = group.starts_on.split("-").map(Number)
-    day.setFullYear(y, mo - 1, d)
+  const minute = clockToMinutes(group.start_time) ?? 0
+  const today = civilDate(now, group.time_zone)
+  const first = today < group.starts_on ? group.starts_on : today
+  // A week and a day: today's meeting may already have started.
+  for (let i = 0; i < 8; i++) {
+    const [y, m, d] = first.split("-").map(Number)
+    const day = new Date(Date.UTC(y, m - 1, d + i))
+    // JS weeks start on Sunday; the API's start on Monday.
+    if ((day.getUTCDay() + 6) % 7 !== group.weekday) continue
+    const date = day.toISOString().slice(0, 10)
+    const at = new Date(zonedInstant(date, minute, group.time_zone))
+    if (at < now) continue
+    return group.ends_on && date > group.ends_on ? null : at
   }
-  // JS weeks start on Sunday; the API's start on Monday.
-  while ((day.getDay() + 6) % 7 !== group.weekday || day < now) {
-    day.setDate(day.getDate() + 1)
-  }
-  if (group.ends_on && civilDate(day) > group.ends_on) return null
-  return day
+  return null
+}
+
+/** "6 of 8 members" once marks exist, "8 members" before; `short` drops the word. */
+export function memberCount(
+  session: Pick<CalendarGroupSession, "status" | "present_count" | "active_count">,
+  short = false,
+): string {
+  const word = short ? "" : session.active_count === 1 ? " member" : " members"
+  return session.status === "scheduled"
+    ? `${session.active_count}${word}`
+    : `${session.present_count} of ${session.active_count}${word}`
 }
 
 export const MARK_WORDS: Record<AttendanceStatus, string> = {

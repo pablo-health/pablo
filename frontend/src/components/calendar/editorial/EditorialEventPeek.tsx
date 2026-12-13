@@ -44,12 +44,7 @@ function clampedPosition(anchorRect: DOMRect): { left: number; top: number } {
   )
 }
 
-/**
- * Lightweight appointment detail popover shown on a single click. Closes on
- * outside pointerdown or Escape; the Edit button hands off to the edit flow.
- * On mount, focus moves to the dialog; on unmount, focus returns to the
- * element that was active when the peek opened.
- */
+/** Appointment details on a single click; the Edit button hands off to the edit flow. */
 export function EditorialEventPeek({
   appointment,
   patientName,
@@ -59,10 +54,6 @@ export function EditorialEventPeek({
   onResolveGoogleChange,
   googleChangePending,
 }: EditorialEventPeekProps) {
-  const ref = useRef<HTMLDivElement>(null)
-  // Capture the element that had focus before the peek opened so we can
-  // restore it on close/unmount.
-  const priorFocusRef = useRef<Element | null>(null)
   const showing = calendarShowing(appointment)
   const meta = editorialStatusMeta(showing)
   const statusLabel =
@@ -80,10 +71,129 @@ export function EditorialEventPeek({
   // stored values could contain javascript:/data: click-exec vectors.
   const isWebLink = /^https?:\/\//i.test(appointment.video_link ?? "")
 
+  return (
+    <PeekFrame
+      label={`${patientName ?? appointment.title} appointment details`}
+      title={patientName ?? appointment.title}
+      rail={meta.rail}
+      anchorRect={anchorRect}
+      onClose={onClose}
+    >
+      <span
+        className="mt-2 inline-block rounded-full px-2.5 py-1 text-[11.5px] font-semibold"
+        style={{ backgroundColor: meta.bg, color: meta.fg }}
+      >
+        {statusLabel}
+      </span>
+
+      <div
+        className="mt-4 flex flex-col gap-2.5 text-[14px]"
+        style={{ color: "var(--ed-ink-muted)" }}
+      >
+        <PeekRow icon={<CalendarDays className="h-[15px] w-[15px]" />}>
+          {format(start, "EEEE, MMM d")} · {format(start, "h:mm")} –{" "}
+          {format(end, "h:mm a")}
+        </PeekRow>
+        <PeekRow icon={<SessionIcon className="h-[15px] w-[15px]" />}>
+          {sessionLabel} · {appointment.duration_minutes} min
+        </PeekRow>
+        {appointment.recurring_appointment_id && (
+          <PeekRow icon={<Repeat className="h-[15px] w-[15px]" />}>
+            Part of a repeating series
+          </PeekRow>
+        )}
+        {appointment.video_link && (
+          <PeekRow icon={<Video className="h-[15px] w-[15px]" />}>
+            {isWebLink ? (
+              <a
+                href={appointment.video_link}
+                target="_blank"
+                rel="noreferrer"
+                className="break-all underline-offset-2 hover:underline"
+                style={{ color: "var(--ed-accent)" }}
+              >
+                {appointment.video_link}
+              </a>
+            ) : (
+              <span className="break-all">{appointment.video_link}</span>
+            )}
+          </PeekRow>
+        )}
+      </div>
+
+      {onResolveGoogleChange && (
+        <GoogleChangeNotice
+          appointment={appointment}
+          onResolve={onResolveGoogleChange}
+          pending={googleChangePending}
+        />
+      )}
+
+      <div className="mt-5 flex items-center justify-end gap-2.5">
+        <span
+          className="mr-auto text-[11.5px] italic"
+          style={{ color: "var(--ed-ink-soft)" }}
+        >
+          Tip: double-click to edit
+        </span>
+        {isWebLink && appointment.video_link && (
+          // Offered whenever there is a room, not only inside the patient's
+          // join window: a clinician opening the room early is how the room
+          // is ready when somebody arrives.
+          <a
+            href={appointment.video_link}
+            target="_blank"
+            rel="noreferrer"
+            data-testid="appointment-peek-start"
+            className="rounded-full px-4 py-2 text-[13px] font-bold"
+            style={{
+              border: "1px solid var(--ed-cta-bg)",
+              color: "var(--ed-cta-bg)",
+            }}
+          >
+            Start
+          </a>
+        )}
+        <button
+          type="button"
+          onClick={() => onEdit(appointment)}
+          className="rounded-full px-4 py-2 text-[13px] font-bold"
+          style={{
+            backgroundColor: "var(--ed-cta-bg)",
+            color: "var(--ed-cta-fg)",
+          }}
+        >
+          Edit
+        </button>
+      </div>
+    </PeekFrame>
+  )
+}
+
+/**
+ * The peek's popover: anchored beside the clicked block, closed on an outside
+ * pointerdown or Escape. Focus moves in on open and back to the block on close.
+ */
+export function PeekFrame({
+  label,
+  title,
+  rail,
+  anchorRect,
+  onClose,
+  children,
+}: {
+  label: string
+  title: string
+  rail: string
+  anchorRect: DOMRect
+  onClose: () => void
+  children: React.ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const priorFocusRef = useRef<Element | null>(null)
+
   useEffect(() => {
     priorFocusRef.current = document.activeElement
-    // Move focus into the dialog on open so screen readers and keyboard users
-    // are dropped into the correct context.
     ref.current?.focus()
 
     const handlePointerDown = (e: PointerEvent) => {
@@ -97,7 +207,6 @@ export function EditorialEventPeek({
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown)
       window.removeEventListener("keydown", handleKeyDown)
-      // Restore focus to the triggering element on close.
       if (
         priorFocusRef.current &&
         typeof (priorFocusRef.current as HTMLElement).focus === "function"
@@ -113,7 +222,7 @@ export function EditorialEventPeek({
     <div
       ref={ref}
       role="dialog"
-      aria-label={`${patientName ?? appointment.title} appointment details`}
+      aria-label={label}
       // tabIndex so the dialog itself is focusable for the focus-on-open.
       tabIndex={-1}
       className="ed-dialog-in fixed z-[80] overflow-hidden rounded-2xl outline-none"
@@ -127,14 +236,14 @@ export function EditorialEventPeek({
         border: "1px solid var(--ed-hairline-strong)",
       }}
     >
-      <div style={{ height: 4, backgroundColor: meta.rail }} aria-hidden />
+      <div style={{ height: 4, backgroundColor: rail }} aria-hidden />
       <div className="p-5">
         <div className="flex items-start justify-between gap-3">
           <h3
             className="font-display text-[18px] font-semibold leading-snug"
             style={{ color: "var(--ed-ink)" }}
           >
-            {patientName ?? appointment.title}
+            {title}
           </h3>
           <button
             type="button"
@@ -146,100 +255,13 @@ export function EditorialEventPeek({
             <X className="h-4 w-4" />
           </button>
         </div>
-
-        <span
-          className="mt-2 inline-block rounded-full px-2.5 py-1 text-[11.5px] font-semibold"
-          style={{ backgroundColor: meta.bg, color: meta.fg }}
-        >
-          {statusLabel}
-        </span>
-
-        <div
-          className="mt-4 flex flex-col gap-2.5 text-[14px]"
-          style={{ color: "var(--ed-ink-muted)" }}
-        >
-          <PeekRow icon={<CalendarDays className="h-[15px] w-[15px]" />}>
-            {format(start, "EEEE, MMM d")} · {format(start, "h:mm")} –{" "}
-            {format(end, "h:mm a")}
-          </PeekRow>
-          <PeekRow icon={<SessionIcon className="h-[15px] w-[15px]" />}>
-            {sessionLabel} · {appointment.duration_minutes} min
-          </PeekRow>
-          {appointment.recurring_appointment_id && (
-            <PeekRow icon={<Repeat className="h-[15px] w-[15px]" />}>
-              Part of a repeating series
-            </PeekRow>
-          )}
-          {appointment.video_link && (
-            <PeekRow icon={<Video className="h-[15px] w-[15px]" />}>
-              {isWebLink ? (
-                <a
-                  href={appointment.video_link}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="break-all underline-offset-2 hover:underline"
-                  style={{ color: "var(--ed-accent)" }}
-                >
-                  {appointment.video_link}
-                </a>
-              ) : (
-                <span className="break-all">{appointment.video_link}</span>
-              )}
-            </PeekRow>
-          )}
-        </div>
-
-        {onResolveGoogleChange && (
-          <GoogleChangeNotice
-            appointment={appointment}
-            onResolve={onResolveGoogleChange}
-            pending={googleChangePending}
-          />
-        )}
-
-        <div className="mt-5 flex items-center justify-end gap-2.5">
-          <span
-            className="mr-auto text-[11.5px] italic"
-            style={{ color: "var(--ed-ink-soft)" }}
-          >
-            Tip: double-click to edit
-          </span>
-          {isWebLink && appointment.video_link && (
-            // Offered whenever there is a room, not only inside the patient's
-            // join window: a clinician opening the room early is how the room
-            // is ready when somebody arrives.
-            <a
-              href={appointment.video_link}
-              target="_blank"
-              rel="noreferrer"
-              data-testid="appointment-peek-start"
-              className="rounded-full px-4 py-2 text-[13px] font-bold"
-              style={{
-                border: "1px solid var(--ed-cta-bg)",
-                color: "var(--ed-cta-bg)",
-              }}
-            >
-              Start
-            </a>
-          )}
-          <button
-            type="button"
-            onClick={() => onEdit(appointment)}
-            className="rounded-full px-4 py-2 text-[13px] font-bold"
-            style={{
-              backgroundColor: "var(--ed-cta-bg)",
-              color: "var(--ed-cta-fg)",
-            }}
-          >
-            Edit
-          </button>
-        </div>
+        {children}
       </div>
     </div>
   )
 }
 
-function PeekRow({
+export function PeekRow({
   icon,
   children,
 }: {

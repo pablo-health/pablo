@@ -8,6 +8,7 @@ import {
   createGroup,
   endGroup,
   getGroup,
+  listGroupSessions,
   listGroups,
   removeGroupMember,
   updateGroup,
@@ -19,9 +20,12 @@ import type {
   GroupList,
   UpdateGroupRequest,
 } from "@/types/groups"
+import { withCalendarFreshness } from "./calendarFreshness"
+import { withDashboard } from "./dashboardFreshness"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
 
-const afterWrite = [queryKeys.groups.list()] as const
+// The list, every range of meetings on the calendar, and Today.
+const afterWrite = withDashboard([queryKeys.groups.list(), queryKeys.groups.allSessions()])
 
 // Every write answers with the whole group, so the home page shows it at once.
 function keep(data: GroupDetail, _vars: unknown, queryClient: QueryClient) {
@@ -33,6 +37,17 @@ export function useGroups() {
     queryKey: queryKeys.groups.list(),
     queryFn: () => listGroups(),
   })
+}
+
+/** The meetings of groups the clinician leads in a range, for the calendar. */
+export function useGroupSessions(start: string, end: string) {
+  return useAuthQuery(
+    withCalendarFreshness({
+      queryKey: queryKeys.groups.sessions({ start, end }),
+      queryFn: () => listGroupSessions(start, end),
+      staleTime: 60 * 1000,
+    }),
+  )
 }
 
 export function useGroup(groupId: string) {

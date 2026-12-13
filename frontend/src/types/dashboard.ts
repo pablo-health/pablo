@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
+import type { CalendarGroupSession } from "@/types/groups"
 import type { AppointmentResponse } from "@/types/scheduling"
 import type { SessionStatus } from "@/types/sessions"
 
@@ -15,6 +16,8 @@ export interface AwaitingReviewItem {
 /** Aggregate payload backing the dashboard panels in a single request. */
 export interface DashboardSummary {
   today_appointments: AppointmentResponse[]
+  /** Today's meetings of the groups the clinician leads. */
+  today_group_sessions: CalendarGroupSession[]
   /** patient_id -> last session date (ISO), for today's appointment patients only. */
   last_visit_by_patient: Record<string, string | null>
   week_confirmed_count: number

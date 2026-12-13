@@ -513,6 +513,9 @@ const baseQueryKeys = {
     all: ["groups"] as const,
     list: () => [...baseQueryKeys.groups.all, "list"] as const,
     detail: (groupId: string) => [...baseQueryKeys.groups.all, "detail", groupId] as const,
+    allSessions: () => [...baseQueryKeys.groups.all, "sessions"] as const,
+    sessions: (params: { start: string; end: string }) =>
+      [...baseQueryKeys.groups.allSessions(), params] as const,
   },
 
   // Away dates a colleague asked the clinician to cover

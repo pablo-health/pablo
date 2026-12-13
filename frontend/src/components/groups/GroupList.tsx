@@ -15,6 +15,7 @@ function nextLine(group: Group, now: Date): string {
   const next = nextMeeting(group, now)
   if (!next) return "No more sessions"
   return next.toLocaleString(undefined, {
+    timeZone: group.time_zone,
     weekday: "short",
     month: "short",
     day: "numeric",
