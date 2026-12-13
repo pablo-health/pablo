@@ -23,14 +23,14 @@ from sqlalchemy import select
 from ..api_errors import ConflictError, ForbiddenError, NotFoundError, UnprocessableEntityError
 from ..away.service import clinician_zone
 from ..db import read_once_as
-from ..db.group_session_models import GroupRow
+from ..db.group_session_models import GroupRow, GroupSessionRow
 from ..db.models import AppointmentRow, AppointmentTypeRow, PatientClinicianRow
 from ..models.enums import ClinicianRole
 from ..permissions.clinician_roles import ClinicianAction, caller_is_owner_or_admin, for_clients
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.patient_clinicians import expire, grant, live_grants
-from .repository import GroupRepository
+from .repository import Attendance, GroupRepository
 from .schedule import Meeting, Weekly, meetings
 
 if TYPE_CHECKING:
@@ -302,6 +302,100 @@ class GroupService:
                     code="LEADER_BOOKED",
                 )
 
+    # -- running a meeting ------------------------------------------------
+
+    def meeting(
+        self, group_id: str, session_id: str, *, lock: bool = False
+    ) -> tuple[GroupRow, dict[str, str], GroupSessionRow]:
+        """The group, its leaders and one of its meetings, when the caller may run it; else 404."""
+        group, leaders = self.open(group_id)
+        row = self.repo.session_of(group.id, session_id, lock=lock)
+        if row is None:
+            raise NotFoundError("Group session not found", code="GROUP_SESSION_NOT_FOUND")
+        return group, leaders, row
+
+    def roll(self, group_id: str, session_id: str, leaders: dict[str, str]) -> list[Attendance]:
+        """Each active member with their mark (None when unmarked), then the marked who left."""
+        marks = self.repo.attendance(session_id, leaders)
+        active = [m for m in self.repo.members(group_id, leaders) if m.status == "active"]
+        roll = [
+            marks.pop(m.patient_id, Attendance(m.patient_id, m.name, None, None, None))
+            for m in active
+        ]
+        return roll + sorted(marks.values(), key=lambda a: a.name)
+
+    def start(self, group_id: str, session_id: str) -> GroupSessionRow:
+        _, _, row = self.meeting(group_id, session_id, lock=True)
+        if row.status not in ("scheduled", "in_progress"):
+            raise ConflictError(f"This session is {row.status}", code="SESSION_NOT_SCHEDULED")
+        row.status = "in_progress"
+        self.session.flush()
+        return row
+
+    def mark(
+        self, group_id: str, session_id: str, patient_id: str, status: str, now: datetime
+    ) -> bool:
+        """Set one member's mark; False when it already was (a second Late keeps its time)."""
+        group, leaders, row = self.meeting(group_id, session_id, lock=True)
+        self._require_open(row)
+        roll = {a.patient_id: a for a in self.roll(group.id, row.id, leaders)}
+        before = roll.get(patient_id)
+        if before is None:
+            raise NotFoundError("This client is not in the group", code="NOT_A_MEMBER")
+        if before.status == status:
+            return False
+        self._write_mark(row.id, patient_id, leaders, status, now)
+        return True
+
+    def everyone_here(self, group_id: str, session_id: str, now: datetime) -> list[str]:
+        """Mark present every active member without a mark; returns them. Never overwrites."""
+        group, leaders, row = self.meeting(group_id, session_id, lock=True)
+        self._require_open(row)
+        unmarked = [a.patient_id for a in self.roll(group.id, row.id, leaders) if a.status is None]
+        for patient_id in unmarked:
+            self._write_mark(row.id, patient_id, leaders, "present", now)
+        return unmarked
+
+    def end_meeting(self, group_id: str, session_id: str) -> GroupSessionRow:
+        """In progress to ended; 409 naming each member still unmarked."""
+        group, leaders, row = self.meeting(group_id, session_id, lock=True)
+        if row.status == "ended":
+            return row
+        if row.status != "in_progress":
+            raise ConflictError("Start the session first", code="SESSION_NOT_STARTED")
+        unmarked = [a for a in self.roll(group.id, row.id, leaders) if a.status is None]
+        if unmarked:
+            raise ConflictError(
+                "Mark who came before ending: " + ", ".join(a.name for a in unmarked),
+                code="ATTENDANCE_INCOMPLETE",
+                details={
+                    "unmarked": [{"patient_id": a.patient_id, "name": a.name} for a in unmarked]
+                },
+            )
+        row.status = "ended"
+        self.session.flush()
+        return row
+
+    def _write_mark(
+        self, session_id: str, patient_id: str, leaders: dict[str, str], status: str, now: datetime
+    ) -> None:
+        held = live_grants(self.session, list(leaders), patient_id)
+        writer = next((leader for leader in leaders if leader in held), None)
+        if writer is None:
+            raise ConflictError(
+                "No leader of this group has access to this client", code="NO_LEADER_ACCESS"
+            )
+        self.repo.set_mark(
+            session_id,
+            patient_id,
+            writer,
+            status=status,
+            arrived_at=now if status == "late" else None,
+            excused_source="clinician" if status == "excused" else None,
+            marked_by=self.user.id,
+            marked_at=now,
+        )
+
     # -- checks -----------------------------------------------------------
 
     def _leaders(self, ids: Iterable[uuid.UUID]) -> dict[str, str]:
@@ -334,6 +428,11 @@ class GroupService:
             raise UnprocessableEntityError(
                 "The last date is before the first", code="ENDS_BEFORE_START"
             )
+
+    @staticmethod
+    def _require_open(row: GroupSessionRow) -> None:
+        if row.status not in ("scheduled", "in_progress"):
+            raise ConflictError(f"This session is {row.status}", code="SESSION_CLOSED")
 
     @staticmethod
     def _require_active(group: GroupRow) -> None:
