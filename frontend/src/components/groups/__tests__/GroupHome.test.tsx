@@ -93,7 +93,7 @@ describe("GroupHome", () => {
     const rows = await screen.findAllByTestId("roster-member")
 
     expect(within(rows[0]).getByTestId("attendance-label")).toHaveTextContent("8 in a row")
-    expect(within(rows[1]).getByTestId("attendance-label")).toHaveTextContent("Missed the last 2")
+    expect(within(rows[1]).getByTestId("attendance-label")).toHaveTextContent("Missed the last 3")
 
     const shapes = within(rows[1]).getAllByRole("img")
     expect(shapes.map((s) => s.getAttribute("aria-label")?.split(": ")[1])).toEqual([
