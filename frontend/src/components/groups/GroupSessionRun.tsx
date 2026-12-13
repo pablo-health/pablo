@@ -17,12 +17,12 @@ import { useChangeGroupSession, useGroupSession } from "@/hooks/useGroupSession"
 import { ApiError } from "@/lib/api/client"
 import {
   ATTENDANCE_INCOMPLETE,
-  type AttendanceStatus,
   type GroupSessionRun as Run,
   type SessionMember,
 } from "@/lib/api/groups"
 import { formatTime } from "@/lib/dates"
 import { cn } from "@/lib/utils"
+import type { AttendanceStatus } from "@/types/groups"
 
 const PILLS: { status: AttendanceStatus; label: string }[] = [
   { status: "present", label: "Present" },

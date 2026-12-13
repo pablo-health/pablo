@@ -27,4 +27,13 @@ describe("clinicianNavigation", () => {
     const notes = clinicianNavigation.find((item) => item.href === "/dashboard/sessions")
     expect(notes?.name).toBe("Notes to sign")
   })
+
+  it("puts Groups right after Clients, shown to everyone", () => {
+    const hrefs = clinicianNavigation.map((item) => item.href)
+    expect(hrefs[hrefs.indexOf("/dashboard/patients") + 1]).toBe("/dashboard/groups")
+    const groups = clinicianNavigation.find((item) => item.href === "/dashboard/groups")
+    expect(groups?.name).toBe("Groups")
+    expect(groups?.requiresFlag).toBeUndefined()
+    expect(groups?.requiresCapability).toBeUndefined()
+  })
 })

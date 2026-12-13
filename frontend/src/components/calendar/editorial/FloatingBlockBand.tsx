@@ -5,8 +5,7 @@
 import { useEffect, useRef, useState } from "react"
 import { format, isSameDay, isToday } from "date-fns"
 import type { FloatingBlock } from "@/types/availability"
-import { browserTimeZone, clockToMinutes, todayCivilDate } from "@/lib/dates"
-import { formatClockTime } from "@/lib/workingHours"
+import { browserTimeZone, civilDate, clockToMinutes, todayCivilDate } from "@/lib/dates"
 import { minutesSinceMidnight } from "./dateUtils"
 import { zonedInstant } from "./schedule"
 import { clampToViewport } from "./viewportClamp"
@@ -38,7 +37,7 @@ interface FloatingBlockLayerProps {
   actions: FloatingBlockActions
 }
 
-/** An instant on the practice's own clock, "HH:MM", for the time field. */
+/** An instant on the practice's own clock, "HH:MM", as onMoveTo takes it. */
 function practiceClock(iso: string, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -233,7 +232,12 @@ function FloatingBlockMenu({
   onClose: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const [moveTo, setMoveTo] = useState(() => practiceClock(block.start!, timeZone))
+  // The menu reads the grid's clock (the device's), like the band, so the
+  // clinician types what they see; onMoveTo still takes the practice's clock.
+  const [moveTo, setMoveTo] = useState(() => format(new Date(block.start!), "HH:mm"))
+  const [offDay, setOffDay] = useState(false)
+  const windowTime = (clock: string) =>
+    format(new Date(zonedInstant(block.date, clockToMinutes(clock) ?? 0, timeZone)), "h:mm a")
 
   useEffect(() => {
     const handlePointerDown = (e: PointerEvent) => {
@@ -281,7 +285,7 @@ function FloatingBlockMenu({
         <div className="text-[11.5px]" style={{ color: "var(--ed-ink-soft)" }}>
           {block.state === "pinned"
             ? "Set for this day"
-            : `Between ${formatClockTime(block.window_start)} and ${formatClockTime(block.window_end)}`}
+            : `Between ${windowTime(block.window_start)} and ${windowTime(block.window_end)}`}
         </div>
       </div>
 
@@ -307,7 +311,16 @@ function FloatingBlockMenu({
         className="flex items-center gap-2 px-1.5 pb-1 pt-1"
         onSubmit={(event) => {
           event.preventDefault()
-          if (/^\d{2}:\d{2}$/.test(moveTo)) act(() => actions.onMoveTo(block, moveTo))
+          if (!/^\d{2}:\d{2}$/.test(moveTo)) return
+          const at = new Date(day)
+          at.setHours(0, clockToMinutes(moveTo) ?? 0, 0, 0)
+          // With the zones far apart, a time on this column can be another
+          // practice date, which would move a different day's block.
+          if (civilDate(at, timeZone) !== block.date) {
+            setOffDay(true)
+            return
+          }
+          act(() => actions.onMoveTo(block, practiceClock(at.toISOString(), timeZone)))
         }}
       >
         <label className="text-[12px]" htmlFor={`move-${block.rule_id}`}>
@@ -317,7 +330,10 @@ function FloatingBlockMenu({
           id={`move-${block.rule_id}`}
           type="time"
           value={moveTo}
-          onChange={(event) => setMoveTo(event.target.value)}
+          onChange={(event) => {
+            setMoveTo(event.target.value)
+            setOffDay(false)
+          }}
           className="min-w-0 flex-1 rounded-md px-1.5 py-1 text-[12.5px]"
           style={{
             backgroundColor: "var(--ed-field-bg)",
@@ -333,6 +349,11 @@ function FloatingBlockMenu({
           Move
         </button>
       </form>
+      {offDay && (
+        <p role="alert" className="px-1.5 pb-1 text-[11.5px]" style={{ color: "var(--ed-ink-soft)" }}>
+          Pick a time on this day
+        </p>
+      )}
     </div>
   )
 }

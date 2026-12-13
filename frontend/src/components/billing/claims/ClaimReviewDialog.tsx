@@ -106,7 +106,10 @@ interface ReviewBodyProps {
 function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: ReviewBodyProps) {
   const build = useBuildClaim()
   const validate = useValidateClaim()
-  const [claimId, setClaimId] = useState<string | undefined>(existingClaimId)
+  // Read once, at open: the queue's refetch hands the row the draft this
+  // dialog is building, and re-running the build on that would cancel it.
+  const [openedOn] = useState(existingClaimId)
+  const [claimId, setClaimId] = useState<string | undefined>(openedOn)
   const [failure, setFailure] = useState<string | null>(null)
   const [blocked, setBlocked] = useState<ClaimFinding[] | null>(null)
   const [filed, setFiled] = useState(false)
@@ -126,7 +129,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
   }
 
   useEffect(() => {
-    if (existingClaimId) return
+    if (openedOn) return
     let cancelled = false
     buildClaim({ appointmentId })
       .then((built) => {
@@ -143,7 +146,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
     return () => {
       cancelled = true
     }
-  }, [existingClaimId, appointmentId, buildClaim])
+  }, [openedOn, appointmentId, buildClaim])
 
   async function handleFile() {
     if (!claimId) return

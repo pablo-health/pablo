@@ -508,6 +508,13 @@ const baseQueryKeys = {
       [...baseQueryKeys.away.all, "coverageActivity", periodId] as const,
   },
 
+  // Groups the clinician leads (or every group, for an admin), and one group's home
+  groups: {
+    all: ["groups"] as const,
+    list: () => [...baseQueryKeys.groups.all, "list"] as const,
+    detail: (groupId: string) => [...baseQueryKeys.groups.all, "detail", groupId] as const,
+  },
+
   // Away dates a colleague asked the clinician to cover
   covering: {
     all: ["covering"] as const,

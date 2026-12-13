@@ -9,6 +9,7 @@ import {
   Pill,
   Settings,
   Users,
+  UsersRound,
 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { navExtensions } from "./sidebarExtensions.extensions"
@@ -72,6 +73,8 @@ const baseClinicianNavigation: NavItem[] = [
   { name: "Inbox", href: "/dashboard/inbox", icon: Inbox, badge: "inbox" },
   { name: "Calendar", href: "/dashboard/calendar", icon: Calendar },
   { name: "{People}", href: "/dashboard/patients", icon: Users },
+  // Its own item: a group is neither a client nor an appointment.
+  { name: "Groups", href: "/dashboard/groups", icon: UsersRound },
   { name: "Notes to sign", href: "/dashboard/sessions", icon: ClipboardCheck },
   // Only a deployment that serves the portal's refills module has requests
   // to answer, so the item is dark until FEATURES_ENABLED names it.

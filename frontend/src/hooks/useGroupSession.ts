@@ -10,10 +10,10 @@ import {
   markAttendance,
   markEveryoneHere,
   startGroupSession,
-  type AttendanceStatus,
   type GroupSessionRun,
 } from "@/lib/api/groups"
 import { queryKeys } from "@/lib/api/queryKeys"
+import type { AttendanceStatus } from "@/types/groups"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
 
 export function useGroupSession(groupId: string, sessionId: string) {
