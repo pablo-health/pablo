@@ -380,20 +380,6 @@ def _run(service: GroupService, group_id: uuid.UUID, session_id: uuid.UUID) -> R
     )
 
 
-def _audit_session(
-    audit: AuditService, service: GroupService, request: Request, gid: uuid.UUID, run: RunSession
-) -> None:
-    """Starting or ending a meeting is a change to its group."""
-    audit.log(
-        AuditAction.GROUP_UPDATED,
-        service.user,
-        request,
-        resource_type=ResourceType.GROUP,
-        resource_id=str(gid),
-        changes={"group_session_id": run.id, "status": run.status},
-    )
-
-
 @router.get("/{group_id}/sessions/{session_id}")
 def get_group_session(
     group_id: uuid.UUID,
@@ -428,7 +414,14 @@ def start_group_session(
 ) -> RunSession:
     service.start(str(group_id), str(session_id))
     result = _run(service, group_id, session_id)
-    _audit_session(audit, service, http_request, group_id, result)
+    audit.log(  # starting or ending a meeting is a change to its group
+        AuditAction.GROUP_UPDATED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=str(group_id),
+        changes={"group_session_id": result.id, "status": result.status},
+    )
     return result
 
 
@@ -488,5 +481,12 @@ def end_group_session(
     """409 ATTENDANCE_INCOMPLETE, with ``details.unmarked``, while any member is unmarked."""
     service.end_meeting(str(group_id), str(session_id))
     result = _run(service, group_id, session_id)
-    _audit_session(audit, service, http_request, group_id, result)
+    audit.log(  # starting or ending a meeting is a change to its group
+        AuditAction.GROUP_UPDATED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=str(group_id),
+        changes={"group_session_id": result.id, "status": result.status},
+    )
     return result
