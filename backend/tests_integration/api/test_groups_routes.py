@@ -304,6 +304,33 @@ class TestMeetings:
         )
         assert after_end.status_code == 201, after_end.text
 
+    def test_a_meeting_counts_present_and_late_as_there(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        clients = _clients(engine, tenant_schema, 3)
+        # 4am, an hour no other test's group meets at.
+        gid = _create(api, acting, _A, starts_on=_NEXT_WEEK.isoformat(), start_time="04:00")["id"]
+        for pid in clients:
+            _add(api, gid, pid)
+        assert _three_weeks(api, gid)
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            for pid, status in zip(clients, ("present", "late", "absent"), strict=True):
+                conn.execute(
+                    text(
+                        "INSERT INTO group_attendance (group_session_id, patient_id, status, "
+                        "marked_at) SELECT id, CAST(:p AS uuid), :s, now() "
+                        "FROM group_sessions WHERE group_id = CAST(:g AS uuid) "
+                        "ORDER BY start_at LIMIT 1"
+                    ),
+                    {"p": pid, "s": status, "g": gid},
+                )
+        start = datetime.combine(_NEXT_WEEK, time(0), tzinfo=_NY)
+        params = {"start": start.isoformat(), "end": (start + timedelta(days=21)).isoformat()}
+        listed = api.get("/api/groups/sessions", params=params).json()["sessions"]
+        first = min((s for s in listed if s["group_id"] == gid), key=lambda s: s["start_at"])
+        assert (first["present_count"], first["active_count"]) == (2, 3)
+
     def test_ending_a_group_clears_its_unstarted_unmarked_meetings(
         self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
     ) -> None:
