@@ -87,30 +87,31 @@ def _on(conn, schema: str) -> None:
     conn.execute(text(f"SET search_path = {schema}, {PLATFORM_SCHEMA}, public"))
 
 
-def _forced(conn) -> dict[str, bool]:
+def _rls_flags(conn) -> dict[str, tuple[bool, bool]]:
+    """Each table's row security as (enabled, forced)."""
     rows = conn.execute(
         text(
-            "SELECT relname, relforcerowsecurity FROM pg_class"
+            "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class"
             " WHERE relnamespace = current_schema()::regnamespace AND relname = ANY(:t)"
         ),
         {"t": list(_TABLES)},
     )
-    return dict(rows.all())
+    return {name: (enabled, forced) for name, enabled, forced in rows}
 
 
 @contextmanager
 def _unforced(conn) -> Iterator[None]:
     """Read and write as the owner, then put back exactly the flags found."""
-    forced = _forced(conn)
+    flags = _rls_flags(conn)
     for table in _TABLES:
         conn.execute(text(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY"))
     yield
-    for table, was_forced in forced.items():
-        if was_forced:
+    for table, (_, forced) in flags.items():
+        if forced:
             conn.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
 
 
-def _build(engine, *, address: dict[str, str] | None) -> tuple[str, dict[str, bool]]:
+def _build(engine, *, address: dict[str, str] | None) -> tuple[str, dict[str, tuple[bool, bool]]]:
     schema = f"practice_test_locations_{uuid.uuid4().hex[:8]}"
     create_practice_schema(engine, schema)
     with engine.begin() as conn:
@@ -119,7 +120,7 @@ def _build(engine, *, address: dict[str, str] | None) -> tuple[str, dict[str, bo
         cfg.attributes["connection"] = conn
         cfg.attributes["version_table_schema"] = schema
         command.downgrade(cfg, _PARENT)
-        forced = _forced(conn)
+        forced = _rls_flags(conn)
         with _unforced(conn):
             _seed(conn, address)
     return schema, forced
@@ -165,7 +166,7 @@ def _seed(conn, address: dict[str, str] | None) -> None:
 def schemas(engine):
     built: list[str] = []
 
-    def build(address: dict[str, str] | None) -> tuple[str, dict[str, bool]]:
+    def build(address: dict[str, str] | None) -> tuple[str, dict[str, tuple[bool, bool]]]:
         schema, forced = _build(engine, address=address)
         built.append(schema)
         return schema, forced
@@ -224,7 +225,7 @@ def test_the_practice_address_becomes_office_one_and_every_block_is_placed_there
 
     with engine.begin() as conn:
         _on(conn, schema)
-        assert _forced(conn) == forced_before
+        assert _rls_flags(conn) == forced_before
     offices, rules, where = _read(engine, schema)
     assert len(offices) == 1
     office = offices[0]
@@ -281,7 +282,7 @@ def test_downgrade_then_upgrade_returns_the_same_rows(engine, schemas) -> None:
         cfg.attributes["connection"] = conn
         cfg.attributes["version_table_schema"] = schema
         command.downgrade(cfg, _PARENT)
-        assert _forced(conn) == forced_before
+        assert _rls_flags(conn) == forced_before
         with _unforced(conn):
             stripped = {
                 str(r[0]): r[1]
