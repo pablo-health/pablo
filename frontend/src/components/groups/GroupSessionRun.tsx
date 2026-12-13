@@ -65,11 +65,6 @@ export function GroupSessionRun({ groupId, sessionId }: Props) {
       },
     )
 
-  const failure =
-    change.error && !(change.error instanceof ApiError && change.error.code === ATTENDANCE_INCOMPLETE)
-      ? change.error.message
-      : null
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -83,11 +78,6 @@ export function GroupSessionRun({ groupId, sessionId }: Props) {
       {waiting.length > 0 && (
         <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-neutral-900">
           Mark {waiting.map((m) => m.name).join(", ")} to end the session.
-        </p>
-      )}
-      {failure && (
-        <p role="alert" className="text-sm text-red-700">
-          {failure}
         </p>
       )}
 

@@ -2,7 +2,9 @@
 
 "use client"
 
+import { ApiError } from "@/lib/api/client"
 import {
+  ATTENDANCE_INCOMPLETE,
   endGroupSession,
   fetchGroupSession,
   markAttendance,
@@ -27,15 +29,28 @@ export type SessionChange =
   | { kind: "everyone-here" }
   | { kind: "end" }
 
-/** Every change answers with the whole meeting, which replaces the cached one. */
+function send(groupId: string, sessionId: string, change: SessionChange) {
+  if (change.kind === "start") return startGroupSession(groupId, sessionId)
+  if (change.kind === "mark") return markAttendance(groupId, sessionId, change.patientId, change.status)
+  if (change.kind === "everyone-here") return markEveryoneHere(groupId, sessionId)
+  return endGroupSession(groupId, sessionId)
+}
+
+/**
+ * Every change answers with the whole meeting, which replaces the cached one.
+ * A failure shows as the app's toast, except a refused End: the screen asks for the marks itself.
+ */
 export function useChangeGroupSession(groupId: string, sessionId: string) {
   return useAuthMutation<GroupSessionRun, SessionChange>({
-    mutationFn: (change) => {
-      if (change.kind === "start") return startGroupSession(groupId, sessionId)
-      if (change.kind === "mark")
-        return markAttendance(groupId, sessionId, change.patientId, change.status)
-      if (change.kind === "everyone-here") return markEveryoneHere(groupId, sessionId)
-      return endGroupSession(groupId, sessionId)
+    mutationFn: async (change) => {
+      try {
+        return await send(groupId, sessionId, change)
+      } catch (error) {
+        if (error instanceof ApiError && error.code === ATTENDANCE_INCOMPLETE) {
+          error.handledExternally = true
+        }
+        throw error
+      }
     },
     onSuccess: (data, _change, client) =>
       client.setQueryData(queryKeys.groupSession(groupId, sessionId), data),

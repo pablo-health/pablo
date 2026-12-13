@@ -5,7 +5,8 @@
 What each test would catch: Everyone is here overwriting a mark already made
 (an Absent, or a client's own excuse from the portal); a session ended with a
 member unmarked; a late arrival with no time; an owner who treats nobody unable
-to take the roll; and a clinician outside the group reaching a meeting.
+to take the roll; an ended meeting reopened, or showing who joined after it; an
+unaudited view, start or end; and a clinician outside the group reaching a meeting.
 """
 
 from __future__ import annotations
@@ -48,6 +49,20 @@ def _marks(api: TestClient, path: str) -> dict[str, str | None]:
     response = api.get(path)
     assert response.status_code == 200, response.text
     return {m["patient_id"]: m["status"] for m in response.json()["members"]}
+
+
+def _group_audit(engine: Engine, schema: str, action: str, path: str) -> list[dict]:
+    """The *action* rows A can read about the group of the meeting at *path*."""
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        rows = conn.execute(
+            text(
+                "SELECT changes FROM audit_logs WHERE action = :a AND resource_id = :g "
+                "ORDER BY timestamp"
+            ),
+            {"a": action, "g": path.split("/")[3]},
+        )
+        return [row[0] for row in rows]
 
 
 def _excused_in_portal(engine: Engine, schema: str, path: str, pid: str) -> None:
@@ -137,7 +152,9 @@ class TestTakingTheRoll:
 
         present = api.put(f"{path}/attendance/{late}", json={"status": "present"}).json()
         assert next(m for m in present["members"] if m["patient_id"] == late)["arrived_at"] is None
-        api.put(f"{path}/attendance/{unmarked}", json={"status": "excused"})
+        excused = api.put(f"{path}/attendance/{unmarked}", json={"status": "excused"}).json()
+        by_leader = next(m for m in excused["members"] if m["patient_id"] == unmarked)
+        assert by_leader["excused_source"] == "clinician"
         assert _marks(api, path) == {late: "present", unmarked: "excused"}
         assert api.post(f"{path}/end").json()["status"] == "ended"
 
@@ -151,6 +168,55 @@ class TestTakingTheRoll:
         assert refused.json()["error"]["code"] == "NOT_A_MEMBER"
         assert api.put(f"{path}/attendance/{member}", json={"status": "gone"}).status_code == 422
         assert _marks(api, path) == {member: None}
+
+
+class TestAfterTheMeeting:
+    def test_the_roll_keeps_who_left_and_an_ended_one_stays_as_it_was(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        stays, leaves, joins_later = groups._clients(engine, tenant_schema, 3)
+        path = _meeting(api, acting, 15, [stays, leaves])
+        gid = path.split("/")[3]
+        api.post(f"{path}/start")
+        api.put(f"{path}/attendance/{leaves}", json={"status": "absent"})
+        assert api.delete(f"/api/groups/{gid}/members/{leaves}").status_code == 200
+        assert _marks(api, path) == {stays: None, leaves: "absent"}
+
+        api.post(f"{path}/everyone-here")
+        assert api.post(f"{path}/end").json()["status"] == "ended"
+        groups._add(api, gid, joins_later)
+        assert _marks(api, path) == {stays: "present", leaves: "absent"}
+
+        closed = api.post(f"{path}/everyone-here")
+        assert (closed.status_code, closed.json()["error"]["code"]) == (409, "SESSION_CLOSED")
+        reopened = api.post(f"{path}/start")
+        assert (reopened.status_code, reopened.json()["error"]["code"]) == (
+            409,
+            "SESSION_NOT_SCHEDULED",
+        )
+        assert api.get(path).json()["status"] == "ended"
+        assert _marks(api, path) == {stays: "present", leaves: "absent"}
+
+    def test_viewing_is_audited_and_start_and_end_once_each(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        (pid,) = groups._clients(engine, tenant_schema, 1)
+        path = _meeting(api, acting, 16, [pid])
+        sid = path.rsplit("/", 1)[1]
+        api.get(path)
+        for _ in range(2):
+            assert api.post(f"{path}/start").status_code == 200
+        api.put(f"{path}/attendance/{pid}", json={"status": "present"})
+        for _ in range(2):
+            assert api.post(f"{path}/end").status_code == 200
+
+        viewed = _group_audit(engine, tenant_schema, "group_viewed", path)
+        assert {"group_session_id": sid, "patient_ids": [pid]} in viewed
+        updated = _group_audit(engine, tenant_schema, "group_updated", path)
+        assert [c["status"] for c in updated if c.get("group_session_id") == sid] == [
+            "in_progress",
+            "ended",
+        ]
 
 
 class TestWhoMay:

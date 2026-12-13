@@ -375,7 +375,7 @@ def _run(service: GroupService, group_id: uuid.UUID, session_id: uuid.UUID) -> R
                 arrived_at=a.arrived_at,
                 excused_source=a.excused_source,
             )
-            for a in service.roll(group.id, row.id, leaders)
+            for a in service.roll(group.id, row, leaders)
         ],
     )
 
@@ -412,16 +412,17 @@ def start_group_session(
     service: GroupService = Depends(get_group_service),
     audit: AuditService = Depends(get_audit_service),
 ) -> RunSession:
-    service.start(str(group_id), str(session_id))
+    started = service.start(str(group_id), str(session_id))
     result = _run(service, group_id, session_id)
-    audit.log(  # starting or ending a meeting is a change to its group
-        AuditAction.GROUP_UPDATED,
-        service.user,
-        http_request,
-        resource_type=ResourceType.GROUP,
-        resource_id=str(group_id),
-        changes={"group_session_id": result.id, "status": result.status},
-    )
+    if started:  # starting or ending a meeting is a change to its group; a repeat is none
+        audit.log(
+            AuditAction.GROUP_UPDATED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.GROUP,
+            resource_id=str(group_id),
+            changes={"group_session_id": result.id, "status": result.status},
+        )
     return result
 
 
@@ -479,14 +480,15 @@ def end_group_session(
     audit: AuditService = Depends(get_audit_service),
 ) -> RunSession:
     """409 ATTENDANCE_INCOMPLETE, with ``details.unmarked``, while any member is unmarked."""
-    service.end_meeting(str(group_id), str(session_id))
+    ended = service.end_meeting(str(group_id), str(session_id))
     result = _run(service, group_id, session_id)
-    audit.log(  # starting or ending a meeting is a change to its group
-        AuditAction.GROUP_UPDATED,
-        service.user,
-        http_request,
-        resource_type=ResourceType.GROUP,
-        resource_id=str(group_id),
-        changes={"group_session_id": result.id, "status": result.status},
-    )
+    if ended:  # starting or ending a meeting is a change to its group; a repeat is none
+        audit.log(
+            AuditAction.GROUP_UPDATED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.GROUP,
+            resource_id=str(group_id),
+            changes={"group_session_id": result.id, "status": result.status},
+        )
     return result
