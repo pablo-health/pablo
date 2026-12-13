@@ -77,7 +77,7 @@ jobs:
             ${{ env.REGISTRY }}/backend:${{ github.sha }}
             ${{ env.REGISTRY }}/backend:main
           cache-from: type=gha,scope=oss-backend
-          cache-to: type=gha,mode=max,scope=oss-backend
+          cache-to: type=gha,mode=max,scope=oss-backend,ignore-error=true
           # SBOM + SLSA provenance attestations attach to the image in
           # Artifact Registry. Lets us answer "what's in this prod image,
           # and where did it come from" without rebuilding.
@@ -124,7 +124,7 @@ jobs:
             ${{ env.REGISTRY }}/frontend:${{ github.sha }}
             ${{ env.REGISTRY }}/frontend:main
           cache-from: type=gha,scope=oss-frontend
-          cache-to: type=gha,mode=max,scope=oss-frontend
+          cache-to: type=gha,mode=max,scope=oss-frontend,ignore-error=true
           sbom: true
           provenance: mode=max
 
@@ -163,7 +163,7 @@ jobs:
             ${{ env.REGISTRY }}/pentest:${{ github.sha }}
             ${{ env.REGISTRY }}/pentest:main
           cache-from: type=gha,scope=oss-pentest
-          cache-to: type=gha,mode=max,scope=oss-pentest
+          cache-to: type=gha,mode=max,scope=oss-pentest,ignore-error=true
           sbom: true
           provenance: mode=max
 
