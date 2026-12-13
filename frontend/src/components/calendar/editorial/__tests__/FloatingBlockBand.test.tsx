@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-import { describe, it, expect, vi } from "vitest"
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { addDays, format, startOfDay } from "date-fns"
 import type { FloatingBlock } from "@/types/availability"
 import { FloatingBlockLayer, type FloatingBlockActions } from "../FloatingBlockBand"
+import { zonedInstant } from "../schedule"
 
 /** The test's own zone, so the practice's clock and the grid's agree. */
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -191,5 +192,67 @@ describe("FloatingBlockLayer", () => {
     fireEvent.click(screen.getByTestId("floating-block"))
     fireEvent.click(screen.getByRole("button", { name: "Skip this day" }))
     expect(acts.onSkip).not.toHaveBeenCalled()
+  })
+})
+
+describe("FloatingBlockLayer with the device and the practice in different zones", () => {
+  // The device is in Los Angeles; the practice keeps New York's clock, 3 hours ahead.
+  const PRACTICE = "America/New_York"
+  const machineTimeZone = process.env.TZ
+  beforeAll(() => {
+    process.env.TZ = "America/Los_Angeles"
+  })
+  afterAll(() => {
+    if (machineTimeZone === undefined) delete process.env.TZ
+    else process.env.TZ = machineTimeZone
+  })
+
+  const practiceAt = (hours: number, minutes = 0) =>
+    new Date(zonedInstant(DATE, hours * 60 + minutes, PRACTICE)).toISOString()
+
+  function openMenu() {
+    const acts = actions()
+    render(
+      <FloatingBlockLayer
+        day={new Date(`${DATE}T00:00:00`)}
+        blocks={[block({ start: practiceAt(12, 15), end: practiceAt(13, 15) })]}
+        dayStart={DAY_START}
+        rowHeightPx={ROW_PX}
+        timeZone={PRACTICE}
+        actions={acts}
+      />,
+    )
+    const band = screen.getByTestId("floating-block")
+    fireEvent.click(band)
+    return { acts, band, field: screen.getByLabelText("Move to") }
+  }
+
+  it("shows the band, the window and the time field on the device's clock", () => {
+    const { band, field } = openMenu()
+    expect(band).toHaveTextContent("9:15 – 10:15 AM")
+    expect(screen.getByRole("dialog")).toHaveTextContent("Between 8:30 AM and 11:00 AM")
+    expect(field).toHaveValue("09:15")
+  })
+
+  it("moves the block to the practice's time for what was typed", () => {
+    const { acts, field } = openMenu()
+    fireEvent.change(field, { target: { value: "16:00" } })
+    fireEvent.click(screen.getByRole("button", { name: "Move" }))
+    expect(acts.onMoveTo).toHaveBeenCalledWith(expect.objectContaining({ date: DATE }), "19:00")
+  })
+
+  it("sends nothing for a time that is another day for the practice", () => {
+    const { acts, field } = openMenu()
+    // 9:30 PM here is 12:30 AM the next day in New York.
+    fireEvent.change(field, { target: { value: "21:30" } })
+    fireEvent.click(screen.getByRole("button", { name: "Move" }))
+    expect(acts.onMoveTo).not.toHaveBeenCalled()
+    expect(screen.getByRole("alert")).toHaveTextContent("Pick a time on this day")
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+
+    fireEvent.change(field, { target: { value: "20:30" } })
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Move" }))
+    expect(acts.onMoveTo).toHaveBeenCalledWith(expect.anything(), "23:30")
   })
 })
