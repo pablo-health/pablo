@@ -80,6 +80,28 @@ describe("ClaimReviewDialog", () => {
     expect(mockBuild).not.toHaveBeenCalled()
   })
 
+  it("still shows the claim when the queue hands it the draft mid-build", async () => {
+    // The build invalidates the queue, whose refetched row carries the new
+    // draft's id back into the dialog before the build's own answer lands.
+    let answer: (built: { id: string }) => void = () => {}
+    mockBuild.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const { rerender } = renderOpen()
+    await waitFor(() => expect(mockBuild).toHaveBeenCalledTimes(1))
+    rerender(
+      <ClaimReviewDialog
+        open
+        onOpenChange={() => {}}
+        appointmentId="appt-1"
+        patientName="Ada Early"
+        claimId="claim-1"
+      />,
+    )
+    await act(async () => answer({ id: "claim-1" }))
+    expect(await screen.findByText("Claim 88659891")).toBeInTheDocument()
+    expect(screen.getByTestId("review-and-file")).toBeEnabled()
+    expect(mockBuild).toHaveBeenCalledTimes(1)
+  })
+
   it("files the claim and reads Queued to send, never Sent", async () => {
     mockValidate.mockResolvedValue({ claim: claimDetail({ state: "validated" }), findings: [] })
     renderOpen()

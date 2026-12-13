@@ -12,13 +12,14 @@
  */
 
 import AxeBuilder from "@axe-core/playwright"
-import type { APIRequestContext, Locator, Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { expectReadableContrast } from "../fixtures/accessibility"
 import { expect, test } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
+import { giveBlankForm } from "../fixtures/intake"
 import { givePortalInvitation, openPortalSection, signInToPortal } from "../fixtures/portal"
 import { givePatient } from "../fixtures/scenarios"
-import { fixtureFile, sendToUploadTarget, toInputFile, type UploadTarget } from "../fixtures/upload"
+import { fixtureFile, toInputFile } from "../fixtures/upload"
 
 interface IntakeVersion {
   id: string
@@ -34,11 +35,6 @@ interface Assignment {
   id: string
 }
 
-interface InitBlankForm {
-  form_id: string
-  upload: UploadTarget
-}
-
 const PHONE = { width: 390, height: 844 }
 const TAP = 44
 
@@ -49,7 +45,7 @@ const BEFORE = "Have you seen a therapist before?"
 const HOPES = "What would you like to work on?"
 const SLEEP = "How often has trouble sleeping bothered you?"
 
-async function publishPhoneForm(api: ApiClient): Promise<string> {
+async function publishPhoneForm(api: ApiClient, blankFormId: string): Promise<string> {
   const template = await api.post<IntakeTemplate>("/api/intake/templates", {
     name: `On a phone ${Date.now().toString(36)}`,
   })
@@ -63,7 +59,12 @@ async function publishPhoneForm(api: ApiClient): Promise<string> {
         label: CARD,
         config: { sides: "both", collect_fields: true },
       },
-      { key: "records", item_type: "document_request", label: RECORDS, config: {} },
+      {
+        key: "records",
+        item_type: "document_request",
+        label: RECORDS,
+        config: { blank_form_id: blankFormId },
+      },
       {
         key: "heard",
         item_type: "single_choice",
@@ -85,20 +86,6 @@ async function publishPhoneForm(api: ApiClient): Promise<string> {
   )
   expect(published.published_at).not.toBeNull()
   return published.id
-}
-
-/** One of the practice's own blank forms, uploaded and finalized so a question can offer it. */
-async function giveBlankForm(api: ApiClient, request: APIRequestContext): Promise<string> {
-  const file = fixtureFile("records.pdf", "application/pdf")
-  const init = await api.post<InitBlankForm>("/api/intake/blank-forms/init", {
-    title: "Release of records",
-    filename: file.name,
-    mime_type: file.mimeType,
-    size_bytes: file.body.length,
-  })
-  expect(await sendToUploadTarget(request, init.upload, file)).toBeLessThan(300)
-  await api.post(`/api/intake/blank-forms/${init.form_id}/finalize`)
-  return init.form_id
 }
 
 /** A scale, the identity check and both file questions: the renderers with muted text or links. */
@@ -158,6 +145,7 @@ async function expectLabelledInputs(page: Page): Promise<void> {
 test("a form is comfortable to tap on a phone, and its pickers offer the photo library @portal", async ({
   api,
   page,
+  request,
 }) => {
   const stamp = Date.now().toString(36)
   const email = `phone-${stamp}@example.com`
@@ -165,7 +153,7 @@ test("a form is comfortable to tap on a phone, and its pickers offer the photo l
 
   const patient = await givePatient(api, { email, phone, date_of_birth: "1990-05-03" })
   const assignment = await api.post<Assignment>(`/api/patients/${patient.id}/intake-assignments`, {
-    version_id: await publishPhoneForm(api),
+    version_id: await publishPhoneForm(api, await giveBlankForm(api, request)),
   })
 
   await page.setViewportSize(PHONE)
@@ -190,12 +178,23 @@ test("a form is comfortable to tap on a phone, and its pickers offer the photo l
     await expect(page.getByTestId("forms-coverage-fields")).toBeVisible()
     await expectLabelledInputs(page)
     expect(await shortControls(screen)).toEqual([])
+    await page
+      .getByTestId("forms-upload-front-input")
+      .setInputFiles(toInputFile(fixtureFile("insurance-card.png", "image/png")))
+    await expect(page.getByTestId("forms-upload-front-preview")).toBeVisible()
+    expect(await shortControls(screen)).toEqual([])
     await page.getByTestId("forms-continue").click()
   })
 
-  await test.step("the document request names only its button", async () => {
+  await test.step("the document request names only its button; its download and View are a tap tall", async () => {
     await expect(page.getByRole("heading", { name: RECORDS })).toBeVisible()
+    await expect(page.getByTestId("forms-blank-form-download")).toBeVisible()
     await expectLabelledInputs(page)
+    expect(await shortControls(screen)).toEqual([])
+    await page
+      .getByTestId("forms-upload-input")
+      .setInputFiles(toInputFile(fixtureFile("records.pdf", "application/pdf")))
+    await expect(page.getByTestId("forms-upload-preview")).toBeVisible()
     expect(await shortControls(screen)).toEqual([])
     await page.getByTestId("forms-continue").click()
   })
