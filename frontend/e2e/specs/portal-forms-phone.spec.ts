@@ -12,13 +12,14 @@
  */
 
 import AxeBuilder from "@axe-core/playwright"
-import type { APIRequestContext, Locator, Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { expectReadableContrast } from "../fixtures/accessibility"
 import { expect, test } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
+import { giveBlankForm } from "../fixtures/intake"
 import { givePortalInvitation, openPortalSection, signInToPortal } from "../fixtures/portal"
 import { givePatient } from "../fixtures/scenarios"
-import { fixtureFile, sendToUploadTarget, toInputFile, type UploadTarget } from "../fixtures/upload"
+import { fixtureFile, toInputFile } from "../fixtures/upload"
 
 interface IntakeVersion {
   id: string
@@ -32,11 +33,6 @@ interface IntakeTemplate {
 
 interface Assignment {
   id: string
-}
-
-interface InitBlankForm {
-  form_id: string
-  upload: UploadTarget
 }
 
 const PHONE = { width: 390, height: 844 }
@@ -85,20 +81,6 @@ async function publishPhoneForm(api: ApiClient): Promise<string> {
   )
   expect(published.published_at).not.toBeNull()
   return published.id
-}
-
-/** One of the practice's own blank forms, uploaded and finalized so a question can offer it. */
-async function giveBlankForm(api: ApiClient, request: APIRequestContext): Promise<string> {
-  const file = fixtureFile("records.pdf", "application/pdf")
-  const init = await api.post<InitBlankForm>("/api/intake/blank-forms/init", {
-    title: "Release of records",
-    filename: file.name,
-    mime_type: file.mimeType,
-    size_bytes: file.body.length,
-  })
-  expect(await sendToUploadTarget(request, init.upload, file)).toBeLessThan(300)
-  await api.post(`/api/intake/blank-forms/${init.form_id}/finalize`)
-  return init.form_id
 }
 
 /** A scale, the identity check and both file questions: the renderers with muted text or links. */
