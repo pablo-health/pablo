@@ -17,7 +17,8 @@ appointments — so no blind patient-list read and none of its spurious
 disclosure, so each one shown is audited ``session_viewed``. The chart-update
 counts are numbers only, per patient already on today's schedule plus one
 total across the clinician's clients, so they disclose nothing new and are not
-audited; the chart audits the proposals when it is opened.
+audited; the chart audits the proposals when it is opened. Today's group
+meetings are audited ``group_viewed``, as the calendar's read of them is.
 """
 
 from datetime import datetime, tzinfo
@@ -27,8 +28,10 @@ from pydantic import BaseModel
 
 from ..auth.service import require_baa_acceptance
 from ..chart_proposals.dependencies import get_chart_proposal_repository
+from ..groups.service import GroupService
 from ..models import AuditAction, User
 from ..models.enums import SessionStatus
+from ..models.groups import CalendarGroupSession
 from ..models.scheduling import AppointmentResponse
 from ..repositories import (
     ChartProposalRepository,
@@ -36,8 +39,9 @@ from ..repositories import (
     PatientRepository,
     TherapySessionRepository,
 )
-from ..scheduling_engine.services.scheduling import SchedulingService
+from ..scheduling_engine.services.scheduling import SchedulingService, _to_utc
 from ..services import AuditService, get_audit_service
+from .groups import calendar_sessions, practice_group_service
 from .scheduling import (
     _session_status_map,
     _to_response,
@@ -70,6 +74,8 @@ class DashboardSummaryResponse(BaseModel):
     """Everything the dashboard panels need in one payload."""
 
     today_appointments: list[AppointmentResponse]
+    # Today's meetings of the groups the clinician leads, one row each.
+    today_group_sessions: list[CalendarGroupSession]
     # patient_id -> last session date, for the today-appointment patients only.
     last_visit_by_patient: dict[str, datetime | None]
     week_confirmed_count: int
@@ -99,6 +105,7 @@ def get_dashboard_summary(
     proposals: ChartProposalRepository = Depends(get_chart_proposal_repository),
     audit: AuditService = Depends(get_audit_service),
     tz: tzinfo = Depends(get_owner_timezone),
+    groups: GroupService | None = Depends(practice_group_service),
 ) -> DashboardSummaryResponse:
     """Aggregate the clinician dashboard into a single read.
 
@@ -123,6 +130,18 @@ def get_dashboard_summary(
         user.id, today_patient_ids
     )
     pending_chart_updates_total = proposals.count_patients_with_pending(user.id)
+
+    today_groups = (
+        calendar_sessions(
+            groups,
+            audit,
+            request,
+            datetime.fromisoformat(_to_utc(today_start, tz)),
+            datetime.fromisoformat(_to_utc(today_end, tz)),
+        )
+        if groups
+        else []
+    )
 
     # Rest-of-week: only the confirmed count is shown.
     week_appts = scheduling.list_appointments(user.id, week_start, week_end, tz=tz)
@@ -165,6 +184,7 @@ def get_dashboard_summary(
             _to_response(a, session_status=statuses.get(a.session_id) if a.session_id else None)
             for a in today_appts
         ],
+        today_group_sessions=today_groups,
         last_visit_by_patient=last_visit_by_patient,
         week_confirmed_count=week_confirmed_count,
         notes_pending_count=notes_pending_count,

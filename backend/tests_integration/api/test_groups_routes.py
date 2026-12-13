@@ -211,6 +211,29 @@ class TestMeetings:
             ).scalar_one()
         assert count == 4
 
+    def test_today_lists_the_meeting_and_the_group_names_its_zone(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        group = _create(api, acting, _A, starts_on=_NEXT_WEEK.isoformat())
+        assert group["time_zone"] == "America/New_York"
+        day = datetime.combine(_NEXT_WEEK, time(0), tzinfo=_NY)
+        params = {
+            "today_start": day.isoformat(),
+            "today_end": (day + timedelta(days=1)).isoformat(),
+            "week_start": (day + timedelta(days=1)).isoformat(),
+            "week_end": (day + timedelta(days=7)).isoformat(),
+        }
+        summary = api.get("/api/dashboard/summary", params=params)
+        assert summary.status_code == 200, summary.text
+        rows = [s for s in summary.json()["today_group_sessions"] if s["group_id"] == group["id"]]
+        six_pm = datetime.combine(_NEXT_WEEK, time(18), tzinfo=_NY).astimezone(ZoneInfo("UTC"))
+        assert [(r["group_name"], r["start_at"][:16]) for r in rows] == [
+            ("Tuesday group", six_pm.isoformat()[:16])
+        ]
+        acting["id"] = _B
+        other = api.get("/api/dashboard/summary", params=params).json()["today_group_sessions"]
+        assert group["id"] not in {s["group_id"] for s in other}
+
     def test_an_appointment_over_a_meeting_the_clinician_leads_is_refused(
         self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
     ) -> None:
