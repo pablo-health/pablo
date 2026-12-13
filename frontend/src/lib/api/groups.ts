@@ -98,3 +98,4 @@ export function markEveryoneHere(groupId: string, sessionId: string): Promise<Gr
 
 export function endGroupSession(groupId: string, sessionId: string): Promise<GroupSessionRun> {
   return post(`${base(groupId, sessionId)}/end`, {})
+}
