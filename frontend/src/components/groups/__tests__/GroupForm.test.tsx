@@ -15,16 +15,21 @@ const clients = [
   { id: "c2", first_name: "Ben", last_name: "Okafor" },
 ]
 
+const listEnabled = vi.fn()
+
 vi.mock("@/hooks/usePatients", () => ({
-  usePatientList: (_p: unknown, _t: unknown, options: { enabled: boolean }) => ({
-    data: options.enabled ? { data: clients } : undefined,
-  }),
+  usePatientList: (_p: unknown, _t: unknown, options: { enabled: boolean }) => {
+    listEnabled(options.enabled)
+    return { data: options.enabled ? { data: clients } : undefined }
+  },
 }))
 
 vi.mock("@/hooks/useAppointmentTypes", () => ({
   useAppointmentTypes: () => ({
     data: {
       data: [
+        // Sorts before "Group", so only the 90853 code picks the group fee.
+        { name: "Couples", cpt: "90847", default_fee_cents: 12000 },
         { name: "Individual", cpt: "90837", default_fee_cents: 15000 },
         { name: "Group", cpt: "90853", default_fee_cents: 6000 },
       ],
@@ -42,6 +47,7 @@ function search(text: string) {
 describe("GroupForm", () => {
   beforeEach(() => {
     vi.useFakeTimers()
+    listEnabled.mockReset()
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -59,6 +65,10 @@ describe("GroupForm", () => {
     expect(screen.getByTestId("group-kind-notes")).toHaveTextContent(
       "A shared summary and a short note for each member.",
     )
+
+    // Reading the client list records a view of every client on it.
+    expect(listEnabled).toHaveBeenCalled()
+    expect(listEnabled.mock.calls.every(([enabled]) => enabled === false)).toBe(true)
 
     const submit = screen.getByRole("button", { name: "Set up group" })
     expect(submit).toBeDisabled()

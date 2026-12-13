@@ -3,7 +3,7 @@
 /** Setting up sends the group, then each chosen client in the order picked, then opens it. */
 
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import { renderWithProviders } from "@/test/renderWithProviders"
 import { NewGroup } from "../NewGroup"
 
@@ -47,5 +47,18 @@ describe("NewGroup", () => {
       ["g9", "c1"],
       ["g9", "c2"],
     ])
+  })
+
+  it("adds no failure message of its own when the group is refused", async () => {
+    push.mockReset()
+    createGroup.mockRejectedValue(new Error("A leader has an appointment then"))
+    renderWithProviders(<NewGroup />)
+
+    fireEvent.click(screen.getByRole("button", { name: "Set up group" }))
+
+    await waitFor(() => expect(createGroup).toHaveBeenCalled())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(push).not.toHaveBeenCalled()
   })
 })

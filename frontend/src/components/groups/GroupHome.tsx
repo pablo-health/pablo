@@ -11,7 +11,6 @@
 import Link from "next/link"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { useToast } from "@/components/ui/Toast"
 import {
   useAddGroupMember,
   useEndGroup,
@@ -25,8 +24,6 @@ import { GroupForm } from "./GroupForm"
 import { kindLabel, weeklyTime } from "./groupCopy"
 import { MemberPicker } from "./MemberPicker"
 
-const SAVE_FAILED = "That didn't save. Try again."
-
 /** Only the fields that changed, so an edit sends no more than it means. */
 export function changedFields(group: GroupDetail, fields: GroupFields): Partial<GroupFields> {
   return Object.fromEntries(
@@ -35,7 +32,6 @@ export function changedFields(group: GroupDetail, fields: GroupFields): Partial<
 }
 
 export function GroupHome({ group }: { group: GroupDetail }) {
-  const { showToast } = useToast()
   const [editing, setEditing] = useState(false)
   const update = useUpdateGroup(group.id)
   const end = useEndGroup(group.id)
@@ -43,13 +39,20 @@ export function GroupHome({ group }: { group: GroupDetail }) {
   const remove = useRemoveGroupMember(group.id)
   const active = group.status === "active"
 
+  // The app's mutation cache already shows the server's reason for a failure.
   async function run(action: () => Promise<unknown>) {
     try {
       await action()
       return true
     } catch {
-      showToast(SAVE_FAILED, "error")
       return false
+    }
+  }
+
+  // Removing promotes the first waiting client, so a wrong tap cannot simply be undone.
+  function removeMember(patientId: string, name: string) {
+    if (window.confirm(`Remove ${name} from ${group.name}?`)) {
+      void run(() => remove.mutateAsync(patientId))
     }
   }
 
@@ -133,7 +136,7 @@ export function GroupHome({ group }: { group: GroupDetail }) {
                       variant="ghost"
                       disabled={remove.isPending}
                       aria-label={`Remove ${m.name}`}
-                      onClick={() => void run(() => remove.mutateAsync(m.patient_id))}
+                      onClick={() => removeMember(m.patient_id, m.name)}
                     >
                       Remove
                     </Button>
@@ -177,7 +180,7 @@ export function GroupHome({ group }: { group: GroupDetail }) {
                     variant="ghost"
                     disabled={remove.isPending}
                     aria-label={`Remove ${w.name}`}
-                    onClick={() => void run(() => remove.mutateAsync(w.patient_id))}
+                    onClick={() => removeMember(w.patient_id, w.name)}
                   >
                     Remove
                   </Button>

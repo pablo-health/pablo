@@ -6,22 +6,29 @@
  * itself, with no second read of the group.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { useState, type ReactNode } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { QueryClientProvider } from "@tanstack/react-query"
+import { createAppQueryClient } from "@/components/providers"
+import { ToastProvider, useToast } from "@/components/ui/Toast"
 import { useGroup } from "@/hooks/useGroups"
+import { ApiError } from "@/lib/api/client"
 import { renderWithProviders } from "@/test/renderWithProviders"
 import type { AttendanceStatus, GroupDetail } from "@/types/groups"
 import { GroupHome } from "../GroupHome"
 
 const getGroup = vi.fn()
 const removeGroupMember = vi.fn()
+const updateGroup = vi.fn()
+const confirm = vi.fn()
 
 vi.mock("@/lib/api/groups", () => ({
   getGroup: (id: string) => getGroup(id),
   removeGroupMember: (id: string, patientId: string) => removeGroupMember(id, patientId),
   listGroups: vi.fn(),
   createGroup: vi.fn(),
-  updateGroup: vi.fn(),
+  updateGroup: (id: string, data: unknown) => updateGroup(id, data),
   endGroup: vi.fn(),
   addGroupMember: vi.fn(),
 }))
@@ -82,10 +89,23 @@ function Home() {
   return data ? <GroupHome group={data} /> : null
 }
 
+/** The app's own query client, so a failed write toasts the way it does in the app. */
+function AppQueries({ children }: { children: ReactNode }) {
+  const { showToast } = useToast()
+  const [client] = useState(() => createAppQueryClient((m) => showToast(m, "error")))
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+}
+
 describe("GroupHome", () => {
   beforeEach(() => {
     getGroup.mockReset().mockResolvedValue(detail())
     removeGroupMember.mockReset()
+    updateGroup.mockReset()
+    confirm.mockReset().mockReturnValue(true)
+    vi.stubGlobal("confirm", confirm)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it("shows each member's last marks as shapes with a label in words", async () => {
@@ -122,6 +142,7 @@ describe("GroupHome", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Remove Ben Okafor" }))
 
+    expect(confirm).toHaveBeenCalledWith("Remove Ben Okafor from Tuesday group?")
     await waitFor(() => expect(screen.queryByText("Ben Okafor")).not.toBeInTheDocument())
     expect(removeGroupMember).toHaveBeenCalledWith("g1", "c2")
     const names = screen.getAllByTestId("roster-member").map((r) => r.textContent)
@@ -136,5 +157,44 @@ describe("GroupHome", () => {
     expect(screen.getByLabelText("Name")).toHaveValue("Tuesday group")
     expect(screen.getByLabelText("Size")).toHaveValue(2)
     expect(screen.getByLabelText("Fee per session")).toHaveValue("60.00")
+  })
+
+  it("removes no one when the clinician does not confirm", async () => {
+    confirm.mockReturnValue(false)
+    renderWithProviders(<Home />)
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Cy Moss" }))
+    expect(confirm).toHaveBeenCalledWith("Remove Cy Moss from Tuesday group?")
+    expect(removeGroupMember).not.toHaveBeenCalled()
+  })
+
+  it("shows the server's reason once when a write is refused", async () => {
+    const reason =
+      "Only the client's primary clinician or a practice admin can give another leader access to this client."
+    removeGroupMember.mockRejectedValue(
+      new ApiError("GROUP_ACCESS_NOT_ALLOWED", reason, undefined, 403),
+    )
+    render(
+      <ToastProvider>
+        <AppQueries>
+          <Home />
+        </AppQueries>
+      </ToastProvider>,
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Ben Okafor" }))
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(reason))
+    expect(screen.getAllByRole("alert")).toHaveLength(1)
+    expect(screen.getByText("Ben Okafor")).toBeInTheDocument()
+  })
+
+  it("sends only the fields that changed, so a rename does not move the time", async () => {
+    updateGroup.mockResolvedValue(detail({ name: "Tuesday evening group" }))
+    renderWithProviders(<Home />)
+    fireEvent.click(await screen.findByRole("button", { name: "Edit group" }))
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Tuesday evening group" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => expect(updateGroup).toHaveBeenCalledTimes(1))
+    expect(updateGroup).toHaveBeenCalledWith("g1", { name: "Tuesday evening group" })
   })
 })

@@ -29,7 +29,7 @@ export function NewGroup() {
     try {
       groupId = (await create.mutateAsync(fields)).id
     } catch {
-      showToast("The group didn't save. Try again.", "error")
+      // The app's mutation cache shows the server's reason.
       setSaving(false)
       return
     }
