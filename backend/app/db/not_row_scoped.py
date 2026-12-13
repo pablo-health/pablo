@@ -132,6 +132,9 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         # policy on ``group_leaders`` reading itself could not be.
         "groups",
         "group_leaders",
+        # The practice's offices: names and addresses, no client and no clinician.
+        # Every clinician reads them to paint a week; owners and admins edit them.
+        "practice_locations",
     }
 )
 

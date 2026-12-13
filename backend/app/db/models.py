@@ -2946,8 +2946,7 @@ class AppointmentTypeRow(Base):
     #: "no notice required".
     min_notice_hours: Mapped[int | None] = mapped_column(Integer)
 
-    #: No longer a control; always 0 since the notice in hours covers it. Kept
-    #: until the last reader stops reading it.
+    #: Always 0: the notice in hours replaced it. Kept until its last reader goes.
     earliest_offer_business_days: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default="0"
     )
@@ -2972,6 +2971,8 @@ class AppointmentTypeRow(Base):
     #: editor; ``None`` means never booked with one. A booking of this type
     #: that says nothing about where it happens takes this exact code.
     last_place_of_service: Mapped[str | None] = mapped_column(String(2))
+    #: Where this service can happen: ``in_person``, ``video`` or ``either``.
+    where_offered: Mapped[str] = mapped_column(String(10), nullable=False, server_default="either")
 
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -2996,6 +2997,10 @@ class AppointmentTypeRow(Base):
         CheckConstraint(
             "last_place_of_service IS NULL OR last_place_of_service IN ('11', '02', '10')",
             name="ck_appointment_types_last_place_of_service",
+        ),
+        CheckConstraint(
+            "where_offered IN ('in_person', 'video', 'either')",
+            name="ck_appointment_types_where_offered",
         ),
     )
 
@@ -5383,4 +5388,5 @@ from . import (  # noqa: E402, F401
     good_faith_estimate_models,
     group_session_models,
     portal_passkey_models,
+    practice_location_models,
 )

@@ -203,13 +203,15 @@ CREATE TABLE __TENANT_SCHEMA__.appointment_types (
     offerable boolean DEFAULT true NOT NULL,
     cpt character varying(10),
     last_place_of_service character varying(2),
+    where_offered character varying(10) DEFAULT 'either'::character varying NOT NULL,
     CONSTRAINT ck_appointment_types_audience CHECK (((audience)::text = ANY ((ARRAY['new'::character varying, 'existing'::character varying, 'both'::character varying])::text[]))),
     CONSTRAINT ck_appointment_types_duration CHECK (((duration_minutes >= 5) AND (duration_minutes <= 480))),
     CONSTRAINT ck_appointment_types_earliest_offer CHECK ((earliest_offer_business_days >= 0)),
     CONSTRAINT ck_appointment_types_horizon CHECK ((horizon > 0)),
     CONSTRAINT ck_appointment_types_horizon_unit CHECK (((horizon_unit)::text = ANY ((ARRAY['business'::character varying, 'days'::character varying])::text[]))),
     CONSTRAINT ck_appointment_types_last_place_of_service CHECK (((last_place_of_service IS NULL) OR ((last_place_of_service)::text = ANY ((ARRAY['11'::character varying, '02'::character varying, '10'::character varying])::text[])))),
-    CONSTRAINT ck_appointment_types_min_notice CHECK (((min_notice_hours IS NULL) OR (min_notice_hours >= 0)))
+    CONSTRAINT ck_appointment_types_min_notice CHECK (((min_notice_hours IS NULL) OR (min_notice_hours >= 0))),
+    CONSTRAINT ck_appointment_types_where_offered CHECK (((where_offered)::text = ANY ((ARRAY['in_person'::character varying, 'video'::character varying, 'either'::character varying])::text[])))
 );
 
 
@@ -1731,6 +1733,24 @@ ALTER SEQUENCE __TENANT_SCHEMA__.practice_billing_profile_id_seq OWNED BY __TENA
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.practice_locations (
+    id uuid NOT NULL,
+    name character varying(100) NOT NULL,
+    address_line1 character varying(255),
+    address_line2 character varying(255),
+    city character varying(100),
+    state character varying(2),
+    postal_code character varying(10),
+    color character varying(7),
+    icon character varying(32),
+    "position" integer NOT NULL,
+    archived_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.practice_note_types (
     id uuid NOT NULL,
     key character varying(30) NOT NULL,
@@ -2519,6 +2539,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.practice_admins
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.practice_billing_profile
     ADD CONSTRAINT practice_billing_profile_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.practice_locations
+    ADD CONSTRAINT practice_locations_pkey PRIMARY KEY (id);
 
 
 
@@ -3399,6 +3424,10 @@ CREATE UNIQUE INDEX uq_patient_messages_away_ack ON __TENANT_SCHEMA__.patient_me
 
 
 CREATE UNIQUE INDEX uq_patient_source_mappings_scoped ON __TENANT_SCHEMA__.patient_source_mappings USING btree (scope, source, source_identifier) WHERE (scope IS NOT NULL);
+
+
+
+CREATE UNIQUE INDEX uq_practice_locations_active_name ON __TENANT_SCHEMA__.practice_locations USING btree (lower((name)::text)) WHERE (archived_at IS NULL);
 
 
 
