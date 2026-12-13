@@ -230,6 +230,16 @@ class TestMeetings:
         assert [(r["group_name"], r["start_at"][:16]) for r in rows] == [
             ("Tuesday group", six_pm.isoformat()[:16])
         ]
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            shown = conn.execute(
+                text(
+                    "SELECT changes FROM audit_logs WHERE action = 'group_viewed' "
+                    "AND user_id = :u ORDER BY timestamp DESC LIMIT 1"
+                ),
+                {"u": _A},
+            ).scalar_one()
+        assert group["id"] in shown["group_ids"]
         acting["id"] = _B
         other = api.get("/api/dashboard/summary", params=params).json()["today_group_sessions"]
         assert group["id"] not in {s["group_id"] for s in other}

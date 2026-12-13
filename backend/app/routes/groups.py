@@ -162,9 +162,12 @@ def _audit_access(
 
 
 def calendar_sessions(
-    service: GroupService, audit: AuditService, request: Request, start: datetime, end: datetime
+    service: GroupService, start: datetime, end: datetime
 ) -> list[CalendarGroupSession]:
-    """The meetings of groups the caller leads in ``[start, end)``, written once on first read."""
+    """The meetings of groups the caller leads in ``[start, end)``, written once on first read.
+
+    The caller audits what it shows, with :func:`sessions_shown`.
+    """
     groups = {g.id: g for g in service.sessions_in(start, end)}
     rows = service.repo.sessions(list(groups), start, end)
     leaders = {gid: service.repo.leaders(gid) for gid in groups}
@@ -173,14 +176,6 @@ def calendar_sessions(
     for row in rows:
         marks = service.repo.marks([row.id], leaders[row.group_id])
         present[row.id] = sum(m.status in ("present", "late") for m in marks)
-    audit.log(
-        AuditAction.GROUP_VIEWED,
-        service.user,
-        request,
-        resource_type=ResourceType.GROUP,
-        resource_id=service.user.id,
-        changes={"group_ids": sorted(groups), "sessions": len(rows)},
-    )
     return [
         CalendarGroupSession(
             id=r.id,
@@ -198,6 +193,11 @@ def calendar_sessions(
     ]
 
 
+def sessions_shown(sessions: list[CalendarGroupSession]) -> dict[str, object]:
+    """The ``group_viewed`` audit's changes for a list of meetings shown."""
+    return {"group_ids": sorted({s.group_id for s in sessions}), "sessions": len(sessions)}
+
+
 @router.get("/sessions")
 def list_group_sessions(
     http_request: Request,
@@ -209,7 +209,16 @@ def list_group_sessions(
     """The caller's group meetings in ``[start, end)``, for the calendar."""
     if start.tzinfo is None or end.tzinfo is None or not start < end <= start + MAX_RANGE:
         raise BadRequestError("Give a range of up to 62 days with time zones", code="BAD_RANGE")
-    return GroupSessions(sessions=calendar_sessions(service, audit, http_request, start, end))
+    sessions = calendar_sessions(service, start, end)
+    audit.log(
+        AuditAction.GROUP_VIEWED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=service.user.id,
+        changes=sessions_shown(sessions),
+    )
+    return GroupSessions(sessions=sessions)
 
 
 @router.get("")

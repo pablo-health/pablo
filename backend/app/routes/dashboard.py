@@ -30,6 +30,7 @@ from ..auth.service import require_baa_acceptance
 from ..chart_proposals.dependencies import get_chart_proposal_repository
 from ..groups.service import GroupService
 from ..models import AuditAction, User
+from ..models.audit import ResourceType
 from ..models.enums import SessionStatus
 from ..models.groups import CalendarGroupSession
 from ..models.scheduling import AppointmentResponse
@@ -41,7 +42,7 @@ from ..repositories import (
 )
 from ..scheduling_engine.services.scheduling import SchedulingService, _to_utc
 from ..services import AuditService, get_audit_service
-from .groups import calendar_sessions, practice_group_service
+from .groups import calendar_sessions, practice_group_service, sessions_shown
 from .scheduling import (
     _session_status_map,
     _to_response,
@@ -131,17 +132,22 @@ def get_dashboard_summary(
     )
     pending_chart_updates_total = proposals.count_patients_with_pending(user.id)
 
-    today_groups = (
-        calendar_sessions(
+    today_groups: list[CalendarGroupSession] = []
+    if groups:
+        today_groups = calendar_sessions(
             groups,
-            audit,
-            request,
             datetime.fromisoformat(_to_utc(today_start, tz)),
             datetime.fromisoformat(_to_utc(today_end, tz)),
         )
-        if groups
-        else []
-    )
+    if today_groups:
+        audit.log(
+            AuditAction.GROUP_VIEWED,
+            user,
+            request,
+            resource_type=ResourceType.GROUP,
+            resource_id=user.id,
+            changes=sessions_shown(today_groups),
+        )
 
     # Rest-of-week: only the confirmed count is shown.
     week_appts = scheduling.list_appointments(user.id, week_start, week_end, tz=tz)
