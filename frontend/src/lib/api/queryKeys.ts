@@ -528,6 +528,10 @@ const baseQueryKeys = {
       [...baseQueryKeys.waitlist.all, "byPatient", patientId] as const,
   },
 
+  // One group meeting being run: its state and each member's mark
+  groupSession: (groupId: string, sessionId: string) =>
+    ["groups", groupId, "sessions", sessionId] as const,
+
   // Refill requests (the prescriber's queue) query keys
   refills: {
     all: ["refills"] as const,

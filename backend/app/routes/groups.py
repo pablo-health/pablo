@@ -6,6 +6,8 @@
   written once on first read, with how many came and how many belong.
 * ``GET|POST /api/groups``, ``GET|PATCH /api/groups/{id}``, ``POST /api/groups/{id}/end``.
 * ``POST /api/groups/{id}/members``, ``DELETE /api/groups/{id}/members/{patient_id}``.
+* ``GET /api/groups/{id}/sessions/{sid}`` and its ``start``, ``attendance/{patient_id}``,
+  ``everyone-here`` and ``end``: running one meeting.
 
 A group is for its leaders and the practice's owner and admins; anyone else
 gets 404. Adding a client needs a grant on them, like any other per-client
@@ -43,7 +45,10 @@ from ..models.groups import (
     GroupList,
     GroupSession,
     GroupSessions,
+    MarkRequest,
     RosterMember,
+    RunSession,
+    SessionMember,
     UpdateGroupRequest,
     WaitingMember,
 )
@@ -351,3 +356,139 @@ def remove_group_member(
     _audit_access(audit, service.user, http_request, str(group_id), access)
     group, leaders = service.open(str(group_id))
     return _detail(service, group, leaders)
+
+
+def _run(service: GroupService, group_id: uuid.UUID, session_id: uuid.UUID) -> RunSession:
+    group, leaders, row = service.meeting(str(group_id), str(session_id))
+    return RunSession(
+        id=row.id,
+        group_id=group.id,
+        start_at=row.start_at,
+        end_at=row.end_at,
+        status=row.status,
+        group_name=group.name,
+        members=[
+            SessionMember(
+                patient_id=a.patient_id,
+                name=a.name,
+                status=a.status,
+                arrived_at=a.arrived_at,
+                excused_source=a.excused_source,
+            )
+            for a in service.roll(group.id, row, leaders)
+        ],
+    )
+
+
+@router.get("/{group_id}/sessions/{session_id}")
+def get_group_session(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    """One meeting with each member's mark, for the session screen."""
+    result = _run(service, group_id, session_id)
+    audit.log(
+        AuditAction.GROUP_VIEWED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=str(group_id),
+        changes={
+            "group_session_id": result.id,
+            "patient_ids": [m.patient_id for m in result.members],
+        },
+    )
+    return result
+
+
+@router.post("/{group_id}/sessions/{session_id}/start")
+def start_group_session(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    started = service.start(str(group_id), str(session_id))
+    result = _run(service, group_id, session_id)
+    if started:  # starting or ending a meeting is a change to its group; a repeat is none
+        audit.log(
+            AuditAction.GROUP_UPDATED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.GROUP,
+            resource_id=str(group_id),
+            changes={"group_session_id": result.id, "status": result.status},
+        )
+    return result
+
+
+@router.put("/{group_id}/sessions/{session_id}/attendance/{patient_id}")
+def mark_group_attendance(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    patient_id: uuid.UUID,
+    body: MarkRequest,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    if service.mark(str(group_id), str(session_id), str(patient_id), body.status, utc_now()):
+        audit.log(
+            AuditAction.GROUP_ATTENDANCE_MARKED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.PATIENT,
+            resource_id=str(patient_id),
+            patient_id=str(patient_id),
+            changes={"group_session_id": str(session_id), "status": body.status},
+        )
+    return _run(service, group_id, session_id)
+
+
+@router.post("/{group_id}/sessions/{session_id}/everyone-here")
+def mark_everyone_here(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    """Marks present every member without a mark; a mark already made stays."""
+    for patient in service.everyone_here(str(group_id), str(session_id), utc_now()):
+        audit.log(
+            AuditAction.GROUP_ATTENDANCE_MARKED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.PATIENT,
+            resource_id=patient,
+            patient_id=patient,
+            changes={"group_session_id": str(session_id), "status": "present"},
+        )
+    return _run(service, group_id, session_id)
+
+
+@router.post("/{group_id}/sessions/{session_id}/end")
+def end_group_session(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    """409 ATTENDANCE_INCOMPLETE, with ``details.unmarked``, while any member is unmarked."""
+    ended = service.end_meeting(str(group_id), str(session_id))
+    result = _run(service, group_id, session_id)
+    if ended:  # starting or ending a meeting is a change to its group; a repeat is none
+        audit.log(
+            AuditAction.GROUP_UPDATED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.GROUP,
+            resource_id=str(group_id),
+            changes={"group_session_id": result.id, "status": result.status},
+        )
+    return result

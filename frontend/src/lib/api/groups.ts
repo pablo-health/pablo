@@ -6,15 +6,17 @@
  * `GET|POST /api/groups`, `GET|PATCH /api/groups/{id}`, `POST /api/groups/{id}/end`,
  * `POST /api/groups/{id}/members`, `DELETE /api/groups/{id}/members/{patient_id}`.
  * Every write answers with the whole group, roster and waitlist included.
+ * Running one meeting (start, roll, end) lives under `/api/groups/{id}/sessions/{sid}`.
  */
 
 import type {
+  AttendanceStatus,
   CreateGroupRequest,
   GroupDetail,
   GroupList,
   UpdateGroupRequest,
 } from "@/types/groups"
-import { del, get, patch, post } from "./client"
+import { del, get, patch, post, put } from "./client"
 
 const BASE = "/api/groups"
 
@@ -44,4 +46,56 @@ export function addGroupMember(groupId: string, patientId: string): Promise<Grou
 
 export function removeGroupMember(groupId: string, patientId: string): Promise<GroupDetail> {
   return del<GroupDetail>(`${BASE}/${groupId}/members/${patientId}`)
+}
+
+// Running one group meeting. Leaders and admins only.
+
+export interface SessionMember {
+  patient_id: string
+  name: string
+  /** Null until marked. */
+  status: AttendanceStatus | null
+  arrived_at: string | null
+  /** "portal" when the client excused themselves. */
+  excused_source: string | null
+}
+
+export interface GroupSessionRun {
+  id: string
+  group_id: string
+  group_name: string
+  start_at: string
+  end_at: string
+  status: "scheduled" | "in_progress" | "ended" | "cancelled"
+  members: SessionMember[]
+}
+
+/** The code and `details.unmarked` of the 409 an End gets while anyone is unmarked. */
+export const ATTENDANCE_INCOMPLETE = "ATTENDANCE_INCOMPLETE"
+
+const base = (groupId: string, sessionId: string) => `${BASE}/${groupId}/sessions/${sessionId}`
+
+export function fetchGroupSession(groupId: string, sessionId: string): Promise<GroupSessionRun> {
+  return get(base(groupId, sessionId))
+}
+
+export function startGroupSession(groupId: string, sessionId: string): Promise<GroupSessionRun> {
+  return post(`${base(groupId, sessionId)}/start`, {})
+}
+
+export function markAttendance(
+  groupId: string,
+  sessionId: string,
+  patientId: string,
+  status: AttendanceStatus,
+): Promise<GroupSessionRun> {
+  return put(`${base(groupId, sessionId)}/attendance/${patientId}`, { status })
+}
+
+export function markEveryoneHere(groupId: string, sessionId: string): Promise<GroupSessionRun> {
+  return post(`${base(groupId, sessionId)}/everyone-here`, {})
+}
+
+export function endGroupSession(groupId: string, sessionId: string): Promise<GroupSessionRun> {
+  return post(`${base(groupId, sessionId)}/end`, {})
 }
