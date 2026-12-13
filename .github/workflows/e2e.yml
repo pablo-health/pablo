@@ -92,10 +92,10 @@ jobs:
           key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
 
       # No --with-deps: it runs apt-get update, and one broken third-party apt
-      # source on the runner image fails the job before a test runs (release
-      # run 49150062328). The runner image already carries Chrome's system
-      # libraries, and the browser comes from Playwright's CDN, or from the
-      # cache above, in which case this is a no-op.
+      # source on the runner image fails the job before a test runs. The
+      # runner image already carries Chrome's system libraries, and the
+      # browser comes from Playwright's CDN, or from the cache above, in
+      # which case this is a no-op.
       - name: Install the Playwright browser
         working-directory: frontend
         run: npx playwright install chromium
@@ -174,10 +174,10 @@ jobs:
           key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
 
       # No --with-deps: it runs apt-get update, and one broken third-party apt
-      # source on the runner image fails the job before a test runs (release
-      # run 49150062328). The runner image already carries Chrome's system
-      # libraries, and the browser comes from Playwright's CDN, or from the
-      # cache above, in which case this is a no-op.
+      # source on the runner image fails the job before a test runs. The
+      # runner image already carries Chrome's system libraries, and the
+      # browser comes from Playwright's CDN, or from the cache above, in
+      # which case this is a no-op.
       - name: Install the Playwright browser
         working-directory: frontend
         run: npx playwright install chromium
