@@ -51,11 +51,14 @@ _INVOICE = "pb0123456789abcdef01"
 _AUTHCAPTURE = "net.authorize.payment.authcapture.created"
 
 
-class _OnePracticeSession(FakePlatformSession):
-    """Knows ``PRACTICE_ID`` and no other practice."""
+_OTHER_PRACTICE = "practice-2"
+
+
+class _TwoPracticeSession(FakePlatformSession):
+    """Knows ``PRACTICE_ID`` and one other practice, and no third."""
 
     def get(self, model: type, key: Any) -> Any:
-        if model is PracticeRow and key != PRACTICE_ID:
+        if model is PracticeRow and key not in (PRACTICE_ID, _OTHER_PRACTICE):
             return None
         return super().get(model, key)
 
@@ -71,7 +74,7 @@ class _Provider:
 class _Harness:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, gateway: FakeGateway) -> None:
         self.conn = FakeConn("pending")
-        self.session = _OnePracticeSession(practice=FakePractice(), processed_ids=set())
+        self.session = _TwoPracticeSession(practice=FakePractice(), processed_ids=set())
         self.gateway = gateway
         self.provider = _Provider()
         self.transactions: dict[str, dict[str, Any]] = {}
@@ -181,6 +184,12 @@ class TestSignature:
         assert harness.conn.statements == []
         assert harness.gateway.sent == []
 
+    def test_an_empty_previous_key_verifies_nothing(self, harness: _Harness) -> None:
+        harness.provider.credentials = replace(CREDENTIALS, webhook_signing_key_previous="")
+        harness.charge()
+        assert harness.post(_AUTHCAPTURE, key="some-other-key").status_code == 401
+        assert harness.post(_AUTHCAPTURE).status_code == 200
+
     def test_a_practice_not_on_authorizenet_is_the_same_401(self, harness: _Harness) -> None:
         harness.provider.credentials = replace(CREDENTIALS, processor="stripe")
         response = harness.post(_AUTHCAPTURE)
@@ -206,7 +215,9 @@ class TestOursOrNot:
     def test_a_charge_naming_another_practice_is_foreign(
         self, harness: _Harness, caplog: pytest.LogCaptureFixture
     ) -> None:
-        harness.charge(fields={**OUR_METADATA, "pablo_practice_id": "practice-2"})
+        # The other practice exists here, so only the path's practice id keeps
+        # this delivery from writing to its ledger.
+        harness.charge(fields={**OUR_METADATA, "pablo_practice_id": _OTHER_PRACTICE})
         with caplog.at_level(logging.WARNING):
             assert harness.post(_AUTHCAPTURE).status_code == 200
         assert harness.conn.statements == []

@@ -45,6 +45,47 @@ one-off test, and run `sudo pablo-update` to apply. Definitions:
 | `ENABLE_LOCAL_AUTH`, `DEV_MODE` | `false` | Development-only sign-in paths, off |
 | `GOOGLE_CALENDAR_ENABLED` | `true` if you set up the OAuth client | Calendar sync |
 
+## Card payments through Authorize.Net
+
+Client card payments run on Stripe unless `PAYMENT_PROCESSOR` says
+otherwise. To take them through an Authorize.Net gateway account instead,
+set these on the backend. The app will not start with
+`PAYMENT_PROCESSOR=authorizenet` and any of the first five missing.
+
+| Variable | Effect |
+|---|---|
+| `PAYMENT_PROCESSOR` | `authorizenet` (default `stripe`) |
+| `AUTHORIZENET_ENVIRONMENT` | `sandbox` or `production`: which gateway the keys belong to. `sandbox` is refused when `ENVIRONMENT=production` |
+| `AUTHORIZENET_API_LOGIN_ID` | The account's API Login ID. Sent to the browser, which is safe |
+| `AUTHORIZENET_TRANSACTION_KEY` | The account's Transaction Key. Secret; never leaves the backend |
+| `AUTHORIZENET_CLIENT_KEY` | The Public Client Key the hosted card form posts with. Public by design |
+| `AUTHORIZENET_SIGNATURE_KEY` | The Signature Key webhook deliveries are signed with. Secret |
+| `AUTHORIZENET_SIGNATURE_KEY_PREVIOUS` | The outgoing Signature Key while you rotate it; clear it afterwards |
+| `AUTHORIZENET_API_BASE_URL`, `AUTHORIZENET_ACCEPT_JS_URL` | For the end-to-end test stack only; refused outside `development` |
+
+All four keys are generated in the merchant interface under **Account >
+Settings > Security Settings > General Security Settings > API Credentials &
+Keys**. In the same interface:
+
+1. Under **Account > Settings > Transaction Details API**, turn the API on.
+   The backend reads every transaction a webhook names through it; without
+   it each delivery is refused with 503 and logged as
+   `authorizenet_details_disabled`.
+2. Under **Account > Webhooks**, add an endpoint at
+   `https://<your host>/api/webhooks/payments/authorizenet/<practice id>`,
+   active, for these events:
+   `net.authorize.payment.authcapture.created`,
+   `net.authorize.payment.refund.created`,
+   `net.authorize.payment.void.created`,
+   `net.authorize.payment.fraud.approved` and
+   `net.authorize.payment.fraud.declined`. The practice id is the practice's
+   row id in the platform schema; the path tells the backend whose Signature
+   Key to check.
+
+Refunds and voids are issued in the merchant interface and reach the ledger
+through the webhook. The gateway does not report processing fees, so a
+charge's fee and net amount stay unknown.
+
 ## Where the secrets live
 
 `deploy/vm/lib/secrets.sh` creates each of these once, in Secret Manager,
