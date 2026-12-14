@@ -84,7 +84,7 @@ def test_forbidden_string_inside_a_binary_file_is_still_caught(repo: Path) -> No
     which is the property that would silently rot if someone ever "fixed" the
     crash by skipping binary paths instead.
     """
-    forbidden = ("Co-Authored-By: " + "Cla" + "ude").encode()
+    forbidden = ("pablo" + "-" + "saas:").encode()
     (repo / "fixture.pdf").write_bytes(_BINARY_BLOB + forbidden + b"\n\x93\xff trailing noise\n")
     _git(repo, "add", "fixture.pdf")
     _git(repo, "commit", "-q", "-m", "add a binary fixture with something in it")
@@ -93,7 +93,7 @@ def test_forbidden_string_inside_a_binary_file_is_still_caught(repo: Path) -> No
 
     assert result.returncode == 1, result.stdout + result.stderr
     # Failures are reported on stderr; the pass line goes to stdout.
-    assert "AI attribution" in result.stdout + result.stderr
+    assert "path into another repository" in result.stdout + result.stderr
 
 
 def test_clean_text_change_passes(repo: Path) -> None:

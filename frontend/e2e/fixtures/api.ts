@@ -203,6 +203,17 @@ export class ApiClient {
     return this.request<T>("GET", path)
   }
 
+  /** GET a file the API renders, such as a PDF, as its raw bytes. */
+  async getBytes(path: string): Promise<Buffer> {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+    })
+    if (!response.ok) {
+      throw new ApiError(response.status, "GET", path, await response.text())
+    }
+    return Buffer.from(await response.arrayBuffer())
+  }
+
   post<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>("POST", path, body)
   }

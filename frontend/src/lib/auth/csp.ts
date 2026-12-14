@@ -21,12 +21,12 @@ export const NONCE_HEADER = "x-nonce"
  * Element (whose `maps.googleapis.com` entries are only needed with a Google
  * Maps key of our own).
  *
- * The wildcard is not laziness. Stripe.js starts frames on `*.js.stripe.com`
- * origins "where possible" to improve performance, which means whether it
- * does so on any given load is Stripe's decision, not ours — an integration
- * that allows only the apex host works until the day it doesn't. That is
- * worth stating plainly, because a local probe mounting cleanly without the
- * wildcard is evidence about one page load and nothing more.
+ * The frame wildcard is not laziness. Stripe.js starts frames on
+ * `*.js.stripe.com` origins "where possible" to improve performance, which
+ * means whether it does so on any given load is Stripe's decision, not ours —
+ * an integration that allows only the apex host works until the day it
+ * doesn't. Scripts inside those frames answer to the frame's own policy, not
+ * ours, so script-src names only the host this page loads Stripe.js from.
  *
  * `hooks.stripe.com` renders a 3-D Secure challenge. Card payments in scope
  * for SCA get one, so a policy without it collects cards happily and then
@@ -38,7 +38,7 @@ export const NONCE_HEADER = "x-nonce"
  * verified by watching a card field appear. It is here because Stripe
  * documents it for the submit path.
  */
-export const STRIPE_SCRIPT_SRC = "https://js.stripe.com https://*.js.stripe.com"
+export const STRIPE_SCRIPT_SRC = "https://js.stripe.com"
 export const STRIPE_FRAME_SRC =
   "https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com"
 export const STRIPE_CONNECT_SRC = "https://api.stripe.com"

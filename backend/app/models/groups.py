@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 
 Kind = Literal["therapy", "education", "skills"]
 Place = Literal["in_person", "video"]
+AttendanceStatus = Literal["present", "late", "absent", "excused"]
 
 
 class _GroupFields(BaseModel):
@@ -80,6 +81,8 @@ class Group(BaseModel):
     video_link: str | None
     weekday: int
     start_time: time
+    #: The IANA zone ``weekday`` and ``start_time`` are kept in.
+    time_zone: str
     duration_minutes: int
     starts_on: date
     ends_on: date | None
@@ -135,3 +138,23 @@ class CalendarGroupSession(GroupSession):
 
 class GroupSessions(BaseModel):
     sessions: list[CalendarGroupSession]
+
+
+class MarkRequest(BaseModel):
+    status: AttendanceStatus
+
+
+class SessionMember(BaseModel):
+    patient_id: str
+    name: str
+    #: present, late, absent or excused; None until marked.
+    status: str | None
+    arrived_at: datetime | None
+    #: "portal" when the client excused themselves.
+    excused_source: str | None
+
+
+class RunSession(GroupSession):
+    group_name: str
+    #: Active members in join order, then anyone marked who has since left.
+    members: list[SessionMember]

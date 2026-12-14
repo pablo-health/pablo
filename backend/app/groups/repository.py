@@ -58,6 +58,15 @@ class Mark:
     status: str
 
 
+@dataclass(frozen=True)
+class Attendance:
+    patient_id: str
+    name: str
+    status: str | None
+    arrived_at: datetime | None
+    excused_source: str | None
+
+
 class GroupRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -230,6 +239,49 @@ class GroupRepository:
         if end is not None:
             statement = statement.where(GroupSessionRow.start_at < end)
         return self.session.execute(statement.order_by(GroupSessionRow.start_at)).scalars().all()
+
+    def session_of(
+        self, group_id: str, session_id: str, *, lock: bool = False
+    ) -> GroupSessionRow | None:
+        statement = select(GroupSessionRow).where(
+            GroupSessionRow.id == session_id, GroupSessionRow.group_id == group_id
+        )
+        if lock:
+            statement = statement.with_for_update()
+        return self.session.execute(statement).scalar_one_or_none()
+
+    def attendance(self, session_id: str, leader_ids: Iterable[str]) -> dict[str, Attendance]:
+        """Each mark on one session by client, as the leaders see it."""
+        statement = (
+            select(
+                GroupAttendanceRow.patient_id,
+                PatientRow.preferred_name,
+                PatientRow.first_name,
+                PatientRow.last_name,
+                GroupAttendanceRow.status,
+                GroupAttendanceRow.arrived_at,
+                GroupAttendanceRow.excused_source,
+            )
+            .join(PatientRow, PatientRow.id == GroupAttendanceRow.patient_id)
+            .where(GroupAttendanceRow.group_session_id == session_id)
+        )
+        return {
+            str(row[0]): Attendance(str(row[0]), f"{row[1] or row[2]} {row[3]}", *row[4:7])
+            for row in self._read_as(leader_ids, statement)
+        }
+
+    def set_mark(self, session_id: str, patient_id: str, writer: str, **values: object) -> None:
+        """Write one member's mark, replacing any, as *writer*, who must hold a grant on them."""
+        statement = (
+            insert(GroupAttendanceRow)
+            .values(group_session_id=session_id, patient_id=patient_id, **values)
+            .on_conflict_do_update(
+                index_elements=[GroupAttendanceRow.group_session_id, GroupAttendanceRow.patient_id],
+                set_=values,
+            )
+            .returning(GroupAttendanceRow.patient_id)
+        )
+        as_clinician(self.session, writer, statement)
 
     def cancelled_starts(self, group_id: str) -> set[datetime]:
         rows = self.session.execute(

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import replace
 from datetime import datetime, timedelta
 from threading import Lock
 
@@ -45,6 +46,15 @@ class CompanionDeviceRepository(ABC):
         Scoped by ``user_id`` — the platform table has no RLS, so the
         ``user_id`` filter IS the access-control boundary. Revoked rows
         (``revoked_at IS NOT NULL``) are excluded.
+        """
+
+    @abstractmethod
+    def revoke(self, user_id: str, install_id: str, when: datetime | None = None) -> bool:
+        """Set ``revoked_at`` on this user's active enrollment of ``install_id``.
+
+        Returns False when there is no such active row (missing, another
+        user's, or already revoked). Another user's row for the install is
+        never touched.
         """
 
     @abstractmethod
@@ -91,6 +101,15 @@ class InMemoryCompanionDeviceRepository(CompanionDeviceRepository):
                 for row in self._rows.values()
                 if row.user_id == user_id and row.revoked_at is None
             ]
+
+    def revoke(self, user_id: str, install_id: str, when: datetime | None = None) -> bool:
+        key = (user_id, install_id)
+        with self._lock:
+            existing = self._rows.get(key)
+            if existing is None or existing.revoked_at is not None:
+                return False
+            self._rows[key] = replace(existing, revoked_at=when or utc_now())
+            return True
 
     def touch_last_seen(self, user_id: str, install_id: str, when: datetime | None = None) -> None:
         ts = when or utc_now()

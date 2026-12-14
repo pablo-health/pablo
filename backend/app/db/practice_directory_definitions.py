@@ -10,6 +10,8 @@ DIRECTORY_FUNCTION = "practice_client_directory"
 OUTSIDE_APPOINTMENT_FUNCTION = "practice_outside_appointment"
 CLAIM_SOURCE_FUNCTION = "practice_claim_source"
 ENROLLMENT_FUNCTION = "practice_enrollment_status"
+CALENDAR_FUNCTION = "practice_calendar"
+SUMMARY_FUNCTION = "practice_clinician_summary"
 #: Where an operator finds how to create the role by hand.
 DIRECTORY_ROLE_DOC = "docs/SELF_HOSTING_HIPAA_GUIDE.md#database-roles"
 
@@ -89,10 +91,33 @@ CLAIM_COVERAGE_COLUMNS = (
     "created_at",
 )
 CLAIM_APPOINTMENT_TYPE_COLUMNS = ("id", "user_id", "default_fee_cents")
+#: Enough of the client's charges to say whether one already paid the visit.
+CLAIM_CHARGE_COLUMNS = ("appointment_id", "kind", "status")
 #: What the enrollment lookup reads from the platform table. Its grant and
 #: policy are on the platform chain, not here: the table is not per practice.
 ENROLLMENT_COLUMNS = ("user_id", "practice_id", "payer_id", "status")
 CLAIM_CLINICIAN_COLUMNS = ("user_id", "npi_number", "taxonomy_code")
+#: What the practice calendar reads: each visit's clinician and time, and the
+#: client's name, which it returns only to a caller holding a grant.
+CALENDAR_APPOINTMENT_COLUMNS = ("id", "user_id", "patient_id", "start_at", "end_at", "status")
+CALENDAR_PATIENT_COLUMNS = ("id", "first_name", "last_name", "deleted_at")
+#: What the per-clinician summary reads: states, kinds, dates and amounts to
+#: count and add up. It returns no client id.
+SUMMARY_GRANT_COLUMNS = ("patient_id", "user_id", "role", "starts_at", "expires_at")
+SUMMARY_PATIENT_COLUMNS = ("id", "status", "deleted_at")
+SUMMARY_APPOINTMENT_COLUMNS = ("id", "user_id", "patient_id", "start_at", "status")
+SUMMARY_NOTE_COLUMNS = ("session_id", "note_type", "finalized_at", "deleted_at")
+SUMMARY_SESSION_COLUMNS = ("id", "user_id", "session_date", "status", "deleted_at")
+SUMMARY_CLAIM_COLUMNS = ("id", "state", "adjudicated_at")
+SUMMARY_CLAIM_LINE_COLUMNS = ("claim_id", "appointment_id", "line_number", "paid_cents")
+SUMMARY_CHARGE_COLUMNS = (
+    "appointment_id",
+    "claim_id",
+    "amount_cents",
+    "kind",
+    "status",
+    "created_at",
+)
 
 #: The read policy on each table a directory function reads, for the role alone.
 DIRECTORY_POLICY = "rls_practice_directory_read"
@@ -154,7 +179,8 @@ _OUTSIDE_APPOINTMENT_SQL = """
 
 # One visit, as a claim names it. The coverage is the client's active one,
 # newest first, as the coverage repository picks it; the type and the
-# profile are those of the clinician who held the session.
+# profile are those of the clinician who held the session. ``visit_paid`` is
+# ``payments.balance.visit_is_paid``: a session charge holding money.
 _CLAIM_SOURCE_SQL = """
     CREATE OR REPLACE FUNCTION __SCHEMA__.practice_claim_source(p_appointment_id uuid)
     RETURNS TABLE (
@@ -197,7 +223,8 @@ _CLAIM_SOURCE_SQL = """
         subscriber_postal_code character varying,
         default_fee_cents integer,
         npi_number character varying,
-        taxonomy_code character varying
+        taxonomy_code character varying,
+        visit_paid boolean
     )
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
@@ -212,7 +239,12 @@ _CLAIM_SOURCE_SQL = """
                c.subscriber_last_name, c.subscriber_date_of_birth, c.subscriber_sex,
                c.subscriber_address_line1, c.subscriber_address_line2,
                c.subscriber_city, c.subscriber_state, c.subscriber_postal_code,
-               t.default_fee_cents, cp.npi_number, cp.taxonomy_code
+               t.default_fee_cents, cp.npi_number, cp.taxonomy_code,
+               EXISTS (
+                   SELECT 1 FROM __SCHEMA__.patient_charges ch
+                   WHERE ch.appointment_id = a.id AND ch.kind = 'session'
+                     AND ch.status IN ('succeeded', 'disputed')
+               )
         FROM __SCHEMA__.appointments a
         JOIN __SCHEMA__.patients p
           ON p.id = a.patient_id AND p.deleted_at IS NULL
@@ -266,6 +298,128 @@ _ENROLLMENT_SQL = """
 """
 
 
+# Every live visit overlapping the window, whoever holds it. The client is
+# named only when the armed caller holds a grant on them now, by the same
+# test every row policy makes, so a grant revoked mid-window hides every block.
+_CALENDAR_SQL = """
+    CREATE OR REPLACE FUNCTION __SCHEMA__.practice_calendar(
+        p_start timestamp with time zone, p_end timestamp with time zone
+    )
+    RETURNS TABLE (
+        appointment_id uuid,
+        clinician_id uuid,
+        start_at timestamp with time zone,
+        end_at timestamp with time zone,
+        status character varying,
+        patient_id uuid,
+        first_name character varying,
+        last_name character varying
+    )
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+        SELECT a.id, a.user_id, a.start_at, a.end_at, a.status,
+               CASE WHEN g.named THEN p.id END,
+               CASE WHEN g.named THEN p.first_name END,
+               CASE WHEN g.named THEN p.last_name END
+        FROM __SCHEMA__.appointments a
+        JOIN __SCHEMA__.patients p
+          ON p.id = a.patient_id AND p.deleted_at IS NULL
+        CROSS JOIN LATERAL (
+            SELECT __SCHEMA__.has_patient_access(
+                a.patient_id, current_setting('app.current_user_id', true)::character varying
+            ) AS named
+        ) g
+        WHERE a.start_at < p_end
+          AND a.end_at > p_start
+          AND a.status <> 'cancelled'
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
+        ORDER BY a.start_at, a.id
+    $$
+"""
+
+# Tallies per clinician, one row per (clinician, measure, kind, status). Which
+# kinds and statuses count is the app's call (``app.practice_overview``), so
+# the ledger's and the signing rules' definitions live in one place each.
+# Collected money follows its visit, or the first visit on its claim; a
+# payment against neither comes back with no clinician.
+_SUMMARY_SQL = """
+    CREATE OR REPLACE FUNCTION __SCHEMA__.practice_clinician_summary(
+        p_start timestamp with time zone,
+        p_end timestamp with time zone,
+        p_stale_before timestamp with time zone
+    )
+    RETURNS TABLE (
+        clinician_id uuid,
+        measure text,
+        kind character varying,
+        status character varying,
+        amount bigint
+    )
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+        SELECT g.user_id, 'active_clients', g.role, NULL::character varying,
+               count(DISTINCT g.patient_id)
+        FROM __SCHEMA__.patient_clinicians g
+        JOIN __SCHEMA__.patients p
+          ON p.id = g.patient_id AND p.deleted_at IS NULL AND p.status = 'active'
+        WHERE (g.starts_at IS NULL OR g.starts_at <= now())
+          AND (g.expires_at IS NULL OR g.expires_at > now())
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
+        GROUP BY g.user_id, g.role
+        UNION ALL
+        SELECT a.user_id, 'sessions', NULL, a.status, count(*)
+        FROM __SCHEMA__.appointments a
+        JOIN __SCHEMA__.patients p
+          ON p.id = a.patient_id AND p.deleted_at IS NULL
+        WHERE a.start_at >= p_start AND a.start_at < p_end
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
+        GROUP BY a.user_id, a.status
+        UNION ALL
+        SELECT s.user_id, 'unfinalized_notes', n.note_type, s.status, count(*)
+        FROM __SCHEMA__.notes n
+        JOIN __SCHEMA__.therapy_sessions s
+          ON s.id = n.session_id AND s.deleted_at IS NULL
+        WHERE n.finalized_at IS NULL
+          AND n.deleted_at IS NULL
+          AND s.session_date < p_stale_before
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
+        GROUP BY s.user_id, n.note_type, s.status
+        UNION ALL
+        SELECT v.user_id, 'claims', NULL, c.state, count(DISTINCT c.id)
+        FROM __SCHEMA__.claims c
+        JOIN __SCHEMA__.claim_lines l ON l.claim_id = c.id
+        JOIN __SCHEMA__.appointments v ON v.id = l.appointment_id
+        WHERE coalesce(current_setting('app.current_user_id', true), '') <> ''
+        GROUP BY v.user_id, c.state
+        UNION ALL
+        SELECT v.user_id, 'insurance_paid_cents', NULL, NULL, sum(l.paid_cents)
+        FROM __SCHEMA__.claims c
+        JOIN __SCHEMA__.claim_lines l ON l.claim_id = c.id
+        JOIN __SCHEMA__.appointments v ON v.id = l.appointment_id
+        WHERE c.adjudicated_at >= p_start AND c.adjudicated_at < p_end
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
+        GROUP BY v.user_id
+        UNION ALL
+        SELECT v.user_id, 'charges', ch.kind, ch.status, sum(ch.amount_cents)
+        FROM __SCHEMA__.patient_charges ch
+        LEFT JOIN LATERAL (
+            SELECT l.appointment_id
+            FROM __SCHEMA__.claim_lines l
+            WHERE l.claim_id = ch.claim_id AND l.appointment_id IS NOT NULL
+            ORDER BY l.line_number
+            LIMIT 1
+        ) cl ON true
+        LEFT JOIN __SCHEMA__.appointments v
+          ON v.id = coalesce(ch.appointment_id, cl.appointment_id)
+        WHERE ch.created_at >= p_start AND ch.created_at < p_end
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
+        GROUP BY v.user_id, ch.kind, ch.status
+    $$
+"""
+
+
 class _Definer(NamedTuple):
     """One function the directory role owns, and what it reads."""
 
@@ -301,6 +455,7 @@ _CLAIM_SOURCE = _Definer(
         ("patient_coverage", CLAIM_COVERAGE_COLUMNS),
         ("appointment_types", CLAIM_APPOINTMENT_TYPE_COLUMNS),
         ("clinician_profiles", CLAIM_CLINICIAN_COLUMNS),
+        ("patient_charges", CLAIM_CHARGE_COLUMNS),
     ),
 )
 _ENROLLMENT = _Definer(
@@ -309,4 +464,29 @@ _ENROLLMENT = _Definer(
     _ENROLLMENT_SQL,
     (("appointments", ("id", "user_id")),),
 )
-_DEFINERS = (_DIRECTORY, _OUTSIDE_APPOINTMENT, _CLAIM_SOURCE, _ENROLLMENT)
+_CALENDAR = _Definer(
+    CALENDAR_FUNCTION,
+    "(timestamp with time zone, timestamp with time zone)",
+    _CALENDAR_SQL,
+    (
+        ("appointments", CALENDAR_APPOINTMENT_COLUMNS),
+        ("patients", CALENDAR_PATIENT_COLUMNS),
+        ("patient_clinicians", GRANT_COLUMNS),
+    ),
+)
+_SUMMARY = _Definer(
+    SUMMARY_FUNCTION,
+    "(timestamp with time zone, timestamp with time zone, timestamp with time zone)",
+    _SUMMARY_SQL,
+    (
+        ("patient_clinicians", SUMMARY_GRANT_COLUMNS),
+        ("patients", SUMMARY_PATIENT_COLUMNS),
+        ("appointments", SUMMARY_APPOINTMENT_COLUMNS),
+        ("notes", SUMMARY_NOTE_COLUMNS),
+        ("therapy_sessions", SUMMARY_SESSION_COLUMNS),
+        ("claims", SUMMARY_CLAIM_COLUMNS),
+        ("claim_lines", SUMMARY_CLAIM_LINE_COLUMNS),
+        ("patient_charges", SUMMARY_CHARGE_COLUMNS),
+    ),
+)
+_DEFINERS = (_DIRECTORY, _OUTSIDE_APPOINTMENT, _CLAIM_SOURCE, _ENROLLMENT, _CALENDAR, _SUMMARY)

@@ -2946,8 +2946,7 @@ class AppointmentTypeRow(Base):
     #: "no notice required".
     min_notice_hours: Mapped[int | None] = mapped_column(Integer)
 
-    #: No longer a control; always 0 since the notice in hours covers it. Kept
-    #: until the last reader stops reading it.
+    #: Always 0: the notice in hours replaced it. Kept until its last reader goes.
     earliest_offer_business_days: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default="0"
     )
@@ -2972,6 +2971,7 @@ class AppointmentTypeRow(Base):
     #: editor; ``None`` means never booked with one. A booking of this type
     #: that says nothing about where it happens takes this exact code.
     last_place_of_service: Mapped[str | None] = mapped_column(String(2))
+    where_offered: Mapped[str] = mapped_column(String(10), nullable=False, server_default="either")
 
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -2996,6 +2996,10 @@ class AppointmentTypeRow(Base):
         CheckConstraint(
             "last_place_of_service IS NULL OR last_place_of_service IN ('11', '02', '10')",
             name="ck_appointment_types_last_place_of_service",
+        ),
+        CheckConstraint(
+            "where_offered IN ('in_person', 'video', 'either')",
+            name="ck_appointment_types_where_offered",
         ),
     )
 
@@ -4337,8 +4341,7 @@ class PatientPaymentMethodRow(Base):
     # directly, the same way it does for notes and outcome measures.
     patient_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
 
-    # Stripe ids only. WHICH Stripe account they belong to is a deployment
-    # question answered by ``app.payments.provider``, not recorded here.
+    processor_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="stripe")
     stripe_customer_id: Mapped[str] = mapped_column(String(255), nullable=False)
     stripe_payment_method_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
@@ -4433,11 +4436,11 @@ class PatientChargeRow(Base):
             "claim_id",
             postgresql_where=text("claim_id IS NOT NULL"),
         ),
-        # The webhook finds its row by the PaymentIntent id; unique so a
-        # replayed event can never fan out across two rows. Partial, because
-        # many rows legitimately sit at NULL between the insert and the call.
+        # Webhooks find their row by processor and payment id; unique so a replay can't fan out
+        # to two rows, partial because many rows sit at NULL between the insert and the call.
         Index(
             "ux_patient_charges_payment_intent",
+            "processor_kind",
             "stripe_payment_intent_id",
             unique=True,
             postgresql_where=text("stripe_payment_intent_id IS NOT NULL"),
@@ -4522,6 +4525,7 @@ class PatientChargeRow(Base):
 
     status: Mapped[str] = mapped_column(String(16), nullable=False)
 
+    processor_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="stripe")
     stripe_payment_intent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     # Stripe's machine-readable reason the attempt ended where it did — the
@@ -5384,4 +5388,5 @@ from . import (  # noqa: E402, F401
     good_faith_estimate_models,
     group_session_models,
     portal_passkey_models,
+    practice_location_models,
 )

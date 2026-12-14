@@ -14,6 +14,7 @@ import {
 } from "./EditorialEventCard"
 import { EditorialEventWrapper } from "./EditorialEventWrapper"
 import { OutsideSessionLayer } from "./OutsideSessionBlock"
+import { GroupSessionLayer, type GroupLayer } from "./GroupSessionBlock"
 import type { OutsideSession } from "@/lib/api/outsideSessions"
 import { ScheduleLayer } from "./ScheduleLayer"
 import { FloatingBlockLayer, type FloatingBlockActions } from "./FloatingBlockBand"
@@ -65,6 +66,8 @@ interface EditorialDayViewProps {
   floatingBlocks?: FloatingBlock[]
   /** What a floating block's band can do; no bands are drawn without it. */
   floatingActions?: FloatingBlockActions
+  /** Meetings of the groups the clinician leads. */
+  groups?: GroupLayer
 }
 
 export function EditorialDayView({
@@ -86,6 +89,7 @@ export function EditorialDayView({
   onOpenOutside = ignoreOutside,
   floatingBlocks = NO_FLOATING_BLOCKS,
   floatingActions,
+  groups,
 }: EditorialDayViewProps) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const today = isToday(anchor)
@@ -233,6 +237,15 @@ export function EditorialDayView({
               rowHeightPx={rowHeightPx}
               onOpen={onOpenOutside}
             />
+            {groups && (
+              <GroupSessionLayer
+                day={anchor}
+                sessions={groups.sessions}
+                dayStart={dayStart}
+                rowHeightPx={rowHeightPx}
+                onPeek={groups.onPeek}
+              />
+            )}
             {today && <DayNowLine dayStart={dayStart} dayEnd={dayEnd} rowHeightPx={rowHeightPx} />}
           </div>
         </div>

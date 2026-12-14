@@ -6,7 +6,7 @@ Additive only, and a no-op over a schema built from the template. The table
 is practice-level (registered not-row-scoped).
 
 Revision ID: c3e81f5a0d27
-Revises: a9d4e7c2f163
+Revises: b4e8c2d7f1a6
 Create Date: 2026-12-12
 """
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "c3e81f5a0d27"
-down_revision: str | Sequence[str] | None = "a9d4e7c2f163"
+down_revision: str | Sequence[str] | None = "b4e8c2d7f1a6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

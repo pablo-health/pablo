@@ -15,6 +15,7 @@ import {
 } from "./EditorialEventCard"
 import { EditorialEventWrapper } from "./EditorialEventWrapper"
 import { OutsideSessionLayer } from "./OutsideSessionBlock"
+import { GroupSessionLayer, type GroupLayer } from "./GroupSessionBlock"
 import type { OutsideSession } from "@/lib/api/outsideSessions"
 import { ScheduleLayer } from "./ScheduleLayer"
 import { FloatingBlockLayer, type FloatingBlockActions } from "./FloatingBlockBand"
@@ -72,6 +73,8 @@ interface EditorialWeekViewProps {
   /** Click or drag across the day headers to select days. Headers are
    * plain labels without it. */
   daySelection?: DayRangeHandlers
+  /** Meetings of the groups the clinician leads. */
+  groups?: GroupLayer
 }
 
 export function EditorialWeekView({
@@ -94,6 +97,7 @@ export function EditorialWeekView({
   floatingBlocks = NO_FLOATING_BLOCKS,
   floatingActions,
   daySelection,
+  groups,
 }: EditorialWeekViewProps) {
   const days = useMemo(() => weekDays(anchor), [anchor])
   const hours = useMemo(() => gridHours(dayStart, dayEnd), [dayStart, dayEnd])
@@ -170,6 +174,7 @@ export function EditorialWeekView({
                 floatingBlocks={floatingBlocks}
                 floatingActions={floatingActions}
                 timeZone={timeZone}
+                groups={groups}
               />
             ))}
             <NowLine days={days} dayStart={dayStart} dayEnd={dayEnd} rowHeightPx={rowHeightPx} />
@@ -311,6 +316,7 @@ function DayColumn({
   floatingBlocks,
   floatingActions,
   timeZone,
+  groups,
 }: {
   day: Date
   /** 0-based index of this column within the visible 7-day week (used for
@@ -338,6 +344,7 @@ function DayColumn({
   floatingBlocks: FloatingBlock[]
   floatingActions?: FloatingBlockActions
   timeZone?: string
+  groups?: GroupLayer
 }) {
   const today = isToday(day)
   const totalHeight = rowHeightPx * (dayEnd - dayStart)
@@ -434,6 +441,15 @@ function DayColumn({
         rowHeightPx={rowHeightPx}
         onOpen={onOpenOutside}
       />
+      {groups && (
+        <GroupSessionLayer
+          day={day}
+          sessions={groups.sessions}
+          dayStart={dayStart}
+          rowHeightPx={rowHeightPx}
+          onPeek={groups.onPeek}
+        />
+      )}
     </div>
   )
 }

@@ -289,48 +289,64 @@ test.describe("Patient Management", () => {
     )
   })
 
-  test.describe("Delete Patient Flow", () => {
-    test("shows delete confirmation dialog", async ({ signedInPage: page }) => {
+  test.describe("Archive and reactivate", () => {
+    test("the client list offers no Delete or Archive on a row", async ({ signedInPage: page }) => {
       const timestamp = Date.now()
-      await createPatientViaDialog(page, `Delete-${timestamp}`, "Test")
+      await createPatientViaDialog(page, `Row-${timestamp}`, "Kept")
 
-      const row = page.locator("tr", { hasText: `Delete-${timestamp}` })
-      await row.locator("button").nth(1).click()
-
-      await expect(page.getByRole("dialog")).toBeVisible()
-      await expect(page.getByRole("heading", { name: /delete client/i })).toBeVisible()
-      await expect(
-        page.getByRole("dialog").getByText(/Delete Delete-.*Recently deleted for 30 days/i),
-      ).toBeVisible()
+      const row = page.locator("tr", { hasText: `Row-${timestamp}` })
+      await expect(row.getByRole("button", { name: /edit client/i })).toBeVisible()
+      await expect(row.getByRole("button", { name: /delete|archive/i })).toHaveCount(0)
     })
 
-    test("cancels deletion", async ({ signedInPage: page }) => {
+    test("cancelling the archive keeps the chart", async ({ signedInPage: page }) => {
       const timestamp = Date.now()
       await createPatientViaDialog(page, `Keep-${timestamp}`, "Me")
+      await page.getByText(`Keep-${timestamp} Me`).click()
 
-      const row = page.locator("tr", { hasText: `Keep-${timestamp}` })
-      await row.locator("button").nth(1).click()
-
-      await page.getByRole("button", { name: /cancel/i }).click()
+      await page.getByRole("button", { name: "Edit", exact: true }).click()
+      await page.getByRole("dialog").getByRole("button", { name: "Archive client" }).click()
+      const confirm = page.getByRole("dialog")
+      await expect(confirm.getByRole("heading", { name: "Archive Client" })).toBeVisible()
+      await confirm.getByRole("button", { name: "Cancel" }).click()
 
       await expect(page.getByRole("dialog")).not.toBeVisible()
-      await expect(page.getByText(`Keep-${timestamp} Me`)).toBeVisible()
+      await expect(page.getByRole("heading", { name: `Keep-${timestamp} Me` })).toBeVisible()
     })
 
-    test("deletes patient successfully", async ({ signedInPage: page }) => {
+    test("archive from the chart needs the last name, then the client reactivates from Archived", async ({
+      signedInPage: page,
+    }) => {
       const timestamp = Date.now()
-      await createPatientViaDialog(page, `Remove-${timestamp}`, "Me")
+      const first = `Archive-${timestamp}`
+      await createPatientViaDialog(page, first, "Rivera")
+      await page.getByText(`${first} Rivera`).click()
 
-      const row = page.locator("tr", { hasText: `Remove-${timestamp}` })
-      await row.locator("button").nth(1).click()
+      await page.getByRole("button", { name: "Edit", exact: true }).click()
+      await page.getByRole("dialog").getByRole("button", { name: "Archive client" }).click()
+      const confirm = page.getByRole("dialog")
+      await expect(confirm).toContainText("you can reactivate them from Archived at any time")
 
-      // Deleting a record is gated on the clinician confirming the retention
-      // obligation has been met; the Delete button stays disabled until then.
-      await page.getByRole("checkbox", { name: /retention obligations/i }).check()
-      await page.getByRole("button", { name: /^delete$/i }).click()
-      await expect(page.getByRole("dialog")).not.toBeVisible({ timeout: 5000 })
+      await confirm.getByRole("checkbox", { name: /retention obligations/i }).check()
+      await confirm.getByLabel(/to confirm/i).fill("Rivers")
+      await confirm.getByRole("button", { name: "Archive", exact: true }).click()
+      await expect(confirm.getByRole("alert")).toHaveText(
+        "The name you typed doesn't match. Type Rivera to confirm.",
+      )
 
-      await expect(page.getByText(`Remove-${timestamp} Me`)).not.toBeVisible()
+      await confirm.getByLabel(/to confirm/i).fill("Rivera")
+      await confirm.getByRole("button", { name: "Archive", exact: true }).click()
+      await expect(page).toHaveURL(/\/dashboard\/patients$/)
+      await expect(page.getByText(`${first} Rivera`)).toHaveCount(0)
+
+      await page.getByRole("tab", { name: "Archived" }).click()
+      await page
+        .getByRole("button", { name: new RegExp(`reactivate client ${first} Rivera`, "i") })
+        .click()
+      await expect(page.getByText(`Reactivated ${first} Rivera.`)).toBeVisible()
+
+      await page.getByRole("tab", { name: /all clients/i }).click()
+      await expect(page.getByText(`${first} Rivera`)).toBeVisible()
     })
   })
 

@@ -15,9 +15,8 @@ import { CredentialingWizard } from "@/components/credentialing/CredentialingWiz
  *
  * A settings item rather than a nav item, and deliberately. Credentialing had
  * its own place in the sidebar for a few hours and it was taken back out: one
- * nav item for getting paid, with everything it needs underneath. This sits
- * beside Practice identity and Billing contact because a therapist thinking
- * "what do the insurers still need from me" is in one place, not three.
+ * nav item for getting paid, with everything it needs underneath. Billing's own
+ * Credentialing item replaces this one; it stays here until that reaches the later tiers.
  */
 export function CredentialingPage() {
   return <CredentialingWizard />

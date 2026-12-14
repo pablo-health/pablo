@@ -19,6 +19,7 @@ import type { AppointmentResponse } from "@/types/scheduling"
 import { ChartUpdatesWaitingLink, PeopleWithChartUpdates } from "./ChartUpdatesLinks"
 import { CompanionGetDialog } from "./CompanionGetDialog"
 import { StartSessionButton } from "./StartSessionButton"
+import { TodayGroupRow } from "./TodayGroupRow"
 
 export function TodayPanel() {
   const timeZone = useUserTimeZone()
@@ -51,9 +52,19 @@ export function TodayPanel() {
     return m
   }, [data])
 
-  const appts = useMemo(() => {
-    const rows = data?.today_appointments ?? []
-    return [...rows].sort((a, b) => a.start_at.localeCompare(b.start_at))
+  // Appointments and group meetings in one list, in time order.
+  const rows = useMemo(() => {
+    const appointments = (data?.today_appointments ?? []).map((a) => ({
+      key: a.id,
+      at: new Date(a.start_at).getTime(),
+      appointment: a,
+    }))
+    const groups = (data?.today_group_sessions ?? []).map((g) => ({
+      key: g.id,
+      at: new Date(g.start_at).getTime(),
+      group: g,
+    }))
+    return [...appointments, ...groups].sort((a, b) => a.at - b.at)
   }, [data])
 
   return (
@@ -89,23 +100,29 @@ export function TodayPanel() {
           message="Today’s sessions didn’t load."
           onRetry={() => void refetch()}
         />
-      ) : appts.length === 0 ? (
+      ) : rows.length === 0 ? (
         <EmptyDay />
       ) : (
         <>
           <ul className="divide-y divide-neutral-100">
-            {appts.map((a) => (
-              <AppointmentRow
-                key={a.id}
-                appointment={a}
-                lastVisit={lastVisitByPatient.get(a.patient_id) ?? null}
-                chartUpdates={data?.pending_chart_updates_by_patient?.[a.patient_id] ?? 0}
-                timeZone={timeZone}
-                companionEnrolled={companionEnrolled}
-                platformSupported={offerDownload}
-                onGetApp={() => setCompanionDialogOpen(true)}
-              />
-            ))}
+            {rows.map((row) =>
+              "group" in row ? (
+                <TodayGroupRow key={row.key} session={row.group} timeZone={timeZone} />
+              ) : (
+                <AppointmentRow
+                  key={row.key}
+                  appointment={row.appointment}
+                  lastVisit={lastVisitByPatient.get(row.appointment.patient_id) ?? null}
+                  chartUpdates={
+                    data?.pending_chart_updates_by_patient?.[row.appointment.patient_id] ?? 0
+                  }
+                  timeZone={timeZone}
+                  companionEnrolled={companionEnrolled}
+                  platformSupported={offerDownload}
+                  onGetApp={() => setCompanionDialogOpen(true)}
+                />
+              ),
+            )}
           </ul>
           {/* The footer shows on every PLATFORM (non-mac users get the
               "coming soon" dialog), but not to an account whose deployment

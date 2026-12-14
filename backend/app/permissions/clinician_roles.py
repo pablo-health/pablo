@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from ..models import User
     from ..models.note import Note
+    from ..scheduling_engine.models.appointment import Appointment
 
 
 #: The patient fields that are the client's rate, shown only where VIEW_RATES allows.
@@ -49,6 +50,7 @@ class ClinicianAction(StrEnum):
     DISCHARGE = "discharge"
     TRANSFER = "transfer"
     GRANT_ACCESS = "grant_access"
+    CODE_VISIT = "code_visit"
 
 
 _P = ClinicianRole.PRIMARY
@@ -67,12 +69,24 @@ ALLOWED: Mapping[ClinicianAction, frozenset[ClinicianRole]] = MappingProxyType(
         ClinicianAction.DISCHARGE: frozenset({_P}),
         ClinicianAction.TRANSFER: frozenset({_P}),
         ClinicianAction.GRANT_ACCESS: frozenset({_P}),
+        ClinicianAction.CODE_VISIT: frozenset({_P, _CT, _C}),
     }
 )
 
 #: What the practice owner or an admin may do on any client, grant or not.
 OWNER_OR_ADMIN: frozenset[ClinicianAction] = frozenset(
-    {ClinicianAction.DISCHARGE, ClinicianAction.TRANSFER, ClinicianAction.GRANT_ACCESS}
+    {
+        ClinicianAction.DISCHARGE,
+        ClinicianAction.TRANSFER,
+        ClinicianAction.GRANT_ACCESS,
+        ClinicianAction.CODE_VISIT,
+    }
+)
+
+#: The visit fields a claim and a superbill bill from. CODE_VISIT guards them,
+#: and only on the caller's own visits (:func:`require_visit_coding`).
+BILLING_CODE_FIELDS: frozenset[str] = frozenset(
+    {"service_code", "modifiers", "unit_count", "diagnosis_codes"}
 )
 
 
@@ -196,6 +210,23 @@ def for_client(user: User, patient_id: str) -> ClientPermissions:
     """The caller's permissions on *patient_id*."""
     role = roles_held(user.id, [patient_id]).get(patient_id)
     return ClientPermissions(user, patient_id, role)
+
+
+def require_visit_coding(user: User, visit: Appointment, fields: Iterable[str]) -> None:
+    """403 when *fields* name a billing code the caller may not write on *visit*.
+
+    Only the visit's own clinician may: the appointments row is writable by its
+    ``user_id`` alone, so anyone else's save would match no row.
+    """
+    if BILLING_CODE_FIELDS.isdisjoint(fields):
+        return
+    for_client(user, visit.patient_id).require(ClinicianAction.CODE_VISIT)
+    if visit.user_id != user.id:
+        raise ForbiddenError(
+            "Only the visit's own clinician can change its billing codes",
+            {"action": ClinicianAction.CODE_VISIT.value},
+            code="CLINICIAN_ROLE_FORBIDS",
+        )
 
 
 def for_clients(user: User, patient_ids: Iterable[str]) -> dict[str, ClientPermissions]:

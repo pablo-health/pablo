@@ -80,6 +80,7 @@ function buildCsp(nonce: string): string {
     `frame-src 'self' ${keycloakOrigin} ${STRIPE_FRAME_SRC} ${EXTRA_FRAME_SRC}`.replace(/\s+/g, " ").trim(),
     "object-src 'none'",
     "base-uri 'self'",
+    "frame-ancestors 'none'",
     "form-action 'self' https://accounts.google.com",
   ].join("; ")
 }

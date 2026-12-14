@@ -31,7 +31,7 @@ import { givePatient, givePracticeReadyToBill } from "../fixtures/scenarios"
 test.describe.configure({ mode: "serial", retries: 0 })
 
 const IMPORT_URL = "/dashboard/settings/import"
-const REFRESH_URL = "/dashboard/settings/refresh-eligibility"
+const REFRESH_URL = "/dashboard/billing/eligibility"
 const TAG = Date.now().toString(36).toUpperCase()
 
 const COLUMNS = [
