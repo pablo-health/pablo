@@ -4337,8 +4337,8 @@ class PatientPaymentMethodRow(Base):
     # directly, the same way it does for notes and outcome measures.
     patient_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
 
-    # Stripe ids only. WHICH Stripe account they belong to is a deployment
-    # question answered by ``app.payments.provider``, not recorded here.
+    # The processor these ids belong to: the practice's ``PaymentCredentials.processor``.
+    processor_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="stripe")
     stripe_customer_id: Mapped[str] = mapped_column(String(255), nullable=False)
     stripe_payment_method_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
@@ -4433,11 +4433,12 @@ class PatientChargeRow(Base):
             "claim_id",
             postgresql_where=text("claim_id IS NOT NULL"),
         ),
-        # The webhook finds its row by the PaymentIntent id; unique so a
+        # The webhook finds its row by processor and payment id; unique so a
         # replayed event can never fan out across two rows. Partial, because
         # many rows legitimately sit at NULL between the insert and the call.
         Index(
             "ux_patient_charges_payment_intent",
+            "processor_kind",
             "stripe_payment_intent_id",
             unique=True,
             postgresql_where=text("stripe_payment_intent_id IS NOT NULL"),
@@ -4522,6 +4523,8 @@ class PatientChargeRow(Base):
 
     status: Mapped[str] = mapped_column(String(16), nullable=False)
 
+    # The processor that took (or will take) the payment; webhooks match on it.
+    processor_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="stripe")
     stripe_payment_intent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     # Stripe's machine-readable reason the attempt ended where it did — the

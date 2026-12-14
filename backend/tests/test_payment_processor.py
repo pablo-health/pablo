@@ -211,7 +211,9 @@ class TestChargeThroughTheInterface:
 
         assert processor.customers == {"customer-1": {"pablo_patient_id": _PATIENT_ID}}
         [row] = payments.charges
-        assert row.stripe_payment_intent_id == payment_id
+        assert (row.processor_kind, row.stripe_payment_intent_id) == (_FAKE, payment_id)
+        assert payments.card is not None
+        assert payments.card.processor_kind == _FAKE
         sent = processor.payments[payment_id]
         assert (sent.amount_cents, sent.customer_id, sent.payment_method_id) == (
             12_000,
@@ -244,6 +246,7 @@ class TestChargeThroughTheInterface:
         assert response.status_code == 200, response.text
         [payment_id] = processor.confirmed
         row = next(c for c in payments.charges if c.stripe_payment_intent_id == payment_id)
+        assert row.processor_kind == _FAKE
         sent = processor.payments[payment_id]
         assert (sent.amount_cents, sent.customer_id, sent.payment_method_id) == (
             6_200,
@@ -294,7 +297,11 @@ class TestEventsThroughTheInterface:
 
         assert response.status_code == 200, response.text
         _, params = update_call(conn)
-        assert (params["pi"], params["new_status"]) == (payment_id, "refunded")
+        assert (params["processor"], params["pi"], params["new_status"]) == (
+            _FAKE,
+            payment_id,
+            "refunded",
+        )
         assert processor.fees_returned == [payment_id]
 
     def test_a_dispute_opens_and_closes_and_the_hooks_hear_both(

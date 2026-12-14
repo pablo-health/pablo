@@ -161,6 +161,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
     *,
     schema_name: str,
     kind: PaymentEventKind,
+    processor_kind: str,
     payment_intent_id: str,
     new_status: str,
     status_detail: str | None,
@@ -169,6 +170,9 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
     net_cents: int | None = None,
 ) -> ChargeApply:
     """Update the practice's ledger row for ``payment_intent_id``.
+
+    The row must also be ``processor_kind``'s, the processor that verified the
+    event: payment ids are unique per processor, not across them.
 
     The schema is bound explicitly (no request, so no middleware) and
     ``app.current_user_id`` is armed from the event metadata so the row policy
@@ -215,11 +219,12 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
             text(
                 """
                 SELECT status, status_detail FROM patient_charges
-                 WHERE stripe_payment_intent_id = :pi
+                 WHERE processor_kind = :processor
+                   AND stripe_payment_intent_id = :pi
                    FOR UPDATE
                 """
             ),
-            {"pi": payment_intent_id},
+            {"processor": processor_kind, "pi": payment_intent_id},
         ).first()
 
         if current is None:
@@ -240,7 +245,8 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
                        fee_cents = COALESCE(:fee_cents, fee_cents),
                        net_cents = COALESCE(:net_cents, net_cents),
                        updated_at = :now
-                 WHERE stripe_payment_intent_id = :pi
+                 WHERE processor_kind = :processor
+                   AND stripe_payment_intent_id = :pi
                    AND status = ANY(:allowed)
              RETURNING created_by_user_id
                 """
@@ -251,6 +257,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
                 "fee_cents": fee_cents,
                 "net_cents": net_cents,
                 "now": datetime.now(UTC),
+                "processor": processor_kind,
                 "pi": payment_intent_id,
                 "allowed": list(allowed),
             },

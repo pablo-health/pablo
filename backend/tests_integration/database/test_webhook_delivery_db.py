@@ -358,8 +358,13 @@ def _deliver_payment(client: TestClient, body: bytes, *, signature: str | None =
     return client.post(PAYMENT_WEBHOOK_PATH, content=body, headers=headers)
 
 
-def _seed_charge(engine: Engine, practice: Practice, payment_intent_id: str) -> str:
-    """A pending charge row, the state the synchronous call leaves behind."""
+def _seed_charge(
+    engine: Engine, practice: Practice, payment_intent_id: str, processor_kind: str | None = None
+) -> str:
+    """A pending charge row, the state the synchronous call leaves behind.
+
+    The row is inserted with the column's default, then moved to ``processor_kind``.
+    """
     charge_id = str(uuid.uuid4())
     with _armed(engine, practice.schema, practice.clinician) as conn:
         conn.execute(
@@ -376,6 +381,11 @@ def _seed_charge(engine: Engine, practice: Practice, payment_intent_id: str) -> 
                 "uid": practice.clinician,
             },
         )
+        if processor_kind is not None:
+            conn.execute(
+                text("UPDATE patient_charges SET processor_kind = :kind WHERE id = :id"),
+                {"kind": processor_kind, "id": charge_id},
+            )
     return charge_id
 
 
@@ -385,8 +395,8 @@ def _charges(engine: Engine, practice: Practice, payment_intent_id: str) -> list
         return list(
             conn.execute(
                 text(
-                    "SELECT id, status, status_detail, updated_at, fee_cents, net_cents "
-                    "FROM patient_charges WHERE stripe_payment_intent_id = :pi"
+                    "SELECT id, status, status_detail, updated_at, fee_cents, net_cents, "
+                    "processor_kind FROM patient_charges WHERE stripe_payment_intent_id = :pi"
                 ),
                 {"pi": payment_intent_id},
             ).all()
@@ -967,6 +977,70 @@ class TestPaymentTenancy:
 # ---------------------------------------------------------------------------
 # The clearinghouse's deliveries
 # ---------------------------------------------------------------------------
+
+
+class TestPaymentProcessorKind:
+    """A payment id is unique per processor, not across processors, so the
+    processor that verified the event has to pin the row as well."""
+
+    def test_an_event_moves_only_the_row_of_the_processor_that_verified_it(
+        self, engine: Engine, practices: Practices, payments: TestClient
+    ) -> None:
+        payment_intent = f"pi_{uuid.uuid4().hex}"
+        # The other processor's row first: every row is inserted as Stripe's.
+        other_charge = _seed_charge(engine, practices.a, payment_intent, "other")
+        stripe_charge = _seed_charge(engine, practices.a, payment_intent)
+        event_id = f"evt_{uuid.uuid4().hex}"
+
+        response = _deliver_payment(
+            payments,
+            _payment_body(
+                event_id,
+                "payment_intent.succeeded",
+                _ours(payment_intent, practices.a, stripe_charge),
+            ),
+        )
+
+        assert response.status_code == 200, response.text
+        rows = {row.id: row for row in _charges(engine, practices.a, payment_intent)}
+        # The row seeded without a kind is Stripe's: the column's default.
+        assert (rows[stripe_charge].processor_kind, rows[stripe_charge].status) == (
+            "stripe",
+            "succeeded",
+        )
+        assert (rows[other_charge].status, rows[other_charge].updated_at) == ("pending", None)
+
+    def test_an_event_matching_only_another_processors_row_is_not_found(
+        self, engine: Engine, practices: Practices, payments: TestClient
+    ) -> None:
+        payment_intent = f"pi_{uuid.uuid4().hex}"
+        other_charge = _seed_charge(engine, practices.a, payment_intent, "other")
+        event_id = f"evt_{uuid.uuid4().hex}"
+
+        response = _deliver_payment(
+            payments,
+            _payment_body(
+                event_id,
+                "payment_intent.succeeded",
+                _ours(payment_intent, practices.a, other_charge),
+            ),
+        )
+
+        assert response.status_code == 503
+        [row] = _charges(engine, practices.a, payment_intent)
+        assert row.status == "pending"
+        assert _processed_events(engine, event_id) == []
+
+    def test_one_processor_cannot_hold_a_payment_id_twice(
+        self, engine: Engine, practices: Practices
+    ) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        payment_intent = f"pi_{uuid.uuid4().hex}"
+        _seed_charge(engine, practices.a, payment_intent, "other")
+
+        with pytest.raises(IntegrityError, match="ux_patient_charges_payment_intent"):
+            _seed_charge(engine, practices.a, payment_intent, "other")
 
 
 class TestClaimIdempotence:

@@ -1175,6 +1175,7 @@ CREATE TABLE __TENANT_SCHEMA__.patient_charges (
     method character varying(16),
     payment_reference character varying(64),
     group_session_id uuid,
+    processor_kind character varying(32) DEFAULT 'stripe'::character varying NOT NULL,
     CONSTRAINT ck_patient_charges_amount_positive CHECK ((amount_cents > 0)),
     CONSTRAINT ck_patient_charges_kind CHECK (((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying, 'patient_resp'::character varying, 'contractual_adjustment'::character varying, 'write_off'::character varying, 'credit'::character varying])::text[]))),
     CONSTRAINT ck_patient_charges_method CHECK (((method IS NULL) OR ((method)::text = ANY ((ARRAY['card'::character varying, 'cash'::character varying, 'check'::character varying, 'other'::character varying])::text[])))),
@@ -1447,7 +1448,8 @@ CREATE TABLE __TENANT_SCHEMA__.patient_payment_methods (
     card_exp_year smallint,
     created_by_user_id character varying(128) NOT NULL,
     created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone
+    updated_at timestamp with time zone,
+    processor_kind character varying(32) DEFAULT 'stripe'::character varying NOT NULL
 );
 
 
@@ -3426,7 +3428,7 @@ CREATE UNIQUE INDEX ux_patient_charges_one_pending_payment ON __TENANT_SCHEMA__.
 
 
 
-CREATE UNIQUE INDEX ux_patient_charges_payment_intent ON __TENANT_SCHEMA__.patient_charges USING btree (stripe_payment_intent_id) WHERE (stripe_payment_intent_id IS NOT NULL);
+CREATE UNIQUE INDEX ux_patient_charges_payment_intent ON __TENANT_SCHEMA__.patient_charges USING btree (processor_kind, stripe_payment_intent_id) WHERE (stripe_payment_intent_id IS NOT NULL);
 
 
 

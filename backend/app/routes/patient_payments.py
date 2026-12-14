@@ -377,6 +377,7 @@ def start_card_setup(
             patient_id=patient_id,
             stripe_customer_id=customer_id,
             user_id=user.id,
+            processor_kind=processor.kind,
         )
 
     client_secret = processor.start_card_setup(credentials, customer_id=card.stripe_customer_id)
@@ -634,6 +635,7 @@ def create_charge(
         amount_cents=amount_cents,
         currency=DEFAULT_CHARGE_CURRENCY,
         user_id=user.id,
+        processor_kind=processor.kind,
         kind=payload.kind,
         claim_id=_claim_on_visit(payload, claims),
     )
@@ -740,6 +742,7 @@ def charge_balance(
             amount_cents=amount_cents,
             currency=DEFAULT_CHARGE_CURRENCY,
             user_id=user.id,
+            processor_kind=processor.kind,
             kind="payment",
         )
     except PaymentAlreadyInFlightError as exc:
