@@ -92,11 +92,11 @@ def get_practice_calendar(
     blocks = read_calendar(db, start, end)
     named = sorted({b.patient_id for b in blocks if b.patient_id is not None})
     audit.log(
-        AuditAction.PRACTICE_CALENDAR_VIEWED,
+        AuditAction.PRACTICE_OVERVIEW_VIEWED,
         user,
         request,
-        resource_type=ResourceType.PRACTICE_OVERVIEW,
-        resource_id=_window_id(start, end),
+        resource_type=ResourceType.PRACTICE,
+        resource_id=f"calendar:{_window_id(start, end)}",
         changes={"block_count": len(blocks), "named_patient_ids": named},
     )
     return PracticeCalendarResponse(
@@ -118,11 +118,11 @@ def get_practice_summary(
     _check_window(start, end)
     summary = read_summary(db, practice, start, end, utc_now() - timedelta(days=note_days))
     audit.log(
-        AuditAction.PRACTICE_SUMMARY_VIEWED,
+        AuditAction.PRACTICE_OVERVIEW_VIEWED,
         user,
         request,
-        resource_type=ResourceType.PRACTICE_OVERVIEW,
-        resource_id=_window_id(start, end),
+        resource_type=ResourceType.PRACTICE,
+        resource_id=f"summary:{_window_id(start, end)}",
         changes={"note_days": note_days},
     )
     return PracticeSummaryResponse.model_validate(summary, from_attributes=True)

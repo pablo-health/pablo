@@ -413,8 +413,9 @@ class TestCalendar:
             _scoped(conn, schema, _OWNER)
             changes = conn.execute(
                 text(
-                    "SELECT changes FROM audit_logs WHERE action = 'practice_calendar_viewed' "
-                    "AND user_id = :u ORDER BY timestamp DESC LIMIT 1"
+                    "SELECT changes FROM audit_logs WHERE action = 'practice_overview_viewed' "
+                    "AND resource_id LIKE 'calendar:%' AND user_id = :u "
+                    "ORDER BY timestamp DESC LIMIT 1"
                 ),
                 {"u": _OWNER},
             ).scalar_one()
