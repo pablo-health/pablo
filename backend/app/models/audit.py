@@ -848,6 +848,12 @@ class AuditAction(StrEnum):
     # mix keyed to a named client.
     BILLING_REPORT_VIEWED = "billing_report_viewed"
 
+    # The owner's or an admin's look across the whole practice. The calendar
+    # row carries the window and the ids of the clients it named; the
+    # summary's carries the window alone, as it names nobody.
+    PRACTICE_CALENDAR_VIEWED = "practice_calendar_viewed"
+    PRACTICE_SUMMARY_VIEWED = "practice_summary_viewed"
+
 
 class ResourceType(StrEnum):
     """Resource types for audit logging."""
@@ -882,6 +888,7 @@ class ResourceType(StrEnum):
     GROUP = "group"
     BILLING_PERIOD_EXPORT = "billing_period_export"
     BILLING_REPORT = "billing_report"
+    PRACTICE_OVERVIEW = "practice_overview"
     CREDENTIAL_RECORD = "credential_record"
     PAYER_PARTICIPATION = "payer_participation"
 

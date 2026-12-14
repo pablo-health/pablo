@@ -84,6 +84,11 @@ class TestRewalkingTheRevision:
                 "patient_coverage",
                 "appointment_types",
                 "clinician_profiles",
+                "notes",
+                "therapy_sessions",
+                "claims",
+                "claim_lines",
+                "patient_charges",
             }
         finally:
             _drop(engine, schema)
