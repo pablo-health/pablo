@@ -625,7 +625,10 @@ def _seed_billing(
     try:
         payments = PostgresPatientPaymentRepository(session)
         payments.start_card_setup(
-            patient_id=patient_id, stripe_customer_id=f"cus_{_CARD_SENTINEL}", user_id=_CLINICIAN
+            patient_id=patient_id,
+            stripe_customer_id=f"cus_{_CARD_SENTINEL}",
+            user_id=_CLINICIAN,
+            processor_kind="stripe",
         )
         payments.complete_card_setup(
             patient_id=patient_id,

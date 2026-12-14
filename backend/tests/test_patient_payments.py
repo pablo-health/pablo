@@ -136,11 +136,12 @@ class _FakePayments:
         return self.card
 
     def start_card_setup(
-        self, *, patient_id: str, stripe_customer_id: str, user_id: str
+        self, *, patient_id: str, stripe_customer_id: str, user_id: str, processor_kind: str
     ) -> CardOnFile:
         self.card = CardOnFile(
             id="card-row-1",
             patient_id=patient_id,
+            processor_kind=processor_kind,
             stripe_customer_id=stripe_customer_id,
         )
         self.created_by = user_id
@@ -181,6 +182,7 @@ class _FakePayments:
         amount_cents: int,
         currency: str,
         user_id: str,
+        processor_kind: str,
         kind: str = "session",
         claim_id: str | None = None,
     ) -> PatientCharge:
@@ -194,6 +196,7 @@ class _FakePayments:
             amount_cents=amount_cents,
             currency=currency,
             status="pending",
+            processor_kind=processor_kind,
             created_by_user_id=user_id,
             created_at=datetime.now(UTC),
         )
