@@ -32,6 +32,7 @@ from ..repositories import (
     get_appointment_repository as _appt_repo_factory,
 )
 from ..repositories import (
+    PatientRepository,
     get_external_calendar_event_repository,
     get_user_repository,
 )
@@ -46,7 +47,7 @@ from ..repositories import (
 )
 from ..services import AuditService, get_audit_service
 from ..services.ical_sync_service import ICalSyncService
-from ._deps import read_capped_upload
+from ._deps import patient_not_found, read_capped_upload, visible_patient
 
 logger = logging.getLogger(__name__)
 
@@ -183,13 +184,16 @@ def resolve_client(
     ctx: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_baa_acceptance),
     service: ICalSyncService = Depends(_get_service),
+    patients: PatientRepository = Depends(_patient_repo_factory),
     audit: AuditService = Depends(get_audit_service),
 ) -> dict[str, str]:
     """Manually map a client identifier to a Pablo patient.
 
-    An identifier asked about per event (initials, a name two charts share)
-    is refused here: those are answered one event each in the calendar.
+    Only a client the caller sees can be named; any other id is 404, as a
+    made-up one is. An identifier asked about per event (initials, a name two
+    charts share) is refused here: those are answered one event each in the calendar.
     """
+    visible_patient(patients, request.patient_id, ctx.user_id, patient_not_found)
     try:
         service.resolve_client(
             ctx.user_id,
