@@ -71,8 +71,9 @@ class EmailConsentAnswerResponse(BaseModel):
     decision: Literal["granted", "declined"]
 
 
-def _own_chart(patient: PatientContext) -> PatientRow:
-    row = get_db_session().get(PatientRow, patient.patient_id)
+def _own_chart(patient: PatientContext, *, lock: bool = False) -> PatientRow:
+    # Locked to answer, so two tabs answering at once cannot both pass the check.
+    row = get_db_session().get(PatientRow, patient.patient_id, with_for_update=lock)
     if row is None or row.deleted_at is not None:
         raise NotFoundError("Record not found")
     return row
@@ -120,7 +121,7 @@ def answer_email_consent(
     there is no email on file to consent to.
     """
     require_stepped_up(patient)
-    if not _should_ask(_own_chart(patient)):
+    if not _should_ask(_own_chart(patient, lock=True)):
         raise ConflictError("Your answer about email is already on file.")
     wording = email_consent_wording(documents)
     if body.wording_digest != wording.digest:

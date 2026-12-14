@@ -5,7 +5,7 @@
 On a freshly provisioned practice schema, under a NOSUPERUSER NOBYPASSRLS role:
 
 1. A client answering in the portal, through the service on a patient-armed
-   session, writes their event and the chart's columns.
+   session, locks their chart row and writes their event and its columns.
 2. A client may insert only for themselves, and only ``source = 'portal'``.
 3. A client reads their own events and nobody else's; a clinician without a
    grant reads none. Each empty read has a control that the rows are there.
@@ -121,6 +121,7 @@ def test_a_portal_answer_writes_the_event_and_the_chart(
     engine: Engine, tenant_schema: str, clients: tuple[str, str]
 ) -> None:
     from app.db import _current_patient_id, _current_tenant_schema, arm_current_patient_id
+    from app.db.models import PatientRow
     from app.services.client_email_consent import (
         EmailConsentAnswer,
         EmailConsentWording,
@@ -141,6 +142,8 @@ def test_a_portal_answer_writes_the_event_and_the_chart(
     try:
         session.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
         arm_current_patient_id(session, client_a)
+        # The portal route locks the client's own row before it checks.
+        assert session.get(PatientRow, client_a, with_for_update=True) is not None
         record_email_consent(
             session,
             client_a,

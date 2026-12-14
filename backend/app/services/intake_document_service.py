@@ -91,11 +91,15 @@ class IntakeDocumentService:
         return self._repo.published_for_key(document_key)
 
     def published_titled(self, title: str) -> Row | None:
-        """The published version of the first document whose latest title is *title*."""
+        """The newest published version of the first document ever titled *title*.
+
+        Any version's title counts, so a practice that renames its copy keeps it.
+        """
         for row in self._repo.latest_per_key():
-            if row["title"] != title:
+            key = str(row["document_key"])
+            if all(version["title"] != title for version in self._repo.versions_for_key(key)):
                 continue
-            published = self._repo.published_for_key(str(row["document_key"]))
+            published = self._repo.published_for_key(key)
             if published is not None:
                 return published
         return None

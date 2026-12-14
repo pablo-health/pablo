@@ -211,9 +211,9 @@ You can change your answer at any time by telling your provider.
 """
 
 #: The wording the portal shows when a client is asked about email. The
-#: practice's copy is the published document with this title, made by
-#: adopting this starter and edited like any other. Not offered on a form yet,
-#: so it is not in :data:`STARTERS`.
+#: practice's copy is the published document that has carried this title,
+#: made by adopting this starter and edited like any other. Not offered on a
+#: form yet, so it is not in :data:`STARTERS`.
 EMAIL_CONSENT = Starter(
     key="email_consent",
     title="Email communication consent",

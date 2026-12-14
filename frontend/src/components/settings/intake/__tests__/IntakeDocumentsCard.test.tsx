@@ -23,7 +23,7 @@ import { IntakeDocumentsCard } from "../IntakeDocumentsCard"
 import {
   ADD_EMAIL_CONSENT_DOCUMENT,
   DOCUMENTS_EMPTY,
-  EMAIL_CONSENT_DOCUMENT_TITLE,
+  DOCUMENT_NAME_LABEL,
   DOCUMENT_PUBLISHED_NOTICE,
   DRAFT_BADGE,
   NEW_DOCUMENT_NAME,
@@ -174,15 +174,16 @@ describe("IntakeDocumentsCard", () => {
       expect(mockAdopt).toHaveBeenCalledWith("email_consent", expect.anything())
     })
 
-    it("is not offered once the practice has its copy", () => {
-      mockUseDocuments.mockReturnValue({
-        data: [DRAFT, { ...PUBLISHED, title: EMAIL_CONSENT_DOCUMENT_TITLE }],
-      })
+    it("opens the practice's copy at its newest version, whatever it is called now", () => {
+      mockUseDocuments.mockReturnValue({ data: [{ ...DRAFT, title: "Consent to email" }] })
+      mockAdopt.mockImplementation((_key, { onSuccess }) =>
+        onSuccess({ document: PUBLISHED, items: [] }),
+      )
       renderOpen()
 
-      expect(
-        screen.queryByRole("button", { name: ADD_EMAIL_CONSENT_DOCUMENT }),
-      ).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole("button", { name: ADD_EMAIL_CONSENT_DOCUMENT }))
+
+      expect(screen.getByLabelText(DOCUMENT_NAME_LABEL)).toHaveValue("Consent to email")
     })
 
     it("is not offered to someone who cannot edit documents", () => {

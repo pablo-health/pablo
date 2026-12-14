@@ -61,8 +61,11 @@ class _FakeSession:
     def __init__(self, *patients: PatientRow) -> None:
         self.patients = {p.id: p for p in patients}
         self.added: list[Any] = []
+        self.locked: list[str] = []
 
-    def get(self, _model: type, key: str) -> PatientRow | None:
+    def get(self, _model: type, key: str, *, with_for_update: bool = False) -> PatientRow | None:
+        if with_for_update:
+            self.locked.append(key)
         return self.patients.get(key)
 
     def add(self, row: Any) -> None:
@@ -101,6 +104,38 @@ class TestTheWording:
         assert wording.document_version_id is not None
         assert wording.body_markdown == PRACTICE_WORDS
         assert wording.digest == content_digest(PRACTICE_WORDS)
+
+    def test_a_renamed_and_republished_copy_is_still_the_practices(self) -> None:
+        documents = _documents(published_words=PRACTICE_WORDS)
+        v1 = documents.published_titled(EMAIL_CONSENT.title)
+        assert v1 is not None
+        draft = documents.new_version(str(v1["id"]))
+        documents.update_draft(str(draft["id"]), title="Consent to email", body_markdown="New words.")
+        documents.publish(str(draft["id"]), STAFF)
+
+        wording = email_consent_wording(documents)
+        assert (wording.document_version_id, wording.body_markdown) == (draft["id"], "New words.")
+
+    def test_renaming_only_the_draft_keeps_the_published_words(self) -> None:
+        documents = _documents(published_words=PRACTICE_WORDS)
+        v1 = documents.published_titled(EMAIL_CONSENT.title)
+        assert v1 is not None
+        draft = documents.new_version(str(v1["id"]))
+        documents.update_draft(str(draft["id"]), title="Consent to email")
+
+        assert email_consent_wording(documents).document_version_id == v1["id"]
+
+    def test_adopting_after_a_rename_hands_back_the_copy(self) -> None:
+        documents = _documents()
+        v1, created = documents.adopt_starter(EMAIL_CONSENT, STAFF)
+        assert created
+        draft = documents.new_version(str(v1["id"]))
+        documents.update_draft(str(draft["id"]), title="Consent to email")
+        documents.publish(str(draft["id"]), STAFF)
+
+        again, created = documents.adopt_starter(EMAIL_CONSENT, STAFF)
+        assert (again["id"], created) == (draft["id"], False)
+        assert len(documents.list_documents()) == 1
 
 
 class TestRecording:
@@ -368,6 +403,16 @@ class TestTheAnswer:
         assert response.status_code == 409
         assert len(session.events()) == 1
         assert session.patients[PATIENT_A].phi_email_consent is True
+
+    def test_the_answer_locks_the_chart_before_it_checks(
+        self, client: TestClient, session: _FakeSession
+    ) -> None:
+        digest = client.get(URL, headers=AUTH["a"]).json()["wording"]["digest"]
+        assert session.locked == []
+
+        assert _answer(client, "granted", digest).status_code == 200
+
+        assert session.locked == [PATIENT_A]
 
     def test_a_client_with_no_email_cannot_answer(
         self, client: TestClient, session: _FakeSession

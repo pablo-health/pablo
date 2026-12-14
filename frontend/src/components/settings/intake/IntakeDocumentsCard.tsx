@@ -35,7 +35,6 @@ import {
   DOCUMENT_PREVIEW_LABEL,
   DOCUMENT_PUBLISHED_NOTICE,
   DRAFT_BADGE,
-  EMAIL_CONSENT_DOCUMENT_TITLE,
   HIDE_DOCUMENTS,
   NEW_DOCUMENT_NAME,
   NEW_DOCUMENT_VERSION_BUTTON,
@@ -207,9 +206,6 @@ export function IntakeDocumentsCard() {
   const [shown, setShown] = useState(false);
 
   const list = documents ?? [];
-  // The portal asks clients about email in this document's words, or in the
-  // built-in ones until the practice has a copy to edit.
-  const hasEmailWording = list.some((d) => d.title === EMAIL_CONSENT_DOCUMENT_TITLE);
   const error = messageOf(publish.error) ?? messageOf(saveDocument.error);
   const usedIn = new Map(
     (usage ?? []).map((row) => [row.document_key, row.packets]),
@@ -343,7 +339,10 @@ export function IntakeDocumentsCard() {
               <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
               {ADD_DOCUMENT}
             </Button>
-            {documents !== undefined && !hasEmailWording && (
+            {/* The portal asks about email in the practice's copy, or in the
+                built-in words until it has one. The server makes the copy the
+                first time and hands back the same one, renamed or not, after. */}
+            {documents !== undefined && (
               <Button
                 type="button"
                 variant="ghost"
@@ -351,7 +350,12 @@ export function IntakeDocumentsCard() {
                 className="ml-2"
                 onClick={() =>
                   adoptStarter.mutate("email_consent", {
-                    onSuccess: (adopted) => setOpenId(adopted.document?.id ?? null),
+                    onSuccess: ({ document }) =>
+                      setOpenId(
+                        list.find((d) => d.document_key === document?.document_key)?.id ??
+                          document?.id ??
+                          null,
+                      ),
                   })
                 }
                 disabled={adoptStarter.isPending}
