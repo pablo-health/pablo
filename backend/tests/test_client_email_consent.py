@@ -276,13 +276,13 @@ def client(
     return TestClient(application)
 
 
-def _auth(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+#: The request headers for each stub credential.
+AUTH = {token: {"Authorization": f"Bearer {token}"} for token in _TOKENS}
 
 
 def _answer(client: TestClient, decision: str, digest: str, who: str = "a") -> Any:
     return client.post(
-        URL, json={"decision": decision, "wording_digest": digest}, headers=_auth(who)
+        URL, json={"decision": decision, "wording_digest": digest}, headers=AUTH[who]
     )
 
 
@@ -290,7 +290,7 @@ class TestTheAsk:
     def test_a_client_with_an_email_and_no_answer_is_asked_in_the_practice_words(
         self, client: TestClient
     ) -> None:
-        body = client.get(URL, headers=_auth("a")).json()
+        body = client.get(URL, headers=AUTH["a"]).json()
 
         assert body["ask"] is True
         assert body["wording"]["title"] == EMAIL_CONSENT.title
@@ -298,17 +298,17 @@ class TestTheAsk:
         assert body["wording"]["digest"] == content_digest(PRACTICE_WORDS)
 
     def test_a_client_with_no_email_is_not_asked(self, client: TestClient) -> None:
-        assert client.get(URL, headers=_auth("b")).json() == {"ask": False, "wording": None}
+        assert client.get(URL, headers=AUTH["b"]).json() == {"ask": False, "wording": None}
 
     @pytest.mark.parametrize("value", [True, False])
     def test_a_client_with_any_answer_on_file_is_not_asked(
         self, client: TestClient, session: _FakeSession, value: bool
     ) -> None:
         session.patients[PATIENT_A].phi_email_consent = value
-        assert client.get(URL, headers=_auth("a")).json()["ask"] is False
+        assert client.get(URL, headers=AUTH["a"]).json()["ask"] is False
 
     def test_a_single_factor_session_is_refused(self, client: TestClient) -> None:
-        response = client.get(URL, headers=_auth("a-weak"))
+        response = client.get(URL, headers=AUTH["a-weak"])
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "STEP_UP_REQUIRED"
 
@@ -317,7 +317,7 @@ class TestTheAnswer:
     def test_yes_records_a_portal_grant_and_audits_without_the_wording(
         self, client: TestClient, session: _FakeSession, recording_audit: RecordingAudit
     ) -> None:
-        digest = client.get(URL, headers=_auth("a")).json()["wording"]["digest"]
+        digest = client.get(URL, headers=AUTH["a"]).json()["wording"]["digest"]
 
         response = _answer(client, "granted", digest)
 
@@ -334,19 +334,19 @@ class TestTheAnswer:
     def test_no_records_a_decline_and_the_ask_goes_away(
         self, client: TestClient, session: _FakeSession
     ) -> None:
-        digest = client.get(URL, headers=_auth("a")).json()["wording"]["digest"]
+        digest = client.get(URL, headers=AUTH["a"]).json()["wording"]["digest"]
 
         assert _answer(client, "declined", digest).status_code == 200
 
         assert session.patients[PATIENT_A].phi_email_consent is False
-        assert client.get(URL, headers=_auth("a")).json()["ask"] is False
+        assert client.get(URL, headers=AUTH["a"]).json()["ask"] is False
 
     def test_decide_later_records_nothing_and_asks_again(
         self, client: TestClient, session: _FakeSession, recording_audit: RecordingAudit
     ) -> None:
         """Deciding later is the screen not posting: two reads, nothing written."""
-        client.get(URL, headers=_auth("a"))
-        assert client.get(URL, headers=_auth("a")).json()["ask"] is True
+        client.get(URL, headers=AUTH["a"])
+        assert client.get(URL, headers=AUTH["a"]).json()["ask"] is True
         assert session.added == []
         assert recording_audit.changes_for(AuditAction.PATIENT_EMAIL_CONSENT_RECORDED) == []
 
@@ -360,7 +360,7 @@ class TestTheAnswer:
         assert session.patients[PATIENT_A].phi_email_consent is None
 
     def test_a_second_answer_is_a_conflict(self, client: TestClient, session: _FakeSession) -> None:
-        digest = client.get(URL, headers=_auth("a")).json()["wording"]["digest"]
+        digest = client.get(URL, headers=AUTH["a"]).json()["wording"]["digest"]
         assert _answer(client, "granted", digest).status_code == 200
 
         response = _answer(client, "declined", digest)
@@ -391,6 +391,6 @@ class TestTheAnswer:
                 "wording_digest": content_digest(PRACTICE_WORDS),
                 "patient_id": PATIENT_B,
             },
-            headers=_auth("a"),
+            headers=AUTH["a"],
         )
         assert response.status_code == 422
