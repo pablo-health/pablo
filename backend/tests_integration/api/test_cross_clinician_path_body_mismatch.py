@@ -1286,6 +1286,10 @@ _NOT_A_CLINICIANS_OBJECT = {
     # Owner or admin only, who may move any client. Receivers are colleagues; a
     # client not the leaver's primary is NOT_THEIR_CLIENT (test_remove_practice_member).
     "POST /api/practice/members/{user_id}/remove": "receivers: colleagues; clients: leaver's",
+    # Here both callers sign in as the owner's address, so either may merge any client.
+    "POST /api/patients/{patient_id}/merge": (
+        "other_id: needs MERGE too (test_merge_refused_without_merge_on_both)"
+    ),
     "POST /api/patients/{patient_id}/payment-method": "covered by payment_method_setup_intent",
     # A practice intake form version, shared by every clinician.
     "POST /api/patients/{patient_id}/intake-assignments": "version_id: practice form",

@@ -54,6 +54,19 @@ DEFERRED_CLIENT_FKS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _present_fks(bind: sa.engine.Connection) -> set[str]:
+    """The DEFERRED_CLIENT_FKS this schema has: one rebuilt from part of the chain can lack one."""
+    return set(
+        bind.execute(
+            sa.text(
+                "SELECT conname FROM pg_constraint"
+                " WHERE connamespace = to_regnamespace(current_schema()) AND conname = ANY(:c)"
+            ),
+            {"c": [c for _, c in DEFERRED_CLIENT_FKS]},
+        ).scalars()
+    )
+
+
 def upgrade() -> None:
     # search_path is set to the tenant schema by the runner.
     op.execute(
@@ -116,11 +129,14 @@ def upgrade() -> None:
         )
         """
     )
+    bind = op.get_bind()
+    present = _present_fks(bind)
     for table, constraint in DEFERRED_CLIENT_FKS:
-        op.execute(
-            f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} DEFERRABLE INITIALLY IMMEDIATE"
-        )
-    schema = op.get_bind().execute(sa.text("SELECT current_schema()")).scalar_one()
+        if constraint in present:
+            op.execute(
+                f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} DEFERRABLE INITIALLY IMMEDIATE"
+            )
+    schema = bind.execute(sa.text("SELECT current_schema()")).scalar_one()
     for statement in merge_guard_statements(schema):
         op.execute(statement)
 
@@ -135,8 +151,10 @@ def downgrade() -> None:
     )
     for table, policy in arms.all():
         op.execute(f"DROP POLICY IF EXISTS {policy} ON {table}")
+    present = _present_fks(op.get_bind())
     for table, constraint in DEFERRED_CLIENT_FKS:
-        op.execute(f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} NOT DEFERRABLE")
+        if constraint in present:
+            op.execute(f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} NOT DEFERRABLE")
     op.execute("DROP TABLE IF EXISTS client_merge_moves")
     op.execute("DROP TABLE IF EXISTS client_merges")
     op.execute("DROP FUNCTION IF EXISTS client_merges_guard()")
