@@ -27,13 +27,11 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from tests_integration.api._acting import acting_as
 from tests_integration.api.test_coverage import _scoped
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy.engine import Engine
 
@@ -127,14 +125,6 @@ def x(engine: Engine, tenant_schema: str) -> str:
             {"pid": pid, "u": _A},
         )
     return pid
-
-
-@pytest.fixture
-def acting(
-    fastapi_app: FastAPI, tenant_schema: str, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[dict[str, str]]:
-    """The real route stack, signed in as whichever clinician ``acting["id"]`` names."""
-    yield from acting_as(fastapi_app, monkeypatch, tenant_schema, _CLINICIANS, _OWNER)
 
 
 def _opens(api: TestClient, acting: dict[str, str], who: str, pid: str) -> bool:
