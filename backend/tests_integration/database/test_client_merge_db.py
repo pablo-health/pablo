@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -101,7 +101,7 @@ def _seed_everything(
             try:
                 synth.row_for(table)
                 savepoint.commit()
-            except Exception as exc:  # noqa: BLE001 — reported below by table
+            except Exception as exc:
                 savepoint.rollback()
                 failed.append(f"{table}: {str(exc).splitlines()[0]}")
         assert not failed, "could not seed:\n  " + "\n  ".join(failed)
@@ -172,7 +172,10 @@ def _snapshot(superuser: Engine, schema: str) -> dict[str, list[str]]:
         for table in [*_registry_tables(), "patients"]:
             drop = sorted(_NOT_COMPARED.get(table, ()))
             rows = conn.execute(
-                text(f'SELECT (to_jsonb(t) - CAST(:drop AS text[]))::text FROM "{schema}"."{table}" t'),  # noqa: S608
+                text(
+                    "SELECT (to_jsonb(t) - CAST(:drop AS text[]))::text"  # noqa: S608
+                    f' FROM "{schema}"."{table}" t'
+                ),
                 {"drop": drop},
             ).scalars()
             picture[table] = sorted(rows)
@@ -218,7 +221,7 @@ def test_merge_moves_every_row_and_undo_puts_every_row_back(
     with superuser.begin() as conn:
         conn.execute(
             text(
-                f'UPDATE "{world.schema}".patients SET allergy_status = \'recorded\','  # noqa: S608
+                f"UPDATE \"{world.schema}\".patients SET allergy_status = 'recorded',"  # noqa: S608
                 " allergies = CAST(:al AS jsonb), email = :e, phi_email_consent = :c"
                 " WHERE id = CAST(:p AS uuid)"
             ),
@@ -254,3 +257,142 @@ def test_merge_moves_every_row_and_undo_puts_every_row_back(
     after = _snapshot(superuser, world.schema)
     changed = {t: (before[t], after[t]) for t in before if before[t] != after[t]}
     assert not changed, f"undo left {sorted(changed)} different"
+
+
+def _merge(engine: Engine, world: World, first: str, second: str) -> str:
+    from app.patients.merge import MergeChoices, merge_clients
+
+    with _session_as(engine, world.schema, world.owner) as s:
+        result = merge_clients(
+            s, caller_id=world.owner, first_id=first, second_id=second, choices=MergeChoices()
+        )
+        s.commit()
+    return result.merge_id
+
+
+def _undo(engine: Engine, world: World, merge_id: str, now: datetime | None = None) -> None:
+    from app.patients.merge_undo import undo_merge
+
+    with _session_as(engine, world.schema, world.owner) as s:
+        undo_merge(s, merge_id=merge_id, caller_id=world.owner, now=now)
+        s.commit()
+
+
+def _refused(fn: Any, *args: Any, **kwargs: Any) -> str:
+    from app.patients.merge import MergeRefused
+
+    with pytest.raises(MergeRefused) as caught:
+        fn(*args, **kwargs)
+    return caught.value.code
+
+
+def _su(superuser: Engine, world: World, sql: str, **params: Any) -> None:
+    with superuser.begin() as conn:
+        conn.execute(text(sql.replace("{s}", f'"{world.schema}"')), params)
+
+
+def test_a_pending_payment_or_a_claim_being_sent_refuses_the_merge(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    charge = (
+        "UPDATE {s}.patient_charges SET kind = :k, status = :st WHERE patient_id = CAST(:p AS uuid)"
+    )
+    with superuser.connect() as conn:
+        was = conn.execute(
+            text(
+                f'SELECT kind, status FROM "{world.schema}".patient_charges'  # noqa: S608
+                " WHERE patient_id = CAST(:p AS uuid)"
+            ),
+            {"p": world.y},
+        ).one()
+    _su(superuser, world, charge, k="payment", st="pending", p=world.y)
+    try:
+        assert _refused(_merge, engine, world, world.x, world.y) == "pending_payment"
+    finally:
+        _su(superuser, world, charge, k=was.kind, st=was.status, p=world.y)
+    claim = (
+        "UPDATE {s}.claims SET submission_pending_at = :at, submitted_at = NULL"
+        " WHERE patient_id = CAST(:p AS uuid)"
+    )
+    _su(superuser, world, claim, at=datetime.now(UTC), p=world.x)
+    try:
+        assert _refused(_merge, engine, world, world.x, world.y) == "claim_submitting"
+    finally:
+        _su(superuser, world, claim, at=None, p=world.x)
+    assert _refused(_merge, engine, world, world.x, world.x) == "same_record"
+
+
+def test_undo_closes_after_thirty_days_but_not_for_a_claim_sent_before(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    sent = (
+        "UPDATE {s}.claims SET submission_pending_at = :at, submitted_at = :at"
+        " WHERE patient_id = CAST(:p AS uuid)"
+    )
+    _su(superuser, world, sent, at=datetime(2026, 1, 2, tzinfo=UTC), p=world.y)
+    merge_id = _merge(engine, world, world.x, world.y)
+    late = datetime.now(UTC) + timedelta(days=30, seconds=1)
+    assert _refused(_undo, engine, world, merge_id, late) == "undo_expired"
+    assert _refused(_merge, engine, world, world.x, world.y) == "already_merged"
+    _undo(engine, world, merge_id)
+    _su(superuser, world, sent, at=None, p=world.y)
+
+
+def test_a_later_merge_blocks_undo_of_the_earlier(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    with _session_as(engine, world.schema, world.a) as s:
+        z = seed_patient_row(s, world.a)
+        s.commit()
+    first = _merge(engine, world, world.x, world.y)
+    second = _merge(engine, world, world.x, z)
+    assert _refused(_undo, engine, world, first) == "later_merge"
+    _undo(engine, world, second)
+    _undo(engine, world, first)
+
+
+def test_a_row_written_onto_the_merged_record_during_the_merge_ends_on_the_survivor(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    from app.patients.merge_undo import move_stragglers
+
+    merge_id = _merge(engine, world, world.x, world.y)
+    # A write that waited on the merge's lock lands on the merged record after it commits.
+    _su(superuser, world, "UPDATE {s}.tasks SET patient_id = CAST(:y AS uuid)"
+        " WHERE patient_id = CAST(:x AS uuid)", x=world.x, y=world.y)  # fmt: skip
+    assert "tasks.patient_id" in _on(superuser, world.schema, world.y)
+    with _session_as(engine, world.schema, world.owner) as s:
+        assert move_stragglers(s, merge_id) >= 1
+        s.commit()
+    assert _on(superuser, world.schema, world.y) == {}
+    _undo(engine, world, merge_id)
+
+
+def test_a_claim_going_out_closes_undo(engine: Engine, superuser: Engine, world: World) -> None:
+    from app.repositories.postgres.claims import PostgresClaimRepository
+
+    merge_id = _merge(engine, world, world.x, world.y)
+    _su(superuser, world, "UPDATE {s}.claims SET state = 'validated', submission_pending_at = NULL,"
+        " submitted_at = NULL WHERE patient_id = CAST(:x AS uuid)", x=world.x)  # fmt: skip
+    with superuser.connect() as conn:
+        claim_id = conn.execute(
+            text(
+                f'SELECT id::text FROM "{world.schema}".claims'  # noqa: S608
+                " WHERE patient_id = CAST(:x AS uuid) LIMIT 1"
+            ),
+            {"x": world.x},
+        ).scalar_one()
+    # Sent by the survivor's clinician, who may not undo but does close it.
+    with _session_as(engine, world.schema, world.a) as s:
+        assert PostgresClaimRepository(s).mark_pending(claim_id, key="k1", at=datetime.now(UTC))
+        s.commit()
+    assert _refused(_undo, engine, world, merge_id) == "undo_closed"
+    with superuser.connect() as conn:
+        reason = conn.execute(
+            text(
+                f'SELECT undo_closed_reason FROM "{world.schema}".client_merges'  # noqa: S608
+                " WHERE id = CAST(:m AS uuid)"
+            ),
+            {"m": merge_id},
+        ).scalar_one()
+    assert reason == "claim_submitted"

@@ -25,6 +25,10 @@ class AuditAction(StrEnum):
     PATIENT_RESTORED = "patient_restored"
     PATIENT_EXPORTED = "patient_exported"
     PATIENT_PURGED = "patient_purged"
+    # Two records of one client: compared, merged into one, and the merge undone.
+    CLIENT_MERGE_PREVIEWED = "client_merge_previewed"
+    CLIENT_MERGED = "client_merged"
+    CLIENT_MERGE_UNDONE = "client_merge_undone"
     # The practice owner read who acted on this patient's record, and when.
     # Reading the trail is itself an access to it, so it lands in the trail.
     PATIENT_ACTIVITY_VIEWED = "patient_activity_viewed"

@@ -462,6 +462,7 @@ class PostgresPatientRepository(PatientRepository):
                     PatientRow.deleted_at.isnot(None),
                     PatientRow.deleted_at > cutoff,
                     PatientRow.status != "pending",
+                    PatientRow.merged_into_id.is_(None),
                     *live_grant(user_id),
                 )
                 .order_by(PatientRow.last_name_lower, PatientRow.first_name_lower)

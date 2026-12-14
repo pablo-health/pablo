@@ -69,7 +69,7 @@ class Ledger:
             f"NULL::{table}, CAST(:{param} AS jsonb)) r)"
         )
 
-    def run(self, sql: str, params: dict[str, Any], *, as_user: str | None = None) -> list[dict]:
+    def run(self, sql: str, params: dict[str, Any], *, as_user: str | None = None) -> list[Any]:
         """Run one write returning a jsonb per row, as *as_user* when given."""
         used = {k: v for k, v in params.items() if re.search(rf":{k}\b", sql)}
         statement = text(sql).bindparams(**used)

@@ -228,13 +228,14 @@ def undo_merge(
     moves = session.execute(
         text(
             "SELECT to_jsonb(x) FROM client_merge_moves x WHERE x.merge_id = CAST(:m AS uuid)"
-            " ORDER BY x.seq DESC"
+            " ORDER BY (x.table_name = 'patient_clinicians' AND x.kind = 'deleted') DESC,"
+            " x.seq DESC"
         ),
         {"m": merge_id},
     ).scalars()
     kept: list[str] = []
     for move in moves:
-        # The merged record's grants were retired last, so they come back first.
+        # The merged record's grants come back first, so a clinician can hold both.
         regrant = move["table_name"] == "patient_clinicians" and move["kind"] == "deleted"
         if replay.holder is None and not regrant:
             replay.holder = _restore_patients(session, replay, merge, kept)

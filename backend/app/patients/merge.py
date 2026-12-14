@@ -83,6 +83,8 @@ class MergeResult:
     counts: dict[str, int]
     #: The fields whose value came from the merged record.
     from_merged: list[str]
+    #: The record that stayed's last name after the merge, for the typed confirmation.
+    last_name: str | None
 
 
 @dataclass
@@ -124,7 +126,20 @@ def lock_patient(session: Session, patient_id: str, as_user: str) -> dict[str, A
     )
     if not rows:
         raise MergeRefused("client_not_found", "That client record was not found.")
-    return rows[0]
+    return dict(rows[0])
+
+
+def refuse_if_merged(session: Session, ids: tuple[str, str]) -> None:
+    """Either record is the merged-away side of a merge that stands."""
+    merged = session.execute(
+        text(
+            "SELECT 1 FROM client_merges WHERE state = 'done'"
+            " AND merged_id IN (CAST(:a AS uuid), CAST(:b AS uuid)) LIMIT 1"
+        ),
+        {"a": ids[0], "b": ids[1]},
+    ).first()
+    if merged:
+        raise MergeRefused("already_merged", "One of these records was already merged.")
 
 
 def _choose_survivor(one: dict[str, Any], two: dict[str, Any]) -> _Pair:
@@ -444,6 +459,7 @@ def merge_clients(
     """Merge two client records; the caller commits. The straggler pass runs after commit."""
     if first_id == second_id:
         raise MergeRefused("same_record", "Pick two different records to merge.")
+    refuse_if_merged(session, (first_id, second_id))
     clinicians = practice_clinicians(session, current_schema(session))
     grants = clinician_grants(session, clinicians, (first_id, second_id))
     locked: dict[str, dict[str, Any]] = {}
@@ -453,7 +469,12 @@ def merge_clients(
             raise MergeRefused(
                 "no_clinician", "A record with no clinician on it cannot be merged yet."
             )
-        locked[pid] = lock_patient(session, pid, holder)
+        try:
+            locked[pid] = lock_patient(session, pid, holder)
+        except MergeRefused:
+            # A merge that held the lock first may have taken the holder's grant with it.
+            refuse_if_merged(session, (first_id, second_id))
+            raise
     pair = _choose_survivor(locked[first_id], locked[second_id])
     _refuse_records(pair)
     values, sources = merged_fields(pair, choices)
@@ -502,6 +523,7 @@ def merge_clients(
         merged_id=pair.a,
         counts=dict(sorted(ledger.counts.items())),
         from_merged=sorted(name for name, side in sources.items() if side == "merged"),
+        last_name=values["last_name"],
     )
 
 

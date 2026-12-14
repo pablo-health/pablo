@@ -16,7 +16,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 
 from .. import repositories
-from ..api_errors import BadRequestError, NotFoundError, ServerError
+from ..api_errors import BadRequestError, ConflictError, NotFoundError, ServerError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..db import get_db_session, release_db_connection
 from ..models import (
@@ -68,6 +68,7 @@ from ..services.practice_billing_profile import load_billing_profile
 from ..undo_window import UNDO_WINDOW_DAYS, IncludeDeletedMode
 from ..utcnow import utc_now
 from .claims import _practice_timezone
+from .client_merge import merged_into
 from .patient_documents import download_action_for, get_patient_documents_service
 from .patient_intake_export import get_intake_form_files
 from .patient_statements import get_practice_block
@@ -465,7 +466,9 @@ def get_patient(
     patient = repo.get(patient_id, user.id)
 
     if not patient:
-        raise NotFoundError("Patient not found", {"patient_id": patient_id})
+        survivor = merged_into(patient_id)
+        details = {"patient_id": patient_id, **({"merged_into_id": survivor} if survivor else {})}
+        raise NotFoundError("Patient not found", details)
 
     audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, patient)
     permissions = for_client(user, patient.id)
@@ -629,6 +632,8 @@ def restore_patient(
     next-number generator ignores ``deleted_at`` so a restored
     session keeps its original number (THERAPY-nyb).
     """
+    if merged_into(patient_id):
+        raise ConflictError("Undo the merge instead", code="PATIENT_MERGED")
     restored = repo.restore(patient_id, user.id, window_days=UNDO_WINDOW_DAYS)
     if restored is None:
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
