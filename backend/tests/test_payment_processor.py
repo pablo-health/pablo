@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from app.models.payments import PatientCharge
 from app.payments import reconcile, registry
 from app.payments.processor import (
     DEFAULT_PROCESSOR,
@@ -27,7 +28,6 @@ from app.payments.processor import (
     PaymentEvent,
     PaymentEventKind,
 )
-from app.models.payments import PatientCharge
 from app.payments.provider import PaymentCredentials
 from app.payments.registry import get_payment_processor
 from app.routes.payment_webhooks import receive_payment_event
