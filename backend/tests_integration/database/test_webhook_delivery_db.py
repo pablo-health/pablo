@@ -1015,6 +1015,13 @@ class TestPaymentProcessorKind:
     ) -> None:
         payment_intent = f"pi_{uuid.uuid4().hex}"
         other_charge = _seed_charge(engine, practices.a, payment_intent, "other")
+        # Already succeeded, so a read that ignored the kind would answer
+        # "stale, handled" instead of "no row of ours".
+        with _armed(engine, practices.a.schema, practices.a.clinician) as conn:
+            conn.execute(
+                text("UPDATE patient_charges SET status = 'succeeded' WHERE id = :id"),
+                {"id": other_charge},
+            )
         event_id = f"evt_{uuid.uuid4().hex}"
 
         response = _deliver_payment(
@@ -1028,7 +1035,7 @@ class TestPaymentProcessorKind:
 
         assert response.status_code == 503
         [row] = _charges(engine, practices.a, payment_intent)
-        assert row.status == "pending"
+        assert (row.status, row.processor_kind) == ("succeeded", "other")
         assert _processed_events(engine, event_id) == []
 
     def test_one_processor_cannot_hold_a_payment_id_twice(
