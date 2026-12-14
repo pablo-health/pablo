@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  useAdoptIntakeStarter,
   useCreateIntakeDocument,
   useIntakeDocuments,
   useNewIntakeDocumentVersion,
@@ -25,6 +26,7 @@ import {
 } from "../practiceAdminAccess";
 import {
   ADD_DOCUMENT,
+  ADD_EMAIL_CONSENT_DOCUMENT,
   DOCUMENTS_DESCRIPTION,
   DOCUMENTS_EMPTY,
   DOCUMENTS_TITLE,
@@ -33,6 +35,7 @@ import {
   DOCUMENT_PREVIEW_LABEL,
   DOCUMENT_PUBLISHED_NOTICE,
   DRAFT_BADGE,
+  EMAIL_CONSENT_DOCUMENT_TITLE,
   HIDE_DOCUMENTS,
   NEW_DOCUMENT_NAME,
   NEW_DOCUMENT_VERSION_BUTTON,
@@ -192,6 +195,7 @@ export function IntakeDocumentsCard() {
   const { data: documents } = useIntakeDocuments();
   const { data: usage } = useDocumentUsage();
   const createDocument = useCreateIntakeDocument();
+  const adoptStarter = useAdoptIntakeStarter();
   const saveDocument = useSaveIntakeDocument();
   const publish = usePublishIntakeDocument();
   const newVersion = useNewIntakeDocumentVersion();
@@ -203,6 +207,9 @@ export function IntakeDocumentsCard() {
   const [shown, setShown] = useState(false);
 
   const list = documents ?? [];
+  // The portal asks clients about email in this document's words, or in the
+  // built-in ones until the practice has a copy to edit.
+  const hasEmailWording = list.some((d) => d.title === EMAIL_CONSENT_DOCUMENT_TITLE);
   const error = messageOf(publish.error) ?? messageOf(saveDocument.error);
   const usedIn = new Map(
     (usage ?? []).map((row) => [row.document_key, row.packets]),
@@ -336,6 +343,22 @@ export function IntakeDocumentsCard() {
               <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
               {ADD_DOCUMENT}
             </Button>
+            {documents !== undefined && !hasEmailWording && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="ml-2"
+                onClick={() =>
+                  adoptStarter.mutate("email_consent", {
+                    onSuccess: (adopted) => setOpenId(adopted.document?.id ?? null),
+                  })
+                }
+                disabled={adoptStarter.isPending}
+              >
+                {ADD_EMAIL_CONSENT_DOCUMENT}
+              </Button>
+            )}
           </div>
           )}
         </div>

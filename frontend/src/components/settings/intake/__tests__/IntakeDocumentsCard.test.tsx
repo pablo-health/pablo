@@ -21,7 +21,9 @@ import userEvent from "@testing-library/user-event"
 
 import { IntakeDocumentsCard } from "../IntakeDocumentsCard"
 import {
+  ADD_EMAIL_CONSENT_DOCUMENT,
   DOCUMENTS_EMPTY,
+  EMAIL_CONSENT_DOCUMENT_TITLE,
   DOCUMENT_PUBLISHED_NOTICE,
   DRAFT_BADGE,
   NEW_DOCUMENT_NAME,
@@ -37,6 +39,7 @@ const mockCreate = vi.fn()
 const mockSave = vi.fn()
 const mockPublish = vi.fn()
 const mockNewVersion = vi.fn()
+const mockAdopt = vi.fn()
 
 const mockUseUsage = vi.fn()
 
@@ -53,6 +56,7 @@ vi.mock("@/hooks/useIntakeDocuments", () => ({
   useSaveIntakeDocument: () => ({ mutate: mockSave, isPending: false, error: null }),
   usePublishIntakeDocument: () => ({ mutate: mockPublish, isPending: false, error: publishError }),
   useNewIntakeDocumentVersion: () => ({ mutate: mockNewVersion, isPending: false, error: null }),
+  useAdoptIntakeStarter: () => ({ mutate: mockAdopt, isPending: false, error: null }),
 }))
 
 let isPracticeAdmin = true
@@ -159,6 +163,36 @@ describe("IntakeDocumentsCard", () => {
 
     expect(screen.getByRole("button", { name: "Show documents" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^Show 0 / })).not.toBeInTheDocument()
+  })
+
+  describe("the email consent wording", () => {
+    it("offers the practice a copy to edit, and opens it", () => {
+      renderOpen()
+
+      fireEvent.click(screen.getByRole("button", { name: ADD_EMAIL_CONSENT_DOCUMENT }))
+
+      expect(mockAdopt).toHaveBeenCalledWith("email_consent", expect.anything())
+    })
+
+    it("is not offered once the practice has its copy", () => {
+      mockUseDocuments.mockReturnValue({
+        data: [DRAFT, { ...PUBLISHED, title: EMAIL_CONSENT_DOCUMENT_TITLE }],
+      })
+      renderOpen()
+
+      expect(
+        screen.queryByRole("button", { name: ADD_EMAIL_CONSENT_DOCUMENT }),
+      ).not.toBeInTheDocument()
+    })
+
+    it("is not offered to someone who cannot edit documents", () => {
+      isPracticeAdmin = false
+      renderOpen()
+
+      expect(
+        screen.queryByRole("button", { name: ADD_EMAIL_CONSENT_DOCUMENT }),
+      ).not.toBeInTheDocument()
+    })
   })
 
   it("says so when the practice has no documents", () => {

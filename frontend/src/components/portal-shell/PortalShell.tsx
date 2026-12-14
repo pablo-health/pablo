@@ -23,7 +23,8 @@
  *   no-session  -> no stored session and no invitation: sign in by email
  *   otp         -> no stored session, invitation present: ask for a code,
  *                  then enter it
- *   active      -> a live (or freshly redeemed) session; renders the page
+ *   active      -> a live (or freshly redeemed) session; renders the page,
+ *                  under the one-time email question when there is one
  *   expired     -> a stored session's `/refresh` came back 401
  *
  * Everyone without a session lands on the same sign-in (`./EmailSignIn`):
@@ -62,6 +63,7 @@ import {
 import { portalLocation } from "@/lib/portal-shell/paths"
 import { bootstrapSession, redeemAndStore, signOutAndForget } from "@/lib/portal-shell/session"
 import { type CapabilitiesState, type PortalView, PortalViewProvider } from "./context"
+import { EmailConsentCard } from "./EmailConsentCard"
 import { EmailSignIn } from "./EmailSignIn"
 import { OtpCard, ResolvingCard, UnknownPracticeCard } from "./PortalAuthCards"
 import { PortalFooter } from "./PortalFooter"
@@ -295,6 +297,7 @@ export function PortalShell({ slug, children }: { slug: string; children?: React
           {view !== null && (
             <PortalViewProvider value={view}>
               <div data-testid="portal-shell-active" className="flex flex-col gap-4">
+                <EmailConsentCard sessionToken={view.sessionToken} />
                 {children}
               </div>
             </PortalViewProvider>

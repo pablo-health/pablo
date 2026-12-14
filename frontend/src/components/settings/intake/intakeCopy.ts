@@ -174,6 +174,9 @@ export function showDocuments(count: number | null): string {
 }
 export const NEW_DOCUMENT_NAME = "New document"
 export const ADD_DOCUMENT = "Add a document"
+/** The title the portal finds the practice's email wording by; the backend's starter title. */
+export const EMAIL_CONSENT_DOCUMENT_TITLE = "Email communication consent"
+export const ADD_EMAIL_CONSENT_DOCUMENT = "Edit the email consent wording"
 export const DOCUMENT_NAME_LABEL = "Name"
 export const DOCUMENT_BODY_LABEL = "What they read"
 export const DOCUMENT_PREVIEW_LABEL = "Preview"
