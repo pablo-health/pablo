@@ -4,7 +4,10 @@
 
 Undo replays the ledger backwards and never overwrites a change made since the
 merge: a row moved on again, a value edited, a key taken by a new row are each
-skipped and counted. Rows added to the survivor after the merge stay on it.
+skipped and counted. Rows added to the survivor after the merge stay on it,
+unless they hang off a row that goes back (a reply in a thread that came from
+the merged record): those go back with it, and undo refuses when one is tied to
+both records.
 """
 
 from __future__ import annotations
@@ -48,6 +51,8 @@ class UndoResult:
     skipped: dict[str, int]
     #: table -> rows added to the survivor since the merge, which stay on it.
     added_since: dict[str, int] = field(default_factory=dict)
+    #: table -> rows added since that go back with the row they belong to.
+    carried: dict[str, int] = field(default_factory=dict)
 
 
 def load_merge(session: Session, merge_id: str, *, lock: bool) -> dict[str, Any]:
@@ -145,16 +150,102 @@ def added_since(session: Session, merge: dict[str, Any]) -> dict[str, int]:
     return found
 
 
-def undo_preview(session: Session, merge_id: str, *, now: datetime | None = None) -> UndoResult:
-    """What an undo would leave behind, read under the arm and rolled back."""
+def undo_preview(
+    session: Session, merge_id: str, *, caller_id: str, now: datetime | None = None
+) -> UndoResult:
+    """What an undo would do: the undo itself, rolled back."""
     savepoint = session.begin_nested()
     try:
-        merge = load_merge(session, merge_id, lock=False)
-        arm_merge(session, merge_id, moving=True)
-        refuse_undo(session, merge, now=now or datetime.now(tz=UTC))
-        return UndoResult(merge_id, [], {}, added_since(session, merge))
+        return undo_merge(session, merge_id=merge_id, caller_id=caller_id, now=now)
     finally:
         savepoint.rollback()
+
+
+def _client_fks(session: Session) -> list[tuple[str, str, str]]:
+    """(child, key column, parent) of each FK that pins a child to its parent's client."""
+    rows = session.execute(
+        text(
+            "SELECT ch.relname, a.attname, pa.relname FROM pg_constraint k"
+            " JOIN pg_class ch ON ch.oid = k.conrelid JOIN pg_class pa ON pa.oid = k.confrelid"
+            " JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]"
+            " JOIN pg_attribute c ON c.attrelid = k.conrelid AND c.attnum = k.conkey[2]"
+            " WHERE k.contype = 'f' AND cardinality(k.conkey) = 2 AND c.attname = 'patient_id'"
+            " AND ch.relnamespace = to_regnamespace(current_schema()) ORDER BY 1, 2"
+        )
+    ).all()
+    return [(r[0], r[1], r[2]) for r in rows]
+
+
+def carry_added_since(session: Session, merge: dict[str, Any]) -> dict[str, int]:
+    """Send rows added since after the row they belong to; refuse when one is tied to both.
+
+    A child follows its parent back to the merged record, and a parent created
+    since the merge follows its child. Run under the move arm, after the replay.
+    """
+    fks = _client_fks(session)
+    created = set(
+        session.execute(
+            text(
+                "SELECT table_name FROM information_schema.columns WHERE table_schema ="
+                " current_schema() AND column_name = 'created_at' AND table_name = ANY(:t)"
+            ),
+            {"t": sorted({fk[2] for fk in fks})},
+        ).scalars()
+    )
+    ids = {"s": str(merge["survivor_id"]), "a": str(merge["merged_id"]), "m": str(merge["id"])}
+    carried: dict[str, int] = {}
+    statements = []
+    for child, key, parent in fks:
+        statements.append(
+            (
+                child,
+                (
+                    f"UPDATE {child} t SET patient_id = CAST(:a AS uuid) FROM {parent} p"  # noqa: S608
+                    f" WHERE p.id = t.{key} AND p.patient_id = CAST(:a AS uuid)"
+                    " AND t.patient_id = CAST(:s AS uuid)"
+                ),
+            )
+        )
+        if parent in created:
+            statements.append(
+                (
+                    parent,
+                    (
+                        f"UPDATE {parent} p SET patient_id = CAST(:a AS uuid)"  # noqa: S608
+                        f" FROM {child} t, client_merges m WHERE m.id = CAST(:m AS uuid)"
+                        f" AND t.{key} = p.id AND t.patient_id = CAST(:a AS uuid)"
+                        " AND p.patient_id = CAST(:s AS uuid) AND p.created_at > m.merged_at"
+                    ),
+                )
+            )
+    while True:
+        moved = 0
+        for table, sql in statements:
+            count = int(session.execute(text(sql), ids).rowcount or 0)  # type: ignore[attr-defined]  # an UPDATE's Result has one
+            if count:
+                carried[table] = carried.get(table, 0) + count
+                moved += count
+        if not moved:
+            break
+    tied = [
+        child
+        for child, key, parent in fks
+        if session.execute(
+            text(
+                f"SELECT 1 FROM {child} t JOIN {parent} p ON p.id = t.{key}"  # noqa: S608
+                " WHERE t.patient_id <> p.patient_id"
+                " AND t.patient_id IN (CAST(:s AS uuid), CAST(:a AS uuid)) LIMIT 1"
+            ),
+            ids,
+        ).first()
+    ]
+    if tied:
+        raise MergeRefused(
+            "tied_since",
+            "Something added since the merge belongs to both records, so undo can't split them.",
+            tuple(sorted(set(tied))),
+        )
+    return carried
 
 
 class _Replay:
@@ -222,7 +313,6 @@ def undo_merge(
     session.execute(text("SET CONSTRAINTS ALL DEFERRED"))
     arm_merge(session, merge_id, moving=True)
     refuse_undo(session, merge, now=now or datetime.now(tz=UTC))
-    left = added_since(session, merge)
     clinicians = practice_clinicians(session, current_schema(session))
     replay = _Replay(session, merge, clinicians)
     moves = session.execute(
@@ -242,6 +332,9 @@ def undo_merge(
         replay.apply(move)
     if replay.holder is None:
         replay.holder = _restore_patients(session, replay, merge, kept)
+    carried = carry_added_since(session, merge)
+    session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+    left = added_since(session, merge)
     revoke_portal(session, replay.ids)
     session.execute(
         text(
@@ -251,7 +344,7 @@ def undo_merge(
         {"me": caller_id, "m": merge_id},
     )
     arm_merge(session, merge_id, moving=False)
-    return UndoResult(merge_id, kept, replay.skipped, left)
+    return UndoResult(merge_id, kept, replay.skipped, left, carried)
 
 
 def _restore_patients(

@@ -117,6 +117,71 @@ def ledger_policy_statements(schema_name: str, table_name: str) -> list[str]:
     return statements
 
 
+#: Set when the merge is made and never changed: which records it joined, and how.
+_FIXED = (
+    "id",
+    "survivor_id",
+    "merged_id",
+    "merged_by",
+    "merged_at",
+    "survivor_before",
+    "merged_before",
+    "field_sources",
+)
+
+
+def _raise(message: str) -> str:
+    return f"RAISE EXCEPTION USING MESSAGE = '{message}', ERRCODE = 'check_violation';"
+
+
+def merge_guard_statements(schema_name: str) -> list[str]:
+    """The ``BEFORE UPDATE`` trigger that keeps a ``client_merges`` row honest.
+
+    The update policies say who may touch the row; this says what may change.
+    The arm reads ``survivor_id`` and ``merged_id``, so they never change, and
+    ``moving`` turns on only for the owner, an admin, or the clinician who
+    merged while still primary on the record that stayed.
+    """
+    qualified = f"{schema_name}.{MERGES}"
+    old = ", ".join(f"OLD.{c}" for c in _FIXED)
+    new = ", ".join(f"NEW.{c}" for c in _FIXED)
+    # After the merge only the survivor has grants, so the merger must still be primary there.
+    may_move = (
+        f"{_owner_or_admin(schema_name)} OR (NEW.merged_by::text = {_ME} "
+        f"AND {_primary_on(schema_name, 'NEW.survivor_id')})"
+    )
+    body = f"""
+        BEGIN
+            IF ({new}) IS DISTINCT FROM ({old}) THEN
+                {_raise("client_merges: which records a merge joined never changes")}
+            END IF;
+            IF NOT OLD.moving AND (NEW.survivor_after IS DISTINCT FROM OLD.survivor_after
+                OR (NEW.state, NEW.undone_at, NEW.undone_by)
+                    IS DISTINCT FROM (OLD.state, OLD.undone_at, OLD.undone_by)) THEN
+                {_raise("client_merges: only a moving merge records its result or its undo")}
+            END IF;
+            IF OLD.state = 'undone' AND NEW.state <> 'undone' THEN
+                {_raise("client_merges: an undone merge stays undone")}
+            END IF;
+            IF OLD.undo_closed_at IS NOT NULL AND (NEW.undo_closed_at, NEW.undo_closed_reason)
+                IS DISTINCT FROM (OLD.undo_closed_at, OLD.undo_closed_reason) THEN
+                {_raise("client_merges: a closed undo stays closed")}
+            END IF;
+            IF NEW.moving AND NOT OLD.moving AND NOT coalesce({may_move}, false) THEN
+                {_raise("client_merges: only the owner, an admin or its primary merger moves rows")}
+            END IF;
+            RETURN NEW;
+        END;
+    """
+    return [
+        f"CREATE OR REPLACE FUNCTION {schema_name}.client_merges_guard() RETURNS trigger "
+        f"LANGUAGE plpgsql AS $guard${body}$guard$",
+        f"DROP TRIGGER IF EXISTS client_merges_guard ON {qualified}",
+        f"CREATE TRIGGER client_merges_guard BEFORE UPDATE ON {qualified} "
+        f"FOR EACH ROW EXECUTE FUNCTION {schema_name}.client_merges_guard()",
+    ]
+
+
 def move_arm_statements(
     schema_name: str,
     table_name: str,

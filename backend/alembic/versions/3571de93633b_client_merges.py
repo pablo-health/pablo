@@ -13,6 +13,9 @@ become DEFERRABLE INITIALLY IMMEDIATE: every statement still checks them at
 once, and only the merge defers them, so it can move parent and child in either
 order inside one transaction.
 
+A trigger on client_merges refuses changes to the records a merge joined, and
+arms it only for the owner, an admin, or the merger still primary on the survivor.
+
 Idempotent, like every revision in this chain: it is fanned out once per
 practice schema.
 
@@ -27,6 +30,8 @@ from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
 from alembic import op
+
+from app.db.rls_inference.client_merge import merge_guard_statements
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -115,6 +120,9 @@ def upgrade() -> None:
         op.execute(
             f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} DEFERRABLE INITIALLY IMMEDIATE"
         )
+    schema = op.get_bind().execute(sa.text("SELECT current_schema()")).scalar_one()
+    for statement in merge_guard_statements(schema):
+        op.execute(statement)
 
 
 def downgrade() -> None:
@@ -131,6 +139,7 @@ def downgrade() -> None:
         op.execute(f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} NOT DEFERRABLE")
     op.execute("DROP TABLE IF EXISTS client_merge_moves")
     op.execute("DROP TABLE IF EXISTS client_merges")
+    op.execute("DROP FUNCTION IF EXISTS client_merges_guard()")
     op.execute(
         "ALTER TABLE patients DROP COLUMN IF EXISTS merged_at, DROP COLUMN IF EXISTS merged_into_id"
     )

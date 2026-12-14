@@ -52,6 +52,34 @@ CREATE FUNCTION __TENANT_SCHEMA__.audit_logs_no_truncate() RETURNS trigger
 
 
 
+CREATE FUNCTION __TENANT_SCHEMA__.client_merges_guard() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+        BEGIN
+            IF (NEW.id, NEW.survivor_id, NEW.merged_id, NEW.merged_by, NEW.merged_at, NEW.survivor_before, NEW.merged_before, NEW.field_sources) IS DISTINCT FROM (OLD.id, OLD.survivor_id, OLD.merged_id, OLD.merged_by, OLD.merged_at, OLD.survivor_before, OLD.merged_before, OLD.field_sources) THEN
+                RAISE EXCEPTION USING MESSAGE = 'client_merges: which records a merge joined never changes', ERRCODE = 'check_violation';
+            END IF;
+            IF NOT OLD.moving AND (NEW.survivor_after IS DISTINCT FROM OLD.survivor_after
+                OR (NEW.state, NEW.undone_at, NEW.undone_by)
+                    IS DISTINCT FROM (OLD.state, OLD.undone_at, OLD.undone_by)) THEN
+                RAISE EXCEPTION USING MESSAGE = 'client_merges: only a moving merge records its result or its undo', ERRCODE = 'check_violation';
+            END IF;
+            IF OLD.state = 'undone' AND NEW.state <> 'undone' THEN
+                RAISE EXCEPTION USING MESSAGE = 'client_merges: an undone merge stays undone', ERRCODE = 'check_violation';
+            END IF;
+            IF OLD.undo_closed_at IS NOT NULL AND (NEW.undo_closed_at, NEW.undo_closed_reason)
+                IS DISTINCT FROM (OLD.undo_closed_at, OLD.undo_closed_reason) THEN
+                RAISE EXCEPTION USING MESSAGE = 'client_merges: a closed undo stays closed', ERRCODE = 'check_violation';
+            END IF;
+            IF NEW.moving AND NOT OLD.moving AND NOT coalesce((EXISTS (SELECT 1 FROM __TENANT_SCHEMA__.practice_admins pa WHERE pa.user_id::text = current_setting('app.current_user_id', true)) OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = current_setting('app.current_user_id', true) AND to_regclass(p.schema_name || '.client_merges') = '__TENANT_SCHEMA__.client_merges'::regclass)) OR (NEW.merged_by::text = current_setting('app.current_user_id', true) AND EXISTS (SELECT 1 FROM __TENANT_SCHEMA__.patient_clinicians pc WHERE pc.patient_id = NEW.survivor_id AND pc.user_id::text = current_setting('app.current_user_id', true) AND pc.role = 'primary' AND pc.expires_at IS NULL AND (pc.starts_at IS NULL OR pc.starts_at <= now()))), false) THEN
+                RAISE EXCEPTION USING MESSAGE = 'client_merges: only the owner, an admin or its primary merger moves rows', ERRCODE = 'check_violation';
+            END IF;
+            RETURN NEW;
+        END;
+    $$;
+
+
+
 
 CREATE TABLE __TENANT_SCHEMA__.patient_clinicians (
     patient_id uuid NOT NULL,
@@ -3514,6 +3542,10 @@ CREATE TRIGGER audit_logs_append_only BEFORE DELETE OR UPDATE ON __TENANT_SCHEMA
 
 
 CREATE TRIGGER audit_logs_no_truncate BEFORE TRUNCATE ON __TENANT_SCHEMA__.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION __TENANT_SCHEMA__.audit_logs_no_truncate();
+
+
+
+CREATE TRIGGER client_merges_guard BEFORE UPDATE ON __TENANT_SCHEMA__.client_merges FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.client_merges_guard();
 
 
 

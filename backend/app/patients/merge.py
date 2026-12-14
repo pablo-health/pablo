@@ -55,10 +55,12 @@ UNDO_DAYS = 30
 class MergeRefused(Exception):  # noqa: N818 — a refusal, not a fault
     """The merge (or undo) cannot go ahead; ``code`` says why."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, tables: tuple[str, ...] = ()) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        #: The tables the refusal is about, where it names any.
+        self.tables = tables
 
 
 @dataclass(frozen=True)

@@ -98,7 +98,10 @@ def _merge_ids(merge_id: str) -> tuple[str, str]:
 def _refused(exc: MergeRefused) -> APIError:
     if exc.code == "client_not_found":
         return NotFoundError("Patient not found", {"reason": exc.code})
-    return ConflictError(exc.message, {"reason": exc.code}, code=f"MERGE_{exc.code.upper()}")
+    details: dict[str, Any] = {"reason": exc.code}
+    if exc.tables:
+        details["tables"] = list(exc.tables)
+    return ConflictError(exc.message, details, code=f"MERGE_{exc.code.upper()}")
 
 
 def _require_merge(user: User, *patient_ids: str) -> None:
@@ -261,10 +264,10 @@ def get_undo_preview(
     user: User = Depends(require_baa_acceptance),
     audit: AuditService = Depends(get_audit_service),
 ) -> dict[str, Any]:
-    """Whether the merge can be undone, and what was added since that would stay."""
+    """Whether the merge can be undone, what added since would stay, and what goes back."""
     _require_owner(user)
     try:
-        result = undo_preview(get_db_session(), merge_id)
+        result = undo_preview(get_db_session(), merge_id, caller_id=user.id)
     except MergeRefused as exc:
         raise _refused(exc) from exc
     for audited in _merge_ids(merge_id):
@@ -274,7 +277,7 @@ def get_undo_preview(
             request,
             **_audit_row(audited, {"merge_id": merge_id, "undo": True}),
         )
-    return {"merge_id": merge_id, "added_since": result.added_since}
+    return {"merge_id": merge_id, "added_since": result.added_since, "carried": result.carried}
 
 
 @router.post("/api/patient-merges/{merge_id}/undo")
@@ -305,6 +308,7 @@ def post_undo(
         "merged_id": ids[1],
         "kept_edits": result.kept_edits,
         "skipped": result.skipped,
+        "carried": result.carried,
     }
     for audited in ids:
         audit.log(AuditAction.CLIENT_MERGE_UNDONE, user, request, **_audit_row(audited, changes))
@@ -313,4 +317,5 @@ def post_undo(
         "kept_edits": result.kept_edits,
         "skipped": result.skipped,
         "added_since": result.added_since,
+        "carried": result.carried,
     }
