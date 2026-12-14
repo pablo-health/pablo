@@ -24,13 +24,14 @@ clinician only their own rows, so the link needs this.
 
 ``practice_claim_source(appointment_id)`` is what claim assembly reads for
 one visit, whoever held it: the visit's codes, the client's claim
-demographics, the active coverage, the visit type's fee and the treating
-clinician's NPI and taxonomy. It lets someone who bills for the practice
-build a claim for a colleague's session without a grant on the client. Its
-own guard is the armed clinician, like the others'; who may bill is decided
-in the app, by ``app.billing_access.can_bill``, before the call. The
-practice owner is recorded on the platform practice row by email, which this
-schema cannot see, so the function cannot make that check itself.
+demographics, the active coverage, the visit type's fee, the treating
+clinician's NPI and taxonomy, and whether the client already paid the visit.
+It lets someone who bills for the practice build a claim for a colleague's
+session without a grant on the client. Its own guard is the armed
+clinician, like the others'; who may bill is decided in the app, by
+``app.billing_access.can_bill``, before the call. The practice owner is
+recorded on the platform practice row by email, which this schema cannot
+see, so the function cannot make that check itself.
 
 ``practice_enrollment_status(appointment_id, payer_id)`` is the status of
 the visit's clinician with that payer in this practice, from
@@ -38,6 +39,12 @@ the visit's clinician with that payer in this practice, from
 their own rows. The role reads four columns of that table, through a policy
 that also requires the row's practice to be on the function's pinned path;
 the grant and policy are on the platform chain. Same gate as the claim source.
+
+``practice_calendar(start, end)`` is every clinician's visits in a window:
+times and status, with the client's id and name only where the caller holds
+a grant on them. ``practice_clinician_summary(start, end, stale_before)`` is
+counts and sums per clinician, with no client id. Who may call either is
+decided in the app (``app.practice_overview``): the owner and admins.
 
 **Why they need a role of their own.** The app's role owns the tenant tables
 and they are ``FORCE ROW LEVEL SECURITY``, so a ``SECURITY DEFINER`` function
@@ -89,6 +96,7 @@ from .practice_directory_access import (
 )
 from .practice_directory_definitions import (
     APPOINTMENT_COLUMNS,
+    CALENDAR_FUNCTION,
     CLAIM_SOURCE_FUNCTION,
     DIRECTORY_FUNCTION,
     DIRECTORY_POLICY,
@@ -98,6 +106,7 @@ from .practice_directory_definitions import (
     GRANT_COLUMNS,
     OUTSIDE_APPOINTMENT_FUNCTION,
     PATIENT_COLUMNS,
+    SUMMARY_FUNCTION,
 )
 from .practice_directory_functions import (
     as_directory_owner,
@@ -106,17 +115,20 @@ from .practice_directory_functions import (
     create_directory_function_sql,
     create_enrollment_function,
     create_outside_appointment_function,
+    create_practice_overview_functions,
     directory_function_owner,
     drop_claim_source_function,
     drop_directory_function,
     drop_enrollment_function,
     drop_outside_appointment_function,
+    drop_practice_overview_functions,
     outside_appointment_function_sql,
     require_directory_role,
 )
 
 __all__ = [
     "APPOINTMENT_COLUMNS",
+    "CALENDAR_FUNCTION",
     "CLAIM_SOURCE_FUNCTION",
     "DIRECTORY_FUNCTION",
     "DIRECTORY_POLICY",
@@ -126,6 +138,7 @@ __all__ = [
     "GRANT_COLUMNS",
     "OUTSIDE_APPOINTMENT_FUNCTION",
     "PATIENT_COLUMNS",
+    "SUMMARY_FUNCTION",
     "apply_practice_directory_access",
     "as_directory_owner",
     "create_claim_source_function",
@@ -133,12 +146,14 @@ __all__ = [
     "create_directory_function_sql",
     "create_enrollment_function",
     "create_outside_appointment_function",
+    "create_practice_overview_functions",
     "directory_access_sql",
     "directory_function_owner",
     "drop_claim_source_function",
     "drop_directory_function",
     "drop_enrollment_function",
     "drop_outside_appointment_function",
+    "drop_practice_overview_functions",
     "outside_appointment_function_sql",
     "require_directory_role",
 ]
