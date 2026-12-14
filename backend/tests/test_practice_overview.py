@@ -10,7 +10,6 @@ end-to-end counts against real rows are in
 from __future__ import annotations
 
 import pytest
-
 from app.practice_overview import ClinicianSummary, _add
 
 _COUNTED = [
