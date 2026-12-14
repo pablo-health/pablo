@@ -393,7 +393,7 @@
     "backend/app/claims/enrollment.py": 911,
     "backend/app/claims/superbill.py": 814,
     "backend/app/db/__init__.py": 2412,
-    "backend/app/db/models.py": 5392,
+    "backend/app/db/models.py": 5396,
     "backend/app/db/platform_models.py": 2449,
     "backend/app/db/practice_archive.py": 1033,
     "backend/app/intake/export.py": 834,
