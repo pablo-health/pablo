@@ -139,16 +139,17 @@ def merge_guard_statements(schema_name: str) -> list[str]:
 
     The update policies say who may touch the row; this says what may change.
     The arm reads ``survivor_id`` and ``merged_id``, so they never change, and
-    ``moving`` turns on only for the owner, an admin, or the clinician who
-    merged while still primary on the record that stayed.
+    ``moving`` turns on only for a merge still done, and only for the owner, an
+    admin, or the clinician who merged while still primary on the record that stayed.
     """
     qualified = f"{schema_name}.{MERGES}"
     old = ", ".join(f"OLD.{c}" for c in _FIXED)
     new = ", ".join(f"NEW.{c}" for c in _FIXED)
     # After the merge only the survivor has grants, so the merger must still be primary there.
+    # Undone, the merged record is a live chart again and may have changed hands.
     may_move = (
-        f"{_owner_or_admin(schema_name)} OR (NEW.merged_by::text = {_ME} "
-        f"AND {_primary_on(schema_name, 'NEW.survivor_id')})"
+        f"OLD.state = 'done' AND ({_owner_or_admin(schema_name)} OR (NEW.merged_by::text = {_ME} "
+        f"AND {_primary_on(schema_name, 'NEW.survivor_id')}))"
     )
     body = f"""
         BEGIN

@@ -259,23 +259,46 @@ def test_a_merge_row_never_changes_which_clients_it_joined(engine: Engine, pract
         trans.rollback()
 
 
+def _hand_z_to_b(conn: Connection, practice: _Practice) -> None:
+    _as(conn, practice.schema, _A)
+    conn.execute(
+        text(
+            "UPDATE patient_clinicians SET expires_at = now()"
+            " WHERE patient_id = CAST(:z AS uuid) AND user_id = :a"
+        ),
+        {"z": practice.z, "a": _A},
+    )
+    _as(conn, practice.schema, _B)
+    conn.execute(
+        text(
+            "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role)"
+            " VALUES (CAST(:z AS uuid), :b, :b, 'primary')"
+        ),
+        {"z": practice.z, "b": _B},
+    )
+
+
 @pytest.mark.parametrize(
-    ("merger", "arming", "demote", "allowed"),
+    ("merger", "arming", "case", "allowed"),
     [
-        ("owner", "owner", False, True),
-        ("a", "a", False, True),
-        ("owner", "cotreater", False, False),
-        ("a", "a", True, False),
+        ("owner", "owner", "", True),
+        ("a", "a", "", True),
+        ("owner", "cotreater", "", False),
+        ("a", "a", "demoted", False),
+        # Undone, Z went to B; re-arming would let A read and move B's rows on Z.
+        ("a", "a", "undone", False),
     ],
 )
 def test_who_may_arm_a_merge_made_earlier(
-    engine: Engine, practice: _Practice, merger: str, arming: str, demote: bool, allowed: bool
+    engine: Engine, practice: _Practice, merger: str, arming: str, case: str, allowed: bool
 ) -> None:
     who = {"owner": _OWNER, "a": _A, "cotreater": _COTREATER}
     with engine.connect() as conn:
         trans = conn.begin()
-        merge_id = _open_merge(conn, practice, who[merger], moving=False, merged=practice.z)
-        if demote:
+        merge_id = _open_merge(
+            conn, practice, who[merger], moving=case == "undone", merged=practice.z
+        )
+        if case == "demoted":
             _as(conn, practice.schema, _A)
             conn.execute(
                 text(
@@ -284,6 +307,10 @@ def test_who_may_arm_a_merge_made_earlier(
                 ),
                 {"x": practice.x, "a": _A},
             )
+        if case == "undone":
+            _update_merge(conn, practice.schema, _A, merge_id, "state = 'undone', moving = false")
+            _hand_z_to_b(conn, practice)
+            _session(conn, practice.schema, _B, practice.z)
         sets = "moving = true" + ("" if arming != "cotreater" else f", {_CLOSE}")
         if allowed:
             _update_merge(conn, practice.schema, who[arming], merge_id, sets)
