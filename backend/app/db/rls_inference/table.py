@@ -26,6 +26,26 @@ NOTE_CHILD_TABLES: frozenset[str] = frozenset(
 #: client may also read. Writes stay with the row's ``user_id``.
 GRANT_READABLE_TABLES: frozenset[str] = frozenset({"therapy_sessions", "appointments"})
 
+#: Claim tables the practice's owner and admins may read and write on any
+#: client, grant or not (:func:`practice_biller_sql`).
+PRACTICE_BILLING_TABLES: frozenset[str] = frozenset({"claims", "claim_lines", "claim_events"})
+
+
+def practice_biller_sql(schema_name: str, table_name: str) -> str:
+    """True when the armed user is the practice's owner or an admin: ``can_bill`` in a policy.
+
+    The owner is found through the policy's own table, as the audit owner read does:
+    the template rewrites a qualified regclass, not a schema name in a string.
+    """
+    armed = "current_setting('app.current_user_id', true)"
+    return (
+        f"EXISTS (SELECT 1 FROM {schema_name}.practice_admins pa "  # noqa: S608
+        f"WHERE pa.user_id::text = {armed}) "
+        f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
+        f"AND to_regclass(p.schema_name || '.{table_name}') = "
+        f"'{schema_name}.{table_name}'::regclass)"
+    )
+
 
 def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per tenant-table shape
     schema_name: str,
@@ -77,6 +97,7 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
     # changes no table's fingerprint: that hashes the CREATE statements only.
     statements.append(f"DROP POLICY IF EXISTS {OWNER_POLICY_NAME} ON {qualified}")
     statements.append(f"DROP POLICY IF EXISTS rls_grant_read ON {qualified}")
+    statements.append(f"DROP POLICY IF EXISTS rls_practice_billing ON {qualified}")
 
     # Additive: created before the clinician shape is chosen, because
     # several of those branches return early. Permissive policies OR
@@ -453,6 +474,13 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
             f"))"
         )
         description = "RLS (patient_access) enabled on %s"
+        if table_name in PRACTICE_BILLING_TABLES:
+            biller = practice_biller_sql(schema_name, table_name)
+            statements.append(
+                f"CREATE POLICY rls_practice_billing ON {qualified} "
+                f"USING ({biller}) WITH CHECK ({biller})"
+            )
+            description = "RLS (patient_access; the practice's billers too) enabled on %s"
     elif table_name == "chat_messages":
         # chat_messages has neither user_id nor patient_id — gate
         # by the parent conversation's patient. Without this branch
@@ -486,10 +514,7 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
             f"CREATE POLICY rls_group_session_access ON {qualified} USING ("  # noqa: S608
             f"EXISTS (SELECT 1 FROM {schema_name}.group_leaders gl "
             f"WHERE gl.group_id = {qualified}.group_id AND gl.user_id::text = {armed}) "
-            f"OR EXISTS (SELECT 1 FROM {schema_name}.practice_admins pa "
-            f"WHERE pa.user_id::text = {armed}) "
-            f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
-            f"AND to_regclass(p.schema_name || '.group_sessions') = '{qualified}'::regclass))"
+            f"OR {practice_biller_sql(schema_name, table_name)})"
         )
         description = "RLS (group_session_access: leaders and practice admins) enabled on %s"
     elif table_name == "compliance_documents":

@@ -15,7 +15,7 @@ five new ones, then re-runs the access pass, which grants again only what the
 remaining functions read.
 
 Revision ID: eefb3853e0bb
-Revises: a9d4e7c2f163
+Revises: 76377404541f
 Create Date: 2026-12-14
 """
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 __all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
 
 revision: str = "eefb3853e0bb"
-down_revision: str | Sequence[str] | None = "a9d4e7c2f163"
+down_revision: str | Sequence[str] | None = "76377404541f"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

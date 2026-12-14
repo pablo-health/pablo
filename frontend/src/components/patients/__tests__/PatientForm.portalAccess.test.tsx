@@ -74,7 +74,6 @@ const robin: PatientResponse = {
   created_at: "2024-01-01T00:00:00Z",
   updated_at: "2024-01-01T00:00:00Z",
   deleted_at: null,
-  restore_deadline: null,
   address_line1: null,
   address_line2: null,
   city: null,
