@@ -557,6 +557,9 @@ class TestCardSetup:
             "client_secret": _CLIENT_SECRET,
             "publishable_key": _PUBLISHABLE_KEY,
             "stripe_account_id": None,
+            "processor": "stripe",
+            "api_login_id": None,
+            "accept_js_url": None,
         }
         assert payments.card is not None
         assert payments.card.stripe_customer_id == "cus_new"

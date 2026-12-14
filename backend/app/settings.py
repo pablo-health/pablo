@@ -21,6 +21,7 @@ from pydantic import Field, PositiveInt, SecretStr, field_validator, model_valid
 from pydantic_settings import SettingsConfigDict
 
 from .reserved_identities import E2E_EMAIL_PATTERN
+from .settings_authorizenet import AuthorizeNetSettings
 from .settings_test_identities import TestIdentitySettings
 
 # Matches -prod, -production, -prod<N> at end of project id. The
@@ -29,7 +30,7 @@ _PROD_PROJECT_PATTERN = re.compile(r"-prod(?:uction)?\d*$")
 _DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
-class Settings(TestIdentitySettings):
+class Settings(TestIdentitySettings, AuthorizeNetSettings):
     """
     Application configuration settings.
 

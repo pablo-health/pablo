@@ -19,7 +19,7 @@ secret store) implements the protocol and installs it at startup with
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from ..settings import get_settings
@@ -43,13 +43,23 @@ class PaymentCredentials:
     ``application_fee_bps`` is the deployment's share of each charge, in basis
     points, sent as ``application_fee_amount``. Stripe takes one only on a
     charge made for another account, so a fee needs an ``account_id``.
+
+    The last four fields are for a processor whose account is a gateway
+    (``authorizenet``): its API login id, the key its webhook deliveries are
+    signed with (and the one before it, while rotating), and whether the
+    account is a sandbox one. There ``secret_key`` is the transaction key and
+    ``publishable_key`` the public client key.
     """
 
-    secret_key: str
+    secret_key: str = field(repr=False)
     account_id: str | None = None
     publishable_key: str = ""
     application_fee_bps: int = 0
     processor: str = DEFAULT_PROCESSOR
+    api_login_id: str = ""
+    webhook_signing_key: str = field(default="", repr=False)
+    webhook_signing_key_previous: str = field(default="", repr=False)
+    sandbox: bool = False
 
     def __post_init__(self) -> None:
         if not 0 <= self.application_fee_bps <= MAX_APPLICATION_FEE_BPS:
@@ -78,7 +88,8 @@ class PaymentCredentialProvider(Protocol):
 class SettingsPaymentCredentialProvider:
     """Default provider: the deployment's own configured key, charged directly.
 
-    No ``Stripe-Account`` header is sent. The key is read per call so a
+    ``PAYMENT_PROCESSOR`` names the processor; Stripe's keys are used unless
+    it is ``authorizenet``. No ``Stripe-Account`` header is sent. The key is read per call so a
     redeployed key needs no code change.
     """
 
@@ -87,6 +98,18 @@ class SettingsPaymentCredentialProvider:
         practice_id: str | None,  # noqa: ARG002 — argument documents the protocol's shape
     ) -> PaymentCredentials | None:
         settings = get_settings()
+        if settings.payment_processor == "authorizenet":
+            return PaymentCredentials(
+                secret_key=settings.authorizenet_transaction_key.get_secret_value(),
+                publishable_key=settings.authorizenet_client_key,
+                processor="authorizenet",
+                api_login_id=settings.authorizenet_api_login_id,
+                webhook_signing_key=settings.authorizenet_signature_key.get_secret_value(),
+                webhook_signing_key_previous=(
+                    settings.authorizenet_signature_key_previous.get_secret_value()
+                ),
+                sandbox=settings.authorizenet_environment == "sandbox",
+            )
         secret_key = settings.stripe_secret_key.get_secret_value()
         if not secret_key:
             return None

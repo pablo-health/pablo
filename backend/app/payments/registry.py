@@ -2,7 +2,7 @@
 
 """Which :class:`PaymentProcessor` answers to each processor kind.
 
-The built-in Stripe processor is registered from the start. A deployment adds
+The built-in Stripe and Authorize.Net processors are registered from the start. A deployment adds
 its own with :func:`register_payment_processor` during startup, before the
 first request, and names it from its credential provider.
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .authorizenet import AuthorizeNetProcessor
 from .stripe import StripeProcessor
 
 if TYPE_CHECKING:
@@ -30,3 +31,4 @@ def get_payment_processor(kind: str) -> PaymentProcessor | None:
 
 
 register_payment_processor(StripeProcessor())
+register_payment_processor(AuthorizeNetProcessor())

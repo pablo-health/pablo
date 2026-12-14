@@ -58,18 +58,16 @@ def take_the_money(  # noqa: PLR0913 — keyword-only, every argument a distinct
     metadata = {METADATA_CHARGE_ID: charge.id, METADATA_USER_ID: user_id}
     if practice_id is not None:
         metadata[METADATA_PRACTICE_ID] = practice_id
-    payment_intent_id = processor.create_charge(
-        credentials,
-        ChargeRequest(
-            amount_cents=charge.amount_cents,
-            currency=charge.currency,
-            customer_id=card.stripe_customer_id,
-            payment_method_id=card.stripe_payment_method_id or "",
-            metadata=metadata,
-            application_fee_cents=credentials.application_fee_cents(charge.amount_cents),
-            idempotency_key=f"patient-charge-create:{charge.id}",
-        ),
+    request = ChargeRequest(
+        amount_cents=charge.amount_cents,
+        currency=charge.currency,
+        customer_id=card.stripe_customer_id,
+        payment_method_id=card.stripe_payment_method_id or "",
+        metadata=metadata,
+        application_fee_cents=credentials.application_fee_cents(charge.amount_cents),
+        idempotency_key=f"patient-charge-create:{charge.id}",
     )
+    payment_intent_id = processor.create_charge(credentials, request)
     if not payment_intent_id:
         logger.error("payment_intent_create_no_id charge_id=%s", charge.id)
         raise HTTPException(
@@ -86,7 +84,10 @@ def take_the_money(  # noqa: PLR0913 — keyword-only, every argument a distinct
     # decline comes back. Never invent copy for a failure; the UI maps the
     # processor's token.
     attempt = processor.confirm_charge(
-        credentials, payment_intent_id, idempotency_key=f"patient-charge-confirm:{charge.id}"
+        credentials,
+        payment_intent_id,
+        request,
+        idempotency_key=f"patient-charge-confirm:{charge.id}",
     )
     if attempt.succeeded:
         final_status, final_detail = "succeeded", None

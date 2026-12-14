@@ -114,7 +114,16 @@ class StripeProcessor:
         )
         return str(intent["client_secret"])
 
-    def read_card_setup(self, credentials: PaymentCredentials, setup_id: str) -> CardSetup:
+    def card_form_url(self, credentials: PaymentCredentials) -> str | None:  # noqa: ARG002
+        return None  # The frontend bundles Stripe.js.
+
+    def read_card_setup(
+        self,
+        credentials: PaymentCredentials,
+        setup_id: str,
+        *,
+        customer_id: str,  # noqa: ARG002 — the SetupIntent names its own customer
+    ) -> CardSetup:
         intent = stripe_request(
             "GET",
             f"/v1/setup_intents/{setup_id}",
@@ -185,7 +194,12 @@ class StripeProcessor:
         return str(body.get("id") or "")
 
     def confirm_charge(
-        self, credentials: PaymentCredentials, payment_id: str, *, idempotency_key: str
+        self,
+        credentials: PaymentCredentials,
+        payment_id: str,
+        charge: ChargeRequest,  # noqa: ARG002 — the PaymentIntent already holds it
+        *,
+        idempotency_key: str,
     ) -> ChargeAttempt:
         # off_session belongs on this call: the client is not present to answer
         # a challenge, and telling Stripe so is what lets it fall back to the
@@ -217,7 +231,14 @@ class StripeProcessor:
 
     # --- Webhook events -----------------------------------------------------
 
-    def verify_event(self, body: bytes, headers: Mapping[str, str], settings: Settings) -> bool:
+    def verify_event(
+        self,
+        body: bytes,
+        headers: Mapping[str, str],
+        settings: Settings,
+        *,
+        credentials: PaymentCredentials | None = None,  # noqa: ARG002 — the secret is in settings
+    ) -> bool:
         return verify_signature(body, headers.get("stripe-signature") or "", settings)
 
     def read_event(self, payload: dict[str, Any]) -> PaymentEvent:
@@ -231,6 +252,13 @@ class StripeProcessor:
             created=payload.get("created"),
             body=payload if isinstance(obj, dict) else None,
         )
+
+    def load_event(
+        self,
+        event: PaymentEvent,
+        credentials: PaymentCredentials | None,  # noqa: ARG002
+    ) -> PaymentEvent:
+        return event  # A Stripe event delivers the object it is about.
 
     def ledger_update(self, event: PaymentEvent) -> LedgerUpdate:
         obj = _body(event)["data"]["object"]

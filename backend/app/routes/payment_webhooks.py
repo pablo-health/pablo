@@ -87,6 +87,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 
 from ..auth.route_security import truly_public
 from ..payments.processor import DEFAULT_PROCESSOR, PaymentEventKind
+from ..payments.provider import get_payment_credential_provider
 from ..payments.reconcile import (
     METADATA_CHARGE_ID,
     METADATA_PRACTICE_ID,
@@ -108,6 +109,7 @@ from ..settings import get_settings
 
 if TYPE_CHECKING:
     from ..payments.processor import PaymentEvent, PaymentProcessor
+    from ..payments.provider import PaymentCredentials
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +118,10 @@ router = APIRouter(tags=["payment-webhooks"])
 #: One path per processor kind. Every public route is listed by its path in
 #: the route audits, so a processor's endpoint is added there by name.
 PAYMENT_WEBHOOK_PATH = "/api/webhooks/payments/stripe"
+#: Each practice has its own gateway account and Signature Key, so the path
+#: names the practice whose key verifies the delivery.
+AUTHORIZENET_WEBHOOK_PATH = "/api/webhooks/payments/authorizenet/{practice_id}"
+_AUTHORIZENET = "authorizenet"
 
 _DISPUTE_KINDS = frozenset({PaymentEventKind.DISPUTE_OPENED, PaymentEventKind.DISPUTE_CLOSED})
 
@@ -133,14 +139,44 @@ async def payment_webhook(request: Request, background_tasks: BackgroundTasks) -
     return await receive_payment_event(processor, request, background_tasks)
 
 
-async def receive_payment_event(
-    processor: PaymentProcessor, request: Request, background_tasks: BackgroundTasks
+@router.post(AUTHORIZENET_WEBHOOK_PATH, dependencies=[Depends(truly_public)])
+async def authorizenet_payment_webhook(
+    practice_id: str, request: Request, background_tasks: BackgroundTasks
 ) -> dict[str, str]:
-    """Verify, dedupe and apply one delivery from ``processor``."""
+    """Receive one practice's Authorize.Net events.
+
+    An unknown practice, or one not on Authorize.Net, gets the same 401 as a
+    bad signature, so the path cannot be used to find out which practices exist.
+    """
+    processor = get_payment_processor(_AUTHORIZENET)
+    credentials = None
+    if processor is not None and resolve_practice_schema(practice_id) is not None:
+        credentials = get_payment_credential_provider().credentials_for_practice(practice_id)
+    if processor is None or credentials is None or credentials.processor != _AUTHORIZENET:
+        logger.warning("payment_webhook_signature_invalid processor=%s", _AUTHORIZENET)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid webhook signature")
+    return await receive_payment_event(
+        processor, request, background_tasks, credentials=credentials, practice_id=practice_id
+    )
+
+
+async def receive_payment_event(
+    processor: PaymentProcessor,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    *,
+    credentials: PaymentCredentials | None = None,
+    practice_id: str | None = None,
+) -> dict[str, str]:
+    """Verify, dedupe and apply one delivery from ``processor``.
+
+    ``credentials`` and ``practice_id`` are given when the endpoint is one
+    practice's: an event naming another practice is then not ours.
+    """
     settings = get_settings()
     body = await request.body()
 
-    if not processor.verify_event(body, request.headers, settings):
+    if not processor.verify_event(body, request.headers, settings, credentials=credentials):
         logger.warning(
             "payment_webhook_signature_invalid processor=%s body_len=%d",
             processor.kind,
@@ -177,17 +213,23 @@ async def receive_payment_event(
         logger.warning("payment_webhook_no_object event=%s type=%s", event_id, event_type)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "missing data.object")
 
+    # Before anything is recorded: a 503 here gets the delivery retried.
+    event = processor.load_event(event, credentials)
     update = processor.ledger_update(event)
     payment_intent_id = update.payment_id
     metadata = processor.event_metadata(event, settings)
     acting_user_id = str(metadata.get(METADATA_USER_ID) or "")
     charge_id = str(metadata.get(METADATA_CHARGE_ID) or "")
-    practice_id = str(metadata.get(METADATA_PRACTICE_ID) or "") or None
+    event_practice_id = str(metadata.get(METADATA_PRACTICE_ID) or "") or None
+    foreign = not payment_intent_id or not acting_user_id or not charge_id
+    if practice_id is not None and event_practice_id not in (None, practice_id):
+        logger.warning("payment_webhook_practice_mismatch event=%s", event_id)
+        foreign = True
 
     # Is it ours? Absence of our metadata is the discriminator: the practice
     # took this money some other way through its own processor account, which
     # is ordinary traffic rather than an error.
-    if not payment_intent_id or not acting_user_id or not charge_id:
+    if foreign:
         logger.info("payment_webhook_foreign_charge event=%s type=%s", event_id, event_type)
         return _record_unplaced(event)
 
@@ -195,7 +237,7 @@ async def receive_payment_event(
     # when the practice is no longer active. Before recording: a 503 retries.
     processor.return_platform_fee(event, settings)
 
-    resolved = resolve_practice_schema(practice_id)
+    resolved = resolve_practice_schema(event_practice_id)
     if resolved is None:
         # A signed event naming a practice this deployment does not have (or
         # has deactivated). Nothing a redelivery could fix, so acknowledge and

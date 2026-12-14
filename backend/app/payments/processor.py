@@ -5,8 +5,8 @@
 The routes, the charge path and the payment webhook reach a processor only
 through :class:`PaymentProcessor` and the plain values below. Request shapes,
 event shapes and the API client live in the processor's adapter
-(``app.payments.stripe`` for the built-in one), and nothing outside an adapter
-imports it. Which processor a practice uses is ``PaymentCredentials.processor``,
+(``app.payments.stripe`` and ``app.payments.authorizenet``), and nothing outside
+an adapter imports it. Which processor a practice uses is ``PaymentCredentials.processor``,
 so it is configurable per practice by the deployment's credential provider.
 
 Ids a processor hands back (customer, saved card, payment) are opaque strings
@@ -148,11 +148,20 @@ class PaymentProcessor(Protocol):
         ...
 
     def start_card_setup(self, credentials: PaymentCredentials, *, customer_id: str) -> str:
-        """Start collecting a card for off-session use; return the browser's client secret."""
+        """Start collecting a card for off-session use; return the browser's setup handle."""
         ...
 
-    def read_card_setup(self, credentials: PaymentCredentials, setup_id: str) -> CardSetup:
-        """Read back a card setup the browser says it finished."""
+    def card_form_url(self, credentials: PaymentCredentials) -> str | None:
+        """The script the browser loads to collect a card, when the UI cannot know it."""
+        ...
+
+    def read_card_setup(
+        self, credentials: PaymentCredentials, setup_id: str, *, customer_id: str
+    ) -> CardSetup:
+        """Read back (or finish) a card setup the browser says it completed.
+
+        ``customer_id`` is the client's customer the card is being saved to.
+        """
         ...
 
     def read_card(self, credentials: PaymentCredentials, payment_method_id: str) -> CardDetails:
@@ -166,19 +175,48 @@ class PaymentProcessor(Protocol):
         ...
 
     def confirm_charge(
-        self, credentials: PaymentCredentials, payment_id: str, *, idempotency_key: str
+        self,
+        credentials: PaymentCredentials,
+        payment_id: str,
+        charge: ChargeRequest,
+        *,
+        idempotency_key: str,
     ) -> ChargeAttempt:
-        """Confirm the payment: the card is charged here, or declined."""
+        """Confirm the payment: the card is charged here, or declined.
+
+        ``charge`` is the request :meth:`create_charge` was given, for a
+        processor that sends the amount and card only at this step.
+        """
         ...
 
     # --- Webhook events -----------------------------------------------------
 
-    def verify_event(self, body: bytes, headers: Mapping[str, str], settings: Settings) -> bool:
-        """Check the delivery's signature over the raw body, in constant time."""
+    def verify_event(
+        self,
+        body: bytes,
+        headers: Mapping[str, str],
+        settings: Settings,
+        *,
+        credentials: PaymentCredentials | None = None,
+    ) -> bool:
+        """Check the delivery's signature over the raw body, in constant time.
+
+        ``credentials`` are the practice's, when the signing key is its own.
+        """
         ...
 
     def read_event(self, payload: dict[str, Any]) -> PaymentEvent:
         """Read a verified delivery's id, type and kind."""
+        ...
+
+    def load_event(
+        self, event: PaymentEvent, credentials: PaymentCredentials | None
+    ) -> PaymentEvent:
+        """The event with whatever the processor holds about it but did not deliver.
+
+        Called after dedupe; raises ``HTTPException(503)`` when the processor
+        cannot be reached, so the delivery is retried.
+        """
         ...
 
     def ledger_update(self, event: PaymentEvent) -> LedgerUpdate:

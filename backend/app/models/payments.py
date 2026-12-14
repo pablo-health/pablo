@@ -102,6 +102,12 @@ class CardSetupResponse(BaseModel):
     client_secret: str
     publishable_key: str
     stripe_account_id: str | None = None
+    #: Which form the browser collects the card with. For ``authorizenet`` the
+    #: client secret is a setup handle, and the gateway's hosted form is loaded
+    #: from ``accept_js_url`` with the public ``api_login_id`` and client key.
+    processor: str = "stripe"
+    api_login_id: str | None = None
+    accept_js_url: str | None = None
 
 
 class CardSetupConfirmation(BaseModel):
@@ -111,9 +117,12 @@ class CardSetupConfirmation(BaseModel):
     Stripe — the browser is not trusted for the display fields, because a
     caller that could write them could make the stored card read as one card
     while a charge went to another.
+
+    For an Authorize.Net practice ``setup_intent_id`` carries the hosted
+    form's one-time card token instead, which is longer than a Stripe id.
     """
 
-    setup_intent_id: str = Field(min_length=1, max_length=255)
+    setup_intent_id: str = Field(min_length=1, max_length=4096)
 
 
 class CardOnFileResponse(BaseModel):

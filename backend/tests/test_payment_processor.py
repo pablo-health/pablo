@@ -63,7 +63,6 @@ __all__ = ["dispute_events_fixture"]
 
 _APP = Path(__file__).resolve().parent.parent / "app"
 _ADAPTER = "app.payments.stripe"
-_ADAPTER_DIR = _APP / "payments" / "stripe"
 
 _FAKE = "in-memory"
 _KEY = "key-for-tests"
@@ -92,6 +91,9 @@ class InMemoryProcessor:
         self.payments: dict[str, ChargeRequest] = {}
         self.confirmed: list[str] = []
         self.fees_returned: list[str] = []
+        self.setup_customers: list[str] = []
+        self.confirmed_requests: list[ChargeRequest] = []
+        self.event_credentials: list[PaymentCredentials | None] = []
 
     def create_customer(
         self, credentials: PaymentCredentials, *, metadata: Mapping[str, str], idempotency_key: str
@@ -104,7 +106,13 @@ class InMemoryProcessor:
         self.setups[f"setup-{len(self.setups) + 1}"] = customer_id
         return f"secret-for-setup-{len(self.setups)}"
 
-    def read_card_setup(self, credentials: PaymentCredentials, setup_id: str) -> CardSetup:
+    def card_form_url(self, credentials: PaymentCredentials) -> str | None:
+        return "https://form.test/collect.js"
+
+    def read_card_setup(
+        self, credentials: PaymentCredentials, setup_id: str, *, customer_id: str
+    ) -> CardSetup:
+        self.setup_customers.append(customer_id)
         return CardSetup(customer_id=self.setups.get(setup_id), payment_method_id="card-1")
 
     def read_card(self, credentials: PaymentCredentials, payment_method_id: str) -> CardDetails:
@@ -116,12 +124,26 @@ class InMemoryProcessor:
         return payment_id
 
     def confirm_charge(
-        self, credentials: PaymentCredentials, payment_id: str, *, idempotency_key: str
+        self,
+        credentials: PaymentCredentials,
+        payment_id: str,
+        charge: ChargeRequest,
+        *,
+        idempotency_key: str,
     ) -> ChargeAttempt:
         self.confirmed.append(payment_id)
+        self.confirmed_requests.append(charge)
         return ChargeAttempt(succeeded=True, detail=None)
 
-    def verify_event(self, body: bytes, headers: Mapping[str, str], settings: Any) -> bool:
+    def verify_event(
+        self,
+        body: bytes,
+        headers: Mapping[str, str],
+        settings: Any,
+        *,
+        credentials: PaymentCredentials | None = None,
+    ) -> bool:
+        self.event_credentials.append(credentials)
         return headers.get("x-test-signature") == _SIGNATURE
 
     def read_event(self, payload: dict[str, Any]) -> PaymentEvent:
@@ -134,8 +156,18 @@ class InMemoryProcessor:
             body=obj if isinstance(obj, dict) else None,
         )
 
+    def load_event(
+        self, event: PaymentEvent, credentials: PaymentCredentials | None
+    ) -> PaymentEvent:
+        # The delivery names only the payment; the rest is read back here.
+        assert event.body is not None
+        self.event_credentials.append(credentials)
+        loaded = {**event.body, "loaded": True}
+        return PaymentEvent(event.event_id, event.event_type, event.kind, event.created, loaded)
+
     def ledger_update(self, event: PaymentEvent) -> LedgerUpdate:
         assert event.body is not None
+        assert event.body["loaded"], "ledger_update ran before load_event"
         if event.kind is PaymentEventKind.DISPUTE_CLOSED:
             status = "dispute_lost" if event.body["outcome"] == "lost" else "succeeded"
         else:
@@ -190,6 +222,10 @@ def _saved_and_charged(processor: InMemoryProcessor) -> tuple[_FakePayments, str
     setup = client.post(f"/api/patients/{_PATIENT_ID}/payment-method/setup")
     assert setup.status_code == 200, setup.text
     assert setup.json()["client_secret"] == "secret-for-setup-1"
+    assert (setup.json()["processor"], setup.json()["accept_js_url"]) == (
+        _FAKE,
+        "https://form.test/collect.js",
+    )
     saved = client.post(
         f"/api/patients/{_PATIENT_ID}/payment-method", json={"setup_intent_id": "setup-1"}
     )
@@ -222,6 +258,8 @@ class TestChargeThroughTheInterface:
         )
         assert sent.metadata[reconcile.METADATA_CHARGE_ID] == row.id
         assert sent.idempotency_key == f"patient-charge-create:{row.id}"
+        assert processor.setup_customers == ["customer-1"]
+        assert processor.confirmed_requests == [sent]
 
     def test_a_balance_is_charged_on_the_practices_processor(
         self, processor: InMemoryProcessor
@@ -356,15 +394,18 @@ class TestEveryPracticeIsOnStripeByDefault:
 # The import boundary
 # ---------------------------------------------------------------------------
 
-#: The only modules outside the adapter allowed to import it, and why.
+#: Each adapter, and the only modules outside it allowed to import it, and why.
 _ADAPTER_IMPORTERS = {
-    "payments/registry.py": "registers the built-in processor",
-    "payments/reconcile.py": "keeps two functions importable where callers found them",
+    "app.payments.stripe": {
+        "payments/registry.py": "registers the built-in processor",
+        "payments/reconcile.py": "keeps two functions importable where callers found them",
+    },
+    "app.payments.authorizenet": {"payments/registry.py": "registers the built-in processor"},
 }
 
 
-def _imports_adapter(source: str, package: tuple[str, ...]) -> bool:
-    """Does ``source``, a module in ``package``, import ``app.payments.stripe``?"""
+def _imports_adapter(source: str, package: tuple[str, ...], adapter: str = _ADAPTER) -> bool:
+    """Does ``source``, a module in ``package``, import ``adapter``?"""
     for node in ast.walk(ast.parse(source)):
         names: list[str] = []
         if isinstance(node, ast.Import):
@@ -373,7 +414,7 @@ def _imports_adapter(source: str, package: tuple[str, ...]) -> bool:
             base = list(package[: len(package) - node.level + 1]) if node.level else []
             module = ".".join([*base, *(node.module or "").split(".")]).strip(".")
             names = [module, *(f"{module}.{alias.name}" for alias in node.names)]
-        if any(name == _ADAPTER or name.startswith(f"{_ADAPTER}.") for name in names):
+        if any(name == adapter or name.startswith(f"{adapter}.") for name in names):
             return True
     return False
 
@@ -382,17 +423,20 @@ def _package(path: Path) -> tuple[str, ...]:
     return path.relative_to(_APP.parent).parts[:-1]
 
 
-def test_only_the_adapter_imports_the_stripe_adapter() -> None:
+@pytest.mark.parametrize("adapter", sorted(_ADAPTER_IMPORTERS))
+def test_only_the_registry_imports_an_adapter(adapter: str) -> None:
+    adapter_dir = _APP.parent.joinpath(*adapter.split("."))
     importers = {
         str(path.relative_to(_APP))
         for path in _APP.rglob("*.py")
-        if _ADAPTER_DIR not in path.parents
-        if _imports_adapter(path.read_text(), _package(path))
+        if adapter_dir not in path.parents
+        if _imports_adapter(path.read_text(), _package(path), adapter)
     }
 
-    assert importers == set(_ADAPTER_IMPORTERS), (
+    allowed = set(_ADAPTER_IMPORTERS[adapter])
+    assert importers == allowed, (
         "Reach the card processor through app.payments.processor and the registry, "
-        f"not the Stripe adapter: {sorted(importers - set(_ADAPTER_IMPORTERS))}"
+        f"not the {adapter} adapter: {sorted(importers - allowed)}"
     )
 
 
@@ -408,6 +452,9 @@ def test_only_the_adapter_imports_the_stripe_adapter() -> None:
 )
 def test_the_boundary_check_sees_every_import_form(source: str) -> None:
     assert _imports_adapter(source, ("app", "routes"))
+    assert _imports_adapter(
+        source.replace("stripe", "authorizenet"), ("app", "routes"), "app.payments.authorizenet"
+    )
 
 
 def test_the_boundary_check_passes_the_interface() -> None:

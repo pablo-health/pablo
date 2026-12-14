@@ -381,6 +381,7 @@ def start_card_setup(
         )
 
     client_secret = processor.start_card_setup(credentials, customer_id=card.stripe_customer_id)
+    card_form_url = processor.card_form_url(credentials)
 
     audit.log(
         AuditAction.PATIENT_PAYMENT_SETUP_STARTED,
@@ -396,6 +397,9 @@ def start_card_setup(
         client_secret=client_secret,
         publishable_key=credentials.publishable_key,
         stripe_account_id=credentials.account_id,
+        processor=processor.kind,
+        api_login_id=credentials.api_login_id or None,
+        accept_js_url=card_form_url,
     )
 
 
@@ -430,7 +434,9 @@ def complete_card_setup(
             detail="Card setup was not started for this client.",
         )
 
-    setup = processor.read_card_setup(credentials, payload.setup_intent_id)
+    setup = processor.read_card_setup(
+        credentials, payload.setup_intent_id, customer_id=card.stripe_customer_id
+    )
     # The setup must belong to THIS client's customer. Without this a caller
     # could hand over a setup id from someone else's setup and attach that
     # card to this client's row.

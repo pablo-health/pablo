@@ -379,6 +379,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # nothing to anybody. The clinician-initiated side of every charge IS
         # audited, on the routes in patient_payments.py.
         ("post", "/api/webhooks/payments/stripe"),  # processor callback, no disclosure
+        ("post", "/api/webhooks/payments/authorizenet/{practice_id}"),  # processor callback
         # claim_webhooks.py — signature-verified clearinghouse callback. It
         # moves a claim on the acknowledgement the vendor signed; there is no
         # authenticated principal and nothing is disclosed to anybody. The
