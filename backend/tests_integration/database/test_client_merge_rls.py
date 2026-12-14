@@ -233,3 +233,85 @@ def test_a_merge_cannot_be_opened_in_someone_elses_name(engine: Engine, practice
                 {"s": practice.x, "d": practice.z, "by": _OWNER},
             )
         trans.rollback()
+
+
+def _update_merge(conn: Connection, schema: str, user_id: str, merge_id: str, sets: str) -> None:
+    _as(conn, schema, user_id)
+    conn.execute(
+        text(f"UPDATE client_merges SET {sets} WHERE id = CAST(:m AS uuid)"),  # noqa: S608
+        {"m": merge_id},
+    )
+
+
+_CLOSE = "undo_closed_at = now(), undo_closed_reason = 'claim_submitted'"
+
+
+def test_a_merge_row_never_changes_which_clients_it_joined(engine: Engine, practice: _Practice):
+    # The co-treater may close undo on X; repointing the merge at Z would arm it over Z's rows.
+    with engine.connect() as conn:
+        trans = conn.begin()
+        merge_id = _open_merge(conn, practice, _OWNER, moving=False)
+        with pytest.raises(DBAPIError, match="never changes"):
+            _update_merge(
+                conn, practice.schema, _COTREATER, merge_id,
+                f"moving = true, merged_id = CAST('{practice.z}' AS uuid), {_CLOSE}",
+            )  # fmt: skip
+        trans.rollback()
+
+
+@pytest.mark.parametrize(
+    ("merger", "arming", "demote", "allowed"),
+    [
+        ("owner", "owner", False, True),
+        ("a", "a", False, True),
+        ("owner", "cotreater", False, False),
+        ("a", "a", True, False),
+    ],
+)
+def test_who_may_arm_a_merge_made_earlier(
+    engine: Engine, practice: _Practice, merger: str, arming: str, demote: bool, allowed: bool
+) -> None:
+    who = {"owner": _OWNER, "a": _A, "cotreater": _COTREATER}
+    with engine.connect() as conn:
+        trans = conn.begin()
+        merge_id = _open_merge(conn, practice, who[merger], moving=False, merged=practice.z)
+        if demote:
+            _as(conn, practice.schema, _A)
+            conn.execute(
+                text(
+                    "UPDATE patient_clinicians SET role = 'co_treating'"
+                    " WHERE patient_id = CAST(:x AS uuid) AND user_id = :a"
+                ),
+                {"x": practice.x, "a": _A},
+            )
+        sets = "moving = true" + ("" if arming != "cotreater" else f", {_CLOSE}")
+        if allowed:
+            _update_merge(conn, practice.schema, who[arming], merge_id, sets)
+        else:
+            with pytest.raises(DBAPIError, match="only the owner"):
+                _update_merge(conn, practice.schema, who[arming], merge_id, sets)
+        trans.rollback()
+
+
+def test_an_undone_or_closed_merge_stays_so(engine: Engine, practice: _Practice):
+    with engine.connect() as conn:
+        trans = conn.begin()
+        merge_id = _open_merge(conn, practice, _OWNER, moving=True)
+        _update_merge(conn, practice.schema, _OWNER, merge_id, "state = 'undone', moving = false")
+        with pytest.raises(DBAPIError, match="only a moving merge"):
+            _update_merge(conn, practice.schema, _OWNER, merge_id, "state = 'done'")
+        trans.rollback()
+    with engine.connect() as conn:
+        trans = conn.begin()
+        merge_id = _open_merge(conn, practice, _OWNER, moving=True)
+        _update_merge(conn, practice.schema, _OWNER, merge_id, "state = 'undone'")
+        with pytest.raises(DBAPIError, match="undone merge stays undone"):
+            _update_merge(conn, practice.schema, _OWNER, merge_id, "state = 'done'")
+        trans.rollback()
+    with engine.connect() as conn:
+        trans = conn.begin()
+        merge_id = _open_merge(conn, practice, _OWNER, moving=False)
+        _update_merge(conn, practice.schema, _COTREATER, merge_id, _CLOSE)
+        with pytest.raises(DBAPIError, match="closed undo stays closed"):
+            _update_merge(conn, practice.schema, _OWNER, merge_id, "undo_closed_at = NULL")
+        trans.rollback()

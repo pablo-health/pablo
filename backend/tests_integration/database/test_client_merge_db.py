@@ -11,6 +11,7 @@ behind row security.
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,7 @@ from tests_integration.database.rls_row_synth import Owner, Synthesizer, load_ca
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from app.patients.merge_undo import UndoResult
     from sqlalchemy.engine import Engine
 
 _db_url = os.environ.get("DATABASE_URL", "")
@@ -366,6 +368,139 @@ def test_a_row_written_onto_the_merged_record_during_the_merge_ends_on_the_survi
         s.commit()
     assert _on(superuser, world.schema, world.y) == {}
     _undo(engine, world, merge_id)
+
+
+def _one(superuser: Engine, world: World, sql: str, **params: Any) -> Any:
+    with superuser.connect() as conn:
+        return conn.execute(text(sql.replace("{s}", f'"{world.schema}"')), params).scalar_one()
+
+
+def _copy(superuser: Engine, world: World, table: str, row_id: str, **changes: str) -> str:
+    """A copy of one row of *table*, created now, with *changes*; returns its id."""
+    new_id = str(uuid.uuid4())
+    changes = {"id": new_id, "created_at": datetime.now(UTC).isoformat(), **changes}
+    _su(superuser, world, f"INSERT INTO {{s}}.{table} SELECT (jsonb_populate_record("  # noqa: S608
+        f"NULL::{{s}}.{table}, to_jsonb(t) || CAST(:c AS jsonb))).* FROM {{s}}.{table} t"
+        " WHERE t.id::text = :i", c=json.dumps(changes), i=row_id)  # fmt: skip
+    return new_id
+
+
+def _of(superuser: Engine, world: World, table: str, patient_id: str) -> str:
+    return _one(superuser, world, f"SELECT min(id::text) FROM {{s}}.{table}"  # noqa: S608
+                " WHERE patient_id = CAST(:p AS uuid)", p=patient_id)  # fmt: skip
+
+
+def _owner_of(superuser: Engine, world: World, table: str, row_id: str) -> str:
+    return str(_one(superuser, world, f"SELECT patient_id FROM {{s}}.{table}"  # noqa: S608
+                    " WHERE id::text = :i", i=row_id))  # fmt: skip
+
+
+def _undo_result(engine: Engine, world: World, merge_id: str) -> UndoResult:
+    from app.patients.merge_undo import undo_merge
+
+    with _session_as(engine, world.schema, world.owner) as s:
+        result = undo_merge(s, merge_id=merge_id, caller_id=world.owner)
+        s.commit()
+    return result
+
+
+def test_a_reply_since_the_merge_goes_back_with_its_thread(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    thread = _of(superuser, world, "patient_message_threads", world.y)
+    message = _one(superuser, world, "SELECT min(id::text) FROM {s}.patient_messages"
+                   " WHERE thread_id = CAST(:t AS uuid)", t=thread)  # fmt: skip
+    attachment = _of(superuser, world, "patient_message_attachments", world.y)
+    document = _of(superuser, world, "patient_documents", world.y)
+    merge_id = _merge(engine, world, world.x, world.y)
+    # The client replies in the thread that came over, attaching a new document.
+    reply = _copy(superuser, world, "patient_messages", message, patient_id=world.x)
+    upload = _copy(superuser, world, "patient_documents", document, patient_id=world.x,
+                   gcs_path=f"reply/{uuid.uuid4()}")  # fmt: skip
+    _copy(superuser, world, "patient_message_attachments", attachment, patient_id=world.x,
+          message_id=reply, document_id=upload)  # fmt: skip
+    undone = _undo_result(engine, world, merge_id)
+    assert undone.carried == {
+        "patient_documents": 1,
+        "patient_message_attachments": 1,
+        "patient_messages": 1,
+    }
+    assert _owner_of(superuser, world, "patient_messages", reply) == world.y
+    assert _owner_of(superuser, world, "patient_documents", upload) == world.y
+
+
+def test_undo_refuses_a_row_added_since_that_belongs_to_both(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    thread = _of(superuser, world, "patient_message_threads", world.y)
+    message = _one(superuser, world, "SELECT min(id::text) FROM {s}.patient_messages"
+                   " WHERE thread_id = CAST(:t AS uuid)", t=thread)  # fmt: skip
+    attachment = _of(superuser, world, "patient_message_attachments", world.y)
+    survivors_own = _copy(superuser, world, "patient_documents",
+                          _of(superuser, world, "patient_documents", world.x),
+                          gcs_path=f"own/{uuid.uuid4()}")  # fmt: skip
+    merge_id = _merge(engine, world, world.x, world.y)
+    # A reply in the thread from Y attaches a document X always had.
+    reply = _copy(superuser, world, "patient_messages", message, patient_id=world.x)
+    tie = _copy(superuser, world, "patient_message_attachments", attachment,
+                patient_id=world.x, message_id=reply, document_id=survivors_own)  # fmt: skip
+    assert _refused(_undo, engine, world, merge_id) == "tied_since"
+    _su(superuser, world, "DELETE FROM {s}.patient_message_attachments WHERE id::text = :i", i=tie)
+    _undo(engine, world, merge_id)
+
+
+def test_undo_keeps_a_field_edited_since_and_names_it(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    emails = "UPDATE {s}.patients SET email = :e WHERE id = CAST(:p AS uuid)"
+    _su(superuser, world, emails, e="older@example.com", p=world.x)
+    _su(superuser, world, emails, e="newer@example.com", p=world.y)
+    merge_id = _merge(engine, world, world.x, world.y)
+    assert _patient(superuser, world.schema, world.x)["email"] == "newer@example.com"
+    _su(superuser, world, emails, e="edited@example.com", p=world.x)
+    undone = _undo_result(engine, world, merge_id)
+    assert "email" in undone.kept_edits
+    assert _patient(superuser, world.schema, world.x)["email"] == "edited@example.com"
+
+
+def _ledger_pk(superuser: Engine, world: World, merge_id: str, table: str, kind: str) -> str:
+    return _one(superuser, world, "SELECT min(pk::text) FROM {s}.client_merge_moves"
+                " WHERE merge_id = CAST(:m AS uuid) AND table_name = :t AND kind = :k",
+                m=merge_id, t=table, k=kind)  # fmt: skip
+
+
+def test_undo_leaves_a_row_updated_since_as_it_is(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    merge_id = _merge(engine, world, world.x, world.y)
+    pk = _ledger_pk(superuser, world, merge_id, "group_memberships", "updated")
+    left_at = datetime(2026, 12, 2, 9, tzinfo=UTC)
+    _su(superuser, world, "UPDATE {s}.group_memberships t SET left_at = :at"
+        " WHERE to_jsonb(t) @> CAST(:pk AS jsonb)", at=left_at, pk=pk)  # fmt: skip
+    undone = _undo_result(engine, world, merge_id)
+    assert undone.skipped.get("group_memberships") == 1
+    assert _one(superuser, world, "SELECT left_at FROM {s}.group_memberships t"
+                " WHERE to_jsonb(t) @> CAST(:pk AS jsonb)", pk=pk) == left_at  # fmt: skip
+    _su(superuser, world, "UPDATE {s}.group_memberships t SET status = 'active', left_at = NULL"
+        " WHERE to_jsonb(t) @> CAST(:pk AS jsonb)", pk=pk)  # fmt: skip
+
+
+def test_undo_leaves_a_row_moved_on_since_where_it_went(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    with _session_as(engine, world.schema, world.a) as s:
+        z = seed_patient_row(s, world.a)
+        s.commit()
+    merge_id = _merge(engine, world, world.x, world.y)
+    pk = _ledger_pk(superuser, world, merge_id, "tasks", "moved")
+    # Refiled under a third chart, by someone the undo's writer can see it as.
+    _su(superuser, world, "UPDATE {s}.tasks t SET patient_id = CAST(:z AS uuid),"
+        " user_id = CAST(:o AS uuid) WHERE to_jsonb(t) @> CAST(:pk AS jsonb)",
+        z=z, o=world.owner, pk=pk)  # fmt: skip
+    undone = _undo_result(engine, world, merge_id)
+    assert undone.skipped.get("tasks") == 1
+    assert _one(superuser, world, "SELECT patient_id::text FROM {s}.tasks t"
+                " WHERE to_jsonb(t) @> CAST(:pk AS jsonb)", pk=pk) == z  # fmt: skip
 
 
 def test_a_claim_going_out_closes_undo(engine: Engine, superuser: Engine, world: World) -> None:
