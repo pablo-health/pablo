@@ -141,7 +141,7 @@ STAYS: dict[tuple[str, str], str] = {
 }
 
 #: Tables whose rule deletes a row on merge and puts it back on undo.
-_DELETES = {MergeRule.GRANT, MergeRule.CHART_HISTORY, MergeRule.KEEP_ONE}
+_DELETES = {MergeRule.CHART_HISTORY, MergeRule.KEEP_ONE}
 
 
 def register_client_merge_table(table: str, column: str, rule: MergeRule = MergeRule.MOVE) -> None:
@@ -159,6 +159,10 @@ def move_arms() -> dict[str, MoveArm]:
     columns: dict[str, set[str]] = {"patients": {"id"}}
     commands: dict[str, set[str]] = {}
     for entry in _REGISTRY.values():
+        if entry.rule is MergeRule.GRANT:
+            # Grants are written as their own clinician (``as_clinician``); an arm
+            # here would loop back through ``client_merges``' own policies.
+            continue
         columns.setdefault(entry.table, set()).add(entry.column)
         if entry.rule in _DELETES:
             commands.setdefault(entry.table, set()).update({"delete", "insert"})
