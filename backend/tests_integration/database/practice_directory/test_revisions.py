@@ -8,6 +8,9 @@ import os
 from typing import TYPE_CHECKING
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from app.db.provisioning import _ALEMBIC_INI_PATH
 from sqlalchemy import text
 
 if TYPE_CHECKING:
@@ -32,7 +35,8 @@ from .helpers import (
 )
 
 _DB_URL = os.environ.get("DATABASE_URL", "")
-_VISIT_PAID_PARENT = "a9d4e7c2f163"
+_VISIT_PAID = "76377404541f"
+_VISIT_PAID_PARENT = "c3e81f5a0d27"
 
 pytestmark = pytest.mark.skipif(
     not _DB_URL or os.environ.get("DATABASE_BACKEND") != "postgres",
@@ -123,6 +127,11 @@ def _claim_source_columns(engine: Engine, schema: str) -> list[str]:
 
 class TestTheVisitPaidRevision:
     """It replaces a claim source the directory role already owns."""
+
+    def test_it_sits_on_its_parent(self) -> None:
+        # If the chain is re-pointed, _VISIT_PAID_PARENT must follow it.
+        script = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI_PATH)))
+        assert script.get_revision(_VISIT_PAID).down_revision == _VISIT_PAID_PARENT
 
     def test_it_downgrades_and_upgrades_a_role_owned_claim_source(self, engine: Engine) -> None:
         schema = _new_schema(engine, "visit_paid")

@@ -2971,7 +2971,6 @@ class AppointmentTypeRow(Base):
     #: editor; ``None`` means never booked with one. A booking of this type
     #: that says nothing about where it happens takes this exact code.
     last_place_of_service: Mapped[str | None] = mapped_column(String(2))
-    #: Where this service can happen: ``in_person``, ``video`` or ``either``.
     where_offered: Mapped[str] = mapped_column(String(10), nullable=False, server_default="either")
 
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -4342,7 +4341,6 @@ class PatientPaymentMethodRow(Base):
     # directly, the same way it does for notes and outcome measures.
     patient_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
 
-    # The processor these ids belong to: the practice's ``PaymentCredentials.processor``.
     processor_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="stripe")
     stripe_customer_id: Mapped[str] = mapped_column(String(255), nullable=False)
     stripe_payment_method_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -4438,9 +4436,8 @@ class PatientChargeRow(Base):
             "claim_id",
             postgresql_where=text("claim_id IS NOT NULL"),
         ),
-        # The webhook finds its row by processor and payment id; unique so a
-        # replayed event can never fan out across two rows. Partial, because
-        # many rows legitimately sit at NULL between the insert and the call.
+        # Webhooks find their row by processor and payment id; unique so a replay can't fan out
+        # to two rows, partial because many rows sit at NULL between the insert and the call.
         Index(
             "ux_patient_charges_payment_intent",
             "processor_kind",
@@ -4528,7 +4525,6 @@ class PatientChargeRow(Base):
 
     status: Mapped[str] = mapped_column(String(16), nullable=False)
 
-    # The processor that took (or will take) the payment; webhooks match on it.
     processor_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="stripe")
     stripe_payment_intent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
