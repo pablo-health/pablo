@@ -20,6 +20,7 @@ from typing import NamedTuple
 MERGES = "client_merges"
 MOVES = "client_merge_moves"
 
+
 class MoveArm(NamedTuple):
     """What the move arm needs of one table: its client columns, and any delete or insert."""
 
@@ -97,7 +98,7 @@ def ledger_policy_statements(schema_name: str, table_name: str) -> list[str]:
             f"USING ({owner_or_admin} OR {mine}) WITH CHECK ({owner_or_admin} OR {mine})",
         ]
         return statements
-    parent = f"SELECT 1 FROM {schema_name}.{MERGES} m WHERE m.id = {qualified}.merge_id"
+    parent = f"SELECT 1 FROM {schema_name}.{MERGES} m WHERE m.id = {qualified}.merge_id"  # noqa: S608
     statements += [
         f"CREATE POLICY rls_client_merge_moves_read ON {qualified} FOR SELECT "
         f"USING (EXISTS ({parent}))",

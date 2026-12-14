@@ -363,6 +363,37 @@ def _seed_owned(
     return targets, written
 
 
+def _seed_merge_ledger(
+    session: Session, schema: str, user: str, survivor: str
+) -> dict[str, dict[str, Any]]:
+    """A's merge of a second client of A's into PA, and one move under it.
+
+    A merge names two clients, which one synthesized row per table cannot give.
+    """
+    merged = seed_patient_row(session, user)
+    merge_id, move_id = str(uuid.uuid4()), str(uuid.uuid4())
+    session.execute(
+        text(
+            f'INSERT INTO "{schema}".client_merges (id, survivor_id, merged_id, merged_by,'  # noqa: S608
+            " merged_at, survivor_before, merged_before, state, moving) VALUES (:m, :s, :d, :u,"
+            " now(), '{}', '{}', 'done', true)"
+        ),
+        {"m": merge_id, "s": survivor, "d": merged, "u": user},
+    )
+    session.execute(
+        text(
+            f'INSERT INTO "{schema}".client_merge_moves (id, merge_id, seq, table_name, pk,'  # noqa: S608
+            " column_name, kind) VALUES (:v, :m, 1, 'notes', '{}', 'patient_id', 'moved')"
+        ),
+        {"v": move_id, "m": merge_id},
+    )
+    session.execute(
+        text(f'UPDATE "{schema}".client_merges SET moving = false WHERE id = :m'),  # noqa: S608
+        {"m": merge_id},
+    )
+    return {"client_merges": {"id": merge_id}, "client_merge_moves": {"id": move_id}}
+
+
 @pytest.fixture(scope="module")
 def world(engine: Engine) -> Iterator[World]:
     from app.db import PLATFORM_SCHEMA
@@ -383,6 +414,7 @@ def world(engine: Engine) -> Iterator[World]:
             for parent, key in (("patients", "id"), ("patient_clinicians", "patient_id")):
                 existing = f'SELECT * FROM "{p1}"."{parent}" WHERE "{key}" = :p'  # noqa: S608
                 preseeded[parent] = dict(s.execute(text(existing), {"p": pa}).mappings().one())
+            preseeded.update(_seed_merge_ledger(s, p1, a, pa))
             targets, _ = _seed_owned(s, p1, owner, preseeded)
             platform_targets, platform_rows = _seed_owned(s, PLATFORM_SCHEMA, owner, {})
             s.commit()

@@ -310,3 +310,6 @@ _ENROLLMENT = _Definer(
     (("appointments", ("id", "user_id")),),
 )
 _DEFINERS = (_DIRECTORY, _OUTSIDE_APPOINTMENT, _CLAIM_SOURCE, _ENROLLMENT)
+
+#: Every table a directory function reads; a policy on one must name only what the role may read.
+DIRECTORY_READ_TABLES: frozenset[str] = frozenset(t for d in _DEFINERS for t, _ in d.reads)

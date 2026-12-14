@@ -13,6 +13,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import NamedTuple
 
+from ..db.practice_directory_definitions import DIRECTORY_READ_TABLES
 from ..db.rls_inference.client_merge import MoveArm
 
 
@@ -155,13 +156,17 @@ def client_columns() -> list[ClientColumn]:
 
 
 def move_arms() -> dict[str, MoveArm]:
-    """Each table the merge writes -> the client columns and commands its RLS move arm needs."""
-    columns: dict[str, set[str]] = {"patients": {"id"}}
+    """Each table the merge writes under the RLS move arm -> its client columns and commands.
+
+    Two kinds of table take no arm, and the merge writes them as a clinician
+    who holds a grant instead: grants themselves (``as_clinician``; an arm there
+    would loop back through ``client_merges``' own policies), and the tables the
+    practice directory role reads, which has no grant on ``client_merges``.
+    """
+    columns: dict[str, set[str]] = {}
     commands: dict[str, set[str]] = {}
     for entry in _REGISTRY.values():
-        if entry.rule is MergeRule.GRANT:
-            # Grants are written as their own clinician (``as_clinician``); an arm
-            # here would loop back through ``client_merges``' own policies.
+        if entry.rule is MergeRule.GRANT or entry.table in DIRECTORY_READ_TABLES:
             continue
         columns.setdefault(entry.table, set()).add(entry.column)
         if entry.rule in _DELETES:

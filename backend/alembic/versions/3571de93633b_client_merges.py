@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import sqlalchemy as sa
 from alembic import op
 
 if TYPE_CHECKING:
@@ -110,12 +111,25 @@ def upgrade() -> None:
         """
     )
     for table, constraint in DEFERRED_CLIENT_FKS:
-        op.execute(f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} DEFERRABLE INITIALLY IMMEDIATE")
+        op.execute(
+            f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} DEFERRABLE INITIALLY IMMEDIATE"
+        )
 
 
 def downgrade() -> None:
+    # The move arm on every client-keyed table reads client_merges.
+    arms = op.get_bind().execute(
+        sa.text(
+            "SELECT tablename, policyname FROM pg_policies WHERE schemaname = current_schema() "
+            "AND policyname LIKE 'rls\\_client\\_merge\\_move\\_%'"
+        )
+    )
+    for table, policy in arms.all():
+        op.execute(f"DROP POLICY IF EXISTS {policy} ON {table}")
     for table, constraint in DEFERRED_CLIENT_FKS:
         op.execute(f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} NOT DEFERRABLE")
     op.execute("DROP TABLE IF EXISTS client_merge_moves")
     op.execute("DROP TABLE IF EXISTS client_merges")
-    op.execute("ALTER TABLE patients DROP COLUMN IF EXISTS merged_at, DROP COLUMN IF EXISTS merged_into_id")
+    op.execute(
+        "ALTER TABLE patients DROP COLUMN IF EXISTS merged_at, DROP COLUMN IF EXISTS merged_into_id"
+    )
