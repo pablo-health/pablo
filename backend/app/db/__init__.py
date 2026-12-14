@@ -1594,6 +1594,9 @@ PATIENT_READABLE_TABLES: dict[str, str] = {
     # The Good Faith Estimates issued to a client, read back in the portal. The
     # route shows issued ones only; the clinician side uses ``has_patient_access``.
     "good_faith_estimates": "patient_id",
+    # A client's answers about receiving health information by email. They
+    # answer in the portal, so the table is in the write registry too.
+    "client_email_consent_events": "patient_id",
     # The plan a client is on. Registered because a patient may now type
     # their own insurance at intake, which is the same act the booking form
     # already allowed before any chart existed — the difference being only
@@ -1770,6 +1773,10 @@ PATIENT_WRITABLE_TABLES: dict[str, str] = {
     # route updates a request, and the decision columns are written only by
     # the clinician's decision route.
     "refill_requests": "patient_id",
+    # Answering the email question in the portal is a patient INSERT, and only
+    # with ``source = 'portal'`` (``PATIENT_WRITE_NARROWING``). No route updates
+    # a row: a later answer is a new one.
+    "client_email_consent_events": "patient_id",
     # Marking an assignment done, or not done after all, is a patient UPDATE
     # of ``status``, ``completed_at`` and ``client_note``, and that is all a
     # patient does here. The grant is wider — RLS cannot give UPDATE and

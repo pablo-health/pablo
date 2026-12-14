@@ -111,6 +111,7 @@ from .routes import (
     patient_chat,
     patient_clinicians,
     patient_documents,
+    patient_email_consent,
     patient_import_origin,
     patient_intake,
     patient_intake_assignments,
@@ -669,6 +670,7 @@ if settings.enable_patient_portal:
 # answers 401 by itself. It is not a module — a portal with no modules at
 # all still lets someone check the address on their chart.
 app.include_router(patient_profile.router)
+app.include_router(patient_email_consent.router)
 
 
 @app.get("/api/health", dependencies=[Depends(truly_public)])

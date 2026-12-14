@@ -562,6 +562,23 @@ CREATE TABLE __TENANT_SCHEMA__.client_ai_consent_events (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.client_email_consent_events (
+    id uuid NOT NULL,
+    patient_id uuid NOT NULL,
+    decision character varying(16) NOT NULL,
+    source character varying(16) NOT NULL,
+    wording_document_version_id uuid,
+    wording_digest character varying(64) NOT NULL,
+    recorded_at timestamp with time zone NOT NULL,
+    recorded_by_user_id uuid,
+    intake_submission_id uuid,
+    CONSTRAINT ck_client_email_consent_events_decision CHECK (((decision)::text = ANY ((ARRAY['granted'::character varying, 'declined'::character varying])::text[]))),
+    CONSTRAINT ck_client_email_consent_events_recorded_by CHECK ((((source)::text <> 'staff'::text) OR (recorded_by_user_id IS NOT NULL))),
+    CONSTRAINT ck_client_email_consent_events_source CHECK (((source)::text = ANY ((ARRAY['staff'::character varying, 'portal'::character varying, 'intake_form'::character varying])::text[])))
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.clinician_away_periods (
     id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -1667,6 +1684,7 @@ CREATE TABLE __TENANT_SCHEMA__.patients (
     pronouns character varying(64),
     emergency_contact text,
     pays_without_insurance boolean,
+    phi_email_consent_source character varying(20),
     CONSTRAINT ck_patients_allergies_match_status CHECK ((((allergy_status)::text = 'recorded'::text) = (jsonb_array_length(allergies) > 0))),
     CONSTRAINT ck_patients_allergy_status CHECK (((allergy_status)::text = ANY ((ARRAY['not_recorded'::character varying, 'nkda'::character varying, 'recorded'::character varying])::text[]))),
     CONSTRAINT ck_patients_sex CHECK (((sex)::text = ANY ((ARRAY['M'::character varying, 'F'::character varying, 'U'::character varying])::text[])))
@@ -2282,6 +2300,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.claims
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.client_ai_consent_events
     ADD CONSTRAINT client_ai_consent_events_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.client_email_consent_events
+    ADD CONSTRAINT client_email_consent_events_pkey PRIMARY KEY (id);
 
 
 
@@ -3013,6 +3036,10 @@ CREATE INDEX ix_client_ai_consent_events_patient_recorded ON __TENANT_SCHEMA__.c
 
 
 
+CREATE INDEX ix_client_email_consent_events_patient_recorded ON __TENANT_SCHEMA__.client_email_consent_events USING btree (patient_id, recorded_at);
+
+
+
 CREATE INDEX ix_clinician_away_periods_covering_user ON __TENANT_SCHEMA__.clinician_away_periods USING btree (covering_user_id);
 
 
@@ -3647,6 +3674,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.claim_reminders
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.client_ai_consent_events
     ADD CONSTRAINT client_ai_consent_events_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.client_email_consent_events
+    ADD CONSTRAINT client_email_consent_events_patient_id_fkey FOREIGN KEY (patient_id) REFERENCES __TENANT_SCHEMA__.patients(id) ON DELETE CASCADE;
 
 
 
@@ -4307,6 +4339,8 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.claims FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.client_ai_consent_events FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.client_email_consent_events FORCE ROW LEVEL SECURITY;
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.clinician_profiles FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.compliance_documents FORCE ROW LEVEL SECURITY;
@@ -4440,6 +4474,8 @@ ALTER TABLE __TENANT_SCHEMA__.claim_reminders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE __TENANT_SCHEMA__.claims ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.client_ai_consent_events ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE __TENANT_SCHEMA__.client_email_consent_events ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.clinician_profiles ENABLE ROW LEVEL SECURITY;
 
@@ -4634,6 +4670,10 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.claims IS 'rls-fingerp
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.client_ai_consent_events USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
 COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.client_ai_consent_events IS 'rls-fingerprint-v1-c150987d46b34e410199cb0b7807e94513d3a2c4c5047cb1f34189fa71724480';
+
+CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.client_email_consent_events USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
+
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.client_email_consent_events IS 'rls-fingerprint-v1-e5186580c4c55416cb79659e80e69a4eed98f06b755cdaa14d29bf246b82930a';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.diagnostic_assessments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
@@ -4987,6 +5027,10 @@ CREATE POLICY rls_patient_self_insert ON __TENANT_SCHEMA__.chat_messages FOR INS
 
 COMMENT ON POLICY rls_patient_self_insert ON __TENANT_SCHEMA__.chat_messages IS 'rls-fingerprint-v1-43f34a525db9372464cd27c0fdaf30345fb53e90f9f78514230bd89e5d7b9bef';
 
+CREATE POLICY rls_patient_self_insert ON __TENANT_SCHEMA__.client_email_consent_events FOR INSERT WITH CHECK ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((source)::text = 'portal'::text)));
+
+COMMENT ON POLICY rls_patient_self_insert ON __TENANT_SCHEMA__.client_email_consent_events IS 'rls-fingerprint-v1-e5186580c4c55416cb79659e80e69a4eed98f06b755cdaa14d29bf246b82930a';
+
 CREATE POLICY rls_patient_self_insert ON __TENANT_SCHEMA__.homework_assignments FOR INSERT WITH CHECK ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((status)::text = ANY ((ARRAY['assigned'::character varying, 'done'::character varying])::text[]))));
 
 COMMENT ON POLICY rls_patient_self_insert ON __TENANT_SCHEMA__.homework_assignments IS 'rls-fingerprint-v1-1044aa2ef55d44ca8e43170e1255ef355ea3665173bf583f57f5c1ac6a70abfd';
@@ -5060,6 +5104,10 @@ CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.chat_messages FOR SELEC
   WHERE ((c.id = chat_messages.conversation_id) AND ((c.patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND (c.owner_user_id IS NULL)))));
 
 COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.chat_messages IS 'rls-fingerprint-v1-43f34a525db9372464cd27c0fdaf30345fb53e90f9f78514230bd89e5d7b9bef';
+
+CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.client_email_consent_events FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
+
+COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.client_email_consent_events IS 'rls-fingerprint-v1-e5186580c4c55416cb79659e80e69a4eed98f06b755cdaa14d29bf246b82930a';
 
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.good_faith_estimates FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
 
@@ -5140,6 +5188,10 @@ CREATE POLICY rls_patient_self_write ON __TENANT_SCHEMA__.chat_messages FOR UPDA
   WHERE ((c.id = chat_messages.conversation_id) AND ((c.patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND (c.owner_user_id IS NULL)))));
 
 COMMENT ON POLICY rls_patient_self_write ON __TENANT_SCHEMA__.chat_messages IS 'rls-fingerprint-v1-43f34a525db9372464cd27c0fdaf30345fb53e90f9f78514230bd89e5d7b9bef';
+
+CREATE POLICY rls_patient_self_write ON __TENANT_SCHEMA__.client_email_consent_events FOR UPDATE USING ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((source)::text = 'portal'::text))) WITH CHECK ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((source)::text = 'portal'::text)));
+
+COMMENT ON POLICY rls_patient_self_write ON __TENANT_SCHEMA__.client_email_consent_events IS 'rls-fingerprint-v1-e5186580c4c55416cb79659e80e69a4eed98f06b755cdaa14d29bf246b82930a';
 
 CREATE POLICY rls_patient_self_write ON __TENANT_SCHEMA__.homework_assignments FOR UPDATE USING ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((status)::text = ANY ((ARRAY['assigned'::character varying, 'done'::character varying])::text[])))) WITH CHECK ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((status)::text = ANY ((ARRAY['assigned'::character varying, 'done'::character varying])::text[]))));
 
