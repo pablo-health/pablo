@@ -27,6 +27,7 @@ from app.payments.processor import (
     PaymentEvent,
     PaymentEventKind,
 )
+from app.models.payments import PatientCharge
 from app.payments.provider import PaymentCredentials
 from app.payments.registry import get_payment_processor
 from app.routes.payment_webhooks import receive_payment_event
@@ -43,7 +44,14 @@ from tests.payment_webhook_fakes import (
     dispute_events_fixture,
     update_call,
 )
-from tests.test_patient_payments import _PATIENT_ID, _client, _FakePatients, _FakePayments
+from tests.test_patient_payments import (
+    _PATIENT_ID,
+    _USER_ID,
+    _client,
+    _FakePatients,
+    _FakePayments,
+    _stored_card,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -212,6 +220,37 @@ class TestChargeThroughTheInterface:
         )
         assert sent.metadata[reconcile.METADATA_CHARGE_ID] == row.id
         assert sent.idempotency_key == f"patient-charge-create:{row.id}"
+
+    def test_a_balance_is_charged_on_the_practices_processor(
+        self, processor: InMemoryProcessor
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        payments.charges.append(
+            PatientCharge(
+                id="owed-1",
+                patient_id=_PATIENT_ID,
+                amount_cents=6_200,
+                currency="usd",
+                status="pending",
+                kind="patient_resp",
+                created_by_user_id=_USER_ID,
+                created_at=datetime.now(UTC),
+            )
+        )
+        client = _client(payments, _FakePatients(), credentials=_credentials())
+
+        response = client.post(f"/api/patients/{_PATIENT_ID}/charge-balance")
+
+        assert response.status_code == 200, response.text
+        [payment_id] = processor.confirmed
+        row = next(c for c in payments.charges if c.stripe_payment_intent_id == payment_id)
+        sent = processor.payments[payment_id]
+        assert (sent.amount_cents, sent.customer_id, sent.payment_method_id) == (
+            6_200,
+            "cus_123",
+            "pm_123",
+        )
+        assert sent.metadata[reconcile.METADATA_CHARGE_ID] == row.id
 
     def test_a_processor_nobody_registered_is_not_configured(self) -> None:
         client = _client(_FakePayments(), _FakePatients(), credentials=_credentials("unknown"))

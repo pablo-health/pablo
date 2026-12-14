@@ -2,7 +2,7 @@
 
 """Card-processor webhook receiver — charge outcomes.
 
-The route is processor-neutral: the practice's :class:`PaymentProcessor`
+The route is processor-neutral: the processor it is mounted for
 verifies a delivery and says what it means, and this module applies it to the
 ledger. The events below are the built-in Stripe processor's.
 
