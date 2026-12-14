@@ -373,11 +373,10 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # appointment, no id and no count. Every route beside it that reads or
         # writes this patient's own diary IS audited.
         ("get", "/api/patient/booking/options"),  # practice policy, identical for every caller
-        # payment_webhooks.py — signature-verified processor callback. It moves
+        # payment_webhooks.py — signature-verified processor callbacks. Each moves
         # a ledger row's status from an event the processor signed; there is no
-        # authenticated principal to attribute an access to, and it discloses
-        # nothing to anybody. The clinician-initiated side of every charge IS
-        # audited, on the routes in patient_payments.py.
+        # authenticated principal and nothing is disclosed to anybody. The
+        # clinician-initiated side of every charge IS audited, in patient_payments.py.
         ("post", "/api/webhooks/payments/stripe"),  # processor callback, no disclosure
         ("post", "/api/webhooks/payments/authorizenet/{practice_id}"),  # processor callback
         # claim_webhooks.py — signature-verified clearinghouse callback. It
