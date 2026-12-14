@@ -28,7 +28,7 @@ from typing import Any
 import httpx
 from fastapi import HTTPException, status
 
-from ..reliability import HTTP_REQUEST, Idempotency, RetryExhaustedError, call_with_retry
+from ...reliability import HTTP_REQUEST, Idempotency, RetryExhaustedError, call_with_retry
 
 logger = logging.getLogger(__name__)
 

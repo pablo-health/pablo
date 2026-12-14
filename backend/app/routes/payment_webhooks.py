@@ -2,6 +2,10 @@
 
 """Card-processor webhook receiver — charge outcomes.
 
+The route is processor-neutral: the practice's :class:`PaymentProcessor`
+verifies a delivery and says what it means, and this module applies it to the
+ledger. The events below are the built-in Stripe processor's.
+
 The charge route updates its ledger row from the synchronous PaymentIntent
 response, so on the happy path this is a confirmation. It exists for what
 that response cannot cover:
@@ -13,7 +17,7 @@ that response cannot cover:
   This app never initiates refunds, so this event is the only way the ledger
   learns of one. Partial or full both flip the row to ``refunded``; exact
   amounts live at the processor. A charge that carried an application fee
-  gets the matching share of the fee back (``app.payments.fee_refund``).
+  gets the matching share of the fee back (``app.payments.stripe.fee_refund``).
 * ``charge.dispute.created`` / ``charge.dispute.closed`` — a chargeback. Not
   a refund: nothing has moved, so the row goes ``disputed``, and closing
   resolves to ``succeeded`` (won) or ``dispute_lost``. Evidence and
@@ -25,8 +29,8 @@ Both stay NULL until then — some payment methods settle the balance
 transaction after the charge, so ``succeeded`` with an unknown fee is real
 and is never treated as a zero fee.
 
-**Auth.** Stripe signs the raw body; :func:`app.payments.reconcile.verify_signature`
-compares the HMAC in constant time before the body is parsed. Missing or bad
+**Auth.** The processor signs the raw body, and ``PaymentProcessor.verify_event``
+checks it in constant time before the body is parsed. Missing or bad
 signature is 401, a non-object body is 400. The rest is 200, bar the 503s
 below — Stripe retries non-2xx, and a retry loop over an unhandleable event
 eventually gets the endpoint disabled, taking the real charges down with it.
@@ -77,15 +81,13 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 
 from ..auth.route_security import truly_public
-from ..payments.fee_refund import refund_application_fee
+from ..payments.processor import DEFAULT_PROCESSOR, PaymentEventKind
 from ..payments.reconcile import (
-    DISPUTE_EVENTS,
     METADATA_CHARGE_ID,
     METADATA_PRACTICE_ID,
     METADATA_USER_ID,
@@ -93,15 +95,11 @@ from ..payments.reconcile import (
     ChargeOutcome,
     apply_charge_outcome,
     event_already_processed,
-    event_metadata,
-    extract_balance_transaction,
-    extract_charge_fields,
-    fetch_payment_intent_metadata,
     log_unreconciled,
     record_processed_event,
     resolve_practice_schema,
-    verify_signature,
 )
+from ..payments.registry import get_payment_processor
 from ..services.payment_dispute_hooks import (
     PaymentDisputeEvent,
     dispatch_payment_dispute_event,
@@ -109,47 +107,43 @@ from ..services.payment_dispute_hooks import (
 from ..settings import get_settings
 
 if TYPE_CHECKING:
-    from ..settings import Settings
+    from ..payments.processor import PaymentEvent, PaymentProcessor
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["payment-webhooks"])
 
+#: One path per processor kind. Every public route is listed by its path in
+#: the route audits, so a processor's endpoint is added there by name.
 PAYMENT_WEBHOOK_PATH = "/api/webhooks/payments/stripe"
 
-#: Event types this receiver acts on. Anything else is acknowledged and
-#: ignored. The two dispute events are not delivered until the endpoint's
-#: subscription is updated in the Stripe dashboard — that list is deployment
-#: configuration, not something this code controls.
-_HANDLED_EVENTS = frozenset(
-    {
-        "payment_intent.succeeded",
-        "payment_intent.payment_failed",
-        "charge.refunded",
-        "charge.dispute.created",
-        "charge.dispute.closed",
-    }
-)
+_DISPUTE_KINDS = frozenset({PaymentEventKind.DISPUTE_OPENED, PaymentEventKind.DISPUTE_CLOSED})
 
 
 @router.post(PAYMENT_WEBHOOK_PATH, dependencies=[Depends(truly_public)])
-async def payment_webhook(
-    request: Request,
-    background_tasks: BackgroundTasks,
-    stripe_signature: Annotated[str | None, Header()] = None,
-) -> dict[str, str]:
+async def payment_webhook(request: Request, background_tasks: BackgroundTasks) -> dict[str, str]:
     """Receive card-payment events and reconcile the charge ledger.
 
     Public by necessity — the processor cannot hold a session — and
     authenticated by the signature over the request body instead.
     """
+    processor = get_payment_processor(DEFAULT_PROCESSOR)
+    if processor is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+    return await receive_payment_event(processor, request, background_tasks)
+
+
+async def receive_payment_event(
+    processor: PaymentProcessor, request: Request, background_tasks: BackgroundTasks
+) -> dict[str, str]:
+    """Verify, dedupe and apply one delivery from ``processor``."""
     settings = get_settings()
     body = await request.body()
 
-    if not verify_signature(body, stripe_signature or "", settings):
+    if not processor.verify_event(body, request.headers, settings):
         logger.warning(
-            "payment_webhook_signature_invalid header_present=%s body_len=%d",
-            bool(stripe_signature),
+            "payment_webhook_signature_invalid processor=%s body_len=%d",
+            processor.kind,
             len(body),
         )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid webhook signature")
@@ -163,13 +157,13 @@ async def payment_webhook(
         logger.warning("payment_webhook_payload_not_object")
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "expected JSON object")
 
-    event_id = str(payload.get("id") or "")
-    event_type = str(payload.get("type") or "")
+    event = processor.read_event(payload)
+    event_id, event_type, kind = event.event_id, event.event_type, event.kind
     if not event_id:
         logger.info("payment_webhook_unusable event_type=%s", event_type)
         return {"status": "ok"}
 
-    if event_type not in _HANDLED_EVENTS:
+    if kind is None:
         logger.info("payment_webhook_unhandled event=%s type=%s", event_id, event_type)
         return {"status": "ok"}
 
@@ -179,28 +173,27 @@ async def payment_webhook(
         logger.info("payment_webhook_duplicate event=%s type=%s", event_id, event_type)
         return {"status": "ok", "deduped": "true"}
 
-    data = payload.get("data")
-    obj = data.get("object") if isinstance(data, dict) else None
-    if not isinstance(obj, dict):
+    if event.body is None:
         logger.warning("payment_webhook_no_object event=%s type=%s", event_id, event_type)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "missing data.object")
 
-    new_status, status_detail, payment_intent_id = extract_charge_fields(event_type, obj)
-    metadata = _owner_metadata(event_type, obj, payload, payment_intent_id, settings)
+    update = processor.ledger_update(event)
+    payment_intent_id = update.payment_id
+    metadata = processor.event_metadata(event, settings)
     acting_user_id = str(metadata.get(METADATA_USER_ID) or "")
     charge_id = str(metadata.get(METADATA_CHARGE_ID) or "")
     practice_id = str(metadata.get(METADATA_PRACTICE_ID) or "") or None
 
     # Is it ours? Absence of our metadata is the discriminator: the practice
-    # took this money some other way through its own Stripe account, which is
-    # ordinary traffic rather than an error.
+    # took this money some other way through its own processor account, which
+    # is ordinary traffic rather than an error.
     if not payment_intent_id or not acting_user_id or not charge_id:
         logger.info("payment_webhook_foreign_charge event=%s type=%s", event_id, event_type)
-        return _record_unplaced(event_id, event_type, payload)
+        return _record_unplaced(event)
 
     # The fee is the platform's and needs no practice, so it is returned even
     # when the practice is no longer active. Before recording: a 503 retries.
-    refund_application_fee(event_type, obj, settings)
+    processor.return_platform_fee(event, settings)
 
     resolved = resolve_practice_schema(practice_id)
     if resolved is None:
@@ -208,19 +201,18 @@ async def payment_webhook(
         # has deactivated). Nothing a redelivery could fix, so acknowledge and
         # record rather than retry forever.
         logger.info("payment_webhook_unknown_practice event=%s", event_id)
-        return _record_unplaced(event_id, event_type, payload)
+        return _record_unplaced(event)
     resolved_practice_id, schema_name = resolved
 
-    fee_cents, net_cents = extract_balance_transaction(event_type, obj)
     applied: ChargeApply = apply_charge_outcome(
         schema_name=schema_name,
-        event_type=event_type,
+        kind=kind,
         payment_intent_id=payment_intent_id,
-        new_status=new_status,
-        status_detail=status_detail,
+        new_status=update.new_status,
+        status_detail=update.status_detail,
         acting_user_id=acting_user_id,
-        fee_cents=fee_cents,
-        net_cents=net_cents,
+        fee_cents=update.fee_cents,
+        net_cents=update.net_cents,
     )
 
     _check_outcome(applied, event_id, event_type, payment_intent_id)
@@ -232,25 +224,31 @@ async def payment_webhook(
         event_id=event_id,
         event_type=event_type,
         practice_id=resolved_practice_id,
-        created=payload.get("created"),
+        created=event.created,
     )
     logger.info(
         "payment_webhook_processed event=%s type=%s status=%s outcome=%s",
         event_id,
         event_type,
-        new_status,
+        update.new_status,
         applied.outcome.value,
     )
-    if event_type in DISPUTE_EVENTS and applied.outcome is ChargeOutcome.APPLIED:
+    if kind in _DISPUTE_KINDS and applied.outcome is ChargeOutcome.APPLIED:
+        dispute = processor.dispute_details(event)
         background_tasks.add_task(
             dispatch_payment_dispute_event,
-            _dispute_event(
-                event_type,
-                obj,
+            PaymentDisputeEvent(
+                kind="closed" if kind is PaymentEventKind.DISPUTE_CLOSED else "opened",
                 practice_id=resolved_practice_id,
                 practice_schema=schema_name,
                 charge_id=charge_id,
+                dispute_id=dispute.dispute_id,
                 payment_intent_id=payment_intent_id,
+                amount_cents=dispute.amount_cents,
+                currency=dispute.currency,
+                reason=dispute.reason,
+                evidence_due_by=dispute.evidence_due_by,
+                outcome=dispute.outcome,
             ),
         )
     return {"status": "ok"}
@@ -304,61 +302,12 @@ def _check_outcome(
         )
 
 
-def _record_unplaced(event_id: str, event_type: str, payload: dict[str, Any]) -> dict[str, str]:
+def _record_unplaced(event: PaymentEvent) -> dict[str, str]:
     """Record an event that belongs to no practice here, and acknowledge it."""
     record_processed_event(
-        event_id=event_id, event_type=event_type, practice_id=None, created=payload.get("created")
+        event_id=event.event_id,
+        event_type=event.event_type,
+        practice_id=None,
+        created=event.created,
     )
     return {"status": "ok"}
-
-
-def _owner_metadata(
-    event_type: str,
-    obj: dict[str, Any],
-    payload: dict[str, Any],
-    payment_intent_id: str,
-    settings: Settings,
-) -> dict[str, Any]:
-    """Our metadata for the event: on the object, or for a dispute, on its PaymentIntent."""
-    if event_type not in DISPUTE_EVENTS:
-        return event_metadata(event_type, obj)
-    if not payment_intent_id:
-        return {}
-    account = payload.get("account")
-    return fetch_payment_intent_metadata(
-        payment_intent_id, account if isinstance(account, str) else None, settings
-    )
-
-
-def _dispute_event(
-    event_type: str,
-    dispute: dict[str, Any],
-    *,
-    practice_id: str | None,
-    practice_schema: str,
-    charge_id: str,
-    payment_intent_id: str,
-) -> PaymentDisputeEvent:
-    """The hook event for a Dispute object, in plain values."""
-    amount = dispute.get("amount")
-    currency = dispute.get("currency")
-    reason = dispute.get("reason")
-    evidence = dispute.get("evidence_details")
-    due_by = evidence.get("due_by") if isinstance(evidence, dict) else None
-    closed = event_type == "charge.dispute.closed"
-    outcome = dispute.get("status") if closed else None
-    return PaymentDisputeEvent(
-        kind="closed" if closed else "opened",
-        practice_id=practice_id,
-        practice_schema=practice_schema,
-        charge_id=charge_id,
-        dispute_id=str(dispute.get("id") or ""),
-        payment_intent_id=payment_intent_id,
-        amount_cents=amount if isinstance(amount, int) else None,
-        currency=currency if isinstance(currency, str) else None,
-        reason=reason if isinstance(reason, str) else None,
-        evidence_due_by=(
-            datetime.fromtimestamp(due_by, tz=UTC) if isinstance(due_by, int) else None
-        ),
-        outcome=outcome if isinstance(outcome, str) and outcome else None,
-    )
