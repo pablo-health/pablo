@@ -70,6 +70,17 @@ def merged_into(patient_id: str) -> str | None:
     return str(found) if found else None
 
 
+def not_found_details(patient_id: str) -> dict[str, str]:
+    """A missing chart's 404 details, pointing at the record it was merged into."""
+    survivor = merged_into(patient_id)
+    return {"patient_id": patient_id, **({"merged_into_id": survivor} if survivor else {})}
+
+
+def refuse_restore_if_merged(patient_id: str) -> None:
+    if merged_into(patient_id):
+        raise ConflictError("Undo the merge instead", code="PATIENT_MERGED")
+
+
 def _merge_ids(merge_id: str) -> tuple[str, str]:
     row = (
         get_db_session()
