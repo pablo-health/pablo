@@ -115,4 +115,4 @@ def test_pending_patients_are_invisible_to_list_and_find() -> None:
     assert repo.get(pending.id, "user-1") is not None
 
     assert repo.delete(pending.id, "user-1") is True
-    assert repo.list_recently_deleted("user-1") == []
+    assert repo.list_archived("user-1") == ([], 0)

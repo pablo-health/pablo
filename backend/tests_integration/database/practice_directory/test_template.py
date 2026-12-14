@@ -39,16 +39,22 @@ class TestTheTemplateCarriesTheAccess:
     ) -> None:
         from app.db.practice_directory import (
             APPOINTMENT_COLUMNS,
-            GRANT_COLUMNS,
             PATIENT_COLUMNS,
             apply_practice_directory_access,
         )
         from app.db.practice_directory_definitions import (
             CLAIM_APPOINTMENT_COLUMNS,
             CLAIM_APPOINTMENT_TYPE_COLUMNS,
+            CLAIM_CHARGE_COLUMNS,
             CLAIM_CLINICIAN_COLUMNS,
             CLAIM_COVERAGE_COLUMNS,
             CLAIM_PATIENT_COLUMNS,
+            SUMMARY_CHARGE_COLUMNS,
+            SUMMARY_CLAIM_COLUMNS,
+            SUMMARY_CLAIM_LINE_COLUMNS,
+            SUMMARY_GRANT_COLUMNS,
+            SUMMARY_NOTE_COLUMNS,
+            SUMMARY_SESSION_COLUMNS,
         )
 
         schema = _new_schema(engine, "dir_template")
@@ -57,8 +63,10 @@ class TestTheTemplateCarriesTheAccess:
 
             path = [f"search_path=pg_catalog, {schema}, pg_temp"]
             assert provisioned["functions"] == [
+                ("practice_calendar", _ROLE, path),
                 ("practice_claim_source", _ROLE, path),
                 ("practice_client_directory", _ROLE, path),
+                ("practice_clinician_summary", _ROLE, path),
                 ("practice_enrollment_status", _ROLE, path),
                 ("practice_outside_appointment", _ROLE, path),
             ]
@@ -66,12 +74,23 @@ class TestTheTemplateCarriesTheAccess:
                 {
                     (table, column, "SELECT")
                     for table, columns in (
-                        ("appointments", APPOINTMENT_COLUMNS + CLAIM_APPOINTMENT_COLUMNS),
-                        ("patient_clinicians", GRANT_COLUMNS),
+                        # The calendar and summary read nothing on these three
+                        # beyond end_at and a grant's role.
+                        (
+                            "appointments",
+                            (*APPOINTMENT_COLUMNS, *CLAIM_APPOINTMENT_COLUMNS, "end_at"),
+                        ),
+                        ("patient_clinicians", SUMMARY_GRANT_COLUMNS),
                         ("patients", PATIENT_COLUMNS + CLAIM_PATIENT_COLUMNS),
+                        ("notes", SUMMARY_NOTE_COLUMNS),
+                        ("therapy_sessions", SUMMARY_SESSION_COLUMNS),
+                        ("claims", SUMMARY_CLAIM_COLUMNS),
+                        ("claim_lines", SUMMARY_CLAIM_LINE_COLUMNS),
+                        ("patient_charges", SUMMARY_CHARGE_COLUMNS),
                         ("patient_coverage", CLAIM_COVERAGE_COLUMNS),
                         ("appointment_types", CLAIM_APPOINTMENT_TYPE_COLUMNS),
                         ("clinician_profiles", CLAIM_CLINICIAN_COLUMNS),
+                        ("patient_charges", CLAIM_CHARGE_COLUMNS),
                     )
                     for column in columns
                 }
@@ -83,10 +102,15 @@ class TestTheTemplateCarriesTheAccess:
             assert [(table, cmd, roles) for table, cmd, roles, _ in policies] == [
                 ("appointment_types", "SELECT", [_ROLE]),
                 ("appointments", "SELECT", [_ROLE]),
+                ("claim_lines", "SELECT", [_ROLE]),
+                ("claims", "SELECT", [_ROLE]),
                 ("clinician_profiles", "SELECT", [_ROLE]),
+                ("notes", "SELECT", [_ROLE]),
+                ("patient_charges", "SELECT", [_ROLE]),
                 ("patient_clinicians", "SELECT", [_ROLE]),
                 ("patient_coverage", "SELECT", [_ROLE]),
                 ("patients", "SELECT", [_ROLE]),
+                ("therapy_sessions", "SELECT", [_ROLE]),
             ]
 
             # The code that does the same work, run over it: nothing differs.

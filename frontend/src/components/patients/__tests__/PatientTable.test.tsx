@@ -11,7 +11,6 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { PatientTable } from "../PatientTable"
-import { RESTORE_WINDOW_DAYS } from "../RecentlyDeletedPatients"
 import * as patientsApi from "@/lib/api/patients"
 import type { PatientResponse } from "@/types/patients"
 
@@ -57,7 +56,6 @@ const mockPatients: PatientResponse[] = [
     created_at: "2024-01-01T00:00:00Z",
     updated_at: "2024-01-01T00:00:00Z",
     deleted_at: null,
-    restore_deadline: null,
     address_line1: null,
     address_line2: null,
     city: null,
@@ -80,7 +78,6 @@ const mockPatients: PatientResponse[] = [
     created_at: "2024-01-01T00:00:00Z",
     updated_at: "2024-01-01T00:00:00Z",
     deleted_at: null,
-    restore_deadline: null,
     address_line1: null,
     address_line2: null,
     city: null,
@@ -103,7 +100,6 @@ const mockPatients: PatientResponse[] = [
     created_at: "2024-01-01T00:00:00Z",
     updated_at: "2024-01-01T00:00:00Z",
     deleted_at: null,
-    restore_deadline: null,
     address_line1: null,
     address_line2: null,
     city: null,
@@ -398,8 +394,9 @@ describe("PatientTable", () => {
     })
   })
 
-  describe("Delete confirmation modal", () => {
-    const openDeleteModal = async (user: ReturnType<typeof userEvent.setup>) => {
+  describe("Archive is not on the list", () => {
+    it("offers no Delete or Archive on a row, nor in the row's Edit form", async () => {
+      const user = userEvent.setup()
       const { Wrapper } = createWrapper()
       vi.mocked(patientsApi.listPatients).mockResolvedValue({
         data: mockPatients,
@@ -411,112 +408,13 @@ describe("PatientTable", () => {
       await waitFor(() => {
         expect(screen.getByText("Jane Doe")).toBeInTheDocument()
       })
-      const deleteBtn = screen.getByRole("button", {
-        name: /delete client jane doe/i,
-      })
-      await user.click(deleteBtn)
+
+      expect(screen.queryByRole("button", { name: /delete|archive/i })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole("button", { name: /edit client jane doe/i }))
       const dialog = await screen.findByRole("dialog")
-      return dialog
-    }
-
-    it("says the client can be restored from Recently deleted, not that it cannot be undone", async () => {
-      const user = userEvent.setup()
-      const dialog = await openDeleteModal(user)
-
-      expect(dialog).not.toHaveTextContent(/cannot be undone/i)
-      expect(dialog).toHaveTextContent(
-        `You can restore them from Recently deleted for ${RESTORE_WINDOW_DAYS} days.`,
-      )
-    })
-
-    it("disables Delete until the retention attestation checkbox is checked", async () => {
-      const user = userEvent.setup()
-      const dialog = await openDeleteModal(user)
-
-      const confirmBtn = within(dialog).getByRole("button", { name: /^delete$/i })
-      expect(confirmBtn).toBeDisabled()
-
-      const checkbox = within(dialog).getByRole("checkbox", {
-        name: /met my professional retention obligations/i,
-      })
-      await user.click(checkbox)
-
-      expect(confirmBtn).toBeEnabled()
-    })
-
-    it("sends acknowledged_retention_obligation: true with the delete call", async () => {
-      vi.mocked(patientsApi.deletePatient).mockResolvedValue({
-        message: "Patient and 5 sessions deleted successfully",
-      })
-
-      const user = userEvent.setup()
-      const dialog = await openDeleteModal(user)
-
-      await user.click(
-        within(dialog).getByRole("checkbox", {
-          name: /met my professional retention obligations/i,
-        }),
-      )
-      await user.click(within(dialog).getByRole("button", { name: /^delete$/i }))
-
-      await waitFor(() => {
-        expect(patientsApi.deletePatient).toHaveBeenCalledWith(
-          "patient-1",
-          true,
-          undefined,
-        )
-      })
-    })
-
-    it("resets the checkbox when the dialog is reopened", async () => {
-      const user = userEvent.setup()
-      const { Wrapper } = createWrapper()
-      vi.mocked(patientsApi.listPatients).mockResolvedValue({
-        data: mockPatients,
-        total: 3,
-        page: 1,
-        page_size: 50,
-      })
-      render(<PatientTable />, { wrapper: Wrapper })
-
-      await waitFor(() => {
-        expect(screen.getByText("Jane Doe")).toBeInTheDocument()
-      })
-
-      // Open, check the box, then cancel — the box should not persist.
-      await user.click(
-        screen.getByRole("button", { name: /delete client jane doe/i }),
-      )
-      const firstDialog = await screen.findByRole("dialog")
-      await user.click(
-        within(firstDialog).getByRole("checkbox", {
-          name: /met my professional retention obligations/i,
-        }),
-      )
-      expect(
-        within(firstDialog).getByRole("button", { name: /^delete$/i }),
-      ).toBeEnabled()
-      await user.click(
-        within(firstDialog).getByRole("button", { name: /cancel/i }),
-      )
-
-      await waitFor(() => {
-        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
-      })
-
-      // Reopen for a different patient — Delete must start disabled again.
-      await user.click(
-        screen.getByRole("button", { name: /delete client john smith/i }),
-      )
-      const secondDialog = await screen.findByRole("dialog")
-      expect(
-        within(secondDialog).getByRole("checkbox", {
-          name: /met my professional retention obligations/i,
-        }),
-      ).not.toBeChecked()
-      expect(
-        within(secondDialog).getByRole("button", { name: /^delete$/i }),
-      ).toBeDisabled()
+      expect(within(dialog).getByRole("button", { name: /update client/i })).toBeInTheDocument()
+      expect(within(dialog).queryByRole("button", { name: /archive/i })).not.toBeInTheDocument()
     })
   })
 
@@ -548,9 +446,6 @@ describe("PatientTable", () => {
       expect(
         screen.queryByRole("button", { name: /edit client jane doe/i }),
       ).not.toBeInTheDocument()
-      expect(
-        screen.queryByRole("button", { name: /delete client jane doe/i }),
-      ).not.toBeInTheDocument()
     })
 
     it("shows the Add Patient button and per-row actions when the flag is unset", async () => {
@@ -574,9 +469,6 @@ describe("PatientTable", () => {
       expect(screen.getByText("Actions")).toBeInTheDocument()
       expect(
         screen.getByRole("button", { name: /edit client jane doe/i }),
-      ).toBeInTheDocument()
-      expect(
-        screen.getByRole("button", { name: /delete client jane doe/i }),
       ).toBeInTheDocument()
     })
   })

@@ -862,7 +862,7 @@ def test_create_patient_rejects_invalid_sex(
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
-# Priority X: 30-day undo window for soft-deleted patients (THERAPY-yg2)
+# Archive (soft-delete) and reactivate: no window before the hard purge
 
 
 def test_restore_patient_happy_path(
@@ -885,9 +885,8 @@ def test_restore_patient_happy_path(
     assert restore_response.status_code == status.HTTP_200_OK
     body = restore_response.json()
     assert body["id"] == patient_id
-    # Live response — these fields are surfaced only on the recently-deleted listing.
+    # Live response: deleted_at is surfaced only on the archived listing.
     assert body["deleted_at"] is None
-    assert body["restore_deadline"] is None
 
     # Patient is back on the live listing and a regular GET succeeds.
     list_response = client.get("/api/patients")
@@ -913,16 +912,12 @@ def test_restore_patient_unknown_id_returns_404(client: TestClient) -> None:
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_restore_patient_past_window_returns_404(
+def test_restore_patient_archived_90_days_ago(
     client: TestClient,
     mock_repo: Any,
     sample_patient_data: dict[str, Any],
 ) -> None:
-    """Past-window soft-deletes can no longer be restored.
-
-    Manipulates the in-memory repo's tombstone map directly to simulate
-    a 31-day-old soft-delete without monkey-patching ``utc_now``.
-    """
+    """A client archived long past the sessions' 30-day window is listed and reactivates."""
     create_response = client.post("/api/patients", json=sample_patient_data)
     patient_id = create_response.json()["id"]
 
@@ -932,16 +927,14 @@ def test_restore_patient_past_window_returns_404(
         json={"acknowledged_retention_obligation": True},
     )
     assert delete_response.status_code == status.HTTP_200_OK
+    mock_repo._deleted_at[patient_id] = utc_now() - timedelta(days=90)
 
-    # Backdate the tombstone past the 30-day window.
-    mock_repo._deleted_at[patient_id] = utc_now() - timedelta(days=31)
+    listed = client.get("/api/patients?include_deleted=recent")
+    assert [p["id"] for p in listed.json()["data"]] == [patient_id]
 
     response = client.post(f"/api/patients/{patient_id}/restore")
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    # And the past-window row is no longer surfaced in the recently-deleted listing.
-    listed = client.get("/api/patients?include_deleted=recent")
-    assert listed.status_code == status.HTTP_200_OK
-    assert listed.json()["data"] == []
+    assert response.status_code == status.HTTP_200_OK
+    assert client.get(f"/api/patients/{patient_id}").status_code == status.HTTP_200_OK
 
 
 def test_restore_patient_other_user_returns_404(
@@ -996,10 +989,10 @@ def test_list_patients_default_excludes_soft_deleted(
 def test_list_patients_include_deleted_recent_returns_soft_deleted(
     client: TestClient, sample_patient_data: dict[str, Any]
 ) -> None:
-    """``include_deleted=recent`` returns soft-deleted patients within the window."""
+    """``include_deleted=recent`` returns archived patients, not live ones."""
     create_response = client.post("/api/patients", json=sample_patient_data)
     patient_id = create_response.json()["id"]
-    # Live patient that should NOT appear in the recently-deleted listing.
+    # Live patient that should NOT appear in the archived listing.
     client.post("/api/patients", json={"first_name": "Jane", "last_name": "Smith"})
 
     client.request(
@@ -1015,30 +1008,26 @@ def test_list_patients_include_deleted_recent_returns_soft_deleted(
     [row] = data["data"]
     assert row["id"] == patient_id
     assert row["first_name"] == "John"
-    # Recently-deleted rows expose the deletion stamp + restore deadline
-    # so the UI can render the "X days remaining" countdown.
     assert row["deleted_at"] is not None
-    assert row["restore_deadline"] is not None
 
 
-def test_list_patients_include_deleted_recent_skips_past_window(
-    client: TestClient,
-    mock_repo: Any,
-    sample_patient_data: dict[str, Any],
-) -> None:
-    """Past-window soft-deletes do not surface in the recently-deleted listing."""
-    create_response = client.post("/api/patients", json=sample_patient_data)
-    patient_id = create_response.json()["id"]
-    client.request(
-        "DELETE",
-        f"/api/patients/{patient_id}",
-        json={"acknowledged_retention_obligation": True},
-    )
-    mock_repo._deleted_at[patient_id] = utc_now() - timedelta(days=31)
+def test_list_patients_include_deleted_recent_is_paginated(client: TestClient) -> None:
+    ids = []
+    for last in ("Avery", "Brooks", "Chen"):
+        created = client.post("/api/patients", json={"first_name": "Sam", "last_name": last})
+        ids.append(created.json()["id"])
+        client.request(
+            "DELETE",
+            f"/api/patients/{ids[-1]}",
+            json={"acknowledged_retention_obligation": True},
+        )
 
-    response = client.get("/api/patients?include_deleted=recent")
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json()["data"] == []
+    first = client.get("/api/patients?include_deleted=recent&page=1&page_size=2").json()
+    second = client.get("/api/patients?include_deleted=recent&page=2&page_size=2").json()
+
+    assert (first["total"], first["page"], first["page_size"]) == (3, 1, 2)
+    assert [p["id"] for p in first["data"]] == ids[:2]
+    assert [p["id"] for p in second["data"]] == ids[2:]
 
 
 # ─── Chart closure (THERAPY-hek) ────────────────────────────────────────

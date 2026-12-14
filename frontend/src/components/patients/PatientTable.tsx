@@ -4,19 +4,9 @@
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Pencil, Trash2, Search } from "lucide-react"
+import { Pencil, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Table,
   TableBody,
@@ -25,12 +15,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { usePatientList, useDeletePatient } from "@/hooks/usePatients"
+import { usePatientList } from "@/hooks/usePatients"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import type { PatientResponse } from "@/types/patients"
 import { PatientForm } from "./PatientForm"
-import { RESTORE_WINDOW_DAYS } from "./RecentlyDeletedPatients"
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debouncedValue, setDebouncedValue] = useState<T>(value)
@@ -51,9 +40,6 @@ export function PatientTable() {
   const [formDialogOpen, setFormDialogOpen] = useState(false)
   const [formMode, setFormMode] = useState<"create" | "edit">("create")
   const [selectedPatient, setSelectedPatient] = useState<PatientResponse | undefined>()
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
-  const [patientToDelete, setPatientToDelete] = useState<PatientResponse | null>(null)
-  const [retentionAcknowledged, setRetentionAcknowledged] = useState(false)
 
   // Debounce search term
   const debouncedSearch = useDebounce(searchTerm, 500)
@@ -69,8 +55,6 @@ export function PatientTable() {
   const patients = patientsResponse?.data || []
   const total = patientsResponse?.total ?? 0
 
-  const deletePatient = useDeletePatient()
-
   const handleAddPatient = () => {
     setFormMode("create")
     setSelectedPatient(undefined)
@@ -81,35 +65,6 @@ export function PatientTable() {
     setFormMode("edit")
     setSelectedPatient(patient)
     setFormDialogOpen(true)
-  }
-
-  const handleDeleteClick = (patient: PatientResponse) => {
-    setPatientToDelete(patient)
-    setRetentionAcknowledged(false)
-    setDeleteDialogOpen(true)
-  }
-
-  const handleDeleteDialogChange = (open: boolean) => {
-    setDeleteDialogOpen(open)
-    if (!open) {
-      setRetentionAcknowledged(false)
-    }
-  }
-
-  const handleConfirmDelete = async () => {
-    if (patientToDelete && retentionAcknowledged) {
-      try {
-        await deletePatient.mutateAsync({
-          patientId: patientToDelete.id,
-          acknowledgedRetentionObligation: true,
-        })
-        setDeleteDialogOpen(false)
-        setPatientToDelete(null)
-        setRetentionAcknowledged(false)
-      } catch (error) {
-        console.error("PatientTable delete failed")
-      }
-    }
   }
 
   const formatDate = (dateString: string | null) => {
@@ -233,14 +188,6 @@ export function PatientTable() {
                             >
                               <Pencil className="w-4 h-4" />
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`Delete ${people.one} ${patient.first_name} ${patient.last_name}`}
-                              onClick={() => handleDeleteClick(patient)}
-                            >
-                              <Trash2 className="w-4 h-4 text-red-500" />
-                            </Button>
                           </div>
                         </TableCell>
                       )}
@@ -260,57 +207,6 @@ export function PatientTable() {
         open={formDialogOpen}
         onOpenChange={setFormDialogOpen}
       />
-
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={deleteDialogOpen} onOpenChange={handleDeleteDialogChange}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete {people.One}</DialogTitle>
-            <DialogDescription>
-              Delete{" "}
-              <strong>
-                {patientToDelete?.first_name} {patientToDelete?.last_name}
-              </strong>
-              ? Their sessions and notes go with them. You can restore them from
-              Recently deleted for {RESTORE_WINDOW_DAYS} days.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex items-start gap-3 rounded-md border border-neutral-200 bg-neutral-50 p-3">
-            <Checkbox
-              id="retention-acknowledged"
-              checked={retentionAcknowledged}
-              onCheckedChange={(checked) =>
-                setRetentionAcknowledged(checked === true)
-              }
-              disabled={deletePatient.isPending}
-              className="mt-0.5"
-            />
-            <Label
-              htmlFor="retention-acknowledged"
-              className="text-sm font-normal leading-relaxed cursor-pointer"
-            >
-              I confirm I have met my professional retention obligations for
-              this {people.one}&apos;s record.
-            </Label>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => handleDeleteDialogChange(false)}
-              disabled={deletePatient.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleConfirmDelete}
-              disabled={deletePatient.isPending || !retentionAcknowledged}
-            >
-              {deletePatient.isPending ? "Deleting..." : "Delete"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   )
 }
