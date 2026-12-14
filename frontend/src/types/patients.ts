@@ -12,10 +12,8 @@
  *
  * Represents a patient record with all metadata.
  *
- * `deleted_at` and `restore_deadline` are populated only when the row
- * comes from the recently-deleted listing
- * (`include_deleted=recent`, THERAPY-yg2). Live CRUD reads return
- * `null` for both fields.
+ * `deleted_at` is populated only when the row comes from the archived
+ * listing (`include_deleted=recent`). Live CRUD reads return `null`.
  */
 export interface PatientResponse {
   id: string
@@ -35,7 +33,6 @@ export interface PatientResponse {
   created_at: string
   updated_at: string
   deleted_at: string | null
-  restore_deadline: string | null
   address_line1: string | null
   address_line2: string | null
   city: string | null
@@ -146,9 +143,9 @@ export interface DeletePatientResponse {
 /**
  * Query parameters for listing patients
  *
- * `include_deleted: "recent"` switches the listing to soft-deleted
- * patients still inside the 30-day undo window (THERAPY-yg2). Default
- * (omitted) lists only live patients.
+ * `include_deleted: "recent"` switches the listing to archived
+ * (soft-deleted) patients, paginated. Default (omitted) lists only live
+ * patients.
  */
 export interface PatientListParams {
   /** Case-insensitive substring matched against both first and last name. */

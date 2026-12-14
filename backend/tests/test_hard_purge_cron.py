@@ -85,14 +85,14 @@ def test_only_the_hard_purge_job_sets_the_purge_setting() -> None:
     assert setters == []
 
 
-def test_parse_purge_before_defaults_to_roughly_now_minus_30_days() -> None:
+def test_parse_purge_before_defaults_to_now_minus_the_retention_period() -> None:
     freeze = datetime(2026, 3, 1, 12, 0, 0, tzinfo=UTC)
     with patch("app.jobs.hard_purge_cron.datetime") as dt_mod:
         dt_mod.UTC = UTC
         dt_mod.now.return_value = freeze
         dt_mod.timedelta = timedelta
         got = hard_purge_cron._parse_purge_before(None)
-    assert got == freeze - timedelta(days=30)
+    assert got == freeze - timedelta(days=2555)
 
 
 def test_parse_purge_before_iso_string() -> None:

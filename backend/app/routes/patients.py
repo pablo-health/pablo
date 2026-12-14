@@ -8,7 +8,7 @@ Implements CRUD operations for patient management with multi-tenant isolation.
 
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -65,7 +65,7 @@ from ..services.export_billing import BillingRecordSource
 from ..services.export_clinical import ClinicalRecordSource
 from ..services.export_service import IntakeFormFiles
 from ..services.practice_billing_profile import load_billing_profile
-from ..undo_window import UNDO_WINDOW_DAYS, IncludeDeletedMode
+from ..undo_window import IncludeDeletedMode
 from ..utcnow import utc_now
 from .claims import _practice_timezone
 from .patient_documents import download_action_for, get_patient_documents_service
@@ -111,12 +111,9 @@ def _as_seen_by(
     permissions: ClientPermissions,
     *,
     deleted_at: datetime | None = None,
-    restore_deadline: datetime | None = None,
 ) -> PatientResponse:
     """The patient as the caller's role shows it: no rate fields without VIEW_RATES."""
-    response = PatientResponse.from_patient(
-        patient, deleted_at=deleted_at, restore_deadline=restore_deadline
-    )
+    response = PatientResponse.from_patient(patient, deleted_at=deleted_at)
     if not permissions.may(ClinicianAction.VIEW_RATES):
         response = response.model_copy(update=dict.fromkeys(RATE_FIELDS))
     return response
@@ -368,8 +365,8 @@ def list_patients(
     include_deleted: IncludeDeletedMode | None = Query(
         None,
         description=(
-            "If 'recent', return soft-deleted patients within the 30-day undo "
-            "window instead of live patients. Default lists only live patients."
+            "If 'recent', return archived (soft-deleted) patients instead of live "
+            "ones, paginated. Default lists only live patients."
         ),
     ),
     user: User = Depends(require_baa_acceptance),
@@ -383,42 +380,28 @@ def list_patients(
       both first and last name
     - **page**: Page number (default 1)
     - **page_size**: Items per page (default 20, max 100)
-    - **include_deleted**: ``recent`` switches to the 30-day soft-delete
-      undo window (THERAPY-yg2). Default lists only live patients.
+    - **include_deleted**: ``recent`` lists archived (soft-deleted)
+      patients instead, paginated; search does not apply. Default lists
+      only live patients.
 
     Returns patients sorted by last name, then first name.
     next_session_date is denormalized on the patient document.
     """
     if include_deleted is IncludeDeletedMode.RECENT:
-        # Recently-deleted slice: search/pagination intentionally do
-        # not apply — the window is bounded by 30 days of soft-deletes
-        # per user, which on a solo-therapist deployment is small
-        # enough that returning the full list is simpler than
-        # re-implementing the search path against tombstoned rows.
-        # The hard-purge cron (THERAPY-cgy) caps the upper bound.
-        deleted_pairs = repo.list_recently_deleted(user.id, window_days=UNDO_WINDOW_DAYS)
+        deleted_pairs, total = repo.list_archived(user.id, page=page, page_size=page_size)
         shown = for_clients(user, [p.id for p, _stamp in deleted_pairs])
-        responses = [
-            _as_seen_by(
-                p,
-                shown[p.id],
-                deleted_at=stamp,
-                restore_deadline=stamp + timedelta(days=UNDO_WINDOW_DAYS),
-            )
-            for p, stamp in deleted_pairs
-        ]
+        responses = [_as_seen_by(p, shown[p.id], deleted_at=stamp) for p, stamp in deleted_pairs]
         with audit.batched():
             for p, _stamp in deleted_pairs:
                 audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, p)
         # Last query done and the response built: give the connection back
         # before serialization rather than holding it idle until teardown.
         release_db_connection()
-        total = len(responses)
         return PatientListResponse(
             data=responses,
             total=total,
-            page=1,
-            page_size=total,
+            page=page,
+            page_size=page_size,
         )
 
     patients, total = repo.list_by_user(user.id, search=search, page=page, page_size=page_size)
@@ -615,21 +598,14 @@ def restore_patient(
     repo: PatientRepository = Depends(get_patient_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> PatientResponse:
-    """Reverse a soft-delete inside the 30-day undo window (THERAPY-yg2).
+    """Reactivate an archived (soft-deleted) patient, at any time before the hard purge.
 
-    Returns 404 if the patient is not soft-deleted, doesn't belong to
-    the caller, or its ``deleted_at`` is past the 30-day window — the
-    same status as a regular missing-patient lookup so we don't leak
-    the lifecycle state of rows the caller can no longer act on.
-
-    Cascade matches the soft-delete cascade: therapy sessions and
-    notes that were tombstoned together with the patient come back
-    together. Sessions / notes that were independently soft-deleted
-    earlier stay tombstoned. Session numbers are preserved — the
-    next-number generator ignores ``deleted_at`` so a restored
-    session keeps its original number (THERAPY-nyb).
+    404 when the patient is not archived or not the caller's, the same status
+    as a missing patient. The sessions and notes archived with the patient
+    come back with it; ones deleted on their own earlier stay deleted, and
+    session numbers are kept.
     """
-    restored = repo.restore(patient_id, user.id, window_days=UNDO_WINDOW_DAYS)
+    restored = repo.restore(patient_id, user.id)
     if restored is None:
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
 

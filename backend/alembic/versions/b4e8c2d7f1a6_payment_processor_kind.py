@@ -11,7 +11,7 @@ Written with ``IF [NOT] EXISTS`` so the revision re-walks over a schema built
 from the tenant template.
 
 Revision ID: b4e8c2d7f1a6
-Revises: a9d4e7c2f163
+Revises: 8bdceeb8d8d2
 Create Date: 2026-12-14
 """
 
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "b4e8c2d7f1a6"
-down_revision: str | Sequence[str] | None = "a9d4e7c2f163"
+down_revision: str | Sequence[str] | None = "8bdceeb8d8d2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

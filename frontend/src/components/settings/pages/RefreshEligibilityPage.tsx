@@ -17,6 +17,7 @@ import { ApiError } from "@/lib/api/client"
 import {
   isRunOpen,
   type RefreshReport,
+  type RefreshReportPayer,
   type RefreshReportGroup,
   type RefreshRun,
 } from "@/lib/api/eligibilityRefresh"
@@ -29,6 +30,7 @@ import {
   actionText,
   alsoText,
   answeredByText,
+  payerFacts,
 } from "../eligibilityRefresh/reportCopy"
 import {
   refreshKeys,
@@ -58,6 +60,22 @@ function Progress({ run }: { run: RefreshRun }) {
         ))}
       </ul>
     </div>
+  )
+}
+
+function PayerPanel({ payer }: { payer: RefreshReportPayer }) {
+  if (!payer.profile) return null
+  return (
+    <section data-testid="payer-profile" className="rounded-md border border-border p-3">
+      <h4 className="text-sm font-semibold text-foreground">
+        What we know about this payer: {payer.name}
+      </h4>
+      <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+        {payerFacts(payer.profile).map((fact) => (
+          <li key={fact}>{fact}</li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -104,6 +122,9 @@ function Report({ report, stopped }: { report: RefreshReport; stopped: boolean }
           </section>
         )
       })}
+      {report.payers.map((payer) => (
+        <PayerPanel key={payer.payer_id} payer={payer} />
+      ))}
     </div>
   )
 }
