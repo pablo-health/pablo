@@ -97,7 +97,7 @@ class TestEveryDocumentStarter:
         validate_item_list(items, published_document=lambda _key: "version-1")
 
 
-@pytest.mark.parametrize("chosen", (*STARTERS, EMAIL_CONSENT), ids=lambda s: s.key)
+@pytest.mark.parametrize("chosen", [*STARTERS, EMAIL_CONSENT], ids=lambda s: s.key)
 class TestEveryStarter:
     def test_it_passes_the_check_a_registered_one_does(self, chosen: Starter) -> None:
         check_starter(chosen)
