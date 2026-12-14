@@ -46,6 +46,8 @@ _THREADS = (
     "api/test_cross_clinician_message_thread_routes.py::test_blake_cannot_reach_averys_thread"
 )
 _CHAT = "api/test_cross_clinician_chat_routes.py::test_blake_cannot_reach_averys_conversation"
+_MERGES = "api/test_client_merge_routes.py::"
+_MERGED_AWAY = "test_merged_away_chart_points_at_the_survivor_and_undo_is_owner_only"
 _GRANTS = (
     "api/test_patient_clinicians_routes.py::TestNoSay::"
     "test_an_outsider_gets_404_for_a_real_client_and_a_made_up_one"
@@ -202,6 +204,13 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "GET /api/patients/{patient_id}/chart-proposals": _CHART,
     "GET /api/patients/{patient_id}/claims": _BILLING,
     "GET /api/patients/{patient_id}/clinicians": Case(_GRANTS),
+    "GET /api/patients/{patient_id}/merge-preview": Case(f"{_MERGES}test_preview_role_matrix"),
+    "POST /api/patients/{patient_id}/merge": Case(
+        f"{_MERGES}test_merge_refused_without_merge_on_both"
+    ),
+    "GET /api/patients/{patient_id}/merges": Case(f"{_MERGES}{_MERGED_AWAY}"),
+    "GET /api/patient-merges/{merge_id}/undo-preview": Case(f"{_MERGES}{_MERGED_AWAY}"),
+    "POST /api/patient-merges/{merge_id}/undo": Case(f"{_MERGES}{_MERGED_AWAY}"),
     "PUT /api/patients/{patient_id}/clinicians/{user_id}": Case(_GRANTS),
     "DELETE /api/patients/{patient_id}/clinicians/{user_id}": Case(_GRANTS),
     "GET /api/groups/{group_id}": Case(_GROUPS),

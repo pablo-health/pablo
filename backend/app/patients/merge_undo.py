@@ -289,4 +289,4 @@ def prune_closed_moves(session: Session, *, now: datetime | None = None) -> int:
         ),
         {"cutoff": cutoff},
     )
-    return int(result.rowcount or 0)  # type: ignore[attr-defined]
+    return int(result.rowcount or 0)  # type: ignore[attr-defined]  # Result of a DELETE has one

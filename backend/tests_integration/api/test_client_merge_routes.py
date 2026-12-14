@@ -251,6 +251,9 @@ def test_merged_away_chart_points_at_the_survivor_and_undo_is_owner_only(
     assert y not in archived.text
     history = api.get(f"/api/patients/{x}/merges").json()
     assert [m["merge_id"] for m in history] == [merge_id]
+    acting["id"] = _OUT
+    assert api.get(f"/api/patients/{x}/merges").status_code == 404
+    assert api.get(f"/api/patient-merges/{merge_id}/undo-preview").status_code == 403
 
     for who in (_ADMIN, _A):
         acting["id"] = who
