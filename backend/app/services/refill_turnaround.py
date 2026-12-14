@@ -63,7 +63,7 @@ def owner_and_zone(session: Session, practice_schema: str) -> tuple[str | None, 
         return owner, ZoneInfo(PostgresUserRepository(session).get_preferences(owner).timezone)
     except (ZoneInfoNotFoundError, ValueError, AttributeError):
         # The raw preference is caller-controlled; only the id is logged.
-        logger.warning("refill turnaround: unresolvable timezone for owner %s, using UTC", owner)
+        logger.warning("unresolvable timezone for owner %s, using UTC", owner)
         return owner, UTC
 
 

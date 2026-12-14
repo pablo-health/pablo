@@ -57,6 +57,7 @@ const SUMMARY_KEY = queryKeys.dashboard.summary({
 
 const EMPTY_SUMMARY: DashboardSummary = {
   today_appointments: [],
+  today_group_sessions: [],
   last_visit_by_patient: {},
   week_confirmed_count: 0,
   notes_pending_count: 0,

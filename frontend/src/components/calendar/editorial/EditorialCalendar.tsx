@@ -12,10 +12,12 @@ import {
 } from "@/hooks/useGoogleCalendarChanges"
 import { usePatientList } from "@/hooks/usePatients"
 import { useOutsideSessions } from "@/hooks/useOutsideSessions"
+import { useGroupSessions } from "@/hooks/useGroups"
 import { useAvailabilityRules } from "@/hooks/useAvailability"
 import { summarize } from "@/components/settings/AvailabilitySettings"
 import { useToast } from "@/components/ui/Toast"
 import { ApiError } from "@/lib/api/client"
+import type { CalendarGroupSession } from "@/types/groups"
 import type {
   AppointmentResponse,
   AppointmentStatus,
@@ -34,12 +36,13 @@ import { EditorialEventPeek } from "./EditorialEventPeek"
 import { EditorialEventContextMenu } from "./EditorialEventContextMenu"
 import { AutoBookedNotice } from "./AutoBookedNotice"
 import { GridZoneNote } from "./GridZoneNote"
+import { GroupSessionPeek, type GroupLayer } from "./GroupSessionBlock"
 import { GoogleChangesBanner } from "./GoogleChangesBanner"
 import { needsGoogleDecision } from "./GoogleChangeNotice"
 import { useOutsideReview } from "./useOutsideReview"
 import { useDayRangeSelection } from "./useDayRangeSelection"
 import { CalendarRangeBar } from "./CalendarRangeBar"
-import { calendarShowing, type CalendarShowing } from "./status"
+import { calendarShowing, groupShowing, type CalendarShowing } from "./status"
 import { useFloatingBlockBands } from "./useFloatingBlockBands"
 import { matchWholeDayBlockRule } from "./unavailability"
 import { openingAnchor } from "./schedule"
@@ -93,6 +96,11 @@ interface PeekState {
   anchorRect: DOMRect
 }
 
+interface GroupPeekState {
+  session: CalendarGroupSession
+  anchorRect: DOMRect
+}
+
 interface CtxMenuState {
   appointment: AppointmentResponse
   x: number
@@ -120,6 +128,7 @@ export function EditorialCalendar({
   const daySelection = useDayRangeSelection()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [peek, setPeek] = useState<PeekState | null>(null)
+  const [groupPeek, setGroupPeek] = useState<GroupPeekState | null>(null)
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null)
 
   const range = useMemo(() => visibleRange(view, anchor), [view, anchor])
@@ -216,12 +225,29 @@ export function EditorialCalendar({
     return all.filter((a) => statusFilters.has(calendarShowing(a)))
   }, [data, statusFilters])
 
+  const { data: groupData } = useGroupSessions(
+    range.start.toISOString(),
+    range.end.toISOString(),
+  )
+  const groups = useMemo<GroupLayer>(
+    () => ({
+      sessions: (groupData?.sessions ?? []).filter((s) =>
+        statusFilters.has(groupShowing(s.status)),
+      ),
+      onPeek: (session, anchorRect) => {
+        setPeek(null)
+        setGroupPeek({ session, anchorRect })
+      },
+    }),
+    [groupData, statusFilters],
+  )
+
   // Dynamic working-hours window expands to contain any out-of-default
   // appointments so they render at their true position rather than being
   // clamped to the 7–20 boundary.
   const { dayStart, dayEnd } = useMemo(
-    () => dynamicDayWindow(filteredAppointments),
-    [filteredAppointments],
+    () => dynamicDayWindow([...filteredAppointments, ...groups.sessions]),
+    [filteredAppointments, groups],
   )
 
   const handleViewChange = useCallback(
@@ -256,10 +282,13 @@ export function EditorialCalendar({
 
   const handlePeek = useCallback(
     (appointment: AppointmentResponse, anchorRect: DOMRect) => {
+      setGroupPeek(null)
       setPeek({ appointment, anchorRect })
     },
     [],
   )
+
+  const closeGroupPeek = useCallback(() => setGroupPeek(null), [])
 
   const handleEdit = useCallback(
     (appointment: AppointmentResponse) => {
@@ -425,6 +454,7 @@ export function EditorialCalendar({
             floatingBlocks={floating.blocks}
             floatingActions={floating.actions}
             daySelection={daySelection.handlers}
+            groups={groups}
           />
         )}
         {view === "day" && (
@@ -447,6 +477,7 @@ export function EditorialCalendar({
             onOpenOutside={outsideReview.openSingle}
             floatingBlocks={floating.blocks}
             floatingActions={floating.actions}
+            groups={groups}
           />
         )}
         {view === "month" && (
@@ -476,6 +507,14 @@ export function EditorialCalendar({
             needsGoogleDecision(peek.appointment) ? handleResolveGoogleChange : undefined
           }
           googleChangePending={googleChangePending}
+        />
+      )}
+
+      {groupPeek && (
+        <GroupSessionPeek
+          session={groupPeek.session}
+          anchorRect={groupPeek.anchorRect}
+          onClose={closeGroupPeek}
         />
       )}
 

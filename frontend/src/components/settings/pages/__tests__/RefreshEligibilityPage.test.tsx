@@ -123,6 +123,24 @@ const REPORT: RefreshReport = {
   check_count: 8,
   needs_action: 6,
   rows: ROWS,
+  payers: [
+    {
+      payer_id: "87726",
+      name: "United",
+      profile: {
+        payer_id: "87726",
+        answered: 44,
+        service_types: { A6: { checks: 44, answered: 41 } },
+        carveouts: [],
+        pass_checks: { primary: 44 },
+        reject_codes: {},
+        follow_ups: {},
+        response_seconds: [240],
+        median_response_seconds: 240,
+      },
+    },
+    { payer_id: "11111", name: "Nothing Known", profile: null },
+  ],
 }
 
 function rowText(name: string): string {
@@ -190,6 +208,14 @@ describe("RefreshEligibilityPage", () => {
       "href",
       "/dashboard/patients/Failed",
     )
+  })
+
+  it("shows what is known about each payer in the run, with its counts", () => {
+    render(<RefreshEligibilityPage />)
+    const [panel] = screen.getAllByTestId("payer-profile")
+    expect(screen.getAllByTestId("payer-profile")).toHaveLength(1)
+    expect(panel.textContent).toContain("What we know about this payer: United")
+    expect(panel.textContent).toContain("Answered with service type A6 in 41 of 44 checks.")
   })
 
   it("offers no way to take the report off the page", () => {

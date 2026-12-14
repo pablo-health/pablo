@@ -70,13 +70,22 @@ RECENT_MARKS = 8
 MAX_RANGE = timedelta(days=62)
 
 
-def get_group_service(
+def practice_group_service(
     user: User = Depends(require_baa_acceptance),
     tenant_ctx: TenantContext = Depends(get_tenant_context),
-) -> GroupService:
+) -> GroupService | None:
+    """The caller's groups; None for an account with no practice to hold any."""
     if not tenant_ctx.practice_schema:
-        raise NotFoundError("Group not found", code="GROUP_NOT_FOUND")
+        return None
     return GroupService(get_db_session(), user, str(tenant_ctx.practice_schema))
+
+
+def get_group_service(
+    service: GroupService | None = Depends(practice_group_service),
+) -> GroupService:
+    if service is None:
+        raise NotFoundError("Group not found", code="GROUP_NOT_FOUND")
+    return service
 
 
 def _group(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> Group:
@@ -94,6 +103,7 @@ def _group(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> G
         video_link=group.video_link,
         weekday=group.weekday,
         start_time=group.start_time,
+        time_zone=getattr(service.zone(group), "key", "UTC"),
         duration_minutes=group.duration_minutes,
         starts_on=group.starts_on,
         ends_on=group.ends_on,
@@ -156,17 +166,13 @@ def _audit_access(
             )
 
 
-@router.get("/sessions")
-def list_group_sessions(
-    http_request: Request,
-    start: datetime = Query(...),
-    end: datetime = Query(...),
-    service: GroupService = Depends(get_group_service),
-    audit: AuditService = Depends(get_audit_service),
-) -> GroupSessions:
-    """The meetings of groups the caller leads in ``[start, end)``, for the calendar and Today."""
-    if start.tzinfo is None or end.tzinfo is None or not start < end <= start + MAX_RANGE:
-        raise BadRequestError("Give a range of up to 62 days with time zones", code="BAD_RANGE")
+def calendar_sessions(
+    service: GroupService, start: datetime, end: datetime
+) -> list[CalendarGroupSession]:
+    """The meetings of groups the caller leads in ``[start, end)``, written once on first read.
+
+    The caller audits what it shows, with :func:`sessions_shown`.
+    """
     groups = {g.id: g for g in service.sessions_in(start, end)}
     rows = service.repo.sessions(list(groups), start, end)
     leaders = {gid: service.repo.leaders(gid) for gid in groups}
@@ -175,31 +181,49 @@ def list_group_sessions(
     for row in rows:
         marks = service.repo.marks([row.id], leaders[row.group_id])
         present[row.id] = sum(m.status in ("present", "late") for m in marks)
+    return [
+        CalendarGroupSession(
+            id=r.id,
+            group_id=r.group_id,
+            start_at=r.start_at,
+            end_at=r.end_at,
+            status=r.status,
+            group_name=groups[r.group_id].name,
+            place=groups[r.group_id].place,
+            room=groups[r.group_id].room,
+            present_count=present[r.id],
+            active_count=active[r.group_id],
+        )
+        for r in rows
+    ]
+
+
+def sessions_shown(sessions: list[CalendarGroupSession]) -> dict[str, object]:
+    """The ``group_viewed`` audit's changes for a list of meetings shown."""
+    return {"group_ids": sorted({s.group_id for s in sessions}), "sessions": len(sessions)}
+
+
+@router.get("/sessions")
+def list_group_sessions(
+    http_request: Request,
+    start: datetime = Query(...),
+    end: datetime = Query(...),
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupSessions:
+    """The caller's group meetings in ``[start, end)``, for the calendar."""
+    if start.tzinfo is None or end.tzinfo is None or not start < end <= start + MAX_RANGE:
+        raise BadRequestError("Give a range of up to 62 days with time zones", code="BAD_RANGE")
+    sessions = calendar_sessions(service, start, end)
     audit.log(
         AuditAction.GROUP_VIEWED,
         service.user,
         http_request,
         resource_type=ResourceType.GROUP,
         resource_id=service.user.id,
-        changes={"group_ids": sorted(groups), "sessions": len(rows)},
+        changes=sessions_shown(sessions),
     )
-    return GroupSessions(
-        sessions=[
-            CalendarGroupSession(
-                id=r.id,
-                group_id=r.group_id,
-                start_at=r.start_at,
-                end_at=r.end_at,
-                status=r.status,
-                group_name=groups[r.group_id].name,
-                place=groups[r.group_id].place,
-                room=groups[r.group_id].room,
-                present_count=present[r.id],
-                active_count=active[r.group_id],
-            )
-            for r in rows
-        ]
-    )
+    return GroupSessions(sessions=sessions)
 
 
 @router.get("")

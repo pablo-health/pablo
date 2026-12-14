@@ -81,6 +81,8 @@ class Group(BaseModel):
     video_link: str | None
     weekday: int
     start_time: time
+    #: The IANA zone ``weekday`` and ``start_time`` are kept in.
+    time_zone: str
     duration_minutes: int
     starts_on: date
     ends_on: date | None

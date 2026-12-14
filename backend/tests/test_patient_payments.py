@@ -40,9 +40,9 @@ from app.models import User
 from app.models.coverage import PatientCoverage, Payer
 from app.models.patient import Patient
 from app.models.payments import CardOnFile, PatientCharge
-from app.payments import stripe_api
 from app.payments.balance import MONEY_ARRIVED, patient_balance
 from app.payments.provider import PaymentCredentials, register_payment_credential_provider
+from app.payments.stripe import client as stripe_api
 from app.repositories import (
     get_appointment_repository,
     get_appointment_type_repository,

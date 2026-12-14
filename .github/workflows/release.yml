@@ -80,7 +80,7 @@ jobs:
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image.name }},push-by-digest=true,name-canonical=true,push=true
           # amd64 keeps the scope it has always used, so its cache survives.
           cache-from: type=gha,scope=${{ matrix.image.name }}${{ matrix.arch == 'arm64' && '-arm64' || '' }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}${{ matrix.arch == 'arm64' && '-arm64' || '' }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}${{ matrix.arch == 'arm64' && '-arm64' || '' }},ignore-error=true
 
       - name: Record the digest
         env:
@@ -177,4 +177,4 @@ jobs:
           push: true
           tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha,scope=pentest
-          cache-to: type=gha,mode=max,scope=pentest
+          cache-to: type=gha,mode=max,scope=pentest,ignore-error=true

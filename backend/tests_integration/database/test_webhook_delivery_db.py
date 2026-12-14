@@ -895,7 +895,7 @@ class TestPaymentSignature:
     ) -> None:
         """A replay captured off the wire carries a real signature; the timestamp
         in it is what makes it refusable."""
-        from app.payments.reconcile import SIGNATURE_TOLERANCE_SECONDS
+        from app.payments.stripe.events import SIGNATURE_TOLERANCE_SECONDS
 
         payment_intent = f"pi_{uuid.uuid4().hex}"
         charge_id = _seed_charge(engine, practices.a, payment_intent)

@@ -54,9 +54,11 @@ interface PatientFormProps {
   patient?: PatientResponse
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Shown in edit mode only when given: the chart passes it, the client list does not. */
+  onArchive?: () => void
 }
 
-export function PatientForm({ mode, patient, open, onOpenChange }: PatientFormProps) {
+export function PatientForm({ mode, patient, open, onOpenChange, onArchive }: PatientFormProps) {
   const people = usePeopleTerm()
   const createPatient = useCreatePatient()
   const updatePatient = useUpdatePatient()
@@ -347,6 +349,17 @@ export function PatientForm({ mode, patient, open, onOpenChange }: PatientFormPr
           </div>
 
           <DialogFooter>
+            {mode === "edit" && onArchive && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="sm:mr-auto text-red-600"
+                onClick={onArchive}
+                disabled={isSubmitting}
+              >
+                Archive {people.one}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"

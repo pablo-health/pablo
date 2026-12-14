@@ -220,6 +220,22 @@
   );
 }
 
+/* A group meeting says "8 of 8 members" where the column has room, else "8 of 8". */
+.ed-group-event {
+  container-type: inline-size;
+}
+.ed-members-short {
+  display: none;
+}
+@container (max-width: 104px) {
+  .ed-members-long {
+    display: none;
+  }
+  .ed-members-short {
+    display: inline;
+  }
+}
+
 /* A skipped occurrence: still on the calendar, but out of the way. */
 .ed-skipped {
   opacity: 0.5;

@@ -58,6 +58,7 @@ function detail(overrides: Partial<GroupDetail> = {}): GroupDetail {
     video_link: null,
     weekday: 1,
     start_time: "18:00:00",
+    time_zone: "America/New_York",
     duration_minutes: 90,
     starts_on: "2026-10-01",
     ends_on: null,
