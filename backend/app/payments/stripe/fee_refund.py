@@ -20,10 +20,10 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, status
 
-from .stripe_api import stripe_request
+from .client import stripe_request
 
 if TYPE_CHECKING:
-    from ..settings import Settings
+    from ...settings import Settings
 
 logger = logging.getLogger(__name__)
 
