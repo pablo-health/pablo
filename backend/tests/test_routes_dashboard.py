@@ -31,6 +31,7 @@ from app.models.audit import AuditAction
 from app.models.note import Note
 from app.models.session import TherapySession, Transcript
 from app.repositories import InMemoryChartProposalRepository
+from app.routes.groups import practice_group_service
 from app.routes.scheduling import get_scheduling_service
 from app.scheduling_engine.models.appointment import Appointment, AppointmentStatus
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
@@ -179,6 +180,8 @@ def seeded_client(
     app.dependency_overrides[get_scheduling_service] = lambda: SchedulingService(appt_repo)
     app.dependency_overrides[get_audit_service] = lambda: audit_spy
     app.dependency_overrides[get_chart_proposal_repository] = lambda: chart_proposals
+    # Group meetings need the database; test_groups_routes covers them on Today.
+    app.dependency_overrides[practice_group_service] = lambda: None
     # The `client` fixture clears all overrides (including these) on teardown.
     return client
 

@@ -1564,7 +1564,7 @@ def test_expired_hold_releases_slot_and_sweeps_placeholder(
     assert swept.confirmation_token_hash is not None
 
     assert public_client.patient_repo.get(patient_id, OWNER_ID) is None
-    assert public_client.patient_repo.list_recently_deleted(OWNER_ID) == []
+    assert public_client.patient_repo.list_archived(OWNER_ID) == ([], 0)
 
     deletions = [c for c in public_client.audit.calls if c["action"] == AuditAction.PATIENT_DELETED]
     assert any(c["changes"] == {"source": "public_booking_hold_expired"} for c in deletions)
@@ -1689,7 +1689,7 @@ def test_confirm_attaches_verified_email_to_existing_chart(
     assert _stored(public_client, appt.id).patient_id == existing.id
     assert public_client.patient_repo.get(placeholder_id, OWNER_ID) is None
     assert placeholder_id not in [
-        p.id for p, _ in public_client.patient_repo.list_recently_deleted(OWNER_ID)
+        p.id for p, _ in public_client.patient_repo.list_archived(OWNER_ID)[0]
     ]
 
     unchanged = public_client.patient_repo.get(existing.id, OWNER_ID)

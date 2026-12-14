@@ -141,7 +141,7 @@ describe("RecentlyDeletedSessions", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Restore session 3" }))
 
     expect(
-      await screen.findByText(/Restore the client first; this session comes back with them\./),
+      await screen.findByText(/Reactivate the client first; this session comes back with them\./),
     ).toBeInTheDocument()
   })
 })

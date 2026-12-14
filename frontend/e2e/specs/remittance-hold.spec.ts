@@ -24,6 +24,7 @@ import {
   givePracticeReadyToBill,
   giveVisitReadyToBill,
 } from "../fixtures/scenarios"
+import { billingMenuLink } from "../fixtures/billing"
 
 const ROUTINE_VISIT = {
   service_code: "90834",
@@ -77,7 +78,7 @@ test.describe.serial("a remittance that contradicts itself", () => {
     await row.getByTestId("file-claim").click()
     await page.getByTestId("review-and-file").click()
 
-    await page.getByTestId("billing-tab-claims").click()
+    await billingMenuLink(page, "Claims").click()
     const claim = page.getByTestId("claims-tracker-row").first()
     await expect(claim).toBeVisible()
     const claimId = await claim.getAttribute("data-claim-id")
@@ -108,7 +109,7 @@ test.describe.serial("a remittance that contradicts itself", () => {
 
     // (c) The disagreement is in front of the clinician who owns the claim,
     //     on the billing page, without them having gone looking for it.
-    await page.reload()
+    await page.goto("/dashboard/billing")
     const hold = page.getByTestId("remittance-hold")
     await expect(hold).toBeVisible({ timeout: 30_000 })
     await expect(hold).toContainText(/not.*been billed/i)

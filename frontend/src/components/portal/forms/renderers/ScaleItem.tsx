@@ -83,7 +83,7 @@ function ScaleItem({ item, value, onChange, readOnly }: ItemRendererProps) {
                 )
               })}
             </div>
-            <div className="flex justify-between text-xs text-neutral-500">
+            <div className="flex justify-between text-xs text-neutral-600">
               <span data-testid="forms-scale-min-label">{anchorOf(item.config, "min_label")}</span>
               <span data-testid="forms-scale-max-label">{anchorOf(item.config, "max_label")}</span>
             </div>

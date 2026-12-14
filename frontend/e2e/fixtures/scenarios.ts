@@ -133,7 +133,8 @@ export interface Appointment {
 
 /** The billing codes a clinician records on a visit. */
 export interface VisitCodes {
-  service_code: string
+  /** Left off, the visit has no service code, as booking leaves it. */
+  service_code?: string
   modifiers?: string[]
   unit_count?: number
   place_of_service?: "11" | "02" | "10"

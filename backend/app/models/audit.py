@@ -240,10 +240,10 @@ class AuditAction(StrEnum):
     # answer in their own audit trail. The payload is the enrollment outcome
     # and platform only.
     COMPANION_SIGNED_IN = "companion_signed_in"
-    # That sign-in also bound a device key to the account (a new install, or
-    # an existing one re-enrolling). Carries the install id, platform and key
-    # storage — device facts, never anything about a client.
+    # That sign-in bound a device key to the account, or the clinician revoked
+    # one. Device facts only (install id, platform, key storage), never a client.
     COMPANION_DEVICE_ENROLLED = "companion_device_enrolled"
+    COMPANION_DEVICE_REVOKED = "companion_device_revoked"
     # One row per sign-in, whatever the method: written when the identity
     # provider's sign-in hook asks the backend whether the account may sign
     # in, which happens after every factor has been verified. The
@@ -645,8 +645,8 @@ class AuditAction(StrEnum):
     PATIENT_CLINICIAN_ADDED = "patient_clinician_added"
     PATIENT_CLINICIAN_REMOVED = "patient_clinician_removed"
     PATIENT_TRANSFERRED = "patient_transferred"
-    # Groups (``app.routes.groups``). MEMBER_* and ACCESS_* are per client; ACCESS_* is a
-    # leader's grant the group gave or ended. Ids only.
+    # Groups (``app.routes.groups``). MEMBER_*, ACCESS_*, ATTENDANCE_* are per client; ACCESS_*
+    # is a leader's grant the group gave or ended. Ids only.
     GROUP_VIEWED = "group_viewed"
     GROUP_CREATED = "group_created"
     GROUP_UPDATED = "group_updated"
@@ -655,6 +655,7 @@ class AuditAction(StrEnum):
     GROUP_MEMBER_REMOVED = "group_member_removed"
     GROUP_ACCESS_GRANTED = "group_access_granted"
     GROUP_ACCESS_ENDED = "group_access_ended"
+    GROUP_ATTENDANCE_MARKED = "group_attendance_marked"
 
     # Homework. VIEWED is a clinician opening a client's homework; ADDED is
     # one the clinician wrote by hand; WITHDRAWN is one taken back;

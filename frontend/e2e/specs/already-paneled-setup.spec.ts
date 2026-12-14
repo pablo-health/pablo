@@ -84,7 +84,7 @@ test("an already-paneled practice reaches the payer screen and finishes", async 
   // enrollment requests sitting with each payer, and went red the day that
   // sentence was cut — a browser test failing for a reason that had nothing to
   // do with the browser.
-  await expect(page.getByRole("link", { name: "Insurance payers" })).toBeVisible()
+  await expect(page.locator("#main-content").getByRole("link", { name: "Insurance payers" })).toBeVisible()
 })
 
 test("the payer screen offers the enrollment surface, not a second copy of it", async ({

@@ -6,8 +6,10 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { sayPeople } from "@/lib/peopleTerm"
+import { isBillingRoute } from "@/components/billing/billingSections"
 import { chartPatientId } from "@/components/patients/chartSections"
 import { AdminNav } from "./AdminNav"
+import { BillingMenu } from "./BillingMenu"
 import { ChartMenu } from "./ChartMenu"
 import { HelpNavItem } from "./HelpNavItem"
 import { NavBadge } from "./NavBadge"
@@ -34,8 +36,10 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus = false, user }: S
   const pathname = usePathname()
   const isVisible = useNavVisibility()
 
-  // Inside a client's chart the sidebar is the chart's menu, with a way back to the list.
+  // Inside a client's chart, or in Billing, the sidebar is that area's menu, with a way back.
   const chartId = hideClinicianMenus ? null : chartPatientId(pathname)
+  const inBilling = !hideClinicianMenus && isBillingRoute(pathname)
+  const inArea = chartId !== null || inBilling
   const items = (
     hideClinicianMenus ? [settingsItem] : [...clinicianNavigation, settingsItem]
   ).filter(isVisible)
@@ -50,13 +54,15 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus = false, user }: S
 
       {chartId ? (
         <ChartMenu patientId={chartId} />
+      ) : inBilling ? (
+        <BillingMenu />
       ) : (
         <MainMenu items={items} isAdmin={isAdmin} />
       )}
 
-      {/* The chart menu needs the room; the tip and card belong to the main menu. */}
-      {!chartId && <SidebarCard />}
-      {!chartId && <PabloNote />}
+      {/* An area's menu needs the room; the tip and card belong to the main menu. */}
+      {!inArea && <SidebarCard />}
+      {!inArea && <PabloNote />}
       <SidebarFooter user={user} />
     </div>
   )

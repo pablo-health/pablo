@@ -103,11 +103,11 @@ describe("ClaimsSetupChecklist", () => {
 
     expect(within(step("profile")).getByRole("link")).toHaveAttribute(
       "href",
-      "/dashboard/settings/billing-profile",
+      "/dashboard/billing/setup/identity",
     )
     expect(within(step("payers")).getByRole("link")).toHaveAttribute(
       "href",
-      "/dashboard/settings/insurance",
+      "/dashboard/billing/setup/payers",
     )
     expect(within(step("coverage")).getByRole("link")).toHaveAttribute(
       "href",

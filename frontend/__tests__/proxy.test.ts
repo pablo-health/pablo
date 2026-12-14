@@ -106,6 +106,56 @@ describe("frontend/proxy.ts static asset methods", () => {
   })
 })
 
+describe("frontend/proxy.ts redirect Content-Type", () => {
+  // Next writes a redirect's target address as its body; the type of that
+  // body is the one header a redirect cannot leave to the page it leads to.
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it("types the body of the provider's sign-in redirect", async () => {
+    vi.mocked(authProviderMiddleware).mockImplementationOnce(() =>
+      NextResponse.redirect(new URL("https://example.test/login?redirect=%2F")),
+    )
+
+    const response = await proxy(new NextRequest("https://example.test/"))
+
+    expect(response.status).toBe(307)
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+  })
+
+  it("types the body of the proxy's own redirect", async () => {
+    vi.stubEnv("PORTAL_HOSTS", "portal.example.org")
+    const response = await proxy(
+      new NextRequest("https://app.example.org/portal/acme", { headers: { host: "app.example.org" } }),
+    )
+
+    expect(response.status).toBe(301)
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+  })
+
+  it("leaves a redirect that already names its type", async () => {
+    vi.mocked(authProviderMiddleware).mockImplementationOnce(() =>
+      NextResponse.redirect(new URL("https://example.test/login"), {
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      }),
+    )
+
+    const response = await proxy(new NextRequest("https://example.test/"))
+
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8")
+  })
+
+  it("sets no type on a pass-through, whose page sends its own", async () => {
+    // A middleware header on a pass-through lands on the page's answer, so a
+    // type set here would overwrite the page's.
+    const response = await proxy(new NextRequest("https://example.test/dashboard"))
+
+    expect(response.headers.get("location")).toBeNull()
+    expect(response.headers.get("content-type")).toBeNull()
+  })
+})
+
 describe("frontend/proxy.ts portal host", () => {
   const PORTAL = "portal.example.org"
 

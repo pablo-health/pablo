@@ -135,8 +135,12 @@ class TestNothingElseWidens:
             conn.commit()
             for denied in (
                 "SELECT diagnosis FROM patients",
-                "SELECT role FROM patient_clinicians",
-                "SELECT id FROM notes",
+                "SELECT granted_by FROM patient_clinicians",
+                "SELECT content FROM notes",
+                "SELECT transcript FROM therapy_sessions",
+                "SELECT billing_snapshot FROM claims",
+                "SELECT cpt FROM claim_lines",
+                "SELECT note FROM patient_charges",
                 # The claim source reads a visit's codes, never what was said.
                 "SELECT title FROM appointments",
                 "SELECT notes FROM appointments",

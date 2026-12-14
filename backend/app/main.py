@@ -72,6 +72,7 @@ from .routes import (
     claims,
     claims_export,
     client_ai_consent,
+    companion_devices,
     compliance,
     coverage,
     coverage_import,
@@ -368,6 +369,7 @@ app.include_router(passkey.router)
 app.include_router(admin.router)
 app.include_router(admin_pentest.router)
 app.include_router(users.router)
+app.include_router(companion_devices.router)
 app.include_router(practice_agreement.router)
 app.include_router(people_term.router)
 app.include_router(practice_ai_notes_consent.router)
@@ -399,6 +401,7 @@ app.include_router(coverage.router)
 app.include_router(coverage.jobs_router)
 app.include_router(eligibility_refresh.router)
 app.include_router(eligibility_refresh.jobs_router)
+app.include_router(eligibility_refresh.profiles_router)
 # The export router mounts ``/api/claims/export.csv`` and must come before
 # the claims router, whose ``/api/claims/{claim_id}`` would otherwise match it.
 app.include_router(claims_export.router)

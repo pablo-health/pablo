@@ -331,6 +331,12 @@ CREATE TABLE platform.diagnostic_definitions (
     created_at timestamp with time zone NOT NULL
 );
 
+CREATE TABLE platform.eligibility_payer_profiles (
+    payer_id character varying(80) NOT NULL,
+    profile jsonb NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+
 CREATE TABLE platform.email_tenant_mappings (
     email character varying(255) NOT NULL,
     tenant_id character varying(128) NOT NULL,
@@ -776,6 +782,9 @@ ALTER TABLE ONLY platform.credential_training
 
 ALTER TABLE ONLY platform.diagnostic_definitions
     ADD CONSTRAINT diagnostic_definitions_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY platform.eligibility_payer_profiles
+    ADD CONSTRAINT eligibility_payer_profiles_pkey PRIMARY KEY (payer_id);
 
 ALTER TABLE ONLY platform.email_tenant_mappings
     ADD CONSTRAINT email_tenant_mappings_pkey PRIMARY KEY (email);

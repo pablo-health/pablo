@@ -154,7 +154,7 @@ function BlankForm({
       <button
         type="button"
         data-testid="forms-blank-form-download"
-        className="text-sm font-medium text-primary-700 underline"
+        className="text-sm font-medium text-primary-800 underline"
         disabled={busy}
         onClick={() => void open()}
       >

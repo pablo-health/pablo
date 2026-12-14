@@ -4,6 +4,9 @@
  * Settings URL segments other surfaces link to. Kept apart from the registry
  * so a link from elsewhere in the app does not pull every settings page into
  * its bundle.
+ *
+ * Billing's setup pages moved to the Billing menu: their ids stay so the old
+ * settings address redirects, and their paths point at the new home.
  */
 
 /**
@@ -12,15 +15,15 @@
  * billing profile, so links stored elsewhere keep working.
  */
 export const BILLING_PROFILE_SETTINGS_ID = "billing-profile"
-export const BILLING_PROFILE_SETTINGS_PATH = `/dashboard/settings/${BILLING_PROFILE_SETTINGS_ID}`
+export const BILLING_PROFILE_SETTINGS_PATH = "/dashboard/billing/setup/identity"
 
 /** Where insurers reach the practice. One settings item per wizard step. */
 export const BILLING_CONTACT_SETTINGS_ID = "billing-contact"
-export const BILLING_CONTACT_SETTINGS_PATH = `/dashboard/settings/${BILLING_CONTACT_SETTINGS_ID}`
+export const BILLING_CONTACT_SETTINGS_PATH = "/dashboard/billing/setup/contact"
 
 /** The payer list; the claims setup checklist links here for the first payer. */
 export const INSURANCE_PAYERS_SETTINGS_ID = "insurance"
-export const INSURANCE_PAYERS_SETTINGS_PATH = `/dashboard/settings/${INSURANCE_PAYERS_SETTINGS_ID}`
+export const INSURANCE_PAYERS_SETTINGS_PATH = "/dashboard/billing/setup/payers"
 
 /**
  * Where credentialing starts: the NPI lookup, and what it finds.
@@ -34,7 +37,7 @@ export const CREDENTIALING_SETTINGS_ID = "credentialing"
  * than a lookup that leads to a promise nothing keeps.
  */
 export const CREDENTIALING_FEATURE = "credentialing"
-export const CREDENTIALING_SETTINGS_PATH = `/dashboard/settings/${CREDENTIALING_SETTINGS_ID}`
+export const CREDENTIALING_SETTINGS_PATH = "/dashboard/billing/setup/credentialing"
 
 /**
  * The full tiered checklist, being replaced by the flow in front of it. Kept
@@ -45,6 +48,9 @@ export const CREDENTIALING_SETTINGS_PATH = `/dashboard/settings/${CREDENTIALING_
 export const CREDENTIALING_LEGACY_SETTINGS_ID = "credentialing-deprecated"
 export const CREDENTIALING_LEGACY_FEATURE = "credentialing_checklist"
 export const CREDENTIALING_LEGACY_SETTINGS_PATH = `/dashboard/settings/${CREDENTIALING_LEGACY_SETTINGS_ID}`
+
+/** The coverage check for every active client at once. */
+export const REFRESH_ELIGIBILITY_PATH = "/dashboard/billing/eligibility"
 
 /** Whether the practice offers the portal; Settings > Domains links here while it does not. */
 export const PATIENT_PORTAL_SETTINGS_ID = "portal"

@@ -13,7 +13,7 @@ created again, as its owner when that is the directory role. Idempotent.
 Downgrade restores the body below and takes the charges grant and policy away.
 
 Revision ID: 76377404541f
-Revises: a9d4e7c2f163
+Revises: c3e81f5a0d27
 Create Date: 2026-12-12
 """
 
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 __all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
 
 revision: str = "76377404541f"
-down_revision: str | Sequence[str] | None = "a9d4e7c2f163"
+down_revision: str | Sequence[str] | None = "c3e81f5a0d27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -68,11 +68,15 @@ def test_the_committed_template_reads_whole() -> None:
     assert {name for name, table in desired.items() if DIRECTORY_POLICY in table.policies} == {
         "appointment_types",
         "appointments",
+        "claim_lines",
+        "claims",
         "clinician_profiles",
+        "notes",
         "patient_charges",
         "patient_clinicians",
         "patient_coverage",
         "patients",
+        "therapy_sessions",
     }
 
 

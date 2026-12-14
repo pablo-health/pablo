@@ -26,8 +26,8 @@
 import { expect, test } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
 
-const IDENTITY = "/dashboard/settings/billing-profile"
-const PAYERS = "/dashboard/settings/insurance"
+const IDENTITY = "/dashboard/billing/setup/identity"
+const PAYERS = "/dashboard/billing/setup/payers"
 
 /** Hers, and the practice's — two different numbers on purpose, so "it used
  * the right one" is provable rather than a coincidence of both being set. */
@@ -46,7 +46,7 @@ interface Me {
 }
 
 // One clinician serves every spec, and a self-pay-only answer hides the
-// claims pages in Settings, so the answer seeded below must not outlive it.
+// claims pages in Billing, so the answer seeded below must not outlive it.
 test.afterEach(async ({ api }) => {
   await api.request("PUT", "/api/users/me/preferences", { billing_setup_state: null })
 })

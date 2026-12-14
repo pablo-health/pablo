@@ -2,7 +2,9 @@
 
 """Where a practice's card-processing credentials come from.
 
-A card charge needs a Stripe secret key, the publishable key the browser posts
+The credentials also name the processor the practice charges with
+(:mod:`.processor`); every practice is on Stripe unless its provider says
+otherwise. A Stripe charge needs a secret key, the publishable key the browser posts
 card details with, and sometimes the id of the Stripe account the objects
 should belong to. They are resolved together because they have to agree.
 
@@ -21,13 +23,16 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ..settings import get_settings
+from .processor import DEFAULT_PROCESSOR
 
 MAX_APPLICATION_FEE_BPS = 10_000
 
 
 @dataclass(frozen=True, slots=True)
 class PaymentCredentials:
-    """What one Stripe call needs for a practice.
+    """What one processor call needs for a practice.
+
+    ``processor`` is the registered kind of processor the practice uses.
 
     ``account_id`` is sent as ``Stripe-Account`` and is ``None`` when the key
     is the account's own. ``publishable_key`` is not a secret, but it lives
@@ -44,6 +49,7 @@ class PaymentCredentials:
     account_id: str | None = None
     publishable_key: str = ""
     application_fee_bps: int = 0
+    processor: str = DEFAULT_PROCESSOR
 
     def __post_init__(self) -> None:
         if not 0 <= self.application_fee_bps <= MAX_APPLICATION_FEE_BPS:

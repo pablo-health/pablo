@@ -573,8 +573,10 @@ def world(
 
     stripe = _FakeStripe()
     monkeypatch.setattr("app.routes.patient_payments.get_payment_credential_provider", _Credentials)
-    monkeypatch.setattr("app.routes.patient_payments.stripe_request", stripe.stripe_request)
-    monkeypatch.setattr("app.payments.charge.payment_intent_request", stripe.payment_intent_request)
+    monkeypatch.setattr("app.payments.stripe.processor.stripe_request", stripe.stripe_request)
+    monkeypatch.setattr(
+        "app.payments.stripe.processor.payment_intent_request", stripe.payment_intent_request
+    )
 
     # Both sign in with the practice's one address, which membership is read by.
     monkeypatch.setattr(

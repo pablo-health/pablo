@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from app.db.platform_models import ProcessedPaymentEventRow
 from app.payments import reconcile
+from app.payments.stripe import events as stripe_events
 from app.routes import payment_webhooks
 from app.services.payment_dispute_hooks import (
     PaymentDisputeEvent,
@@ -212,7 +213,7 @@ def harness_fixture(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(reconcile, "get_engine", lambda: FakeEngine(conn))
     monkeypatch.setattr(reconcile, "create_standalone_session", lambda: session)
     processor = FakeProcessor()
-    monkeypatch.setattr(reconcile, "stripe_request", processor)
+    monkeypatch.setattr(stripe_events, "stripe_request", processor)
 
     app = FastAPI()
     app.include_router(payment_webhooks.router)

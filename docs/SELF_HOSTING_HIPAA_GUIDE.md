@@ -216,15 +216,16 @@ The daily and monthly reviews of this log, and what they produce, are in
 
 What the code does today, not what is planned.
 
-- **Deleting a client** sets `deleted_at`. The record disappears from
-  lists and can be restored for 30 days. Before deleting, the clinician
-  confirms they have met their own record-retention obligations.
-  (`backend/app/routes/patients.py`)
-- **After 30 days the client is permanently removed**: the record, notes,
-  sessions and their audio, appointments, chat history, messages, uploaded
-  documents, intake forms and answers, charges and the saved card, portal
-  sign-ins, calendar events matched to the client, and tasks about the
-  client with any files attached to them. `hard_purge_cron` does this daily
+- **Archiving a client** sets `deleted_at`. The client leaves the active
+  list and moves to Archived, where the chart is kept for the retention
+  period, 2555 days (7 years), and can be reactivated any time until then.
+  Before archiving, the clinician confirms they have met their own
+  record-retention obligations. (`backend/app/routes/patients.py`)
+- **After the retention period the client is permanently removed**: the
+  record, notes, sessions and their audio, appointments, chat history,
+  messages, uploaded documents, intake forms and answers, charges and the
+  saved card, portal sign-ins, calendar events matched to the client, and
+  tasks about the client with any files attached to them. `hard_purge_cron` does this daily
   at 02:00 UTC on the VM, and nightly before the backup on a local install.
 - **Compliance tasks stay.** A license, supervision or other compliance
   task linked to the client is your record, not theirs. It is kept with

@@ -6,6 +6,8 @@
   written once on first read, with how many came and how many belong.
 * ``GET|POST /api/groups``, ``GET|PATCH /api/groups/{id}``, ``POST /api/groups/{id}/end``.
 * ``POST /api/groups/{id}/members``, ``DELETE /api/groups/{id}/members/{patient_id}``.
+* ``GET /api/groups/{id}/sessions/{sid}`` and its ``start``, ``attendance/{patient_id}``,
+  ``everyone-here`` and ``end``: running one meeting.
 
 A group is for its leaders and the practice's owner and admins; anyone else
 gets 404. Adding a client needs a grant on them, like any other per-client
@@ -43,7 +45,10 @@ from ..models.groups import (
     GroupList,
     GroupSession,
     GroupSessions,
+    MarkRequest,
     RosterMember,
+    RunSession,
+    SessionMember,
     UpdateGroupRequest,
     WaitingMember,
 )
@@ -65,13 +70,22 @@ RECENT_MARKS = 8
 MAX_RANGE = timedelta(days=62)
 
 
-def get_group_service(
+def practice_group_service(
     user: User = Depends(require_baa_acceptance),
     tenant_ctx: TenantContext = Depends(get_tenant_context),
-) -> GroupService:
+) -> GroupService | None:
+    """The caller's groups; None for an account with no practice to hold any."""
     if not tenant_ctx.practice_schema:
-        raise NotFoundError("Group not found", code="GROUP_NOT_FOUND")
+        return None
     return GroupService(get_db_session(), user, str(tenant_ctx.practice_schema))
+
+
+def get_group_service(
+    service: GroupService | None = Depends(practice_group_service),
+) -> GroupService:
+    if service is None:
+        raise NotFoundError("Group not found", code="GROUP_NOT_FOUND")
+    return service
 
 
 def _group(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> Group:
@@ -89,6 +103,7 @@ def _group(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> G
         video_link=group.video_link,
         weekday=group.weekday,
         start_time=group.start_time,
+        time_zone=getattr(service.zone(group), "key", "UTC"),
         duration_minutes=group.duration_minutes,
         starts_on=group.starts_on,
         ends_on=group.ends_on,
@@ -151,17 +166,13 @@ def _audit_access(
             )
 
 
-@router.get("/sessions")
-def list_group_sessions(
-    http_request: Request,
-    start: datetime = Query(...),
-    end: datetime = Query(...),
-    service: GroupService = Depends(get_group_service),
-    audit: AuditService = Depends(get_audit_service),
-) -> GroupSessions:
-    """The meetings of groups the caller leads in ``[start, end)``, for the calendar and Today."""
-    if start.tzinfo is None or end.tzinfo is None or not start < end <= start + MAX_RANGE:
-        raise BadRequestError("Give a range of up to 62 days with time zones", code="BAD_RANGE")
+def calendar_sessions(
+    service: GroupService, start: datetime, end: datetime
+) -> list[CalendarGroupSession]:
+    """The meetings of groups the caller leads in ``[start, end)``, written once on first read.
+
+    The caller audits what it shows, with :func:`sessions_shown`.
+    """
     groups = {g.id: g for g in service.sessions_in(start, end)}
     rows = service.repo.sessions(list(groups), start, end)
     leaders = {gid: service.repo.leaders(gid) for gid in groups}
@@ -170,31 +181,49 @@ def list_group_sessions(
     for row in rows:
         marks = service.repo.marks([row.id], leaders[row.group_id])
         present[row.id] = sum(m.status in ("present", "late") for m in marks)
+    return [
+        CalendarGroupSession(
+            id=r.id,
+            group_id=r.group_id,
+            start_at=r.start_at,
+            end_at=r.end_at,
+            status=r.status,
+            group_name=groups[r.group_id].name,
+            place=groups[r.group_id].place,
+            room=groups[r.group_id].room,
+            present_count=present[r.id],
+            active_count=active[r.group_id],
+        )
+        for r in rows
+    ]
+
+
+def sessions_shown(sessions: list[CalendarGroupSession]) -> dict[str, object]:
+    """The ``group_viewed`` audit's changes for a list of meetings shown."""
+    return {"group_ids": sorted({s.group_id for s in sessions}), "sessions": len(sessions)}
+
+
+@router.get("/sessions")
+def list_group_sessions(
+    http_request: Request,
+    start: datetime = Query(...),
+    end: datetime = Query(...),
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> GroupSessions:
+    """The caller's group meetings in ``[start, end)``, for the calendar."""
+    if start.tzinfo is None or end.tzinfo is None or not start < end <= start + MAX_RANGE:
+        raise BadRequestError("Give a range of up to 62 days with time zones", code="BAD_RANGE")
+    sessions = calendar_sessions(service, start, end)
     audit.log(
         AuditAction.GROUP_VIEWED,
         service.user,
         http_request,
         resource_type=ResourceType.GROUP,
         resource_id=service.user.id,
-        changes={"group_ids": sorted(groups), "sessions": len(rows)},
+        changes=sessions_shown(sessions),
     )
-    return GroupSessions(
-        sessions=[
-            CalendarGroupSession(
-                id=r.id,
-                group_id=r.group_id,
-                start_at=r.start_at,
-                end_at=r.end_at,
-                status=r.status,
-                group_name=groups[r.group_id].name,
-                place=groups[r.group_id].place,
-                room=groups[r.group_id].room,
-                present_count=present[r.id],
-                active_count=active[r.group_id],
-            )
-            for r in rows
-        ]
-    )
+    return GroupSessions(sessions=sessions)
 
 
 @router.get("")
@@ -351,3 +380,139 @@ def remove_group_member(
     _audit_access(audit, service.user, http_request, str(group_id), access)
     group, leaders = service.open(str(group_id))
     return _detail(service, group, leaders)
+
+
+def _run(service: GroupService, group_id: uuid.UUID, session_id: uuid.UUID) -> RunSession:
+    group, leaders, row = service.meeting(str(group_id), str(session_id))
+    return RunSession(
+        id=row.id,
+        group_id=group.id,
+        start_at=row.start_at,
+        end_at=row.end_at,
+        status=row.status,
+        group_name=group.name,
+        members=[
+            SessionMember(
+                patient_id=a.patient_id,
+                name=a.name,
+                status=a.status,
+                arrived_at=a.arrived_at,
+                excused_source=a.excused_source,
+            )
+            for a in service.roll(group.id, row, leaders)
+        ],
+    )
+
+
+@router.get("/{group_id}/sessions/{session_id}")
+def get_group_session(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    """One meeting with each member's mark, for the session screen."""
+    result = _run(service, group_id, session_id)
+    audit.log(
+        AuditAction.GROUP_VIEWED,
+        service.user,
+        http_request,
+        resource_type=ResourceType.GROUP,
+        resource_id=str(group_id),
+        changes={
+            "group_session_id": result.id,
+            "patient_ids": [m.patient_id for m in result.members],
+        },
+    )
+    return result
+
+
+@router.post("/{group_id}/sessions/{session_id}/start")
+def start_group_session(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    started = service.start(str(group_id), str(session_id))
+    result = _run(service, group_id, session_id)
+    if started:  # starting or ending a meeting is a change to its group; a repeat is none
+        audit.log(
+            AuditAction.GROUP_UPDATED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.GROUP,
+            resource_id=str(group_id),
+            changes={"group_session_id": result.id, "status": result.status},
+        )
+    return result
+
+
+@router.put("/{group_id}/sessions/{session_id}/attendance/{patient_id}")
+def mark_group_attendance(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    patient_id: uuid.UUID,
+    body: MarkRequest,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    if service.mark(str(group_id), str(session_id), str(patient_id), body.status, utc_now()):
+        audit.log(
+            AuditAction.GROUP_ATTENDANCE_MARKED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.PATIENT,
+            resource_id=str(patient_id),
+            patient_id=str(patient_id),
+            changes={"group_session_id": str(session_id), "status": body.status},
+        )
+    return _run(service, group_id, session_id)
+
+
+@router.post("/{group_id}/sessions/{session_id}/everyone-here")
+def mark_everyone_here(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    """Marks present every member without a mark; a mark already made stays."""
+    for patient in service.everyone_here(str(group_id), str(session_id), utc_now()):
+        audit.log(
+            AuditAction.GROUP_ATTENDANCE_MARKED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.PATIENT,
+            resource_id=patient,
+            patient_id=patient,
+            changes={"group_session_id": str(session_id), "status": "present"},
+        )
+    return _run(service, group_id, session_id)
+
+
+@router.post("/{group_id}/sessions/{session_id}/end")
+def end_group_session(
+    group_id: uuid.UUID,
+    session_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    audit: AuditService = Depends(get_audit_service),
+) -> RunSession:
+    """409 ATTENDANCE_INCOMPLETE, with ``details.unmarked``, while any member is unmarked."""
+    ended = service.end_meeting(str(group_id), str(session_id))
+    result = _run(service, group_id, session_id)
+    if ended:  # starting or ending a meeting is a change to its group; a repeat is none
+        audit.log(
+            AuditAction.GROUP_UPDATED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.GROUP,
+            resource_id=str(group_id),
+            changes={"group_session_id": result.id, "status": result.status},
+        )
+    return result
