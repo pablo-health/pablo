@@ -207,6 +207,11 @@ class PatientRow(Base):
     # person, a phone number. Text rather than parts so it is entered and
     # corrected the way it is read. NULL when none is recorded.
     emergency_contact: Mapped[str | None] = mapped_column(Text)
+    # Set on a record merged into another (``client_merges``); it is archived too.
+    merged_into_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("patients.id", ondelete="SET NULL")
+    )
+    merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         # Backs PatientRepository.find_by_email, whose `lower(email) = ?`
@@ -5379,6 +5384,7 @@ class ImportRecordRow(Base):
 
 # Tables kept in their own module, imported here so they are on ``Base``.
 from . import (  # noqa: E402, F401
+    client_merge_models,
     eligibility_refresh_models,
     good_faith_estimate_models,
     group_session_models,

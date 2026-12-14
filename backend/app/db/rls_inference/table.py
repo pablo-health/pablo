@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from ..rls_state import TablePlan
+from .client_merge import MERGES, MOVES, ledger_policy_statements, move_arm_statements
 from .owner import OWNER_POLICY_NAME, _owner_policy_statement
 from .patient import _patient_principal_policy_statements
 from .purge import _patient_purge_policy_statements
@@ -89,6 +90,12 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
     )
     # Additive in the same way, and only under the hard purge's own setting.
     statements.extend(_patient_purge_policy_statements(schema_name, table_name))
+    # Additive too, and only for the transaction that is merging two clients.
+    statements.extend(
+        move_arm_statements(
+            schema_name, table_name, registries.client_merge.get(table_name), schema_tables
+        )
+    )
 
     # Pick the policy shape:
     #   * patient_documents — combined policy. Non-private rows
@@ -492,6 +499,9 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
             f"AND to_regclass(p.schema_name || '.group_sessions') = '{qualified}'::regclass))"
         )
         description = "RLS (group_session_access: leaders and practice admins) enabled on %s"
+    elif table_name in (MERGES, MOVES):
+        statements.extend(ledger_policy_statements(schema_name, table_name))
+        description = "RLS (client merge ledger: owner, admins, merging clinician) enabled on %s"
     elif table_name == "compliance_documents":
         # compliance_documents owns rows directly via
         # ``uploaded_by_user_id`` — but the column isn't literally
