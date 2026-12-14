@@ -39,6 +39,7 @@ _LEDGER_POLICIES = (
     "rls_client_merge_read",
     "rls_client_merge_insert",
     "rls_client_merge_update",
+    "rls_client_merge_close",
     "rls_client_merge_moves_read",
     "rls_client_merge_moves_insert",
     "rls_client_merge_moves_delete",
@@ -75,7 +76,8 @@ def ledger_policy_statements(schema_name: str, table_name: str) -> list[str]:
 
     A merge is made by the owner, an admin, or a clinician primary on both
     records, in their own name. Its row is read by them and by anyone with
-    access to the record that stayed. Nobody deletes it; the moves under it are
+    access to the record that stayed, who may also close its undo when a claim
+    goes out. Nobody deletes it; the moves under it are
     written only while it is moving and deleted only by the owner or an admin
     (the prune job arms the owner).
     """
@@ -96,6 +98,11 @@ def ledger_policy_statements(schema_name: str, table_name: str) -> list[str]:
             f"WITH CHECK ({mine} AND ({owner_or_admin} OR ({primary_on_both})))",
             f"CREATE POLICY rls_client_merge_update ON {qualified} FOR UPDATE "
             f"USING ({owner_or_admin} OR {mine}) WITH CHECK ({owner_or_admin} OR {mine})",
+            # Whoever sends a claim for the client closes undo, and can do nothing else here.
+            f"CREATE POLICY rls_client_merge_close ON {qualified} FOR UPDATE "
+            f"USING (state = 'done' AND undo_closed_at IS NULL AND {survivor_access}) "
+            f"WITH CHECK (state = 'done' AND undo_closed_reason = 'claim_submitted' "
+            f"AND undo_closed_at IS NOT NULL AND {survivor_access})",
         ]
         return statements
     parent = f"SELECT 1 FROM {schema_name}.{MERGES} m WHERE m.id = {qualified}.merge_id"  # noqa: S608

@@ -1,0 +1,256 @@
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""Merging two client records moves every row, and undo puts every row back.
+
+Two charts held by different clinicians, each with a row in every table the
+merge registry names, are merged by the practice owner (who holds no grant on
+either) and then unmerged. The before and after pictures are read as the
+superuser, so a row the merge failed to reach shows up instead of hiding
+behind row security.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+from tests_integration.database.patient_rows import seed_patient_row
+from tests_integration.database.rls_row_synth import Owner, Synthesizer, load_catalog
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from sqlalchemy.engine import Engine
+
+_db_url = os.environ.get("DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(
+    not _db_url or os.environ.get("DATABASE_BACKEND") != "postgres",
+    reason="PostgreSQL not configured. Set DATABASE_URL and DATABASE_BACKEND=postgres.",
+)
+
+#: Columns a merge or undo changes on purpose and does not put back.
+_NOT_COMPARED = {
+    "patients": {"updated_at"},
+    "companion_sessions": {"revoked_at"},
+    "companion_auth_challenges": {"consumed"},
+    "portal_known_browsers": {"revoked_at", "revoked_by"},
+}
+
+
+class World:
+    def __init__(self, schema: str, owner: str, a: str, b: str, x: str, y: str) -> None:
+        self.schema, self.owner, self.a, self.b = schema, owner, a, b
+        #: X is the older chart (A's), Y the newer one (B's).
+        self.x, self.y = x, y
+
+
+@pytest.fixture(scope="module")
+def superuser() -> Iterator[Engine]:
+    url = os.environ.get("INTEGRATION_SUPERUSER_DATABASE_URL")
+    if not url:
+        pytest.skip("INTEGRATION_SUPERUSER_DATABASE_URL is not set")
+    eng = create_engine(url)
+    yield eng
+    eng.dispose()
+
+
+def _session_as(engine: Engine, schema: str, user: str) -> Session:
+    from app.db import arm_current_user_id, set_tenant_schema
+
+    session = Session(engine)
+    set_tenant_schema(session, schema)
+    arm_current_user_id(session, user)
+    return session
+
+
+def _registry_tables() -> list[str]:
+    from app.patients.merge_registry import client_columns
+
+    return sorted({c.table for c in client_columns()})
+
+
+def _seed_everything(
+    engine: Engine, schema: str, user: str, *, created: datetime, shared: dict[str, dict]
+) -> str:
+    """A chart held by *user* with one row in every registry table; returns its id.
+
+    Parent rows that name no client go in *shared* and are reused by the next
+    chart, so both charts hang off the same groups, packets and runs.
+    """
+    with _session_as(engine, schema, user) as s:
+        pid = seed_patient_row(s, user)
+        s.execute(
+            text("UPDATE patients SET created_at = :c WHERE id = CAST(:p AS uuid)"),
+            {"c": created, "p": pid},
+        )
+        catalog = load_catalog(s, schema)
+        synth = Synthesizer(s, schema, Owner(user_id=user, patient_id=pid), catalog)
+        for parent, key in (("patients", "id"), ("patient_clinicians", "patient_id")):
+            existing = f'SELECT * FROM "{schema}"."{parent}" WHERE "{key}" = :p'  # noqa: S608
+            synth.rows[parent] = dict(s.execute(text(existing), {"p": pid}).mappings().one())
+        synth.rows.update(shared)
+        failed = []
+        for table in _registry_tables():
+            savepoint = s.begin_nested()
+            try:
+                synth.row_for(table)
+                savepoint.commit()
+            except Exception as exc:  # noqa: BLE001 — reported below by table
+                savepoint.rollback()
+                failed.append(f"{table}: {str(exc).splitlines()[0]}")
+        assert not failed, "could not seed:\n  " + "\n  ".join(failed)
+        s.commit()
+        for table, row in synth.rows.items():
+            if "patient_id" not in row and table != "patients":
+                shared.setdefault(table, row)
+    return pid
+
+
+@pytest.fixture(scope="module")
+def world(engine: Engine) -> Iterator[World]:
+    from app.db.provisioning import create_practice_schema
+
+    schema = f"practice_merge_db_{uuid.uuid4().hex[:8]}"
+    create_practice_schema(engine, schema)
+    practice_id = f"merge-db-{uuid.uuid4().hex[:8]}"
+    owner, a, b = (str(uuid.uuid4()) for _ in range(3))
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO platform.practices (id, name, schema_name, owner_email,"
+                " owner_user_id, product, status, is_active, created_at)"
+                " VALUES (:id, 'Merge DB', :schema, :email, CAST(:owner AS uuid), 'pablo',"
+                " 'active', TRUE, now())"
+            ),
+            {"id": practice_id, "schema": schema, "owner": owner, "email": f"{owner}@example.com"},
+        )
+        for user in (a, b):
+            conn.execute(
+                text(
+                    "INSERT INTO platform.users (id, email, name, created_at, status,"
+                    " is_platform_admin, chat_quality_review_opt_in,"
+                    " session_notes_quality_review_opt_in, inbox_quality_review_opt_in)"
+                    " VALUES (CAST(:i AS uuid), :e, 'Clinician', now(), 'approved', false,"
+                    " false, false, false)"
+                ),
+                {"i": user, "e": f"{user}@example.com"},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO platform.email_tenant_mappings"
+                    " (email, tenant_id, practice_id, created_at) VALUES (:e, 't', :p, now())"
+                ),
+                {"e": f"{user}@example.com", "p": practice_id},
+            )
+    shared: dict[str, dict] = {}
+    x = _seed_everything(engine, schema, a, created=datetime(2025, 1, 1, tzinfo=UTC), shared=shared)
+    y = _seed_everything(engine, schema, b, created=datetime(2026, 6, 1, tzinfo=UTC), shared=shared)
+    yield World(schema, owner, a, b, x, y)
+    with engine.begin() as conn:
+        conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        conn.execute(
+            text("DELETE FROM platform.email_tenant_mappings WHERE practice_id = :p"),
+            {"p": practice_id},
+        )
+        conn.execute(
+            text("DELETE FROM platform.users WHERE id IN (CAST(:a AS uuid), CAST(:b AS uuid))"),
+            {"a": a, "b": b},
+        )
+        conn.execute(text("DELETE FROM platform.practices WHERE id = :id"), {"id": practice_id})
+
+
+def _snapshot(superuser: Engine, schema: str) -> dict[str, list[str]]:
+    """Every row of every table the merge touches, as sorted JSON text."""
+    picture: dict[str, list[str]] = {}
+    with superuser.connect() as conn:
+        for table in [*_registry_tables(), "patients"]:
+            drop = sorted(_NOT_COMPARED.get(table, ()))
+            rows = conn.execute(
+                text(f'SELECT (to_jsonb(t) - CAST(:drop AS text[]))::text FROM "{schema}"."{table}" t'),  # noqa: S608
+                {"drop": drop},
+            ).scalars()
+            picture[table] = sorted(rows)
+    return picture
+
+
+def _on(superuser: Engine, schema: str, patient_id: str) -> dict[str, int]:
+    from app.patients.merge_registry import client_columns
+
+    found: dict[str, int] = {}
+    with superuser.connect() as conn:
+        for entry in client_columns():
+            n = conn.execute(
+                text(
+                    f'SELECT count(*) FROM "{schema}"."{entry.table}"'  # noqa: S608
+                    f" WHERE {entry.column} = CAST(:p AS uuid)"
+                ),
+                {"p": patient_id},
+            ).scalar_one()
+            if n:
+                found[f"{entry.table}.{entry.column}"] = int(n)
+    return found
+
+
+def _patient(superuser: Engine, schema: str, patient_id: str) -> dict[str, Any]:
+    with superuser.connect() as conn:
+        return dict(
+            conn.execute(
+                text(f'SELECT * FROM "{schema}".patients WHERE id = CAST(:p AS uuid)'),  # noqa: S608
+                {"p": patient_id},
+            )
+            .mappings()
+            .one()
+        )
+
+
+def test_merge_moves_every_row_and_undo_puts_every_row_back(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    from app.patients.merge import MergeChoices, merge_clients
+    from app.patients.merge_undo import move_stragglers, undo_merge
+
+    with superuser.begin() as conn:
+        conn.execute(
+            text(
+                f'UPDATE "{world.schema}".patients SET allergy_status = \'recorded\','  # noqa: S608
+                " allergies = CAST(:al AS jsonb), email = :e, phi_email_consent = :c"
+                " WHERE id = CAST(:p AS uuid)"
+            ),
+            [
+                {"p": world.x, "al": '["penicillin"]', "e": "old@example.com", "c": False},
+                {"p": world.y, "al": '["latex"]', "e": "new@example.com", "c": True},
+            ],
+        )
+    before = _snapshot(superuser, world.schema)
+    assert _on(superuser, world.schema, world.y), "the seed put nothing on the newer chart"
+
+    with _session_as(engine, world.schema, world.owner) as s:
+        result = merge_clients(
+            s, caller_id=world.owner, first_id=world.y, second_id=world.x, choices=MergeChoices()
+        )
+        s.commit()
+        move_stragglers(s, result.merge_id)
+        s.commit()
+    assert (result.survivor_id, result.merged_id) == (world.x, world.y)
+    assert _on(superuser, world.schema, world.y) == {}
+    away = _patient(superuser, world.schema, world.y)
+    assert str(away["merged_into_id"]) == world.x
+    assert away["deleted_at"] is not None
+    assert away["merged_at"] == away["deleted_at"]
+    kept = _patient(superuser, world.schema, world.x)
+    assert sorted(kept["allergies"]) == ["latex", "penicillin"]
+    assert (kept["email"], kept["phi_email_consent"]) == ("new@example.com", True)
+
+    with _session_as(engine, world.schema, world.owner) as s:
+        undone = undo_merge(s, merge_id=result.merge_id, caller_id=world.owner)
+        s.commit()
+    assert undone.skipped == {}
+    after = _snapshot(superuser, world.schema)
+    changed = {t: (before[t], after[t]) for t in before if before[t] != after[t]}
+    assert not changed, f"undo left {sorted(changed)} different"

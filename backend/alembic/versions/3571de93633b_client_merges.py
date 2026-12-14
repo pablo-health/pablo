@@ -104,6 +104,7 @@ def upgrade() -> None:
             column_name VARCHAR(63)  NOT NULL,
             kind        VARCHAR(8)   NOT NULL,
             before      JSONB,
+            after       JSONB,
             CONSTRAINT ck_client_merge_moves_kind
                 CHECK (kind IN ('moved', 'updated', 'deleted', 'inserted')),
             CONSTRAINT uq_client_merge_moves_seq UNIQUE (merge_id, seq)

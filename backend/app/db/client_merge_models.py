@@ -101,4 +101,7 @@ class ClientMergeMoveRow(Base):
     pk: Mapped[dict] = mapped_column(JSONB, nullable=False)
     column_name: Mapped[str] = mapped_column(String(63), nullable=False)
     kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    #: The old values, or the whole row for a deleted one.
     before: Mapped[dict | None] = mapped_column(JSONB)
+    #: What an update wrote, so undo restores only values nobody has edited since.
+    after: Mapped[dict | None] = mapped_column(JSONB)
