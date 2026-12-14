@@ -1,0 +1,356 @@
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""A group session's notes on the real stack under row-level security.
+
+What each test would catch: a member signed without a session row of their own,
+or with the room in its transcript; a held-back member signed anyway; a note or
+summary naming another member getting signed; "a different person" asked again;
+a drafter handed another member's lines; risk content drafted or signed unread;
+and a note written before the session ended or by someone who does not lead it.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import TYPE_CHECKING
+
+import pytest
+from app.services.group_note_hooks import (
+    MemberDraftRequest,
+    MemberLines,
+    get_group_note_drafter_registry,
+)
+from sqlalchemy import text
+
+from tests_integration.api import test_group_session_routes as run
+from tests_integration.api import test_patient_clinicians_routes as practice
+from tests_integration.api.test_coverage import _scoped
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy.engine import Engine
+
+pytestmark = practice.pytestmark
+tenant_schema = practice.tenant_schema
+acting = practice.acting
+_OWNER, _A, _C = practice._OWNER, practice._A, practice._C
+
+_SUMMARY = {"topics": "Sleep and worry", "exercises": "Box breathing", "plan": "Keep a log"}
+_SIGNER = {"signer_name": "Avery Ashworth", "signer_credentials": "LCSW"}
+
+
+@pytest.fixture(autouse=True)
+def _no_drafter() -> Iterator[None]:
+    get_group_note_drafter_registry().clear()
+    yield
+    get_group_note_drafter_registry().clear()
+
+
+def _client(
+    engine: Engine, schema: str, first: str, last: str, preferred: str | None = None
+) -> str:
+    """A new client of A's."""
+    pid = str(uuid.uuid4())
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        conn.execute(
+            text(
+                "INSERT INTO patients (id, first_name, last_name, preferred_name, "
+                "first_name_lower, last_name_lower, status, session_count, created_at, "
+                "updated_at) VALUES (CAST(:p AS uuid), :f, :l, :n, lower(:f), lower(:l), "
+                "'active', 0, now(), now())"
+            ),
+            {"p": pid, "f": first, "l": last, "n": preferred},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                "VALUES (CAST(:p AS uuid), :u, :u, 'primary')"
+            ),
+            {"p": pid, "u": _A},
+        )
+    return pid
+
+
+def _ended(
+    api: TestClient, acting: dict[str, str], hour: int, marks: dict[str, str], **group: object
+) -> str:
+    """A meeting of a group A leads, run with *marks* and ended; its notes path."""
+    path = run._meeting(api, acting, hour, list(marks))
+    if group:
+        assert api.patch(f"/api/groups/{path.split('/')[3]}", json=group).status_code == 200
+    api.post(f"{path}/start")
+    for pid, status in marks.items():
+        assert api.put(f"{path}/attendance/{pid}", json={"status": status}).status_code == 200
+    assert api.post(f"{path}/end").status_code == 200
+    return f"{path}/notes"
+
+
+def _lines(participation: str, response: str = "Engaged", plan: str = "Next week") -> dict:
+    return {"participation": participation, "response": response, "plan": plan}
+
+
+def _member(view: dict, pid: str) -> dict:
+    return next(m for m in view["members"] if m["patient_id"] == pid)
+
+
+def _save(api: TestClient, notes: str, pid: str, body: dict) -> dict:
+    response = api.put(f"{notes}/members/{pid}", json=body)
+    assert response.status_code == 200, response.text
+    return _member(response.json(), pid)
+
+
+def _sign(api: TestClient, notes: str, *pids: str) -> object:
+    return api.post(f"{notes}/sign", json={"patient_ids": list(pids), **_SIGNER})
+
+
+def _sessions(engine: Engine, schema: str, notes: str) -> dict[str, tuple]:
+    """Each member's session row for this meeting: (type, transcript, note signed)."""
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        rows = conn.execute(
+            text(
+                "SELECT s.patient_id, s.session_type, s.transcript, n.content, "
+                "n.finalized_at IS NOT NULL FROM therapy_sessions s "
+                "JOIN notes n ON n.session_id = s.id WHERE s.group_session_id = CAST(:g AS uuid)"
+            ),
+            {"g": notes.split("/")[5]},
+        )
+        return {str(r[0]): tuple(r[1:]) for r in rows}
+
+
+def _error(response: object) -> tuple[int, str]:
+    return response.status_code, response.json()["error"]["code"]  # type: ignore[attr-defined]
+
+
+class TestSigning:
+    def test_signs_the_chosen_members_each_into_their_own_session(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        now, later, away = (_client(engine, tenant_schema, n, "Ng") for n in ("Ira", "Jo", "Kai"))
+        notes = _ended(api, acting, 9, {now: "present", later: "late", away: "absent"})
+        assert api.put(f"{notes}/summary", json=_SUMMARY).status_code == 200
+        first = _save(api, notes, now, _lines("Shared a worry log"))
+        # With no drafter the note is the leader's lines, word for word.
+        assert {k: first[k] for k in ("participation", "response", "plan")} == _lines(
+            "Shared a worry log"
+        )
+        draft = _save(api, notes, later, _lines("Listened, joined late"))
+        # The draft is signed from its session, where the name check guards it.
+        alone = api.post(f"/api/notes/{draft['note_id']}/sign", json=_SIGNER)
+        assert _error(alone) == (409, "SIGN_FROM_GROUP_SESSION")
+        refused = _sign(api, notes, away)
+        assert _error(refused) == (422, "NOT_ATTENDING")
+
+        signed = _sign(api, notes, now)
+        assert signed.status_code == 200, signed.text
+        view = signed.json()
+        assert view["summary"]["status"] == "signed"
+        assert (_member(view, now)["signed"], _member(view, later)["signed"]) == (True, False)
+        rows = _sessions(engine, tenant_schema, notes)
+        assert list(rows) == [now]
+        session_type, transcript, content, finalized = rows[now]
+        assert (session_type, transcript["content"], finalized) == ("group", "", True)
+        assert content["group"]["group_summary"] == (
+            "Topics: Sleep and worry\nExercises: Box breathing\nPlan: Keep a log"
+        )
+        assert content["member"]["participation"] == "Shared a worry log"
+
+        locked = api.put(f"{notes}/summary", json=_SUMMARY | {"plan": "Changed"})
+        assert _error(locked) == (409, "SUMMARY_SIGNED")
+        assert _error(_sign(api, notes, now)) == (422, "NOTE_ALREADY_SIGNED")
+
+        assert _sign(api, notes, later).status_code == 200
+        assert set(_sessions(engine, tenant_schema, notes)) == {now, later}
+        signed_audit = practice._audit(engine, tenant_schema, _A, "note_signed", later)
+        assert [r["changes"]["group_session_id"] for r in signed_audit] == [notes.split("/")[5]]
+
+    def test_an_education_member_with_no_lines_gets_the_attendance_line(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Lou", "Ng")
+        notes = _ended(api, acting, 10, {pid: "late"}, kind="education")
+        assert _error(_sign(api, notes, pid)) == (422, "SUMMARY_EMPTY")
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        assert _sign(api, notes, pid).status_code == 200
+        content = _sessions(engine, tenant_schema, notes)[pid][2]
+        assert content["member"] == {"participation": "Arrived late.", "response": "", "plan": ""}
+
+    def test_a_therapy_member_needs_lines(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Mo", "Ng")
+        notes = _ended(api, acting, 11, {pid: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        refused = _sign(api, notes, pid)
+        assert _error(refused) == (422, "MEMBER_NOTE_MISSING")
+        assert _sessions(engine, tenant_schema, notes) == {}
+
+
+class TestNameCheck:
+    def test_names_block_signing_until_replaced_or_said_to_be_someone_else(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        ann = _client(engine, tenant_schema, "Ann", "Lee", "Annie")
+        bo = _client(engine, tenant_schema, "Bo", "Park")
+        away = _client(engine, tenant_schema, "Cyd", "Diaz")
+        notes = _ended(api, acting, 12, {ann: "present", bo: "present", away: "excused"})
+
+        named = api.put(f"{notes}/summary", json=_SUMMARY | {"topics": "PARK's question; cyd"})
+        assert named.json()["summary"]["names_found"] == ["Park", "Cyd"]
+        mine = _save(api, notes, ann, _lines("Annie spoke of Bo and of diaz", plan="See LEE"))
+        # Her own names are hers to use; every other member's, absent or not, is flagged.
+        assert mine["names_found"] == ["Bo", "Diaz"]
+        theirs = _save(api, notes, bo, _lines("Agreed with Lee"))
+        assert theirs["names_found"] == ["Lee"]
+
+        summary_refused = _sign(api, notes, ann)
+        assert _error(summary_refused) == (422, "SUMMARY_NAMES_MEMBER")
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        refused = _sign(api, notes, bo, ann)
+        assert _error(refused) == (422, "NOTE_NAMES_MEMBER")
+        assert refused.json()["error"]["details"]["patient_id"] == bo
+        assert _sessions(engine, tenant_schema, notes) == {}
+
+        other = api.post(
+            f"{notes}/members/{ann}/names", json={"name": "bo", "resolution": "different_person"}
+        )
+        assert other.status_code == 200, other.text
+        assert _member(other.json(), ann)["different_person"] == ["Bo"]
+        # Saved again, the confirmed name is not asked about again.
+        again = _save(api, notes, ann, _lines("Annie spoke of Bo and of diaz", plan="See LEE"))
+        assert (again["names_found"], again["different_person"]) == (["Diaz"], ["Bo"])
+        replaced = api.post(
+            f"{notes}/members/{ann}/names", json={"name": "Diaz", "resolution": "replace"}
+        )
+        fixed = _member(replaced.json(), ann)
+        assert fixed["participation"] == "Annie spoke of Bo and of a group member"
+        assert fixed["names_found"] == []
+        unflagged = api.post(
+            f"{notes}/members/{ann}/names", json={"name": "Park", "resolution": "replace"}
+        )
+        assert _error(unflagged) == (404, "NAME_NOT_FLAGGED")
+        api.post(f"{notes}/members/{bo}/names", json={"name": "Lee", "resolution": "replace"})
+
+        assert _sign(api, notes, ann, bo).status_code == 200
+        assert set(_sessions(engine, tenant_schema, notes)) == {ann, bo}
+        saved = practice._audit(engine, tenant_schema, _A, "group_note_saved", ann)
+        resolutions = [r["changes"].get("name_resolution") or "" for r in saved]
+        assert sorted(resolutions) == ["", "", "different_person", "replace"]
+
+
+class _Recorder:
+    def __init__(self, answer: MemberLines | None) -> None:
+        self.answer = answer
+        self.requests: list[MemberDraftRequest] = []
+
+    def __call__(self, request: MemberDraftRequest) -> MemberLines | None:
+        self.requests.append(request)
+        return self.answer
+
+
+class TestDrafting:
+    def test_a_drafter_sees_one_members_lines_and_nothing_of_the_others(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        ida = _client(engine, tenant_schema, "Ida", "Fox")
+        uma = _client(engine, tenant_schema, "Uma", "Roy")
+        notes = _ended(api, acting, 13, {ida: "present", uma: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        drafted = MemberLines("Took part fully", "Calmer by the end", "Practise daily")
+        drafter = _Recorder(drafted)
+        get_group_note_drafter_registry().register(drafter)
+
+        _save(api, notes, ida, _lines("ida-only line", "ida response", "ida plan"))
+        note = _save(api, notes, uma, _lines("uma-only line", "uma response", "uma plan"))
+        assert {k: note[k] for k in ("participation", "response", "plan")} == vars(drafted)
+
+        first, second = drafter.requests
+        assert first.lines == MemberLines("ida-only line", "ida response", "ida plan")
+        assert second.lines == MemberLines("uma-only line", "uma response", "uma plan")
+        assert second.summary.topics == "Sleep and worry"
+        assert second.leader_name == "Avery Ashworth"
+        assert second.practice_schema == tenant_schema
+        for request, other in ((first, "uma"), (second, "ida")):
+            seen = repr(request)
+            assert other not in seen.lower()
+            assert ida not in seen
+            assert uma not in seen
+            assert set(vars(request)) == {"practice_schema", "summary", "lines", "leader_name"}
+
+    def test_a_drafter_that_declines_or_fails_keeps_the_lines(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Gil", "Fox")
+        notes = _ended(api, acting, 14, {pid: "present"})
+        get_group_note_drafter_registry().register(_Recorder(None))
+        assert _save(api, notes, pid, _lines("As said"))["participation"] == "As said"
+
+        def _broken(_request: MemberDraftRequest) -> MemberLines | None:
+            raise RuntimeError
+
+        get_group_note_drafter_registry().register(_broken)
+        assert _save(api, notes, pid, _lines("Still as said"))["participation"] == "Still as said"
+
+    def test_risk_lines_are_not_drafted_and_wait_for_the_leaders_own_words(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        risk = _client(engine, tenant_schema, "Pat", "Fox")
+        calm = _client(engine, tenant_schema, "Rae", "Fox")
+        notes = _ended(api, acting, 15, {risk: "present", calm: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        drafter = _Recorder(MemberLines("Drafted", "Drafted", "Drafted"))
+        get_group_note_drafter_registry().register(drafter)
+
+        held = _save(api, notes, risk, _lines("Spoke of wanting to hurt themselves"))
+        assert (held["left_for_leader"], held["participation"]) == (
+            True,
+            "Spoke of wanting to hurt themselves",
+        )
+        _save(api, notes, calm, _lines("Quiet"))
+        assert [r.lines.participation for r in drafter.requests] == ["Quiet"]
+
+        refused = _sign(api, notes, calm, risk)
+        assert _error(refused) == (422, "NOTE_LEFT_FOR_LEADER")
+        assert refused.json()["error"]["details"]["patient_id"] == risk
+        assert _sign(api, notes, calm).status_code == 200
+
+        own = "Disclosed thoughts of self-harm; safety plan reviewed with the leader"
+        written = _save(api, notes, risk, _lines(own) | {"as_written": True})
+        assert (written["left_for_leader"], written["participation"]) == (False, own)
+        assert len(drafter.requests) == 1
+        assert _sign(api, notes, risk).status_code == 200
+
+
+class TestWhoMayWrite:
+    def test_only_a_leader_writes_and_only_after_the_session_ends(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Sol", "Fox")
+        path = run._meeting(api, acting, 16, [pid])
+        early = api.put(f"{path}/notes/members/{pid}", json=_lines("Too soon"))
+        assert _error(early) == (409, "SESSION_NOT_ENDED")
+        api.post(f"{path}/start")
+        api.put(f"{path}/attendance/{pid}", json={"status": "present"})
+        api.post(f"{path}/end")
+
+        acting["id"] = _OWNER
+        assert _error(api.get(f"{path}/notes")) == (403, "CALLER_NOT_LEADER")
+        gid = path.split("/")[3]
+        for target in (path, f"/api/groups/{gid}/sessions/{uuid.uuid4()}"):
+            acting["id"] = _C
+            notes = f"{target}/notes"
+            attempts = (
+                api.get(notes),
+                api.put(f"{notes}/summary", json=_SUMMARY),
+                api.put(f"{notes}/members/{pid}", json=_lines("Not theirs")),
+                api.post(
+                    f"{notes}/members/{pid}/names", json={"name": "Sol", "resolution": "replace"}
+                ),
+                _sign(api, notes, pid),
+            )
+            assert [r.status_code for r in attempts] == [404] * 5
+        acting["id"] = _A
+        assert api.get(f"{path}/notes").json()["members"][0]["note_id"] is None

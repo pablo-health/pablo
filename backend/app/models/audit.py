@@ -645,8 +645,7 @@ class AuditAction(StrEnum):
     PATIENT_CLINICIAN_ADDED = "patient_clinician_added"
     PATIENT_CLINICIAN_REMOVED = "patient_clinician_removed"
     PATIENT_TRANSFERRED = "patient_transferred"
-    # Groups (``app.routes.groups``). MEMBER_*, ACCESS_*, ATTENDANCE_* are per client; ACCESS_*
-    # is a leader's grant the group gave or ended. Ids only.
+    # Groups, ids only. MEMBER_*, ACCESS_* (a leader's grant), ATTENDANCE_*, NOTE_* are per client.
     GROUP_VIEWED = "group_viewed"
     GROUP_CREATED = "group_created"
     GROUP_UPDATED = "group_updated"
@@ -656,6 +655,7 @@ class AuditAction(StrEnum):
     GROUP_ACCESS_GRANTED = "group_access_granted"
     GROUP_ACCESS_ENDED = "group_access_ended"
     GROUP_ATTENDANCE_MARKED = "group_attendance_marked"
+    GROUP_NOTE_SAVED = "group_note_saved"
 
     # Homework. VIEWED is a clinician opening a client's homework; ADDED is
     # one the clinician wrote by hand; WITHDRAWN is one taken back;

@@ -127,6 +127,7 @@ class TestBuiltinDefinitions:
             "birp",
             "dap",
             "girp",
+            "group_progress",
             "intake",
             "medications",
             "meeting_summary",
@@ -151,7 +152,7 @@ class TestBuiltinDefinitions:
         register_builtin_note_types(registry)
         register_builtin_note_types(registry)
 
-        assert len(registry.keys()) == 13
+        assert len(registry.keys()) == 14
 
     def test_alias_keys_are_not_registered(self) -> None:
         """The bundler's alternate keys are recognised on read, not registered

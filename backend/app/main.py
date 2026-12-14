@@ -83,6 +83,7 @@ from .routes import (
     ehr_routes,
     eligibility_refresh,
     good_faith_estimates,
+    group_notes,
     groups,
     homework,
     ical_sync,
@@ -388,6 +389,7 @@ app.include_router(practice_admins.router)
 app.include_router(practice_members.router)
 app.include_router(patient_clinicians.router)
 app.include_router(groups.router)
+app.include_router(group_notes.router)
 app.include_router(practice_invites.router)
 app.include_router(practice_invites.invitee_router)
 # The single-VM install's update notice; answers 404 unless SELF_UPDATE_ENABLED.
