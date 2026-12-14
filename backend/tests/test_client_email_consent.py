@@ -110,7 +110,9 @@ class TestTheWording:
         v1 = documents.published_titled(EMAIL_CONSENT.title)
         assert v1 is not None
         draft = documents.new_version(str(v1["id"]))
-        documents.update_draft(str(draft["id"]), title="Consent to email", body_markdown="New words.")
+        documents.update_draft(
+            str(draft["id"]), title="Consent to email", body_markdown="New words."
+        )
         documents.publish(str(draft["id"]), STAFF)
 
         wording = email_consent_wording(documents)
