@@ -101,6 +101,7 @@ from ..services.google_calendar_service import (
 )
 from ..services.slot_link_booking import SlotTakenError, book_slot_link, is_slot_gone, slot_window
 from ..settings import get_settings
+from ..undo_window import UNDO_WINDOW_DAYS
 from ..utcnow import utc_now
 from ._booking_hold import mint_token, promote_pending_patient, release_the_loser, token_digest
 from .scheduling import (
@@ -1116,7 +1117,11 @@ def confirm_public_booking(
             appointment_type_id=ctx.appointment_type.id,
         )
         still_free = any(s.start == _slot_start_iso(appt) for s in _public_slots(result.slots))
-        restored = patient_repo.restore(appt.patient_id, ctx.link.user_id) if still_free else None
+        restored = (
+            patient_repo.restore(appt.patient_id, ctx.link.user_id, window_days=UNDO_WINDOW_DAYS)
+            if still_free
+            else None
+        )
         if not still_free or restored is None:
             raise ConflictError(_SLOT_TAKEN)
         try:
