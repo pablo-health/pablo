@@ -29,12 +29,12 @@ from ..models.scheduling import (
     UnmatchedEvent,
 )
 from ..repositories import (
-    get_appointment_repository as _appt_repo_factory,
-)
-from ..repositories import (
     PatientRepository,
     get_external_calendar_event_repository,
     get_user_repository,
+)
+from ..repositories import (
+    get_appointment_repository as _appt_repo_factory,
 )
 from ..repositories import (
     get_ical_sync_config_repository as _config_repo_factory,

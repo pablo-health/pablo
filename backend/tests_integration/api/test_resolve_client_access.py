@@ -13,13 +13,10 @@ Run: ``make test-integration``.
 
 from __future__ import annotations
 
-import base64
-import os
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-import pytest
 from sqlalchemy import text
 
 from tests_integration.api.test_cross_clinician_path_body_mismatch import (
@@ -33,26 +30,20 @@ from tests_integration.api.test_cross_clinician_path_body_mismatch import (
     pytestmark,  # noqa: F401 -- read by pytest
     seed,  # noqa: F401 -- a fixture, used by name
     tenant_schema,  # noqa: F401 -- a fixture, used by name
-    world,  # noqa: F401 -- a fixture, used by name
+)
+from tests_integration.api.test_cross_clinician_path_body_mismatch import (
+    world as _world_fixture,
+)
+from tests_integration.api.test_google_calendar_disconnect_api import (
+    # The key an answered title is remembered under; unset, every answer 500s.
+    _encryption_key,  # noqa: F401 -- an autouse fixture
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from httpx import Response
 
 _FEED = "sessions_health"
-
-
-@pytest.fixture(autouse=True)
-def _answer_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """The key an answered title is remembered under; unset, every answer 500s."""
-    from app.settings import get_settings
-
-    monkeypatch.setenv("GOOGLE_CALENDAR_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
+world = _world_fixture
 
 
 def _open_feed_event(w: _World, who: str, identifier: str, days: int) -> str:
