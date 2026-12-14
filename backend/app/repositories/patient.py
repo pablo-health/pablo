@@ -202,8 +202,9 @@ class PatientRepository(ABC):
         """One page of archived (soft-deleted) patients and the total count.
 
         Returns ``(patient, deleted_at)`` pairs, sorted by name, for every
-        soft-deleted patient the caller may see; an archived row stays until
-        the hard-purge cron removes it after the audit retention period.
+        soft-deleted patient the caller may see. The hard-purge cron removes
+        an archived row only once it has been archived longer than
+        ``AUDIT_LOG_RETENTION_DAYS``.
         ``deleted_at`` is returned out-of-band because it does not live on the
         ``Patient`` dataclass.
         """

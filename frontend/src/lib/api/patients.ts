@@ -129,10 +129,10 @@ export async function updateAllergies(
 }
 
 /**
- * Archive a patient and their sessions (a soft-delete; the chart is kept
- * and can be reactivated until the retention purge). Backend requires `acknowledged_retention_obligation: true` in the request body
- * (THERAPY-9ig); pass the user's attestation through from the delete
- * archive confirmation.
+ * Archive a patient and their sessions. This is a soft-delete: the chart is
+ * kept for the retention period and can be reactivated any time before then.
+ * The backend requires `acknowledged_retention_obligation: true`; pass the
+ * user's attestation through from the archive confirmation.
  *
  * @param patientId - Patient ID
  * @param acknowledgedRetentionObligation - User attestation that they have
