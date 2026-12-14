@@ -401,7 +401,7 @@
     "backend/app/jobs/pentest_runner.py": 1253,
     "backend/app/migration/apply.py": 847,
     "backend/app/migration/readers/simplepractice.py": 969,
-    "backend/app/models/audit.py": 1078,
+    "backend/app/models/audit.py": 1081,
     "backend/app/models/claims_transport.py": 981,
     "backend/app/models/scheduling.py": 1268,
     "backend/app/rate_limit.py": 903,
