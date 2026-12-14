@@ -23,9 +23,10 @@ from ..api_errors import ForbiddenError, UnprocessableEntityError
 from ..auth.service import require_baa_acceptance
 from ..db import get_db_session
 from ..db.platform_models import PracticeRow
+from ..db.practice_owner import is_owner_or_admin
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
-from ..practice_overview import can_view_practice, read_calendar, read_summary
+from ..practice_overview import read_calendar, read_summary
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
 from .users import _resolve_practice_id_for
@@ -133,7 +134,7 @@ def _viewer(user: User) -> tuple[Session, PracticeRow]:
     db = get_db_session()
     practice_id = _resolve_practice_id_for(user)
     practice = None if practice_id is None else db.get(PracticeRow, practice_id)
-    if practice is None or not can_view_practice(practice, user):
+    if practice is None or not is_owner_or_admin(practice, user):
         raise ForbiddenError(
             "Only the practice owner or a practice admin can see the whole practice",
             code="NOT_PRACTICE_ADMIN",

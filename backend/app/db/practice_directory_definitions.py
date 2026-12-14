@@ -103,7 +103,7 @@ CALENDAR_PATIENT_COLUMNS = ("id", "first_name", "last_name", "deleted_at")
 #: count and add up. It returns no client id.
 SUMMARY_GRANT_COLUMNS = ("patient_id", "user_id", "role", "starts_at", "expires_at")
 SUMMARY_PATIENT_COLUMNS = ("id", "status", "deleted_at")
-SUMMARY_APPOINTMENT_COLUMNS = ("id", "user_id", "start_at", "status")
+SUMMARY_APPOINTMENT_COLUMNS = ("id", "user_id", "patient_id", "start_at", "status")
 SUMMARY_NOTE_COLUMNS = ("session_id", "note_type", "finalized_at", "deleted_at")
 SUMMARY_SESSION_COLUMNS = ("id", "user_id", "session_date", "status", "deleted_at")
 SUMMARY_CLAIM_COLUMNS = ("id", "state", "adjudicated_at")
@@ -362,6 +362,8 @@ _SUMMARY_SQL = """
         UNION ALL
         SELECT a.user_id, 'sessions', NULL, a.status, count(*)
         FROM __SCHEMA__.appointments a
+        JOIN __SCHEMA__.patients p
+          ON p.id = a.patient_id AND p.deleted_at IS NULL
         WHERE a.start_at >= p_start AND a.start_at < p_end
           AND coalesce(current_setting('app.current_user_id', true), '') <> ''
         GROUP BY a.user_id, a.status

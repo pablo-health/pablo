@@ -176,6 +176,8 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_clinician_summary(p_start timestamp w
         UNION ALL
         SELECT a.user_id, 'sessions', NULL, a.status, count(*)
         FROM __TENANT_SCHEMA__.appointments a
+        JOIN __TENANT_SCHEMA__.patients p
+          ON p.id = a.patient_id AND p.deleted_at IS NULL
         WHERE a.start_at >= p_start AND a.start_at < p_end
           AND coalesce(current_setting('app.current_user_id', true), '') <> ''
         GROUP BY a.user_id, a.status

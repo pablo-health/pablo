@@ -4,11 +4,14 @@
 
 One practice: the owner, B (an admin), clinicians A and C, and the outsider,
 a member who is neither owner nor admin and holds nothing. The owner
-co-treats Y, covers V for C, and held a grant on R that has ended.
+co-treats Y, covers V for C, and held a grant on R that has ended. C also
+holds D, a deleted client with a completed visit, and Ina, who is inactive.
 
 What each test would catch: a colleague's client named to an owner with no
 grant on them, or a granted one left unnamed; a covering or ended grant
-read wrongly; cancelled visits or meetings shown or counted; a group shown
+read wrongly; cancelled visits or meetings, or a deleted client's visits,
+shown or counted; an inactive client, a deleted note or session, or a claim
+paid outside the window counted; a group shown
 once per leader or member; a summary count attributed to the wrong
 clinician, or a clinician with nothing left out; a client id or name in the
 summary; anyone but the owner or an admin let in; a window past 62 days.
@@ -69,17 +72,19 @@ class _World:
     meeting: str = ""
 
 
-def _client(conn: Connection, schema: str, primary: str, first_name: str) -> str:
+def _client(
+    conn: Connection, schema: str, primary: str, first_name: str, status: str = "active"
+) -> str:
     pid = str(uuid.uuid4())
     _scoped(conn, schema, primary)
     conn.execute(
         text(
             "INSERT INTO patients (id, first_name, last_name, first_name_lower, "
             "last_name_lower, status, session_count, created_at, updated_at) "
-            "VALUES (CAST(:p AS uuid), :f, 'Client', lower(:f), 'client', 'active', 0, "
+            "VALUES (CAST(:p AS uuid), :f, 'Client', lower(:f), 'client', :st, 0, "
             "now(), now())"
         ),
-        {"p": pid, "f": first_name},
+        {"p": pid, "f": first_name, "st": status},
     )
     _grant(conn, schema, primary, pid, "primary")
     return pid
@@ -123,26 +128,49 @@ def _visit(
 
 
 def _note(
-    conn: Connection, schema: str, clinician: str, pid: str, status: str, *, finalized: bool
+    conn: Connection,
+    schema: str,
+    clinician: str,
+    pid: str,
+    status: str,
+    *,
+    finalized: bool,
+    deleted: str = "",
 ) -> None:
+    """An aged session with one note; ``deleted`` is "note" or "session" to soft-delete it."""
     sid = str(uuid.uuid4())
+    now = datetime.now(UTC)
     _scoped(conn, schema, clinician)
     conn.execute(
         text(
             "INSERT INTO therapy_sessions (id, user_id, patient_id, session_date, "
-            "session_number, status, transcript, created_at) VALUES (CAST(:s AS uuid), "
-            "CAST(:u AS uuid), CAST(:p AS uuid), :d, 1, :st, '{}', now())"
+            "session_number, status, transcript, deleted_at, created_at) VALUES "
+            "(CAST(:s AS uuid), CAST(:u AS uuid), CAST(:p AS uuid), :d, 1, :st, '{}', :del, "
+            "now())"
         ),
-        {"s": sid, "u": clinician, "p": pid, "d": datetime.now(UTC) - _NOTE_AGE, "st": status},
+        {
+            "s": sid,
+            "u": clinician,
+            "p": pid,
+            "d": now - _NOTE_AGE,
+            "st": status,
+            "del": now if deleted == "session" else None,
+        },
     )
     conn.execute(
         text(
             "INSERT INTO notes (id, patient_id, session_id, note_type, content, status, "
-            "author_user_id, restricted, finalized_at, created_at, updated_at) "
+            "author_user_id, restricted, finalized_at, deleted_at, created_at, updated_at) "
             "VALUES (gen_random_uuid(), CAST(:p AS uuid), CAST(:s AS uuid), 'soap', '{}', "
-            "'complete', CAST(:u AS uuid), false, :f, now(), now())"
+            "'complete', CAST(:u AS uuid), false, :f, :del, now(), now())"
         ),
-        {"p": pid, "s": sid, "u": clinician, "f": datetime.now(UTC) if finalized else None},
+        {
+            "p": pid,
+            "s": sid,
+            "u": clinician,
+            "f": now if finalized else None,
+            "del": now if deleted == "note" else None,
+        },
     )
 
 
@@ -154,8 +182,10 @@ def _claim(
     visit: str,
     state: str,
     paid_cents: int = 0,
+    adjudicated_at: datetime | None = None,
 ) -> str:
     """A one-line claim for ``visit``; adjudicated mid-window when anything was paid."""
+    adjudicated = adjudicated_at or (_at(3) if paid_cents else None)
     payer, coverage, claim = (str(uuid.uuid4()) for _ in range(3))
     _scoped(conn, schema, clinician)
     conn.execute(
@@ -190,7 +220,7 @@ def _claim(
             "payer": payer,
             "st": state,
             "paid": paid_cents,
-            "adj": _at(3) if paid_cents else None,
+            "adj": adjudicated,
         },
     )
     conn.execute(
@@ -287,6 +317,8 @@ def world(engine: Engine, schema: str) -> _World:
         c = w.clients
         for name, primary in (("Xan", _A), ("Yara", _A), ("Rory", _A), ("Wren", _C), ("Vik", _C)):
             c[name] = _client(conn, s, primary, name)
+        c["Dee"] = _client(conn, s, _C, "Dee")
+        c["Ina"] = _client(conn, s, _C, "Ina", status="inactive")
         _grant(conn, s, _OWNER, c["Yara"], "co_treating")
         _grant(
             conn,
@@ -315,16 +347,29 @@ def world(engine: Engine, schema: str) -> _World:
             ("r_pending", _A, "Rory", 4, "pending"),
             ("w_no_show", _C, "Wren", 1, "no_show"),
             ("v", _C, "Vik", 2, "confirmed"),
+            ("d_deleted", _C, "Dee", 5, "completed"),
         ):
             v[key] = _visit(conn, s, clinician, c[client], _at(day), status)
+        # Deleting a client soft-deletes their sessions and notes, not their visits.
+        _scoped(conn, s, _C)
+        deleted = conn.execute(
+            text("UPDATE patients SET deleted_at = now() WHERE id = CAST(:p AS uuid)"),
+            {"p": c["Dee"]},
+        )
+        assert deleted.rowcount == 1
 
         _note(conn, s, _A, c["Xan"], "pending_review", finalized=False)
         _note(conn, s, _A, c["Xan"], "pending_review", finalized=True)
         _note(conn, s, _A, c["Yara"], "imported", finalized=False)
+        _note(conn, s, _C, c["Wren"], "pending_review", finalized=False, deleted="note")
+        _note(conn, s, _C, c["Wren"], "pending_review", finalized=False, deleted="session")
 
         _claim(conn, s, _A, c["Xan"], v["x"], "submitted")
         _claim(conn, s, _A, c["Yara"], v["y"], "denied")
         paid = _claim(conn, s, _C, c["Vik"], v["v"], "paid", paid_cents=8000)
+        _claim(
+            conn, s, _C, c["Wren"], v["w_no_show"], "paid", paid_cents=3000, adjudicated_at=_at(-20)
+        )
 
         _charge(conn, s, _A, c["Yara"], visit=v["y"], cents=15000, kind="session")
         _charge(conn, s, _A, c["Yara"], visit=v["y"], cents=7000, kind="session", at=_at(-30))
@@ -377,7 +422,8 @@ class TestCalendar:
         named = {
             i: (b["patient_id"], b["first_name"]) for i, b in blocks.items() if b["patient_id"]
         }
-        # Y by co-treating, V by covering; R's grant has ended, so neither of R's blocks.
+        # D's visit is gone with D. Y is named by co-treating, V by covering; R's grant
+        # has ended, so neither of R's blocks.
         assert named == {v["y"]: (c["Yara"], "Yara"), v["v"]: (c["Vik"], "Vik")}
         assert blocks[v["x"]]["clinician_ids"] == [_A]
         assert blocks[v["x"]]["first_name"] is None
@@ -453,6 +499,8 @@ class TestSummary:
             "denied_claims": 1,
             "collected_cents": 15000,
         }
+        # D is deleted and Ina inactive; D's completed visit is not a session; the
+        # deleted note and session and the claim paid before the window add nothing.
         assert counts(_C) == {
             **zeros,
             "active_clients": 2,

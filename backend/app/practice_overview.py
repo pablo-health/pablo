@@ -7,7 +7,7 @@ Visits, notes, claims and payments are read past the row policies through
 ``practice_calendar`` and ``practice_clinician_summary``
 (``app.db.practice_directory``). Group meetings need no such read: their own
 policy already shows them to the owner and admins. The caller must pass
-:func:`can_view_practice` first; these functions do not check it again.
+``is_owner_or_admin`` first; these functions do not check it again.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from .claims.watchdog import OPEN_STATES
 from .db.group_session_models import GroupLeaderRow, GroupRow, GroupSessionRow
 from .db.platform_models import PlatformUserRow
 from .db.practice_directory import CALENDAR_FUNCTION, SUMMARY_FUNCTION
-from .db.practice_owner import is_owner_or_admin
 from .models.enums import SessionStatus
 from .notes.builtin import NEVER_SIGNED_NOTE_TYPES
 from .payments.balance import COLLECTED_KINDS, MONEY_ARRIVED
@@ -35,21 +34,12 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from .db.platform_models import PracticeRow
-    from .models import User
 
 #: A visit that happened or is booked to; pending, cancelled and no-show are not sessions.
 _SESSION_STATUSES = frozenset({AppointmentStatus.CONFIRMED, AppointmentStatus.COMPLETED})
 #: The grants that put a client on a clinician's caseload; covering and supervising do not.
 _CASELOAD_ROLES = frozenset({"primary", "co_treating"})
 _DENIED = "denied"
-
-
-def can_view_practice(practice: PracticeRow, user: User) -> bool:
-    """Whether ``user`` may see every clinician's calendar and the summary.
-
-    Today: the practice owner or a practice admin.
-    """
-    return is_owner_or_admin(practice, user)
 
 
 @dataclass(frozen=True)
