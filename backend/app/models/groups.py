@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from .notes import NoteSignerFields
+
 Kind = Literal["therapy", "education", "skills"]
 Place = Literal["in_person", "video"]
 AttendanceStatus = Literal["present", "late", "absent", "excused"]
@@ -158,3 +160,69 @@ class RunSession(GroupSession):
     group_name: str
     #: Active members in join order, then anyone marked who has since left.
     members: list[SessionMember]
+
+
+_LINE = Field(default="", max_length=4000)
+
+
+class SummaryRequest(BaseModel):
+    topics: str = _LINE
+    exercises: str = _LINE
+    plan: str = _LINE
+
+
+class MemberLinesRequest(BaseModel):
+    """Took part, Response, Plan. ``as_written`` keeps them as the note, undrafted."""
+
+    participation: str = _LINE
+    response: str = _LINE
+    plan: str = _LINE
+    as_written: bool = False
+
+
+class ResolveNameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    #: "replace" puts "a group member" in its place; "different_person" keeps it.
+    resolution: Literal["replace", "different_person"]
+
+
+class SignGroupNotesRequest(NoteSignerFields):
+    #: The members whose notes are signed now; anyone else is held back.
+    patient_ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+
+
+class GroupSummaryView(BaseModel):
+    topics: str
+    exercises: str
+    plan: str
+    #: draft or signed.
+    status: str
+    #: Members' names found in the summary; signing waits until there are none.
+    names_found: list[str]
+
+
+class MemberNoteView(BaseModel):
+    patient_id: str
+    name: str
+    #: present or late.
+    attendance: str
+    note_id: str | None
+    participation: str
+    response: str
+    plan: str
+    #: Other members' names found in this note.
+    names_found: list[str]
+    #: Names confirmed as someone else, not asked again.
+    different_person: list[str]
+    #: Risk or crisis words: not drafted, and signed only once saved as written.
+    left_for_leader: bool
+    signed: bool
+
+
+class GroupNotesView(BaseModel):
+    group_session_id: str
+    #: summary_and_member_note, or summary_and_attendance (a member's lines are optional).
+    note_shape: str
+    summary: GroupSummaryView
+    #: Present and late members, by name.
+    members: list[MemberNoteView]

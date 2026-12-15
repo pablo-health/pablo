@@ -876,6 +876,7 @@ def seeded_ledger(engine: Engine, tenant_schema: str, patient_a: str) -> Iterato
             amount_cents=amounts["session_unpaid"],
             currency="usd",
             user_id=_CLINICIAN_A,
+            processor_kind="stripe",
         )
         paid = repo.stage_charge(
             patient_id=patient_a,
@@ -883,9 +884,11 @@ def seeded_ledger(engine: Engine, tenant_schema: str, patient_a: str) -> Iterato
             amount_cents=amounts["session_paid"],
             currency="usd",
             user_id=_CLINICIAN_A,
+            processor_kind="other",
         )
         repo.commit()
-        repo.close_charge(paid.id, status="succeeded", status_detail=None)
+        closed = repo.close_charge(paid.id, status="succeeded", status_detail=None)
+        assert closed.processor_kind == "other"
 
         # A copay is taken at the door, so it names how — and the two
         # collecting rows in this fixture deliberately use different methods,

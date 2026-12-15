@@ -11,6 +11,8 @@ recognise a code, not to reproduce the code set.
 The same list is offered as suggestions in the browser
 (``frontend/src/lib/serviceCodes.ts``); ``test_service_codes.py`` fails when
 the two disagree. A code not listed here prints as the code alone.
+
+:data:`NEW_PATIENT_CODES` lists the codes billed only for a new patient.
 """
 
 from __future__ import annotations
@@ -49,3 +51,31 @@ def describe_service_code(code: str | None) -> str | None:
     if not code:
         return None
     return COMMON_SERVICE_CODES.get(code.strip().upper())
+
+
+#: New-patient codes, each with its established-patient pair. A payer does
+#: not pay the new-patient code for someone the practice saw in the last
+#: three years. Therapy codes (90791, 90832-90838) have no such split.
+NEW_PATIENT_CODES: dict[str, str] = {
+    # Office or other outpatient visit, by level of medical decision making.
+    "99202": "99212",
+    "99203": "99213",
+    "99204": "99214",
+    "99205": "99215",
+    # Home or residence visit, as revised in 2023 (99343 was deleted then).
+    "99341": "99347",
+    "99342": "99348",
+    "99344": "99349",
+    "99345": "99350",
+    # Preventive medicine visit, by age band.
+    "99381": "99391",
+    "99382": "99392",
+    "99383": "99393",
+    "99384": "99394",
+    "99385": "99395",
+    "99386": "99396",
+    "99387": "99397",
+    # Eye exam, intermediate and comprehensive.
+    "92002": "92012",
+    "92004": "92014",
+}

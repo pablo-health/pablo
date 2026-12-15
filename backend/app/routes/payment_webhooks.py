@@ -207,6 +207,7 @@ async def receive_payment_event(
     applied: ChargeApply = apply_charge_outcome(
         schema_name=schema_name,
         kind=kind,
+        processor_kind=processor.kind,
         payment_intent_id=payment_intent_id,
         new_status=update.new_status,
         status_detail=update.status_detail,

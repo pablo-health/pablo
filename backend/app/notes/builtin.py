@@ -272,6 +272,34 @@ PSYCHOTHERAPY_DEFINITION = NoteTypeDefinition(
 )
 
 
+GROUP_PROGRESS_DEFINITION = NoteTypeDefinition(
+    key="group_progress",
+    label="Group progress note",
+    description=(
+        "One member's note from a group session: the group's shared summary, "
+        "then how this member took part, responded and what comes next."
+    ),
+    tier="core",
+    reads_chart=False,
+    sections=(
+        NoteSectionDef(
+            key="group",
+            label="Group session",
+            fields=(NoteFieldDef(key="group_summary", label="Group summary", kind="text"),),
+        ),
+        NoteSectionDef(
+            key="member",
+            label="This member",
+            fields=(
+                NoteFieldDef(key="participation", label="Took part", kind="text"),
+                NoteFieldDef(key="response", label="Response", kind="text"),
+                NoteFieldDef(key="plan", label="Plan", kind="text"),
+            ),
+        ),
+    ),
+)
+
+
 BUILTIN_NOTE_DEFINITIONS: tuple[NoteTypeDefinition, ...] = (
     SOAP_DEFINITION,
     NARRATIVE_DEFINITION,
@@ -284,6 +312,7 @@ BUILTIN_NOTE_DEFINITIONS: tuple[NoteTypeDefinition, ...] = (
     TREATMENT_PLAN_DEFINITION,
     SAFETY_PLAN_DEFINITION,
     MEDICATIONS_DEFINITION,
+    GROUP_PROGRESS_DEFINITION,
 )
 
 # Every type a practice defines is signed and shows clinical labels, so the

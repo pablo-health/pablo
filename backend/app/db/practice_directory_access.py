@@ -11,6 +11,7 @@ from .practice_directory_definitions import (
     _DEFINERS,
     _POLICY,
     DIRECTORY_ROLE,
+    POLICY_READS,
     _Definer,
 )
 
@@ -59,6 +60,13 @@ def apply_practice_directory_access(db: Session | Connection, schema: str) -> No
             )
         )
 
+    for table, columns in POLICY_READS:
+        # Absent while an earlier revision runs this pass; the one that grants it runs later.
+        if granted := _existing_columns(db, schema, table, columns):
+            db.execute(
+                text(f"GRANT SELECT ({', '.join(granted)}) ON {schema}.{table} TO {DIRECTORY_ROLE}")
+            )
+
     for definer, owner in present:
         _pin_search_path(db, schema, owner, definer)
 
@@ -89,7 +97,7 @@ def directory_access_sql(schema: str) -> str:
     statements = [f"GRANT USAGE ON SCHEMA {schema} TO {DIRECTORY_ROLE};"]
     statements.extend(
         f"GRANT SELECT ({', '.join(columns)}) ON {schema}.{table} TO {DIRECTORY_ROLE};"
-        for table, columns in _reads(_DEFINERS).items()
+        for table, columns in (*_reads(_DEFINERS).items(), *POLICY_READS)
     )
     for definer in _DEFINERS:
         function = definer.regprocedure(schema)

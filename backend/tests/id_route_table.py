@@ -51,6 +51,11 @@ _GRANTS = (
     "test_an_outsider_gets_404_for_a_real_client_and_a_made_up_one"
 )
 
+_PANELS = (
+    "api/test_panel_application_routes.py::TestAColleaguesRow::"
+    "test_a_colleagues_row_answers_as_an_unknown_one_and_is_untouched"
+)
+
 _GROUPS = (
     "api/test_groups_routes.py::TestWhoMay::test_only_leaders_and_admins_read_or_change_a_group"
 )
@@ -58,6 +63,11 @@ _GROUPS = (
 _GROUP_SESSIONS = (
     "api/test_group_session_routes.py::TestWhoMay::"
     "test_a_clinician_outside_the_group_reaches_none_of_it"
+)
+
+_GROUP_NOTES = (
+    "api/test_group_notes_routes.py::TestWhoMayWrite::"
+    "test_only_a_leader_writes_and_only_after_the_session_ends"
 )
 
 _OWN_ROWS = (
@@ -137,6 +147,8 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "POST /api/covering/{period_id}/decline": _OPERATIONS,
     "PUT /api/credentialing/checklist/confirmations/{field_key}": Exempt(_OWN_ROWS),
     "GET /api/credentialing/nppes/{npi}": Exempt(_NPPES),
+    "DELETE /api/credentialing/panel-applications/{application_id}": Case(_PANELS),
+    "PATCH /api/credentialing/panel-applications/{application_id}": Case(_PANELS),
     "DELETE /api/diagnostic-assessments/{assessment_id}": _CHART,
     "GET /api/diagnostic-assessments/{assessment_id}": _CHART,
     "GET /api/diagnostic-definitions/{code}/prescribing-support": Exempt(_DEFINITIONS),
@@ -216,6 +228,15 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     ),
     "POST /api/groups/{group_id}/sessions/{session_id}/everyone-here": Case(_GROUP_SESSIONS),
     "POST /api/groups/{group_id}/sessions/{session_id}/end": Case(_GROUP_SESSIONS),
+    "GET /api/groups/{group_id}/sessions/{session_id}/notes": Case(_GROUP_NOTES),
+    "PUT /api/groups/{group_id}/sessions/{session_id}/notes/summary": Case(_GROUP_NOTES),
+    "PUT /api/groups/{group_id}/sessions/{session_id}/notes/members/{patient_id}": Case(
+        _GROUP_NOTES
+    ),
+    "POST /api/groups/{group_id}/sessions/{session_id}/notes/members/{patient_id}/names": Case(
+        _GROUP_NOTES
+    ),
+    "POST /api/groups/{group_id}/sessions/{session_id}/notes/sign": Case(_GROUP_NOTES),
     "POST /api/patients/{patient_id}/close-chart": _RECORD,
     "POST /api/patients/{patient_id}/coverage": _BILLING,
     "DELETE /api/patients/{patient_id}/coverage": _BILLING,

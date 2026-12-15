@@ -592,16 +592,16 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # reason despite appearing on this list for its unencrypted fields.
         ("get", "/api/credentialing/checklist"),  # her own question set and progress
         ("get", "/api/credentialing/checklist/confirmations"),  # her own Tier-0 answers
-        (
-            "put",
-            "/api/credentialing/checklist/confirmations/{field_key}",
-        ),  # records one confirmation
+        ("put", "/api/credentialing/checklist/confirmations/{field_key}"),
         ("patch", "/api/credentialing/checklist/answers"),  # saves her own scalar answers
         ("get", "/api/credentialing/checklist/sources"),  # static provenance vocabulary
         ("get", "/api/credentialing/nppes/{npi}"),  # public registry, her own record, no PHI
         ("get", "/api/credentialing/nppes"),  # same registry, searched by name
         # Her own panel applications: a clinician and an insurer, no patient.
         ("get", "/api/credentialing/panel-applications"),
+        ("post", "/api/credentialing/panel-applications"),
+        ("patch", "/api/credentialing/panel-applications/{application_id}"),
+        ("delete", "/api/credentialing/panel-applications/{application_id}"),
         # Whether Pablo may act for her with payers. Her own status, no patient.
         # The POST and DELETE that CHANGE it are audited; reading is not.
         ("get", "/api/credentialing/payer-authorization"),

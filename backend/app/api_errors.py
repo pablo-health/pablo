@@ -66,6 +66,9 @@ NO_CREDENTIALS = "NO_CREDENTIALS"
 #     out enough parallel 403s (each retried once with a fresh token) to pass
 #     the per-IP spike threshold from a single browser: 38 in 90 seconds
 #     paged the brute-force alert on 2026-11-01.
+#   - NOT_PRACTICE_ADMIN: a signed-in clinician who is not an owner or admin.
+#     The desk asks for the practice summary on every load and expects this
+#     403, so in a shared office it would read as a credential spike.
 # Genuinely suspicious codes (INVALID_TOKEN, TOKEN_REVOKED, USER_DISABLED)
 # still count — those are the signal the alert exists to catch.
 _AUTH_FAILED_EXEMPT_CODES: frozenset[str] = frozenset(
@@ -77,6 +80,7 @@ _AUTH_FAILED_EXEMPT_CODES: frozenset[str] = frozenset(
         "FEATURE_NOT_ENABLED",
         "SUBSCRIPTION_REQUIRED",
         "EMAIL_NOT_VERIFIED",
+        "NOT_PRACTICE_ADMIN",
     }
 )
 

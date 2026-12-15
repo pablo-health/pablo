@@ -31,7 +31,7 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 from ..api_errors import BadRequestError, ConflictError
-from ..notes.builtin import NEVER_SIGNED_NOTE_TYPES
+from ..notes.builtin import GROUP_PROGRESS_DEFINITION, NEVER_SIGNED_NOTE_TYPES
 from ..prescribing.integrity import chain_digest, content_digest
 
 if TYPE_CHECKING:
@@ -103,6 +103,18 @@ def refuse_never_signed(note: Note) -> None:
     """Refuse to sign or lock a note whose type is never signed (meeting minutes)."""
     if note.note_type in NEVER_SIGNED_NOTE_TYPES:
         raise NoteNeverSignedError(f"A {note.note_type} note is never signed", {"note_id": note.id})
+
+
+class GroupNoteDraftError(ConflictError):
+    """Raised when a group member's draft is signed outside its group session."""
+
+    code = "SIGN_FROM_GROUP_SESSION"
+
+
+def refuse_group_draft(note: Note) -> None:
+    """A group note is first signed from its session, where the name check guards it."""
+    if note.note_type == GROUP_PROGRESS_DEFINITION.key and note.session_id is None:
+        raise GroupNoteDraftError("Sign this note from its group session", {"note_id": note.id})
 
 
 def current_signature(note: Note, signatures: Sequence[NoteSignature]) -> NoteSignature | None:
