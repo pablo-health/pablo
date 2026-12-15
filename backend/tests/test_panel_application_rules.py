@@ -15,7 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from app.credentialing import panels
 from app.db.platform_models import PlatformPanelApplicationRow
-from app.routes.credentialing import PanelApplicationCreate, PanelApplicationUpdate
+from app.models.panel_applications import PanelApplicationCreate, PanelApplicationUpdate
 from pydantic import ValidationError
 
 _NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)

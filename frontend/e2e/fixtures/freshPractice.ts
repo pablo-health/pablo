@@ -46,6 +46,7 @@ export type FreshPracticeName =
   | "membership-gone"
   | "invites"
   | "refresh"
+  | "panels"
 
 const PASSWORD = "E2e-fresh-practice-password-long-enough"
 

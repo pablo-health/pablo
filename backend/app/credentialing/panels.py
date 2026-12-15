@@ -64,6 +64,11 @@ class PanelApplication:
     row: PlatformPanelApplicationRow
     payer_name: str | None
 
+    @property
+    def mine_to_act_on(self) -> bool:
+        """Whether the next move on it is HERS rather than ours or the payer's."""
+        return self.row.action_owner == "therapist"
+
     def needs_her(self, now: datetime) -> bool:
         """Whether this one is waiting on HER rather than on us or the payer.
 
@@ -74,7 +79,7 @@ class PanelApplication:
             return False
         if self.row.filed_by == "clinician":
             return self.row.due_at is not None and self.row.due_at <= now
-        return self.row.action_owner == "therapist"
+        return self.mine_to_act_on
 
     @property
     def settled(self) -> bool:

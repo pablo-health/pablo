@@ -279,6 +279,16 @@ FRESH_REFRESH = SeededPractice(
     email="e2e-fresh-refresh@example.com",
     name="Fresh Practice Refresh",
 )
+# A practice for the panel applications spec
+# (frontend/e2e/specs/panel-applications-self-filed.spec.ts): its owner adds
+# and updates applications. Its own, because the credentialing screen of the
+# shared clinician renders differently once any application exists.
+FRESH_PANELS = SeededPractice(
+    id="e2e-fresh-panels",
+    schema="practice_e2e_fresh_panels",
+    email="e2e-fresh-panels@example.com",
+    name="Fresh Practice Panels",
+)
 SEEDED = (
     SECOND_PRACTICE,
     FRESH_YES,
@@ -300,6 +310,7 @@ SEEDED = (
     FRESH_MEMBERSHIP_GONE,
     FRESH_INVITES,
     FRESH_REFRESH,
+    FRESH_PANELS,
 )
 
 # Kept for anything that still reads the second practice by its old names.

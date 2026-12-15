@@ -18,7 +18,7 @@
  */
 
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import { PanelApplications } from "../PanelApplications"
 import type { PanelApplication } from "@/types/credentialing"
 
@@ -31,6 +31,20 @@ vi.mock("@/hooks/useCredentialingChecklist", () => ({
 
 vi.mock("@/hooks/usePreferences", () => ({
   usePreferences: () => usePreferences(),
+}))
+
+// The form has its own tests; here only which row it was opened for matters.
+vi.mock("../PanelApplicationForm", () => ({
+  PanelApplicationForm: ({
+    open,
+    application,
+  }: {
+    open: boolean
+    application?: PanelApplication
+  }) =>
+    open ? (
+      <div data-testid="panel-form">{application ? application.payer_name : "new"}</div>
+    ) : null,
 }))
 
 /** Whether she ticked the credentialing box in the billing setup wizard. */
@@ -46,28 +60,29 @@ function application(overrides: Partial<PanelApplication> = {}): PanelApplicatio
     payer_name: "Aetna",
     status: "in_review",
     action_owner: "pablo",
+    filed_by: "operator",
+    needs_you: false,
     awaiting: null,
     due_at: null,
     reference: null,
     submitted_at: null,
     effective_at: null,
+    notes: null,
     days_since_submitted: 30,
     ...overrides,
   }
+}
+
+/** An operator's row that is waiting on her, as the API marks it. */
+function hersToAct(overrides: Partial<PanelApplication> = {}): PanelApplication {
+  return application({ action_owner: "therapist", needs_you: true, ...overrides })
 }
 
 function loaded(data: PanelApplication[], needsYou?: number) {
   usePanelApplications.mockReturnValue({
     data: {
       data,
-      needs_you:
-        needsYou ??
-        data.filter(
-          (app) =>
-            app.action_owner === "therapist" &&
-            app.status !== "effective" &&
-            app.status !== "denied",
-        ).length,
+      needs_you: needsYou ?? data.filter((app) => app.needs_you).length,
     },
     isLoading: false,
     isError: false,
@@ -108,13 +123,19 @@ describe("before the answer arrives", () => {
   })
 })
 
-describe("a clinician who has not started", () => {
-  it("gets nothing at all, so the start page stays a start page", () => {
+describe("a clinician who has not started and never asked for help", () => {
+  it("is offered the add action with one plain line", () => {
     loaded([])
 
-    const { container } = render(<PanelApplications />)
+    render(<PanelApplications />)
 
-    expect(container).toBeEmptyDOMElement()
+    expect(screen.getByText(/applied to a panel already\?/i)).toBeInTheDocument()
+    expect(screen.getByText(/comes back to the top of your list/i)).toBeInTheDocument()
+    expect(screen.queryByText(/nothing needs you/i)).not.toBeInTheDocument()
+    expect(screen.queryByTestId("credentialing-request-received")).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /add an application/i }))
+    expect(screen.getByTestId("panel-form")).toHaveTextContent("new")
   })
 })
 
@@ -170,6 +191,16 @@ describe("a clinician who asked and is waiting for the first application", () =>
     expect(screen.getByText("Aetna")).toBeInTheDocument()
   })
 
+  it("can still add one she filed herself", () => {
+    loaded([])
+    asked(true)
+
+    render(<PanelApplications />)
+
+    fireEvent.click(screen.getByRole("button", { name: /add an application/i }))
+    expect(screen.getByTestId("panel-form")).toHaveTextContent("new")
+  })
+
   it("survives preferences not having loaded yet", () => {
     loaded([])
     usePreferences.mockReturnValue({ data: undefined })
@@ -205,7 +236,7 @@ describe("when nothing is hers to act on", () => {
 describe("when a payer needs something from her", () => {
   it("counts it in the heading, in words rather than a badge", () => {
     loaded([
-      application({ payer_name: "Cigna", action_owner: "therapist" }),
+      hersToAct({ payer_name: "Cigna" }),
       application({ payer_name: "Aetna" }),
     ])
 
@@ -216,8 +247,8 @@ describe("when a payer needs something from her", () => {
 
   it("pluralises rather than saying '2 thing needs you'", () => {
     loaded([
-      application({ payer_name: "Cigna", action_owner: "therapist" }),
-      application({ payer_name: "United", action_owner: "therapist" }),
+      hersToAct({ payer_name: "Cigna" }),
+      hersToAct({ payer_name: "United" }),
     ])
 
     render(<PanelApplications />)
@@ -227,7 +258,7 @@ describe("when a payer needs something from her", () => {
 
   it("keeps it out of the section Pablo is carrying", () => {
     loaded([
-      application({ payer_name: "Cigna", action_owner: "therapist" }),
+      hersToAct({ payer_name: "Cigna" }),
       application({ payer_name: "Aetna" }),
     ])
 
@@ -240,9 +271,8 @@ describe("when a payer needs something from her", () => {
 
   it("shows what it is waiting for in the words it was written in", () => {
     loaded([
-      application({
+      hersToAct({
         payer_name: "Cigna",
-        action_owner: "therapist",
         status: "info_requested",
         awaiting: "Sign and return the W-9 they sent on the 3rd.",
       }),
@@ -257,9 +287,8 @@ describe("when a payer needs something from her", () => {
 
   it("leads the row with the deadline, not with how long it has waited", () => {
     loaded([
-      application({
+      hersToAct({
         payer_name: "Cigna",
-        action_owner: "therapist",
         status: "info_requested",
         due_at: "2026-10-01T00:00:00Z",
         days_since_submitted: 60,
@@ -268,8 +297,8 @@ describe("when a payer needs something from her", () => {
 
     render(<PanelApplications />)
 
-    expect(screen.getByText(/needed by/i)).toBeInTheDocument()
-    expect(screen.queryByText(/submitted/i)).not.toBeInTheDocument()
+    const row = screen.getByText("Cigna").closest("li") as HTMLElement
+    expect(row.textContent).toMatch(/^Cigna.*Needed by/)
   })
 })
 
@@ -290,8 +319,9 @@ describe("a settled application", () => {
     render(<PanelApplications />)
 
     expect(screen.getByText(/nothing needs you right now/i)).toBeInTheDocument()
-    const ours = screen.getByText(/what pablo is carrying/i).closest("section")
-    expect(within(ours as HTMLElement).getByText("Aetna")).toBeInTheDocument()
+    const finished = screen.getByText(/^finished$/i).closest("section")
+    expect(within(finished as HTMLElement).getByText("Aetna")).toBeInTheDocument()
+    expect(screen.getByText(/in network since/i)).toBeInTheDocument()
   })
 })
 
@@ -305,20 +335,12 @@ describe("the words on a row", () => {
     expect(screen.getByText(/with the payer/i)).toBeInTheDocument()
   })
 
-  it("counts in weeks once days stop meaning anything", () => {
-    loaded([application({ days_since_submitted: 63 })])
+  it("says how long it has been with the payer, in days", () => {
+    loaded([application({ days_since_submitted: 41 })])
 
     render(<PanelApplications />)
 
-    expect(screen.getByText(/submitted 9 weeks ago/i)).toBeInTheDocument()
-  })
-
-  it("counts in days while she is still counting days", () => {
-    loaded([application({ days_since_submitted: 4 })])
-
-    render(<PanelApplications />)
-
-    expect(screen.getByText(/submitted 4 days ago/i)).toBeInTheDocument()
+    expect(screen.getByText("Filed 41 days ago")).toBeInTheDocument()
   })
 
   it("says an unfiled application is unfiled rather than filed today", () => {
@@ -326,7 +348,28 @@ describe("the words on a row", () => {
 
     render(<PanelApplications />)
 
-    expect(screen.getByText(/not submitted yet/i)).toBeInTheDocument()
+    expect(screen.getByText(/not filed yet/i)).toBeInTheDocument()
+  })
+
+  it("says who filed it", () => {
+    loaded([
+      application({ payer_name: "Aetna" }),
+      application({ payer_name: "Optum", filed_by: "clinician", action_owner: "therapist" }),
+    ])
+
+    render(<PanelApplications />)
+
+    const row = (name: string) => screen.getByText(name).closest("li") as HTMLElement
+    expect(within(row("Aetna")).getByText("Filed by Pablo")).toBeInTheDocument()
+    expect(within(row("Optum")).getByText("You filed this")).toBeInTheDocument()
+  })
+
+  it("still shows a row whose payer has been removed", () => {
+    loaded([application({ payer_name: null, filed_by: "clinician" })])
+
+    render(<PanelApplications />)
+
+    expect(screen.getByText(/no longer in your payers/i)).toBeInTheDocument()
   })
 })
 
@@ -346,5 +389,69 @@ describe("the order", () => {
 
     expect(names[0]).toContain("Second")
     expect(names[1]).toContain("First")
+  })
+})
+
+
+describe("rows she filed herself", () => {
+  const optum = (overrides: Partial<PanelApplication> = {}) =>
+    application({
+      payer_name: "Optum",
+      filed_by: "clinician",
+      action_owner: "therapist",
+      status: "submitted",
+      ...overrides,
+    })
+
+  it("sit under what she is tracking, with the follow-up date still to come", () => {
+    loaded([optum({ due_at: "2027-01-10T12:00:00Z" }), application({ payer_name: "Aetna" })])
+
+    render(<PanelApplications />)
+
+    const tracking = screen.getByText(/what you’re tracking/i).closest("section") as HTMLElement
+    expect(within(tracking).getByText("Optum")).toBeInTheDocument()
+    expect(within(tracking).queryByText("Aetna")).not.toBeInTheDocument()
+    expect(within(tracking).getByText(/follow up jan 10/i)).toBeInTheDocument()
+  })
+
+  it("move to the top when the follow-up date arrives", () => {
+    loaded([optum({ needs_you: true, due_at: "2026-12-12T12:00:00Z" })])
+
+    render(<PanelApplications />)
+
+    expect(screen.getByText(/1 thing needs you/i)).toBeInTheDocument()
+    expect(
+      screen.getByText("Your follow-up date was Dec 12. Time to check in with Optum."),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/what you’re tracking/i)).not.toBeInTheDocument()
+  })
+
+  it("have an Update control, and rows filed for her do not", () => {
+    loaded([
+      optum(),
+      application({ payer_name: "Aetna" }),
+      hersToAct({ payer_name: "Cigna" }),
+    ])
+
+    render(<PanelApplications />)
+
+    expect(screen.getAllByRole("button", { name: /^update/i })).toHaveLength(1)
+    const aetna = screen.getByText("Aetna").closest("li") as HTMLElement
+    const cigna = screen.getByText("Cigna").closest("li") as HTMLElement
+    expect(within(aetna).queryByRole("button")).not.toBeInTheDocument()
+    expect(within(cigna).queryByRole("button")).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Update Optum" }))
+    expect(screen.getByTestId("panel-form")).toHaveTextContent("Optum")
+  })
+
+  it("do not promise that someone will come to her when nobody runs them", () => {
+    loaded([optum()])
+
+    render(<PanelApplications />)
+
+    expect(screen.getByText(/nothing needs you right now/i)).toBeInTheDocument()
+    expect(screen.queryByText(/we’ll come to you/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/what pablo is carrying/i)).not.toBeInTheDocument()
   })
 })
