@@ -161,9 +161,11 @@ def _application(session: Session, payer_name: str, **overrides: Any) -> str:
     return row_id
 
 
-def _colleagues_application(session: Session, **overrides: Any) -> str:
+def _colleagues_application(
+    session: Session, colleague: str | None = None, **overrides: Any
+) -> str:
     """A colleague's row, written by a session armed as the colleague."""
-    colleague = str(uuid.uuid4())
+    colleague = colleague or str(uuid.uuid4())
     row_id = str(uuid.uuid4())
     with Session(session.get_bind()) as other:
         set_tenant_schema(other, _SCHEMA)
@@ -546,13 +548,24 @@ class TestRowsFiledForHer:
 
 class TestAColleaguesRow:
     @pytest.mark.parametrize("method", ["patch", "delete"])
-    def test_a_colleagues_row_is_not_found(self, harness: dict[str, Any], method: str) -> None:
-        row_id = _colleagues_application(harness["session"], filed_by="clinician")
+    def test_a_colleagues_row_answers_as_an_unknown_one_and_is_untouched(
+        self, harness: dict[str, Any], method: str
+    ) -> None:
+        colleague = str(uuid.uuid4())
+        row_id = _colleagues_application(harness["session"], colleague, filed_by="clinician")
 
         kwargs: dict[str, Any] = {"json": {"notes": "x"}} if method == "patch" else {}
-        response = getattr(harness["client"], method)(f"{_URL}/{row_id}", **kwargs)
+        send = getattr(harness["client"], method)
+        theirs = send(f"{_URL}/{row_id}", **kwargs)
+        unknown = send(f"{_URL}/{uuid.uuid4()}", **kwargs)
 
-        assert response.status_code == 404
+        assert theirs.status_code == unknown.status_code == 404
+        assert theirs.json() == unknown.json()
+        with Session(harness["session"].get_bind()) as other:
+            arm_current_user_id(other, colleague)
+            row = other.get(PlatformPanelApplicationRow, row_id)
+            assert row is not None
+            assert row.notes is None
 
 
 class TestAPayerSinceRemoved:
