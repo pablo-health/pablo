@@ -48,7 +48,7 @@ const PRODUCT_NOUNS = [
   "appointment",
   "Notes to sign",
   "SimplePractice",
-  "Start session",
+  "Start {session}",
   "PHQ-9",
   "Google Calendar",
   "email",

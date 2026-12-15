@@ -14,6 +14,7 @@ import { formatDate } from "@/lib/dates"
 import { cn } from "@/lib/utils"
 import { useSession } from "@/hooks/useSessions"
 import type { SessionStatus } from "@/types/sessions"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 export interface SessionStatusBadgeProps {
   status: SessionStatus
@@ -91,6 +92,7 @@ export function SessionStatusBadge({
   className,
   signable = true,
 }: SessionStatusBadgeProps) {
+  const visit = useSessionWords()
   // Auto-poll when status is "processing"
   const { data: session } = useSession(
     sessionId,
@@ -119,7 +121,7 @@ export function SessionStatusBadge({
         className
       )}
       role="status"
-      aria-label={`Session status: ${config.label}`}
+      aria-label={`${visit.One} status: ${config.label}`}
     >
       <Icon
         className={cn(

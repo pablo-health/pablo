@@ -17,8 +17,11 @@ therapist and a prescriber gets each their own word without anyone choosing.
 Only a clinician whose details say nothing either way falls through to the
 practice.
 
-URLs, API paths, table names and code identifiers say "patient" regardless.
-This only decides the words a clinician reads.
+The same word picks what a visit is called (:func:`session_words`): clients
+have sessions, patients have appointments.
+
+URLs, API paths, table names and code identifiers say "patient" and "session"
+regardless. This only decides the words a reader sees.
 """
 
 from __future__ import annotations
@@ -156,3 +159,9 @@ class PeopleWords:
 def people_words(term: PeopleTerm) -> PeopleWords:
     """``people_words("patients").one == "patient"``."""
     return PeopleWords(one=term[:-1], many=term)
+
+
+def session_words(term: PeopleTerm) -> PeopleWords:
+    """The word for a visit: clients have sessions, patients have appointments."""
+    one = "appointment" if term == "patients" else "session"
+    return PeopleWords(one=one, many=f"{one}s")

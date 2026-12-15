@@ -270,9 +270,11 @@ export function IdleTimeout() {
         className="sm:max-w-md"
       >
         <DialogHeader>
+          {/* session-term-ok: the sign-in session */}
           <DialogTitle>{isExpired ? "Session Expired" : "Session Expiring"}</DialogTitle>
           <DialogDescription>
             {isExpired ? (
+              // session-term-ok: the sign-in session
               "Your session has expired due to inactivity. Sign in again to continue."
             ) : (
               <>

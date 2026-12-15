@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -82,6 +83,7 @@ interface DayRuleMap {
  * the generic rules engine and `RuleForm`.
  */
 export function WorkingHoursGrid() {
+  const visit = useSessionWords()
   const { data, isLoading } = useAvailabilityRules()
   const { data: preferences } = usePreferences()
   const updatePreferences = useUpdatePreferences()
@@ -211,8 +213,8 @@ export function WorkingHoursGrid() {
                     <span
                       key={block.id}
                       role="img"
-                      aria-label={summarize(block)}
-                      title={summarize(block)}
+                      aria-label={summarize(block, visit)}
+                      title={summarize(block, visit)}
                       data-testid="working-hours-floating"
                       className={cn("absolute -inset-y-1", FLOATING_BAND_CLASS)}
                       style={{
@@ -285,7 +287,7 @@ export function WorkingHoursGrid() {
           {floatingRules.map((block) => (
             <li key={block.id} className="flex items-center gap-2">
               <span aria-hidden="true" className={cn("inline-block h-3 w-5 shrink-0", FLOATING_BAND_CLASS)} />
-              {summarize(block)}
+              {summarize(block, visit)}
             </li>
           ))}
         </ul>

@@ -46,7 +46,7 @@ import {
   useUpdatePayer,
 } from "@/hooks/useCoverage"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
-import { type PeopleWords } from "@/lib/peopleTerm"
+import { type PeopleWords, sessionWords } from "@/lib/peopleTerm"
 import type {
   EnrollmentRequestStatus,
   EnrollmentStatus,
@@ -157,7 +157,7 @@ function enrollChoices(
     {
       field: "enroll_eligibility",
       label: "Check eligibility",
-      help: `Ask this payer what a ${people.one}'s plan covers, before the session.`,
+      help: `Ask this payer what a ${people.one}'s plan covers, before the ${sessionWords(people.term).one}.`,
     },
     {
       field: "enroll_claims",

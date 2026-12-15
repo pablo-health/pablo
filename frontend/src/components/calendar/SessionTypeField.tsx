@@ -36,6 +36,7 @@ export function SessionTypeField({
       <div
         className="inline-flex gap-0.5 rounded-[10px] border p-[3px]"
         role="radiogroup"
+        // session-term-ok: the therapy format (individual, couples, group); "Appointment type" is another setting
         aria-label="Session type"
         style={{
           borderColor: "var(--ed-field-border)",

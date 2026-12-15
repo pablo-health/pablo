@@ -16,6 +16,7 @@ import { usePatientBalance } from "@/hooks/usePayments"
 import { formatBalanceLine } from "@/lib/paymentDisplay"
 import type { PatientResponse } from "@/types/patients"
 import { NUMERIC_DATE, formatDate } from "@/lib/dates"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 interface PatientSummaryProps {
   patient: PatientResponse
@@ -75,6 +76,7 @@ export function PatientSummary({ patient, actions, children }: PatientSummaryPro
   // The plan's last eligibility answer is on the chart itself, not only on the
   // Insurance tab. Nothing on file renders nothing: no plan is not a status.
   const { data: coverage } = usePatientCoverage(patient.id)
+  const visit = useSessionWords()
 
   // What the client owes, for the same reason. A settled client shows no line;
   // `formatBalanceLine` also words the floor when the payer settles elsewhere.
@@ -165,20 +167,20 @@ export function PatientSummary({ patient, actions, children }: PatientSummaryPro
               </div>
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4" />
-                <span>Total Sessions: {patient.session_count}</span>
+                <span>Total {visit.Many}: {patient.session_count}</span>
               </div>
               <ChartFacts patient={patient} />
               {patient.last_session_date && (
                 <div className="flex items-center gap-2">
                   <Calendar className="w-4 h-4" />
-                  <span>Last Session: {formatSummaryDate(patient.last_session_date)}</span>
+                  <span>Last {visit.One}: {formatSummaryDate(patient.last_session_date)}</span>
                 </div>
               )}
               <ImportOriginLine patientId={patient.id} />
               {patient.next_session_date && (
                 <div className="flex items-center gap-2">
                   <Calendar className="w-4 h-4" />
-                  <span>Next Session: {formatSummaryDate(patient.next_session_date)}</span>
+                  <span>Next {visit.One}: {formatSummaryDate(patient.next_session_date)}</span>
                 </div>
               )}
             </div>

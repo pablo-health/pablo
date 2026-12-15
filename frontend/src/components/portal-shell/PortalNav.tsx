@@ -23,6 +23,7 @@
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { portalSectionHref } from "@/lib/portal-shell/paths"
+import { DEFAULT_PEOPLE_TERM, sessionWords, type PeopleTerm } from "@/lib/peopleTerm"
 import { usePortalHost } from "./portal-host-context"
 import type { PortalSlot, PortalSlotProps } from "./slots"
 import { SlotGate } from "./SlotGate"
@@ -40,6 +41,7 @@ export function ShellHeader({
   onSignOut,
   signingOut,
   bookingUrl = null,
+  peopleTerm = DEFAULT_PEOPLE_TERM,
   session = null,
 }: {
   displayName: string | null
@@ -51,6 +53,8 @@ export function ShellHeader({
   signingOut: boolean
   /** The practice's "Book a session" address, when it shows one here. */
   bookingUrl?: string | null
+  /** The practice's word, which picks "session" or "appointment" on the booking link. */
+  peopleTerm?: PeopleTerm
   /** The signed-in patient's session, handed to a slot's `Gate`. */
   session?: PortalSlotProps | null
 }) {
@@ -76,7 +80,7 @@ export function ShellHeader({
         ) : (
           <div className="h-5 w-40 animate-pulse rounded bg-neutral-200" aria-hidden="true" />
         )}
-        {bookingUrl ? <BookSessionLink href={bookingUrl} /> : header && <WebsiteCta header={header} />}
+        {bookingUrl ? <BookSessionLink href={bookingUrl} visit={sessionWords(peopleTerm)} /> : header && <WebsiteCta header={header} />}
         {siteHost && !header && (
           // The visible text stays short and the hostname stays out of it; a
           // screen reader also hears whose website. The accessible name starts

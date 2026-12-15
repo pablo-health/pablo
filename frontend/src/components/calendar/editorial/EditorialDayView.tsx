@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef } from "react"
 import { format, isSameDay, isToday, startOfDay } from "date-fns"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import type { AppointmentResponse } from "@/types/scheduling"
 import type { AvailabilityRule } from "@/types/availability"
 import { summarize } from "@/components/settings/AvailabilitySettings"
@@ -91,6 +92,7 @@ export function EditorialDayView({
   floatingActions,
   groups,
 }: EditorialDayViewProps) {
+  const visit = useSessionWords()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const today = isToday(anchor)
   const hours = useMemo(() => gridHours(dayStart, dayEnd), [dayStart, dayEnd])
@@ -119,11 +121,11 @@ export function EditorialDayView({
     () =>
       configured
         ? rulesInForceForDate(availabilityRules, anchor)
-            .map(summarize)
+            .map((rule) => summarize(rule, visit))
             .filter(Boolean)
             .join(" · ")
         : "",
-    [configured, availabilityRules, anchor],
+    [configured, availabilityRules, anchor, visit],
   )
 
   const handleSlotClick = (e: React.MouseEvent<HTMLDivElement>) => {

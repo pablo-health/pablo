@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useResolveNoteTypeSpec, useSavePracticeNoteType } from "@/hooks/useNoteTypes"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import type { NoteTypeSchema, PracticeNoteTypeSpec } from "@/types/noteTypes"
 import { SettingsCard } from "../ui"
 import { BaseSections } from "./BaseSections"
@@ -50,6 +51,7 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
   const [confirmingDetach, setConfirmingDetach] = useState(false)
   const save = useSavePracticeNoteType()
   const resolve = useResolveNoteTypeSpec()
+  const visit = useSessionWords()
   const spec = specFromBasedDraft(draft)
   const base = draft.base
   // Errors describe the draft that was checked; once it changes they may be stale.
@@ -110,7 +112,7 @@ export function BasedNoteTypeEditor({ initial, takenKeys, onSaved, onCancel, onD
         <BaseSections draft={draft} onChange={editDraft} />
       </SettingsCard>
 
-      <SettingsCard title="Appointment details" description="Filled in when you schedule a session with this note type.">
+      <SettingsCard title="Appointment details" description={`Filled in when you schedule ${visit.aOne} with this note type.`}>
         {base.spec.inputs.length > 0 && (
           <ul className="mb-3 space-y-0.5 text-[13px] text-muted-foreground">
             {base.spec.inputs.map((input) => (

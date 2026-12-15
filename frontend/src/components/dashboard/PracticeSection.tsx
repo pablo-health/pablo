@@ -4,6 +4,7 @@
 
 import { usePracticeSummary } from "@/hooks/usePracticeSummary"
 import type { ClinicianSummary } from "@/lib/api/practiceOverview"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 /**
  * Each clinician's open work, for the practice owner and admins.
@@ -13,6 +14,7 @@ import type { ClinicianSummary } from "@/lib/api/practiceOverview"
  */
 export function PracticeSection() {
   const { data } = usePracticeSummary()
+  const visit = useSessionWords()
   if (!data || data.clinicians.length < 2) return null
 
   return (
@@ -27,7 +29,7 @@ export function PracticeSection() {
         <thead>
           <tr className="text-left text-neutral-600">
             <th scope="col" className="py-1 pr-4 font-medium">Clinician</th>
-            <th scope="col" className="py-1 pr-4 font-medium text-right">Sessions this month</th>
+            <th scope="col" className="py-1 pr-4 font-medium text-right">{visit.Many} this month</th>
             <th scope="col" className="py-1 pr-4 font-medium text-right">Notes unsigned after 3 days</th>
             <th scope="col" className="py-1 font-medium text-right">Open claims</th>
           </tr>

@@ -11,12 +11,13 @@
  */
 
 import { Button } from "@/components/ui/button"
+import type { SessionWords } from "@/lib/peopleTerm"
 
-export function BookSessionLink({ href }: { href: string }) {
+export function BookSessionLink({ href, visit }: { href: string; visit: SessionWords }) {
   return (
     <Button asChild size="sm">
       <a href={href} data-testid="portal-book-session">
-        Book a session
+        Book {visit.aOne}
       </a>
     </Button>
   )
