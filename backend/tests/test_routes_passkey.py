@@ -19,6 +19,7 @@ from app.api_errors import ForbiddenError, NotFoundError, UnauthorizedError
 from app.auth.providers import VerifiedIdentity
 from app.models.audit import AuditAction
 from app.models.passkey import PasskeyAuthenticationResult, PasskeyRegistrationResult
+from app.repositories.identity import InMemoryIdentityRepository
 from app.routes.passkey import (
     authenticate_finish,
     list_credentials,
@@ -110,6 +111,43 @@ class TestRegisterFinish:
         backup.issue.assert_not_called()
         assert out.backup_codes is None
 
+    def test_minted_token_records_the_sign_out_everywhere(self) -> None:
+        # The service revokes the account's sessions when it mints; the route
+        # records it.
+        service, audit = self._service(), MagicMock()
+        request = MagicMock()
+        register_finish(
+            SimpleNamespace(credential={}, device_label=None),
+            request,
+            self._user(mfa_enrolled_at=datetime(2026, 1, 1, tzinfo=UTC)),
+            service,
+            MagicMock(),
+            audit,
+            MagicMock(),
+        )
+        audit.log_account_security_event.assert_called_once_with(
+            AuditAction.SIGNED_OUT_EVERYWHERE,
+            USER.id,
+            request,
+            changes={"reason": "passkey_added"},
+        )
+
+    def test_no_minted_token_records_no_sign_out(self) -> None:
+        service, audit = self._service(), MagicMock()
+        service.finish_registration.return_value = PasskeyRegistrationResult(
+            credential_id="cred-1", created_at=datetime(2026, 6, 1, tzinfo=UTC), custom_token=None
+        )
+        register_finish(
+            SimpleNamespace(credential={}, device_label=None),
+            MagicMock(),
+            self._user(mfa_enrolled_at=datetime(2026, 1, 1, tzinfo=UTC)),
+            service,
+            MagicMock(),
+            audit,
+            MagicMock(),
+        )
+        audit.log_account_security_event.assert_not_called()
+
 
 class TestRedeemRecoveryCode:
     def test_valid_code_consumes_and_mints_recovery_session(self) -> None:
@@ -157,26 +195,63 @@ class TestListCredentials:
 
 
 class TestRevokeCredential:
-    def test_rejects_session_without_mfa(self) -> None:
-        service = MagicMock()
+    @pytest.fixture
+    def revoked(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        calls: list[str] = []
+        monkeypatch.setattr(routes.passkey, "sign_out_everywhere", calls.append)
+        return calls
+
+    def _identities(self, firebase_uid: str | None = "fb-uid") -> InMemoryIdentityRepository:
+        repo = InMemoryIdentityRepository()
+        if firebase_uid is not None:
+            repo.link("firebase", firebase_uid, USER.id)
+        return repo
+
+    def test_rejects_session_without_mfa(self, revoked: list[str]) -> None:
+        service, audit = MagicMock(), MagicMock()
         with pytest.raises(ForbiddenError) as err:
-            revoke_credential("cred-1", _request(mfa_satisfied=False), USER, service)
+            revoke_credential(
+                "cred-1", _request(mfa_satisfied=False), USER, service, self._identities(), audit
+            )
         assert err.value.code == "MFA_REQUIRED"
         service.revoke_credential.assert_not_called()
+        assert revoked == []
 
-    def test_unknown_credential_is_404(self) -> None:
-        service = MagicMock()
+    def test_unknown_credential_is_404(self, revoked: list[str]) -> None:
+        service, audit = MagicMock(), MagicMock()
         service.revoke_credential.return_value = False
         with pytest.raises(NotFoundError):
-            revoke_credential("cred-1", _request(mfa_satisfied=True), USER, service)
+            revoke_credential(
+                "cred-1", _request(mfa_satisfied=True), USER, service, self._identities(), audit
+            )
+        assert revoked == []
+        audit.log_account_security_event.assert_not_called()
 
-    def test_revokes_when_mfa_satisfied(self) -> None:
-        service = MagicMock()
+    def test_revokes_when_mfa_satisfied(self, revoked: list[str]) -> None:
+        service, audit = MagicMock(), MagicMock()
         service.revoke_credential.return_value = True
-        revoke_credential("cred-1", _request(mfa_satisfied=True), USER, service)
+        request = _request(mfa_satisfied=True)
+        revoke_credential("cred-1", request, USER, service, self._identities(), audit)
         service.revoke_credential.assert_called_once_with(
             user_id=USER.id, credential_id="cred-1", require_hardware_floor=False
         )
+        # Removing a factor signs the account out everywhere, and says why.
+        assert revoked == ["fb-uid"]
+        audit.log_account_security_event.assert_called_once_with(
+            AuditAction.SIGNED_OUT_EVERYWHERE,
+            USER.id,
+            request,
+            changes={"reason": "passkey_removed"},
+        )
+
+    def test_account_without_firebase_identity_revokes_nothing(self, revoked: list[str]) -> None:
+        service, audit = MagicMock(), MagicMock()
+        service.revoke_credential.return_value = True
+        revoke_credential(
+            "cred-1", _request(mfa_satisfied=True), USER, service, self._identities(None), audit
+        )
+        assert revoked == []
+        audit.log_account_security_event.assert_not_called()
 
 
 class TestAuthenticateFinish:

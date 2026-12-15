@@ -29,6 +29,7 @@ from ..api_errors import (
 from ..auth.providers import VerifiedIdentity
 from ..auth.route_security import truly_public
 from ..auth.service import _verify_request_identity, get_current_user_no_mfa
+from ..auth.sign_out_everywhere import sign_out_everywhere
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
 from ..logging_config import bind_log_user_id
 from ..models.audit import AuditAction, ResourceType
@@ -47,7 +48,12 @@ from ..rate_limit import (
     require_passkey_login_rate_limit,
     require_recovery_redeem_rate_limit,
 )
-from ..repositories import UserRepository, get_user_repository
+from ..repositories import (
+    IdentityRepository,
+    UserRepository,
+    get_identity_repository,
+    get_user_repository,
+)
 from ..services import AuditService, get_audit_service
 from ..services.backup_code_service import BackupCodeService, get_backup_code_service
 from ..services.passkey_errors import (
@@ -156,6 +162,14 @@ def register_finish(
             AuditAction.ONBOARDING_MFA_ENROLLED, user, request, changes={"factor": "passkey"}
         )
         result = result.model_copy(update={"backup_codes": backup.issue(user.id)})
+    # The service revokes the account's sessions exactly when it mints the token.
+    if result.custom_token is not None:
+        audit.log_account_security_event(
+            AuditAction.SIGNED_OUT_EVERYWHERE,
+            user.id,
+            request,
+            changes={"reason": "passkey_added"},
+        )
     return result
 
 
@@ -174,6 +188,8 @@ def revoke_credential(
     request: Request,
     user: EnrollingUser,
     passkey_service: PasskeyService = Depends(get_passkey_service),
+    identity_repo: IdentityRepository = Depends(get_identity_repository),
+    audit: AuditService = Depends(get_audit_service),
 ) -> None:
     """Soft-revoke one of the current user's passkeys.
 
@@ -198,6 +214,16 @@ def revoke_credential(
         ) from err
     if not removed:
         raise NotFoundError("Passkey not found")
+    # Removing a factor signs the account out everywhere, this device included.
+    firebase_uid = identity_repo.get_subject_id(user.id, "firebase")
+    if firebase_uid is not None:
+        sign_out_everywhere(firebase_uid)
+        audit.log_account_security_event(
+            AuditAction.SIGNED_OUT_EVERYWHERE,
+            user.id,
+            request,
+            changes={"reason": "passkey_removed"},
+        )
 
 
 @router.post("/authenticate/begin")

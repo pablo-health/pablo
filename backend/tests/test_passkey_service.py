@@ -174,6 +174,41 @@ def _patch_registration_verify(
 
 
 class TestFinishRegistration:
+    @pytest.fixture(autouse=True)
+    def events(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+        """Revocations and mints, in the order they happened."""
+        happened: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            svc, "sign_out_everywhere", lambda uid: happened.append(("revoke", uid))
+        )
+        real_mint = tokens.mint_factor_token
+
+        def _mint(uid: str, **kwargs: Any) -> str:
+            happened.append(("mint", uid))
+            return real_mint(uid, **kwargs)
+
+        monkeypatch.setattr(svc, "mint_factor_token", _mint)
+        return happened
+
+    def test_enrolment_revokes_sessions_before_minting(
+        self, monkeypatch: pytest.MonkeyPatch, events: list[tuple[str, str]]
+    ) -> None:
+        # Revoking after the mint would revoke the session this device is
+        # about to start with the minted token.
+        service, _credentials, challenges = _build_service()
+        challenges.create("register", USER_ID, CHALLENGE)
+        _patch_registration_verify(monkeypatch)
+        monkeypatch.setattr(tokens, "initialize_firebase_app", lambda: None)
+        monkeypatch.setattr(tokens.firebase_auth, "create_custom_token", lambda *_: b"tok")
+
+        service.finish_registration(
+            user_id=USER_ID,
+            credential=_registration_credential(CHALLENGE),
+            device_label="My Key",
+        )
+
+        assert events == [("revoke", "fb-uid"), ("mint", "fb-uid")]
+
     def test_stores_fmt_and_attestation_verdict(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # py_webauthn returns fmt as a plain string; persist it verbatim and,
         # with no trust store configured, record attestation_verified=False.
@@ -229,7 +264,7 @@ class TestFinishRegistration:
         }
 
     def test_enrolment_without_firebase_identity_still_succeeds(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, events: list[tuple[str, str]]
     ) -> None:
         # Best-effort mint: the credential is already persisted, so a missing
         # Firebase link must not fail an otherwise-successful enrolment — the
@@ -259,6 +294,7 @@ class TestFinishRegistration:
         )
 
         assert result.custom_token is None
+        assert events == []
         assert credentials.get_active(result.credential_id) is not None
 
 

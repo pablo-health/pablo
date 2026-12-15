@@ -22,13 +22,15 @@ from ..auth import idle_session
 from ..auth.firebase_init import initialize_firebase_app
 from ..auth.providers import second_factor_satisfied
 from ..auth.route_security import truly_public
-from ..auth.service import get_session_peek_claims
+from ..auth.service import get_current_user_no_mfa, get_session_peek_claims
+from ..auth.sign_out_everywhere import sign_out_everywhere
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
 from ..logging_config import bind_log_user_id
 from ..models.audit import AuditAction
 from ..models.companion_device import CompanionEnrollment
+from ..models.user import User
 from ..rate_limit import require_rate_limit
-from ..repositories import get_identity_repository
+from ..repositories import IdentityRepository, get_identity_repository
 from ..services import AuditService, get_audit_service
 from ..services.auth_code_store import create_auth_code, exchange_auth_code
 from ..services.companion_device_service import (
@@ -269,6 +271,27 @@ def touch_session(
     """
     idle_session.check_and_touch(claims)
     return _session_status(idle_session.peek(claims))
+
+
+@router.post("/sign-out", status_code=204)
+def sign_out(
+    request: Request,
+    user: User = Depends(get_current_user_no_mfa),
+    identity_repo: IdentityRepository = Depends(get_identity_repository),
+    audit: AuditService = Depends(get_audit_service),
+) -> None:
+    """Sign the caller out on every device, before the frontend clears its cookies.
+
+    An account with no Firebase identity (an OIDC deployment) has nothing to
+    revoke here: its issuer ends the session.
+    """
+    firebase_uid = identity_repo.get_subject_id(user.id, "firebase")
+    if firebase_uid is None:
+        return
+    sign_out_everywhere(firebase_uid)
+    audit.log_account_security_event(
+        AuditAction.SIGNED_OUT_EVERYWHERE, user.id, request, changes={"reason": "sign_out"}
+    )
 
 
 def _arm_audit_trail_for(firebase_uid: str | None) -> str | None:

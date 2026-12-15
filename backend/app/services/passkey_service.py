@@ -34,6 +34,7 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
+from ..auth.sign_out_everywhere import sign_out_everywhere
 from ..models.passkey import (
     PasskeyAuthenticationResult,
     PasskeyCredential,
@@ -207,6 +208,9 @@ class PasskeyService:
         if firebase_uid is None:
             logger.warning("passkey_registration_no_firebase_uid user_id=%s", user_id)
         else:
+            # A new factor signs the account out everywhere. Revoke before the
+            # mint, so the token this session exchanges next is not revoked too.
+            sign_out_everywhere(firebase_uid)
             custom_token = mint_factor_token(
                 firebase_uid,
                 hardware=credential_record.is_hardware_authenticator,
