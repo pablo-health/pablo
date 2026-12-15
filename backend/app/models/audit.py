@@ -200,8 +200,7 @@ class AuditAction(StrEnum):
     PRACTICE_RENAMED = "practice_renamed"
     BAA_RESIGNED = "baa_resigned"
 
-    # The practice owner making a clinician a practice admin, or taking that
-    # away. No PHI; ``changes`` carries the clinician's user id.
+    # The owner making a clinician a practice admin, or taking that away; the clinician's id only.
     PRACTICE_ADMIN_GRANTED = "practice_admin_granted"
     PRACTICE_ADMIN_REVOKED = "practice_admin_revoked"
     # Joining and leaving (app.services.practice_invites, app.routes.practice_members). Ids only.
@@ -210,6 +209,7 @@ class AuditAction(StrEnum):
     PRACTICE_INVITE_REDEEMED = "practice_invite_redeemed"
     PRACTICE_MEMBER_CLIENTS_VIEWED = "practice_member_clients_viewed"
     PRACTICE_MEMBER_REMOVED = "practice_member_removed"
+    PRACTICE_OVERVIEW_VIEWED = "practice_overview_viewed"  # app.routes.practice_overview
 
     # A practice admin asking the host to install the latest release. No PHI;
     # ``changes`` carries the running and the requested version.
