@@ -7,7 +7,7 @@ import { format, isSameDay, isToday, startOfDay } from "date-fns"
 import { useSessionWords } from "@/hooks/usePeopleTerm"
 import type { AppointmentResponse } from "@/types/scheduling"
 import type { AvailabilityRule } from "@/types/availability"
-import { summarize } from "@/components/settings/AvailabilitySettings"
+import { summarize } from "@/components/settings/availabilitySummary"
 import {
   EditorialEventCard,
   EVENT_COMPACT_PX,
