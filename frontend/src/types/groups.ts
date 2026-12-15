@@ -106,3 +106,18 @@ export interface GroupFields {
 
 export type CreateGroupRequest = GroupFields
 export type UpdateGroupRequest = Partial<GroupFields>
+
+/** One group on a client's chart (`GET /api/groups/clients/{patient_id}`): no roster, no other member. */
+export interface ClientGroup {
+  group_id: string
+  name: string
+  group_status: "active" | "ended"
+  membership: "active" | "waitlisted"
+  joined_at: string
+  /** The client's last 8 marks, oldest first. */
+  recent: AttendanceMark[]
+}
+
+export interface ClientGroups {
+  groups: ClientGroup[]
+}

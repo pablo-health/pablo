@@ -520,6 +520,8 @@ const baseQueryKeys = {
     all: ["groups"] as const,
     list: () => [...baseQueryKeys.groups.all, "list"] as const,
     detail: (groupId: string) => [...baseQueryKeys.groups.all, "detail", groupId] as const,
+    clients: () => [...baseQueryKeys.groups.all, "client"] as const,
+    client: (patientId: string) => [...baseQueryKeys.groups.clients(), patientId] as const,
     allSessions: () => [...baseQueryKeys.groups.all, "sessions"] as const,
     sessions: (params: { start: string; end: string }) =>
       [...baseQueryKeys.groups.allSessions(), params] as const,

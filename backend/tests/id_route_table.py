@@ -209,6 +209,10 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "GET /api/patients/{patient_id}/clinicians": Case(_GRANTS),
     "PUT /api/patients/{patient_id}/clinicians/{user_id}": Case(_GRANTS),
     "DELETE /api/patients/{patient_id}/clinicians/{user_id}": Case(_GRANTS),
+    "GET /api/groups/clients/{patient_id}": Case(
+        "api/test_group_member_views.py::TestTheChart::"
+        "test_a_clinician_who_does_not_treat_the_client_gets_not_found"
+    ),
     "GET /api/groups/{group_id}": Case(_GROUPS),
     "PATCH /api/groups/{group_id}": Case(_GROUPS),
     "POST /api/groups/{group_id}/end": Case(_GROUPS),

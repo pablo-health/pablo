@@ -4653,7 +4653,7 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.group_attendance IS 'r
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.group_memberships USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
-COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-1234bd6ca205aa72d416b5d9f3626d5fa3a87eb9ea5d145608ca2efeb029b226';
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-1da56d9d91199a4521a64d9bf30d2e74331e3539d87bf23c0b3215efd682570f';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.homework_assignments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
@@ -5064,6 +5064,10 @@ COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.chat_messages IS 'r
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.good_faith_estimates FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
 
 COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.good_faith_estimates IS 'rls-fingerprint-v1-85364b18ce6c2931c2df688b09806581d8e356f73926dd10755c0731bf656c81';
+
+CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.group_memberships FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
+
+COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-1da56d9d91199a4521a64d9bf30d2e74331e3539d87bf23c0b3215efd682570f';
 
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.homework_assignments FOR SELECT USING ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((status)::text = ANY ((ARRAY['assigned'::character varying, 'done'::character varying])::text[]))));
 

@@ -7,10 +7,12 @@
  * `POST /api/groups/{id}/members`, `DELETE /api/groups/{id}/members/{patient_id}`.
  * Every write answers with the whole group, roster and waitlist included.
  * Running one meeting (start, roll, end) lives under `/api/groups/{id}/sessions/{sid}`.
+ * `GET /api/groups/clients/{patient_id}` is one client's groups, for their chart.
  */
 
 import type {
   AttendanceStatus,
+  ClientGroups,
   CreateGroupRequest,
   GroupDetail,
   GroupList,
@@ -28,6 +30,10 @@ export function listGroups(): Promise<GroupList> {
 export function listGroupSessions(start: string, end: string): Promise<GroupSessions> {
   const params = new URLSearchParams({ start, end })
   return get<GroupSessions>(`${BASE}/sessions?${params}`)
+}
+
+export function getClientGroups(patientId: string): Promise<ClientGroups> {
+  return get<ClientGroups>(`${BASE}/clients/${patientId}`)
 }
 
 export function getGroup(groupId: string): Promise<GroupDetail> {
