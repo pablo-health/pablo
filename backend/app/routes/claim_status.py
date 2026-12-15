@@ -28,6 +28,7 @@ from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..models.claims import ClaimDetailResponse
 from ..services import AuditService, get_audit_service
+from .claim_access import require_claim
 from .claims import (
     ClaimsRepo,
     CurrentUser,
@@ -36,7 +37,6 @@ from .claims import (
     PayersRepo,
     ReceiptsRepo,
     _audit_changes,
-    _require_claim,
     _to_detail,
 )
 from .coverage import get_clearinghouse_client
@@ -73,7 +73,7 @@ def check_claim_status(
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
     """Ask the clearinghouse about this claim now and return where it stands."""
-    claim, patient = _require_claim(claims, patients, claim_id, user.id)
+    claim, patient = require_claim(claims, patients, claim_id, user.id, None)
     if client is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_CONFIGURED)
     pipeline = ClaimPipeline(

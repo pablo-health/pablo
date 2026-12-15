@@ -14,6 +14,8 @@ from ...money import DollarAmount, cents_to_dollars, dollars_to_cents, format_mo
 Audience = Literal["new", "existing", "both"]
 HorizonUnit = Literal["business", "days"]
 Modality = Literal["in_person", "video"]
+#: Where a service can happen. ``either`` never narrows a clinician's blocks.
+WhereOffered = Literal["in_person", "video", "either"]
 #: The place-of-service codes a type remembers from its last booking: office
 #: (11), telehealth other than home (02), and telehealth in the client's home
 #: (10). Any other code says something more specific than where the session
@@ -117,6 +119,7 @@ class AppointmentType:
     #: own code, learned from bookings rather than set by anyone. ``None``
     #: means never booked with one. See :attr:`modality`.
     last_place_of_service: RememberedPlace | None = None
+    where_offered: WhereOffered = "either"
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -135,6 +138,7 @@ class AppointmentType:
         "self_bookable",
         "offerable",
         "last_place_of_service",
+        "where_offered",
         "created_at",
         "updated_at",
     )

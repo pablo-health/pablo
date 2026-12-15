@@ -45,6 +45,7 @@ _COLLEAGUE_ID = "user-2"
 _MEMBER_ID = "W55544433"
 _SUBSCRIBER_LAST = "Guardianson"
 _URL = "/api/patients/coverage/import"
+_AN_UPLOAD = "00000000-0000-4000-8000-000000000001"
 
 
 def _patient(patient_id: str, first: str, last: str, dob: str) -> Patient:
@@ -88,6 +89,9 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     app.dependency_overrides[get_patient_coverage_repository] = lambda: coverage
     app.dependency_overrides[get_patient_repository] = lambda: patients
     app.dependency_overrides[get_audit_service] = lambda: AuditService(audit_repo)
+    # No documents bucket: nothing is kept. The kept-file paths run on Postgres in
+    # tests_integration/database/test_coverage_uploads_db.py.
+    app.dependency_overrides[coverage_import.get_coverage_upload_store] = lambda: None
     return {
         "client": TestClient(app, raise_server_exceptions=False),
         "coverage": coverage,
@@ -190,6 +194,29 @@ def test_a_colleague_who_is_not_an_admin_is_refused(harness: dict[str, Any]) -> 
     assert resp.json()["error"]["code"] == "NOT_PRACTICE_ADMIN"
     assert template.status_code == 403
     assert harness["coverage"].get_active("p-theirs") is None
+    client = harness["client"]
+    for kept in (
+        client.get(f"{_URL}/uploads"),
+        client.delete(f"{_URL}/uploads/{_AN_UPLOAD}"),
+        client.post(f"{_URL}/uploads/{_AN_UPLOAD}/import", json={}),
+    ):
+        assert kept.status_code == 403
+    assert harness["audit"].list_for_user(_COLLEAGUE_ID) == []
+
+
+def test_with_no_documents_bucket_nothing_is_kept(harness: dict[str, Any]) -> None:
+    assert _upload(harness, _row("Ada", "Lovelace", "1990-01-31")).status_code == 200
+    client = harness["client"]
+
+    assert client.get(f"{_URL}/uploads").json() == []
+    assert client.delete(f"{_URL}/uploads/{_AN_UPLOAD}").status_code == 404
+    assert client.post(f"{_URL}/uploads/{_AN_UPLOAD}/import", json={}).status_code == 404
+    imported = [
+        r
+        for r in harness["audit"].list_for_user(_OWNER_ID)
+        if r.action == "clients_coverage_imported"
+    ]
+    assert "upload_id" not in imported[0].changes
 
 
 @pytest.mark.parametrize(
