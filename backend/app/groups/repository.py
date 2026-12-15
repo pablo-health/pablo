@@ -270,7 +270,14 @@ class GroupRepository:
         )
         return {
             str(row[0]): Attendance(
-                str(row[0]), f"{row[1] or row[2]} {row[3]}", *row[4:7], row[2], row[3], row[1]
+                str(row[0]),
+                f"{row[1] or row[2]} {row[3]}",
+                status=row[4],
+                arrived_at=row[5],
+                excused_source=row[6],
+                first=row[2],
+                last=row[3],
+                preferred=row[1],
             )
             for row in self._read_as(leader_ids, statement)
         }
