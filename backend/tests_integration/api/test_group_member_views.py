@@ -8,7 +8,9 @@ missing from the client's Notes list; a portal response carrying another
 member's name or id, or the group's size; "I can't make it" accepted after the
 start, over the practice's own mark, in someone else's group, on a time the
 group does not meet, or from a single-factor sign-in; and an excuse the
-leader's session screen does not show.
+leader's session screen does not show. Then the portal's own filters: a member
+who left, an ended group or a cancelled meeting still listed, a meeting past its
+start excusable, and an excuse that pins a meeting the leader moved or ended.
 """
 
 from __future__ import annotations
@@ -186,6 +188,15 @@ class TestTheChart:
         assert note["note_id"] in [n["id"] for n in listed.json()["data"]]
 
 
+def _attendance(engine: Engine, schema: str, pid: str) -> int:
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        return conn.execute(
+            text("SELECT count(*) FROM group_attendance WHERE patient_id = CAST(:p AS uuid)"),
+            {"p": pid},
+        ).scalar_one()
+
+
 class TestThePortal:
     def test_lists_next_meetings_leaders_and_own_marks_and_nobody_else(
         self,
@@ -324,3 +335,127 @@ class TestThePortal:
             assert other not in response.text
             assert "Member1" not in response.text
         assert _excuse_audit(engine, tenant_schema, member) == []
+
+    def test_a_member_who_left_sees_nothing_and_cannot_excuse(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        as_client: dict[str, object],
+    ) -> None:
+        gid, member, _ = _ran_twice(api, acting, engine, tenant_schema, 19)
+        upcoming = _portal(as_client, member)["groups"][0]["upcoming"][0]["start_at"]
+        acting["id"] = _A
+        assert api.delete(f"/api/groups/{gid}/members/{member}").status_code == 200
+
+        assert _portal(as_client, member) == {"groups": []}
+        refused = _excuse(as_client, member, gid, upcoming)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (404, "GROUP_NOT_FOUND")
+        # A, the client's own clinician, still reads the chart: the card is gone, not hidden.
+        card = api.get(f"/api/groups/clients/{member}")
+        assert card.status_code == 200, card.text
+        assert card.json()["groups"] == []
+
+    def test_an_ended_group_is_not_listed_and_cannot_be_excused(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        as_client: dict[str, object],
+    ) -> None:
+        gid, member, _ = _ran_twice(api, acting, engine, tenant_schema, 20)
+        upcoming = _portal(as_client, member)["groups"][0]["upcoming"][0]["start_at"]
+        acting["id"] = _A
+        assert api.post(f"/api/groups/{gid}/end").status_code == 200
+
+        assert _portal(as_client, member) == {"groups": []}
+        refused = _excuse(as_client, member, gid, upcoming)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (404, "GROUP_NOT_FOUND")
+
+    def test_a_cancelled_meeting_is_not_listed_and_cannot_be_excused(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        as_client: dict[str, object],
+    ) -> None:
+        gid, member, _ = _ran_twice(api, acting, engine, tenant_schema, 10)
+        first, *rest = (m["start_at"] for m in _portal(as_client, member)["groups"][0]["upcoming"])
+        acting["id"] = _A
+        sid = _meetings(api, gid, _TODAY, 28)[first]
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            conn.execute(
+                text("UPDATE group_sessions SET status = 'cancelled' WHERE id = CAST(:s AS uuid)"),
+                {"s": sid},
+            )
+
+        listed = _portal(as_client, member)["groups"][0]["upcoming"]
+        assert [m["start_at"] for m in listed] == rest
+        refused = _excuse(as_client, member, gid, first)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (
+            404,
+            "GROUP_SESSION_NOT_FOUND",
+        )
+        assert _attendance(engine, tenant_schema, member) == 2
+
+    def test_a_meeting_past_its_start_is_refused_though_nobody_started_it(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        as_client: dict[str, object],
+    ) -> None:
+        (member,) = groups._clients(engine, tenant_schema, 1)
+        gid = _group(api, acting, 6, [member])
+        _, yesterday = _meetings(api, gid, _FIRST, 8)
+        refused = _excuse(as_client, member, gid, yesterday)
+        assert (refused.status_code, refused.json()["error"]["code"]) == (409, "SESSION_STARTED")
+        assert _attendance(engine, tenant_schema, member) == 0
+
+    def test_an_excuse_goes_with_a_meeting_the_leader_moves(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        as_client: dict[str, object],
+    ) -> None:
+        (member,) = groups._clients(engine, tenant_schema, 1)
+        gid = _group(api, acting, 15, [member])
+        first = _portal(as_client, member)["groups"][0]["upcoming"][0]["start_at"]
+        assert _excuse(as_client, member, gid, first).status_code == 204
+
+        acting["id"] = _A
+        moved = api.patch(f"/api/groups/{gid}", json={"start_time": "17:00"})
+        assert moved.status_code == 200, moved.text
+
+        ahead = _meetings(api, gid, _TODAY, 28)
+        assert len(ahead) == 4
+        assert {datetime.fromisoformat(s).astimezone(groups._NY).hour for s in ahead} == {17}
+        upcoming = _portal(as_client, member)["groups"][0]["upcoming"]
+        assert [m["start_at"] for m in upcoming] == list(ahead)
+        assert [(m["excused"], m["can_excuse"]) for m in upcoming] == [(False, True)] * 4
+        assert _attendance(engine, tenant_schema, member) == 0
+
+    def test_an_excuse_goes_with_the_meetings_of_an_ended_group(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        as_client: dict[str, object],
+    ) -> None:
+        (member,) = groups._clients(engine, tenant_schema, 1)
+        gid = _group(api, acting, 18, [member])
+        first = _portal(as_client, member)["groups"][0]["upcoming"][0]["start_at"]
+        assert _excuse(as_client, member, gid, first).status_code == 204
+        assert _attendance(engine, tenant_schema, member) == 1
+
+        acting["id"] = _A
+        assert api.post(f"/api/groups/{gid}/end").status_code == 200
+        assert _attendance(engine, tenant_schema, member) == 0

@@ -210,7 +210,8 @@ class GroupRepository:
             )
 
     def drop_unstarted(self, group_id: str, leader_ids: Iterable[str], now: datetime) -> None:
-        """Delete meetings not yet started that hold nothing: no mark, note or summary."""
+        """Delete meetings not yet started that hold nothing but excuses: no other mark, note
+        or summary. An excuse goes with its meeting, so a moved time can be excused again."""
         ids = (
             self.session.execute(
                 select(GroupSessionRow.id).where(
@@ -229,14 +230,16 @@ class GroupRepository:
         if not ids:
             return
         leaders = list(leader_ids)
-        used = {
-            str(row[0])
-            for table in (GroupAttendanceRow, TherapySessionRow)
-            for row in self._read_as(
-                leaders,
-                select(table.group_session_id).where(table.group_session_id.in_(ids)),
-            )
-        }
+        holding = (
+            select(GroupAttendanceRow.group_session_id).where(
+                GroupAttendanceRow.group_session_id.in_(ids),
+                GroupAttendanceRow.status != "excused",
+            ),
+            select(TherapySessionRow.group_session_id).where(
+                TherapySessionRow.group_session_id.in_(ids)
+            ),
+        )
+        used = {str(row[0]) for statement in holding for row in self._read_as(leaders, statement)}
         unused = [i for i in ids if str(i) not in used]
         if unused:
             self.session.execute(delete(GroupSessionRow).where(GroupSessionRow.id.in_(unused)))
