@@ -468,6 +468,40 @@ class TestArchivedListing:
         assert {p.id for p, _ in first + second} == set(ids)
 
 
+class TestSearchWithArchived:
+    def test_finds_live_and_archived_matches_on_the_callers_grants_only(
+        self, pg_session: Session
+    ) -> None:
+        repo = PostgresPatientRepository(pg_session)
+        live = _seed_patient(pg_session, "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+        archived = _seed_patient(pg_session, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
+        other_user = "88888888-8888-4888-8888-888888888888"
+        for other_id in (
+            "ffffffff-ffff-4fff-8fff-ffffffffffff",
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        ):
+            repo.create(
+                Patient(
+                    id=other_id, first_name="Jane", last_name="Doe", created_at=_NOW, updated_at=_NOW
+                ),
+                other_user,
+            )
+        pg_session.commit()
+        repo.delete(archived.id, _USER_ID)
+        repo.delete("ffffffff-ffff-4fff-8fff-ffffffffffff", other_user)
+        pg_session.commit()
+
+        results, total = repo.search_with_archived(_USER_ID, "doe")
+
+        assert total == 2
+        assert {p.id: stamp is not None for p, stamp in results} == {
+            live.id: False,
+            archived.id: True,
+        }
+        live_only, live_total = repo.list_by_user(_USER_ID, search="doe")
+        assert ([p.id for p in live_only], live_total) == ([live.id], 1)
+
+
 class TestPatientRestore:
     def test_restore_clears_deleted_at_and_cascades(self, pg_session: Session) -> None:
         """Restore reverses ``delete``: patient + cascaded sessions/notes

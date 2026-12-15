@@ -306,15 +306,32 @@ class PostgresPatientRepository(PatientRepository):
         supervisor, or covering. v1 ships with primary-only grants so
         the result set matches the prior ``user_id``-column semantics.
         """
+        rows, total = self._roster_page(user_id, search, page, page_size, include_archived=False)
+        return [_row_to_patient(r) for r in rows], total
+
+    def search_with_archived(
+        self, user_id: str, search: str, *, page: int = 1, page_size: int = 20
+    ) -> tuple[list[tuple[Patient, datetime | None]], int]:
+        """Name matches among live and archived patients, each with its ``deleted_at``."""
+        rows, total = self._roster_page(user_id, search, page, page_size, include_archived=True)
+        return [(_row_to_patient(r), r.deleted_at) for r in rows], total
+
+    def _roster_page(
+        self,
+        user_id: str,
+        search: str | None,
+        page: int,
+        page_size: int,
+        *,
+        include_archived: bool,
+    ) -> tuple[list[PatientRow], int]:
         stmt = (
             select(PatientRow)
             .join(PatientClinicianRow, PatientClinicianRow.patient_id == PatientRow.id)
-            .where(
-                PatientRow.deleted_at.is_(None),
-                PatientRow.status != "pending",
-                *live_grant(user_id),
-            )
+            .where(PatientRow.status != "pending", *live_grant(user_id))
         )
+        if not include_archived:
+            stmt = stmt.where(PatientRow.deleted_at.is_(None))
 
         if search:
             search_lower = search.lower()
@@ -330,7 +347,7 @@ class PostgresPatientRepository(PatientRepository):
         total = self._session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         offset = (page - 1) * page_size
         rows = self._session.execute(stmt.offset(offset).limit(page_size)).scalars().all()
-        return [_row_to_patient(r) for r in rows], total
+        return list(rows), total
 
     def practice_directory(self) -> list[PracticeClient]:
         """Through ``practice_client_directory()``, the one read of ``patients``
