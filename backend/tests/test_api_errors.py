@@ -139,6 +139,13 @@ def _build_app() -> FastAPI:
             detail={"error": {"code": "FEATURE_NOT_ENABLED", "message": "...", "details": {}}},
         )
 
+    @app.get("/forbidden-not-practice-admin")
+    def forbidden_not_practice_admin() -> None:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": {"code": "NOT_PRACTICE_ADMIN", "message": "...", "details": {}}},
+        )
+
     @app.get("/boom")
     def boom() -> None:
         # An unexpected, non-API exception (e.g. a DB driver error). It
@@ -291,6 +298,17 @@ def test_skips_email_not_verified(auth_logs: io.StringIO) -> None:
     response = TestClient(_build_app()).get("/forbidden-email-not-verified")
     assert response.status_code == 403
     assert response.json()["detail"]["error"]["code"] == "EMAIL_NOT_VERIFIED"
+    assert _lines(auth_logs) == []
+
+
+def test_skips_not_practice_admin(auth_logs: io.StringIO) -> None:
+    # The desk's practice section asks on every load and a plain clinician is
+    # refused by design; clinicians sharing an office IP must not trip the alert.
+    response = TestClient(_build_app()).get(
+        "/forbidden-not-practice-admin", headers={"Authorization": "Bearer good-token"}
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["error"]["code"] == "NOT_PRACTICE_ADMIN"
     assert _lines(auth_logs) == []
 
 

@@ -4,7 +4,9 @@
 
 ``GET /api/patients/{patient_id}/superbill?start=YYYY-MM-DD&end=YYYY-MM-DD``
 renders the client's visits for the period into a PDF and streams it back;
-nothing is stored. A visit a claim was built for prints from the claim, and
+nothing is stored. Warnings that do not stop the document, such as a
+new-patient code for a client seen before, ride in the ``X-Superbill-Warnings``
+header as a JSON list of findings. A visit a claim was built for prints from the claim, and
 one with no claim from the appointment. The diagnosis is printed only when the
 client's ``superbill_includes_diagnosis`` is on. With anything missing, the
 answer is 422 carrying every finding and no document — see
@@ -21,6 +23,7 @@ reaches an audit payload, a log line or the download's filename.
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import TYPE_CHECKING, Annotated
 
@@ -28,6 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 
 from ..auth.service import require_baa_acceptance
 from ..claims.assembly import billing_snapshot, client_snapshot
+from ..claims.scrub import new_patient_findings
 from ..claims.superbill import SuperbillRefusedError, build_superbill, render_superbill_pdf
 from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
@@ -48,6 +52,7 @@ from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_tax_id
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
+from .claim_access import LastSeenLookup  # noqa: TC001 — FastAPI resolves it at run time
 from .claims import _practice_timezone, get_billing_profile_loader
 from .people_term import people_words_for
 
@@ -65,6 +70,9 @@ if TYPE_CHECKING:
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
 
 router = APIRouter(prefix="/api/patients", tags=["superbills"])
+
+#: The response header carrying the findings that did not stop the document.
+WARNINGS_HEADER = "X-Superbill-Warnings"
 
 
 def get_billing_tax_id_loader() -> str | None:
@@ -110,6 +118,7 @@ def generate_superbill(
     users: UsersRepo,
     tax_id: TaxId,
     billing_profile: BillingProfile,
+    last_seen: LastSeenLookup,
     start: Annotated[date, Query(description="First date of service, inclusive.")],
     end: Annotated[date, Query(description="Last date of service, inclusive.")],
     audit: AuditService = Depends(get_audit_service),
@@ -176,6 +185,11 @@ def generate_superbill(
             detail=SuperbillRefusedResponse(message=str(exc), findings=findings).model_dump(),
         ) from exc
 
+    services = (
+        (f"lines[{position}].cpt", line.service_date, line.cpt)
+        for position, line in enumerate(superbill.lines)
+    )
+    warnings = new_patient_findings(patient_id, services, last_seen, people.one)
     pdf = render_superbill_pdf(superbill, people)
     audit.log(
         AuditAction.SUPERBILL_GENERATED,
@@ -198,5 +212,15 @@ def generate_superbill(
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            WARNINGS_HEADER: json.dumps(
+                [
+                    FindingResponse(
+                        severity=f.severity, code=f.code, message=f.message, field=f.field
+                    ).model_dump()
+                    for f in warnings
+                ]
+            ),
+        },
     )

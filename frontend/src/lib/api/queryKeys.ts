@@ -384,6 +384,13 @@ const baseQueryKeys = {
     all: ["clientVideoLink"] as const,
   },
 
+  // The owner's and admins' per-clinician summary of the whole practice
+  practiceSummary: {
+    all: ["practiceSummary"] as const,
+    window: (start: string, end: string, noteDays: number) =>
+      ["practiceSummary", start, end, noteDays] as const,
+  },
+
   // Who besides the owner may change practice-wide settings
   practiceAdmins: {
     all: ["practiceAdmins"] as const,

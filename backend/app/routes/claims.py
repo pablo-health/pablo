@@ -50,7 +50,6 @@ from __future__ import annotations
 from collections.abc import Callable  # at run time: FastAPI evaluates the lookup's signature
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Annotated
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
@@ -76,7 +75,7 @@ from ..claims.holds import (
     settle,
     withheld_cents,
 )
-from ..claims.scrub import rendering_in_network, scrub
+from ..claims.scrub import new_patient_seen_before, rendering_in_network, scrub
 from ..claims.tracker import hops, next_action_for
 from ..claims.transitions import ClaimNotValidError, advance
 from ..db import get_db_session
@@ -120,11 +119,17 @@ from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
-from .claim_access import ClaimSourceReader, client_name, require_claim, visit_paid
+from .claim_access import (
+    ClaimSourceReader,
+    LastSeenLookup,
+    _practice_timezone,
+    client_name,
+    require_claim,
+    visit_paid,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from datetime import tzinfo
 
     from sqlalchemy.orm import Session
 
@@ -225,14 +230,6 @@ def get_enrollment_lookup(user: CurrentUser) -> Callable[[Claim], str | None]:
 
 
 Enrollment = Annotated["Callable[[Claim], str | None]", Depends(get_enrollment_lookup)]
-
-
-def _practice_timezone(users: UserRepository, user_id: str) -> tzinfo:
-    """The clinician's calendar timezone; UTC if it is unset or unknown."""
-    try:
-        return ZoneInfo(users.get_preferences(user_id).timezone)
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo("UTC")
 
 
 def _require_past_draft(claim: Claim, verb: str) -> None:
@@ -359,6 +356,7 @@ def _to_detail(
     payer: Payer | None,
     receipts: ClaimReceiptRepository,
     enrollment: str | None,
+    last_seen: Callable[[str, date], date | None],
 ) -> ClaimDetailResponse:
     """The claim as the detail view sees it, receipts and all.
 
@@ -371,7 +369,11 @@ def _to_detail(
         patient_name=client_name(claim, patient),
         payer_name=payer.name if payer is not None else None,
         findings=_to_findings(
-            [*scrub(claim, today=today), *rendering_in_network(claim, enrollment)]
+            [
+                *scrub(claim, today=today),
+                *rendering_in_network(claim, enrollment),
+                *new_patient_seen_before(claim, last_seen),
+            ]
         ),
         hops=hops(claim, collected),
         deadlines=_deadlines(claim, payer, today),
@@ -729,6 +731,7 @@ def get_claim(
     request: Request,
     user: CurrentUser,
     enrollment: Enrollment,
+    last_seen: LastSeenLookup,
     claims: ClaimsRepo,
     patients: PatientsRepo,
     payers: PayersRepo,
@@ -746,7 +749,8 @@ def get_claim(
         patient_id=claim.patient_id,
         changes=_audit_changes(claim),
     )
-    return _to_detail(claim, patient, payers.get(claim.payer_id), receipts, enrollment(claim))
+    payer = payers.get(claim.payer_id)
+    return _to_detail(claim, patient, payer, receipts, enrollment(claim), last_seen)
 
 
 @router.post("/{claim_id}/validate", response_model=ValidateClaimResponse)
@@ -758,6 +762,7 @@ def validate_claim(
     patients: PatientsRepo,
     charges: ChargesRepo,
     enrollment: Enrollment,
+    last_seen: LastSeenLookup,
     claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ValidateClaimResponse:
@@ -782,7 +787,11 @@ def validate_claim(
         ) from exc
 
     warnings = _to_findings(
-        [*scrub(validated), *rendering_in_network(validated, enrollment(validated))]
+        [
+            *scrub(validated),
+            *rendering_in_network(validated, enrollment(validated)),
+            *new_patient_seen_before(validated, last_seen),
+        ]
     )
     saved = claims.update(validated)
     audit.log(

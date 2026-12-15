@@ -354,9 +354,9 @@ app.add_middleware(
     allow_credentials=settings.cors_allow_credentials,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=CORS_ALLOW_HEADERS,
-    # A download saves under the name the route sends; a cross-origin page
-    # cannot read that header unless it is listed here.
-    expose_headers=["Content-Disposition"],
+    # A download saves under the name the route sends, and a superbill carries
+    # its warnings beside it; a cross-origin page reads neither unless listed here.
+    expose_headers=["Content-Disposition", "X-Superbill-Warnings"],
 )
 
 # Request-context middleware — added last so it wraps every other layer
