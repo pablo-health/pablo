@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from app.claims.eligibility_refresh import collect, start_run
 from app.claims.eligibility_refresh_report import latest_run_id, report_view, run_view
-from app.claims.payer_profiles import TablePayerProfileProvider
+from app.claims.payer_profiles import TablePayerProfileProvider, known_carveout
 from app.db import arm_current_user_id, set_tenant_schema
 from app.db.eligibility_refresh_models import EligibilityRefreshItemRow
 from app.db.models import PatientCoverageRow, PayerRow
@@ -103,10 +103,10 @@ class _ByPayer(_Batches):
         return BatchPoll(results=results, finished=True)
 
 
-def _seed_all(db: Session) -> dict[str, str]:
-    """Three thin-on-MH clients and a bad member id at one payer; three carve-outs at another."""
+def _seed_all(db: Session, carves: tuple[str, ...] = _CARVES) -> dict[str, str]:
+    """Three thin-on-MH clients and a bad member id at one payer; the carve-outs at another."""
     _seed(db, *_THINS, "BADID")
-    carving = _seed(db, *_CARVES)
+    carving = _seed(db, *carves)
     payer_row_id = str(uuid.uuid4())
     db.add(
         PayerRow(
@@ -307,6 +307,64 @@ def test_a_known_carveout_needs_the_same_coverage_to_have_named_it(
     assert sent.index(("CARVE1", "MH", _CARVING)) < sent.index(("BH-777", "MH", _ADMIN))
     assert {("CARVE2", "MH", _ADMIN), ("CARVE3", "MH", _ADMIN)} <= set(sent)
     assert [m for m, _, payer in sent if payer == _CARVING] == ["CARVE1"]
+
+
+#: Ten, so one client's answer without a carve-out leaves the profile naming it (10 of 11).
+_MANY = tuple(f"CARVE{n}" for n in range(1, 11))
+_INVALID = _fixture("eligibility_271_aaa_invalid_member_id.json")
+
+
+_LEARNING: dict[tuple[str, str, str], dict[str, Any]] = {
+    **_ANSWERS,
+    **{(_CARVING, m, "MH"): _carveout_without_payer_id() for m in _MANY},
+    **{(_ADMIN, m, "MH"): _ACTIVE for m in _MANY},
+}
+
+#: CARVE1's plan stopped carving out: the administrator rejects it, its payer answers.
+_ONE_LEFT: dict[tuple[str, str, str], dict[str, Any]] = {
+    **_LEARNING,
+    (_ADMIN, "CARVE1", "MH"): _INVALID,
+    (_CARVING, "CARVE1", "MH"): _ACTIVE,
+}
+
+#: As the administrator might: it answers CARVE1 active again.
+_ADMIN_AGAIN: dict[tuple[str, str, str], dict[str, Any]] = {
+    **_ONE_LEFT,
+    (_ADMIN, "CARVE1", "MH"): _ACTIVE,
+}
+
+
+class _Learning(_ByPayer):
+    answers = _LEARNING
+
+
+class _OneLeft(_ByPayer):
+    answers = _ONE_LEFT
+
+
+class _AdminStillAnswers(_ByPayer):
+    answers = _ADMIN_AGAIN
+
+
+def test_a_known_carveout_routes_on_the_clients_latest_answer_not_an_older_one(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    """Same coverage throughout: an earlier answer named the administrator, the latest did not."""
+    _seed_all(session, _MANY)
+    _run(session, _Learning(), _START)
+    second = _OneLeft()
+    _run(session, second, _START + timedelta(days=1))
+    assert [m for m, _, payer in second.sent() if payer == _CARVING] == ["CARVE1"]
+    carveout = known_carveout(_profiles(session)[_CARVING])
+    assert carveout is not None
+    assert carveout.administrator_payer_id == _ADMIN
+
+    third = _AdminStillAnswers()
+    _run(session, third, _START + timedelta(days=2))
+    sent = third.sent()
+    assert [m for m, _, payer in sent if payer == _CARVING] == ["CARVE1"]
+    assert ("CARVE1", "MH", _ADMIN) not in sent
+    assert {(m, "MH", _ADMIN) for m in _MANY[1:]} <= set(sent)
 
 
 def test_a_payer_id_that_never_answers_gets_no_profile(
