@@ -55,7 +55,10 @@ def _practice_timezone(users: UserRepository, user_id: str) -> tzinfo:
 
 
 def get_last_seen_lookup(user: CurrentUser, users: UsersRepo) -> Callable[[str, date], date | None]:
-    """When the practice last saw a client before a date of service, as ``user`` may see."""
+    """When the practice last saw a client before a date of service, as ``user`` may see.
+
+    Days are ``user``'s calendar days, not the treating clinician's.
+    """
     return lambda patient_id, service_date: last_seen_before(
         get_db_session(), patient_id, service_date, _practice_timezone(users, user.id)
     )

@@ -30,9 +30,9 @@ LOOKBACK_YEARS = 3
 def lookback_window(service_date: date, timezone: tzinfo) -> tuple[datetime, datetime]:
     """From the start of the same day three years earlier to the start of ``service_date``.
 
-    Days are the practice's calendar days in ``timezone``; 29 February looks
-    back to the 28th. A visit on the date of service is outside the window: it
-    may be the visit being billed.
+    Days are calendar days in ``timezone``; 29 February looks back to the 28th.
+    A visit on the date of service is outside the window: it may be the visit
+    being billed.
     """
     year = service_date.year - LOOKBACK_YEARS
     try:

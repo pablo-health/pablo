@@ -105,20 +105,32 @@ def _note(
     *,
     signed: bool,
     deleted: bool = False,
+    session_deleted: bool = False,
+    standalone: bool = False,
 ) -> None:
-    """Avery's session on ``held`` and its note, signed or not."""
+    """Avery's session on ``held`` and its note, signed or not; signed two days later.
+
+    A ``standalone`` note has no session.
+    """
     session, tokens = _open_session(engine, schema, _AVERY)
-    session_id = str(uuid.uuid4())
+    session_id = None if standalone else str(uuid.uuid4())
     try:
-        session.execute(
-            text(
-                "INSERT INTO therapy_sessions (id, user_id, patient_id, session_date, "
-                "session_number, status, transcript, created_at, updated_at) "
-                "VALUES (CAST(:id AS uuid), CAST(:u AS uuid), CAST(:pid AS uuid), :held, "
-                "1, 'finalized', CAST('{}' AS jsonb), now(), now())"
-            ),
-            {"id": session_id, "u": _AVERY, "pid": patient, "held": held},
-        )
+        if session_id is not None:
+            session.execute(
+                text(
+                    "INSERT INTO therapy_sessions (id, user_id, patient_id, session_date, "
+                    "session_number, status, transcript, deleted_at, created_at, updated_at) "
+                    "VALUES (CAST(:id AS uuid), CAST(:u AS uuid), CAST(:pid AS uuid), :held, "
+                    "1, 'finalized', CAST('{}' AS jsonb), :gone, now(), now())"
+                ),
+                {
+                    "id": session_id,
+                    "u": _AVERY,
+                    "pid": patient,
+                    "held": held,
+                    "gone": held + timedelta(days=3) if session_deleted else None,
+                },
+            )
         session.execute(
             text(
                 "INSERT INTO notes (id, patient_id, session_id, note_type, status, "
@@ -188,6 +200,20 @@ def test_a_signed_note_counts_on_its_sessions_date(engine: Engine, tenant_schema
     assert _last_seen(engine, tenant_schema, _AVERY, patient) is None
     _note(engine, tenant_schema, patient, _at(date(2025, 11, 9)), signed=True)
     assert _last_seen(engine, tenant_schema, _AVERY, patient) == date(2025, 11, 9)
+
+
+def test_a_note_on_a_deleted_session_does_not_count(engine: Engine, tenant_schema: str) -> None:
+    patient = _client_of_averys(engine, tenant_schema)
+    _note(engine, tenant_schema, patient, _at(date(2026, 3, 1)), signed=True, session_deleted=True)
+    assert _last_seen(engine, tenant_schema, _AVERY, patient) is None
+
+
+def test_a_standalone_signed_note_counts_on_the_day_it_was_signed(
+    engine: Engine, tenant_schema: str
+) -> None:
+    patient = _client_of_averys(engine, tenant_schema)
+    _note(engine, tenant_schema, patient, _at(date(2026, 3, 1)), signed=True, standalone=True)
+    assert _last_seen(engine, tenant_schema, _AVERY, patient) == date(2026, 3, 3)
 
 
 def test_the_later_of_a_visit_and_a_note_is_named(engine: Engine, tenant_schema: str) -> None:
