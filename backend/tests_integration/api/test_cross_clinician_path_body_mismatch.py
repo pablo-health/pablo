@@ -1108,6 +1108,43 @@ def _group_leaders(w: _World) -> _Built:
     )
 
 
+def _ended_meeting(w: _World, who: str, patient: str) -> str:
+    """A group *who* leads with *patient*, met and ended, summary written; its notes path."""
+    gid = _group(w, who, patient)
+    now = datetime.now(UTC)
+    window = {"start": now.isoformat(), "end": (now + timedelta(days=15)).isoformat()}
+    listed = w.client.get("/api/groups/sessions", params=window).json()["sessions"]
+    sid = next(s["id"] for s in listed if s["group_id"] == gid)
+    path = f"/api/groups/{gid}/sessions/{sid}"
+    steps = (
+        ("POST", f"{path}/start", None),
+        ("PUT", f"{path}/attendance/{patient}", {"status": "present"}),
+        ("POST", f"{path}/end", None),
+        ("PUT", f"{path}/notes/summary", {"topics": "Sleep", "exercises": "", "plan": ""}),
+        ("PUT", f"{path}/notes/members/{patient}", {"participation": "Took part"}),
+    )
+    for method, step, body in steps:
+        done = w.client.request(method, step, json=body)
+        assert done.status_code == 200, done.text
+    return f"{path}/notes"
+
+
+def _group_sign(w: _World) -> _Built:
+    # Xavier is not at Blake's meeting: signing him there is NOT_ATTENDING and writes nothing.
+    avery_notes = _ended_meeting(w, _AVERY, w.seed.avery.patient)
+    blake_notes = _ended_meeting(w, _BLAKE, w.seed.blake.patient)
+    signer = {"signer_name": "Blake", "signer_credentials": None}
+    ctl = _Request("POST", f"{avery_notes}/sign", {"patient_ids": [w.seed.avery.patient], **signer})
+    return (
+        ctl,
+        lambda foreign: _Request(
+            "POST", f"{blake_notes}/sign", {"patient_ids": [foreign], **signer}
+        ),
+        w.seed.avery.patient,
+        [],
+    )
+
+
 def _intake_correction(w: _World) -> _Built:
     a, b = w.seed.avery, w.seed.blake
     control_form, control_item = w.intake_form(_AVERY)
@@ -1226,6 +1263,11 @@ _CASES = (
     _Case("group_member_patient", "POST /api/groups/{group_id}/members", _group_member),
     # A leader from outside the practice, which Blake cannot reach either.
     _Case("group_leader_ids", "PATCH /api/groups/{group_id}", _group_leaders),
+    _Case(
+        "group_notes_sign",
+        "POST /api/groups/{group_id}/sessions/{session_id}/notes/sign",
+        _group_sign,
+    ),
     _Case(
         "intake_correction",
         "POST /api/patients/{patient_id}/intake-assignments/{assignment_id}/request-correction",

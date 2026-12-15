@@ -43,6 +43,11 @@ def test_a_replaced_name_is_not_found_again_in_the_replacement() -> None:
     assert _names(replaced, member) == []
 
 
+def test_a_full_name_replaced_one_part_at_a_time_reads_as_one_member() -> None:
+    once = replace_name("Comforted Zed Oak after his relapse", "Zed")
+    assert replace_name(once, "Oak") == "Comforted a group member after his relapse"
+
+
 def test_a_two_word_name_matches_across_any_spacing() -> None:
     person = Person("p-m", "Mary Ann", "Cole")
     assert _names("spoke with mary\n ann today", person) == ["Mary Ann"]

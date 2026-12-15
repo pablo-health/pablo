@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from ..models import Note
     from ..models.note_signing import NoteSignature
     from ..services.note_service import NoteService
+    from .repository import Attendance
     from .service import GroupService
 
 GROUP_NOTE_TYPE = GROUP_PROGRESS_DEFINITION.key
@@ -53,13 +54,25 @@ _DIFFERENT_PERSON = "different_person"
 _LEFT_FOR_LEADER = "left_for_leader"
 
 # Risk or crisis words in the leader's lines: such a note is not drafted, and is
-# held out of signing until the leader writes it themselves.
+# held out of signing until the leader writes it themselves. Errs toward flagging.
+_SELF_OR_OTHER = (
+    r"(myself|himself|herself|themselves|themself|someone|others|him|her|them"
+    r"|(my|his|her|their) \w+)"
+)
 _RISK = re.compile(
     r"\b(suicid\w*|self[- ]?harm\w*|overdos\w*|homicid\w*|crisis|safety plan|988"
-    r"|(kill|hurt|harm|cut)(ing|s)? (myself|himself|herself|themselves|themself|someone|others)"
-    r"|wants? to die|end (my|his|her|their) life)\b",
+    rf"|(kill|hurt|harm|cut)\w* {_SELF_OR_OTHER}|cutting(?! (back|down|out)\b)"
+    r"|wants? to die|wanting to die|better off dead|better off without (me|him|her|them)"
+    r"|end\w* (my|his|her|their) life|end\w* it all|unalive\w*|too many pills"
+    r"|(not|don't|doesn't|didn't|no longer) (want\w*|wish\w*) to (be here|live|wake up))\b",
     re.IGNORECASE,
 )
+# Clinical shorthand, matched in capitals only so "hi" and "si" in prose pass.
+_RISK_SHORTHAND = re.compile(r"\b(SI|HI|NSSI|SIB)\b")
+
+
+def is_risky(text: str) -> bool:
+    return bool(_RISK.search(text) or _RISK_SHORTHAND.search(text))
 
 
 @dataclass
@@ -145,17 +158,10 @@ class GroupNotesService:
             raise ConflictError("End the session first", code="SESSION_NOT_ENDED")
         return group, leaders, row
 
-    def _people(self, row: GroupSessionRow, leaders: dict[str, str]) -> dict[str, Person]:
-        marked = list(self.groups.repo.attendance(row.id, leaders))
-        rows = self.db.execute(
-            select(
-                PatientRow.id,
-                PatientRow.first_name,
-                PatientRow.last_name,
-                PatientRow.preferred_name,
-            ).where(PatientRow.id.in_(marked))
-        ).all()
-        return {str(r[0]): Person(str(r[0]), r[1], r[2], r[3]) for r in rows}
+    def _people(self, roll: dict[str, Attendance]) -> dict[str, Person]:
+        # Read as the leaders, like the roll: a co-leader whose grant on a member
+        # ended still has that member's names checked.
+        return {pid: Person(pid, a.first, a.last, a.preferred) for pid, a in roll.items()}
 
     def _drafts(self, row: GroupSessionRow, patient_ids: Iterable[str]) -> dict[str, Note]:
         rows = self.db.execute(
@@ -174,7 +180,7 @@ class GroupNotesService:
 
     def _review(self, group: GroupRow, leaders: dict[str, str], row: GroupSessionRow) -> GroupNotes:
         roll = self.groups.repo.attendance(row.id, leaders)
-        people = self._people(row, leaders)
+        people = self._people(roll)
         came = sorted((a for a in roll.values() if a.status in ATTENDED), key=lambda a: a.name)
         drafts = self._drafts(row, [a.patient_id for a in came])
         members = []
@@ -224,7 +230,7 @@ class GroupNotesService:
         if member.signed:
             raise ConflictError("This member's note is signed", code="NOTE_ALREADY_SIGNED")
         drafting = not as_written and get_group_note_drafter_registry().drafter is not None
-        risky = drafting and bool(_RISK.search(" ".join(vars(lines).values())))
+        risky = drafting and is_risky(" ".join(vars(lines).values()))
         drafted = None
         if drafting and not risky:
             drafted = draft_member_note(
@@ -237,7 +243,6 @@ class GroupNotesService:
             )
         inputs = {
             _GROUP_SESSION: row.id,
-            **{f"line_{key}": getattr(lines, key) for key in LINE_KEYS},
             _DIFFERENT_PERSON: "\n".join(_cleared(member.note)),
         }
         if risky:

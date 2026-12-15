@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
 REPLACEMENT = "a group member"
+_REPEATED = re.compile(rf"{re.escape(REPLACEMENT)}(?:\s+{re.escape(REPLACEMENT)})+", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -71,5 +72,9 @@ def name_hits(
 
 
 def replace_name(text: str, name: str) -> str:
-    """*text* with every whole-word *name* replaced by "a group member"."""
-    return _pattern(name).sub(REPLACEMENT, text)
+    """*text* with every whole-word *name* replaced by "a group member".
+
+    A first and last name replaced one after the other read as one replacement.
+    """
+    replaced = _pattern(name).sub(REPLACEMENT, text)
+    return _REPEATED.sub(REPLACEMENT, replaced)

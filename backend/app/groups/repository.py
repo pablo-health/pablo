@@ -65,6 +65,9 @@ class Attendance:
     status: str | None
     arrived_at: datetime | None
     excused_source: str | None
+    first: str = ""
+    last: str = ""
+    preferred: str | None = None
 
 
 class GroupRepository:
@@ -266,7 +269,9 @@ class GroupRepository:
             .where(GroupAttendanceRow.group_session_id == session_id)
         )
         return {
-            str(row[0]): Attendance(str(row[0]), f"{row[1] or row[2]} {row[3]}", *row[4:7])
+            str(row[0]): Attendance(
+                str(row[0]), f"{row[1] or row[2]} {row[3]}", *row[4:7], row[2], row[3], row[1]
+            )
             for row in self._read_as(leader_ids, statement)
         }
 

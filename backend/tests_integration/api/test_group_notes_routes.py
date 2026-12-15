@@ -121,6 +121,21 @@ def _sessions(engine: Engine, schema: str, notes: str) -> dict[str, tuple]:
         return {str(r[0]): tuple(r[1:]) for r in rows}
 
 
+def _stored(engine: Engine, schema: str, pid: str) -> str:
+    """Every row of *pid*'s group notes and their signatures, as text."""
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        rows = conn.execute(
+            text(
+                "SELECT n::text FROM notes n WHERE n.patient_id = CAST(:p AS uuid) "
+                "UNION ALL SELECT s::text FROM note_signatures s "
+                "WHERE s.patient_id = CAST(:p AS uuid)"
+            ),
+            {"p": pid},
+        ).scalars()
+        return "\n".join(rows)
+
+
 def _error(response: object) -> tuple[int, str]:
     return response.status_code, response.json()["error"]["code"]  # type: ignore[attr-defined]
 
@@ -157,6 +172,12 @@ class TestSigning:
             "Topics: Sleep and worry\nExercises: Box breathing\nPlan: Keep a log"
         )
         assert content["member"]["participation"] == "Shared a worry log"
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            count = conn.execute(
+                text("SELECT session_count FROM patients WHERE id = CAST(:p AS uuid)"), {"p": now}
+            ).scalar_one()
+        assert count == 1
 
         locked = api.put(f"{notes}/summary", json=_SUMMARY | {"plan": "Changed"})
         assert _error(locked) == (409, "SUMMARY_SIGNED")
@@ -187,6 +208,23 @@ class TestSigning:
         refused = _sign(api, notes, pid)
         assert _error(refused) == (422, "MEMBER_NOTE_MISSING")
         assert _sessions(engine, tenant_schema, notes) == {}
+
+    def test_a_signed_note_is_not_saved_again_and_a_draft_is_not_finalized_alone(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Tam", "Ng")
+        notes = _ended(api, acting, 17, {pid: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        draft = _save(api, notes, pid, _lines("First words"))
+        alone = api.post(f"/api/notes/{draft['note_id']}/finalize", json={})
+        assert _error(alone) == (409, "SIGN_FROM_GROUP_SESSION")
+        assert _sign(api, notes, pid).status_code == 200
+
+        again = api.put(f"{notes}/members/{pid}", json=_lines("Rewritten"))
+        assert _error(again) == (409, "NOTE_ALREADY_SIGNED")
+        assert _sessions(engine, tenant_schema, notes)[pid][2]["member"]["participation"] == (
+            "First words"
+        )
 
 
 class TestNameCheck:
@@ -236,9 +274,30 @@ class TestNameCheck:
 
         assert _sign(api, notes, ann, bo).status_code == 200
         assert set(_sessions(engine, tenant_schema, notes)) == {ann, bo}
+        # No stored field of the signed note keeps the name the leader replaced.
+        assert "diaz" not in _stored(engine, tenant_schema, ann).casefold()
         saved = practice._audit(engine, tenant_schema, _A, "group_note_saved", ann)
         resolutions = [r["changes"].get("name_resolution") or "" for r in saved]
         assert sorted(resolutions) == ["", "", "different_person", "replace"]
+
+    def test_a_co_leader_checks_the_names_of_a_member_they_can_no_longer_read(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        xavier = _client(engine, tenant_schema, "Xavier", "Quill")
+        yan = _client(engine, tenant_schema, "Yan", "Ng")
+        notes = _ended(api, acting, 18, {xavier: "present", yan: "present"}, leader_ids=[_A, _C])
+        removed = api.delete(f"/api/groups/{notes.split('/')[3]}/members/{xavier}")
+        assert removed.status_code in (200, 204), removed.text
+
+        acting["id"] = _C
+        assert api.get(f"/api/patients/{xavier}").status_code == 404
+        named = api.put(f"{notes}/summary", json=_SUMMARY | {"topics": "Xavier Quill left early"})
+        assert named.json()["summary"]["names_found"] == ["Xavier", "Quill"]
+        note = _save(api, notes, yan, _lines("Argued with Xavier Quill"))
+        assert note["names_found"] == ["Xavier", "Quill"]
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        assert _error(_sign(api, notes, yan)) == (422, "NOTE_NAMES_MEMBER")
+        assert _sessions(engine, tenant_schema, notes) == {}
 
 
 class _Recorder:
