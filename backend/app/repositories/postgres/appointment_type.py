@@ -116,6 +116,7 @@ _SCHEDULING_FIELDS = (
     "self_bookable",
     "offerable",
     "last_place_of_service",
+    "where_offered",
     "created_at",
     "updated_at",
 )

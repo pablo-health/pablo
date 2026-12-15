@@ -693,7 +693,7 @@
     },
     "WorkingHoursParams": {
       "additionalProperties": false,
-      "description": "When the therapist is available on one day of the week.",
+      "description": "When the therapist is available on one day of the week, and where.\n\nThe place keys belong to practice-wide blocks only and are optional on\nread: no ``place`` is an office, no ``location_id`` the practice's first\noffice, no ``video_from_office`` true, no ``week`` every week. ``week``\nand ``week_a_start`` (a date in Week A) come together.",
       "properties": {
         "day_of_week": {
           "description": "0=Monday through 6=Sunday",
@@ -707,10 +707,79 @@
           "title": "End",
           "type": "string"
         },
+        "location_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location Id"
+        },
+        "place": {
+          "anyOf": [
+            {
+              "enum": [
+                "office",
+                "video"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Place"
+        },
         "start": {
           "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
           "title": "Start",
           "type": "string"
+        },
+        "video_from_office": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Video From Office"
+        },
+        "week": {
+          "anyOf": [
+            {
+              "enum": [
+                "a",
+                "b"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Week"
+        },
+        "week_a_start": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Week A Start"
         }
       },
       "required": [
