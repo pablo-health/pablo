@@ -33,10 +33,11 @@ from typing import TYPE_CHECKING, Literal
 
 from ..credentialing.participation import _CONTRACTED_STATUSES
 from ..db.models import CLAIM_CONTROL_NUMBER_MAX_LENGTH
+from .service_codes import NEW_PATIENT_CODES
 from .validation import dx_at_highest_specificity, dx_pointers_valid, missing_fields
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
     from ..models.claims import Claim, ClaimLine, PersonSnapshot
 
@@ -561,6 +562,51 @@ def rendering_in_network(claim: Claim, status: str | None) -> list[Finding]:
             "rendering_provider",
         )
     ]
+
+
+def new_patient_seen_before(
+    claim: Claim, last_seen: Callable[[str, date], date | None]
+) -> list[Finding]:
+    """Warn, on an unsent claim, of a new-patient code for a client the practice has seen.
+
+    ``last_seen(patient_id, service_date)`` is the caller's read
+    (``app.claims.prior_visits``), since this module touches no database.
+    """
+    if claim.state not in _UNSENT_STATES:
+        return []
+    services = ((_lf(line, "cpt"), line.service_date, line.cpt) for line in claim.lines)
+    return new_patient_findings(claim.patient_id, services, last_seen, "client")
+
+
+def new_patient_findings(
+    patient_id: str,
+    services: Iterable[tuple[str, date, str]],
+    last_seen: Callable[[str, date], date | None],
+    one: str,
+) -> list[Finding]:
+    """A warning per ``(field, service date, code)`` billing a new patient seen before.
+
+    Payers, Medicare included, do not pay a new-patient visit for someone the
+    same practice saw in the three years before it. A warning: the practice
+    may know the earlier visit does not count. ``one`` is the word for a client.
+    """
+    findings: list[Finding] = []
+    for field, service_date, code in services:
+        cpt = code.strip().upper()
+        if cpt not in NEW_PATIENT_CODES:
+            continue
+        seen = last_seen(patient_id, service_date)
+        if seen is None:
+            continue
+        findings.append(
+            _warning(
+                "new_patient_seen_before",
+                f"This {one} was seen in this practice on {seen:%m/%d/%Y}. "
+                f"The new-patient code {cpt} may not be paid.",
+                field,
+            )
+        )
+    return findings
 
 
 # ---------------------------------------------------------------------------

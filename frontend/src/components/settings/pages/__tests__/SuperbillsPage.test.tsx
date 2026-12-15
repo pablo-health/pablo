@@ -84,7 +84,10 @@ describe("SuperbillsPage", () => {
 
   it("requests the picked client and period, and downloads the PDF under the route's name", async () => {
     const user = userEvent.setup()
-    mockFetchSuperbill.mockResolvedValue(new Blob(["%PDF"], { type: "application/pdf" }))
+    mockFetchSuperbill.mockResolvedValue({
+      blob: new Blob(["%PDF"], { type: "application/pdf" }),
+      warnings: [],
+    })
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
     render(<SuperbillsPage />)
 
@@ -95,6 +98,27 @@ describe("SuperbillsPage", () => {
     )
     await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
     expect(screen.getByRole("status")).toHaveTextContent("Downloaded superbill-2026-09-01-to-2026-09-30.pdf")
+    click.mockRestore()
+  })
+
+  it("downloads a superbill with warnings and shows each one", async () => {
+    const user = userEvent.setup()
+    const warning = {
+  severity: "warning" as const,
+  code: "new_patient_seen_before",
+  message: "This client was seen in this practice on 10/14/2025. The new-patient code 99203 may not be paid.",
+  field: "lines[0].cpt",
+}
+    mockFetchSuperbill.mockResolvedValue({ blob: new Blob(["%PDF"]), warnings: [warning] })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    render(<SuperbillsPage />)
+
+    await fillAndGenerate(user)
+
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+    expect(await screen.findByRole("list", { name: "Worth a look" })).toHaveTextContent(
+      warning.message,
+    )
     click.mockRestore()
   })
 

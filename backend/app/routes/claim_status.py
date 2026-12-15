@@ -28,7 +28,7 @@ from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..models.claims import ClaimDetailResponse
 from ..services import AuditService, get_audit_service
-from .claim_access import require_claim
+from .claim_access import LastSeenLookup, require_claim
 from .claims import (
     ClaimsRepo,
     CurrentUser,
@@ -70,6 +70,7 @@ def check_claim_status(
     client: Clearinghouse,
     session: DbSession,
     enrollment: Enrollment,
+    last_seen: LastSeenLookup,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
     """Ask the clearinghouse about this claim now and return where it stands."""
@@ -92,6 +93,5 @@ def check_claim_status(
         patient=patient,
         changes=_audit_changes(refreshed),
     )
-    return _to_detail(
-        refreshed, patient, payers.get(refreshed.payer_id), receipts, enrollment(refreshed)
-    )
+    payer = payers.get(refreshed.payer_id)
+    return _to_detail(refreshed, patient, payer, receipts, enrollment(refreshed), last_seen)

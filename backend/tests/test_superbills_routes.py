@@ -24,7 +24,7 @@ in-memory repository so the rows can be inspected.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -49,6 +49,7 @@ from app.repositories.clinician_profile import (
 )
 from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.user import InMemoryUserRepository
+from app.routes import claim_access
 from app.routes import claims as claim_routes
 from app.routes import patients as patient_routes
 from app.routes import superbills as superbill_routes
@@ -61,7 +62,16 @@ from app.services import AuditService, get_audit_service, structured_llm_gateway
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.claims_fixtures import APPOINTMENT_ID, BUILT_AT, PATIENT_ID, USER_ID, claim
+from tests.claims_fixtures import (
+    APPOINTMENT_ID,
+    BUILT_AT,
+    PATIENT_ID,
+    SERVICE_DATE,
+    USER_ID,
+    claim,
+    line,
+    recording_last_seen,
+)
 
 _NOW = datetime(2026, 9, 6, 15, 0, tzinfo=UTC)
 _DOB = "2000-01-01"
@@ -160,6 +170,8 @@ def harness() -> dict[str, Any]:
     app.dependency_overrides[get_user_repository] = InMemoryUserRepository
     app.dependency_overrides[superbill_routes.get_billing_tax_id_loader] = lambda: tax_id["value"]
     app.dependency_overrides[get_audit_service] = lambda: AuditService(audit_repo)
+    last_seen, answer_last_seen = recording_last_seen()
+    app.dependency_overrides[claim_access.get_last_seen_lookup] = lambda: answer_last_seen
     client = TestClient(app, raise_server_exceptions=False)
     return {
         "app": app,
@@ -170,6 +182,7 @@ def harness() -> dict[str, Any]:
         "ledger": ledger,
         "audit": audit_repo,
         "tax_id": tax_id,
+        "last_seen": last_seen,
     }
 
 
@@ -197,6 +210,32 @@ def test_a_client_with_claims_in_the_period_gets_a_pdf(harness: dict[str, Any]) 
     assert resp.content.startswith(b"%PDF")
     assert b"John Anon" in resp.content
     assert b"$150.00" in resp.content
+
+
+def test_a_superbill_with_nothing_to_warn_of_says_so(harness: dict[str, Any]) -> None:
+    resp = harness["client"].get(_URL)
+    assert resp.status_code == 200, resp.text
+    assert json.loads(resp.headers[superbill_routes.WARNINGS_HEADER]) == []
+
+
+def test_a_new_patient_code_for_a_client_seen_before_warns_and_still_downloads(
+    harness: dict[str, Any],
+) -> None:
+    harness["claims"].update(claim(lines=[line(cpt="99203")]))
+    harness["last_seen"]["date"] = date(2025, 10, 14)
+    resp = harness["client"].get(_URL)
+    assert resp.status_code == 200, resp.text
+    assert resp.content.startswith(b"%PDF")
+    assert json.loads(resp.headers[superbill_routes.WARNINGS_HEADER]) == [
+        {
+            "severity": "warning",
+            "code": "new_patient_seen_before",
+            "message": "This client was seen in this practice on 10/14/2025. "
+            "The new-patient code 99203 may not be paid.",
+            "field": "lines[0].cpt",
+        }
+    ]
+    assert harness["last_seen"]["asked"] == [(PATIENT_ID, SERVICE_DATE)]
 
 
 def test_generation_is_audited_with_identifiers_only(harness: dict[str, Any]) -> None:

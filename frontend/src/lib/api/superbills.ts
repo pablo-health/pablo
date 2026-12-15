@@ -4,7 +4,8 @@
  * Superbill API client.
  *
  * Wraps `app.routes.superbills`: one GET that answers with a PDF, or with a
- * 422 listing what the document is missing. The refusal is the interesting
+ * 422 listing what the document is missing. A PDF can carry warnings, things
+ * worth a look that did not stop it, in the `X-Superbill-Warnings` header. The refusal is the interesting
  * answer — it is what the person acts on — so it comes back as a typed error
  * rather than being flattened into the generic `ApiError`.
  */
@@ -29,6 +30,14 @@ export class SuperbillRefusedError extends Error {
   }
 }
 
+/** The document, and what is worth a look before it is filed. */
+export interface Superbill {
+  blob: Blob
+  warnings: SuperbillFinding[]
+}
+
+const WARNINGS_HEADER = "X-Superbill-Warnings"
+
 interface RefusalBody {
   detail?: { message?: string; findings?: SuperbillFinding[] } | string
 }
@@ -39,13 +48,15 @@ export async function fetchSuperbill(
   start: string,
   end: string,
   token?: string,
-): Promise<Blob> {
+): Promise<Superbill> {
   const query = new URLSearchParams({ start, end })
   const response = await fetch(buildApiUrl(`/api/patients/${patientId}/superbill?${query}`), {
     method: "GET",
     headers: await getAuthHeader(token),
   })
-  if (response.ok) return response.blob()
+  if (response.ok) {
+    return { blob: await response.blob(), warnings: superbillWarnings(response.headers) }
+  }
 
   if (response.status === 422) {
     const body = (await response.json().catch(() => ({}))) as RefusalBody
@@ -66,6 +77,18 @@ export async function fetchSuperbill(
     undefined,
     response.status,
   )
+}
+
+/** The warnings a superbill came with; none when the header is absent or unreadable. */
+export function superbillWarnings(headers: Headers): SuperbillFinding[] {
+  const raw = headers.get(WARNINGS_HEADER)
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as SuperbillFinding[]) : []
+  } catch {
+    return []
+  }
 }
 
 /** The filename the route sends, so the download is named the same way. */

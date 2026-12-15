@@ -14,7 +14,8 @@
  * Off until someone turns it on.
  *
  * When something is missing the route refuses and lists it, and the list is
- * shown as it came so the clinician can go fix each item.
+ * shown as it came so the clinician can go fix each item. A superbill that
+ * downloads with warnings keeps the dialog open to show them.
  */
 
 "use client"
@@ -70,6 +71,7 @@ export function SuperbillDialog({ patientId, open, onOpenChange, today }: Superb
   const [period, setPeriod] = useState(() => lastMonth(today ?? new Date()))
   const [generating, setGenerating] = useState(false)
   const [findings, setFindings] = useState<SuperbillFinding[] | null>(null)
+  const [warnings, setWarnings] = useState<SuperbillFinding[]>([])
   const [problem, setProblem] = useState<string | null>(null)
 
   const includesDiagnosis = Boolean(patient.data?.superbill_includes_diagnosis)
@@ -77,6 +79,7 @@ export function SuperbillDialog({ patientId, open, onOpenChange, today }: Superb
   function handleOpenChange(next: boolean) {
     if (!next) {
       setFindings(null)
+      setWarnings([])
       setProblem(null)
     }
     onOpenChange(next)
@@ -96,6 +99,7 @@ export function SuperbillDialog({ patientId, open, onOpenChange, today }: Superb
 
   async function handleGenerate() {
     setFindings(null)
+    setWarnings([])
     setProblem(null)
     if (!period.start || !period.end) {
       setProblem("Choose both dates.")
@@ -107,11 +111,13 @@ export function SuperbillDialog({ patientId, open, onOpenChange, today }: Superb
     }
     setGenerating(true)
     try {
-      saveBlob(
-        await fetchSuperbill(patientId, period.start, period.end),
-        superbillFilename(period.start, period.end),
-      )
-      handleOpenChange(false)
+      const superbill = await fetchSuperbill(patientId, period.start, period.end)
+      saveBlob(superbill.blob, superbillFilename(period.start, period.end))
+      if (superbill.warnings.length > 0) {
+        setWarnings(superbill.warnings)
+      } else {
+        handleOpenChange(false)
+      }
     } catch (caught) {
       if (caught instanceof SuperbillRefusedError) {
         setFindings(caught.findings)
@@ -177,6 +183,16 @@ export function SuperbillDialog({ patientId, open, onOpenChange, today }: Superb
               <ul className="mt-2 list-disc space-y-1 pl-5" aria-label="What is missing">
                 {findings.map((finding, index) => (
                   <li key={`${finding.field ?? finding.code}-${index}`}>{finding.message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {warnings.length > 0 && (
+            <div role="status" className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+              <p className="font-medium">Downloaded. Check before it is filed:</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5" aria-label="Worth a look">
+                {warnings.map((warning, index) => (
+                  <li key={`${warning.field ?? warning.code}-${index}`}>{warning.message}</li>
                 ))}
               </ul>
             </div>

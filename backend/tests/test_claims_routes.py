@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -68,6 +68,7 @@ from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.claims_fixtures import recording_last_seen
 from tests.test_patient_payments import _FakePayments
 
 _USER_ID = "55555555-5555-4555-8555-555555555555"
@@ -210,6 +211,8 @@ def harness() -> dict[str, Any]:
     # The billing read: ``None`` is a caller who may not bill the practice.
     billing: dict[str, Any] = {"reader": None}
     app.dependency_overrides[claim_access.get_claim_source_reader] = lambda: billing["reader"]
+    last_seen, answer_last_seen = recording_last_seen()
+    app.dependency_overrides[claim_access.get_last_seen_lookup] = lambda: answer_last_seen
     client = TestClient(app, raise_server_exceptions=False)
     return {
         "app": app,
@@ -224,6 +227,7 @@ def harness() -> dict[str, Any]:
         "payments": payments,
         "billing": billing,
         "profiles": profiles,
+        "last_seen": last_seen,
     }
 
 
@@ -231,6 +235,12 @@ def _build(harness: dict[str, Any], **body: Any) -> dict[str, Any]:
     resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}", json=body or None)
     assert resp.status_code == 201, resp.text
     return resp.json()
+
+
+def _bill_as_new_patient(harness: dict[str, Any]) -> None:
+    appointment = harness["appointments"].get(_APPOINTMENT_ID, _USER_ID)
+    appointment.service_code = "99204"
+    harness["appointments"].update(appointment)
 
 
 def _validated(harness: dict[str, Any]) -> dict[str, Any]:
@@ -446,6 +456,19 @@ class TestRead:
         body = harness["client"].get(f"/api/claims/{parent['id']}").json()
         assert "rendering_not_in_network" not in [f["code"] for f in body["findings"]]
 
+    def test_detail_warns_of_a_new_patient_code_for_a_client_seen_before(
+        self, harness: dict[str, Any]
+    ) -> None:
+        _bill_as_new_patient(harness)
+        built = _build(harness)
+        harness["last_seen"]["date"] = date(2025, 2, 3)
+        body = harness["client"].get(f"/api/claims/{built['id']}").json()
+        (finding,) = body["findings"]
+        assert (finding["severity"], finding["code"]) == ("warning", "new_patient_seen_before")
+        assert "seen in this practice on 02/03/2025" in finding["message"]
+        service_date = date.fromisoformat(built["lines"][0]["service_date"])
+        assert harness["last_seen"]["asked"] == [(_PATIENT_ID, service_date)]
+
     def test_detail_reports_the_current_findings_of_a_blocked_draft(
         self, harness: dict[str, Any]
     ) -> None:
@@ -581,6 +604,17 @@ class TestValidate:
         resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
         assert resp.status_code == 200, resp.text
         assert [f["code"] for f in resp.json()["findings"]] == ["rendering_not_in_network"]
+
+    def test_a_new_patient_code_for_a_client_seen_before_validates_with_a_warning(
+        self, harness: dict[str, Any]
+    ) -> None:
+        _bill_as_new_patient(harness)
+        built = _build(harness)
+        harness["last_seen"]["date"] = date(2025, 2, 3)
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 200, resp.text
+        assert [f["code"] for f in resp.json()["findings"]] == ["new_patient_seen_before"]
+        assert resp.json()["claim"]["state"] == "validated"
 
     def test_blocking_finding_is_422_and_the_claim_stays_a_draft(
         self, harness: dict[str, Any]

@@ -5,28 +5,37 @@
 The practice's owner and admins (``billing_access.can_bill``) reach every
 claim the ``rls_practice_billing`` policy shows them, whether or not they hold
 a grant on the client; everyone else reaches a claim through the client.
+:data:`LastSeenLookup` is when the practice last saw a client, for the
+new-patient warning on claims and superbills.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable  # at run time: FastAPI evaluates the dependency's signature
+from datetime import date  # at run time, as Callable is
 from typing import TYPE_CHECKING, Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, HTTPException, status
 
 from ..auth.service import require_baa_acceptance
 from ..billing_access import ClaimSource, can_bill, read_claim_source
+from ..claims.prior_visits import last_seen_before
 from ..db import get_db_session
 from ..payments.balance import visit_is_paid
 from ..people_term_lookup import practice_row_for
+from ..repositories import get_user_repository
 
 if TYPE_CHECKING:
+    from datetime import tzinfo
+
     from ..models import User
     from ..models.claims import Claim
     from ..models.patient import Patient
     from ..repositories.claims import ClaimRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
+    from ..repositories.user import UserRepository
 
 _CLAIM_NOT_FOUND = "Claim not found."
 
@@ -34,6 +43,25 @@ _CLAIM_NOT_FOUND = "Claim not found."
 # A string inside a module-level alias, as the claim routes declare theirs: a name
 # the signature cannot resolve at run time is read as a query parameter.
 CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
+UsersRepo = Annotated["UserRepository", Depends(get_user_repository)]
+
+
+def _practice_timezone(users: UserRepository, user_id: str) -> tzinfo:
+    """The clinician's calendar timezone; UTC if it is unset or unknown."""
+    try:
+        return ZoneInfo(users.get_preferences(user_id).timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("UTC")
+
+
+def get_last_seen_lookup(user: CurrentUser, users: UsersRepo) -> Callable[[str, date], date | None]:
+    """When the practice last saw a client before a date of service, as ``user`` may see."""
+    return lambda patient_id, service_date: last_seen_before(
+        get_db_session(), patient_id, service_date, _practice_timezone(users, user.id)
+    )
+
+
+LastSeenLookup = Annotated["Callable[[str, date], date | None]", Depends(get_last_seen_lookup)]
 
 
 def get_claim_source_reader(user: CurrentUser) -> Callable[[str], ClaimSource | None] | None:

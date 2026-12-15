@@ -40,6 +40,7 @@ export function SuperbillsPage() {
   const [findings, setFindings] = useState<SuperbillFinding[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [downloaded, setDownloaded] = useState<string | null>(null)
+  const [warnings, setWarnings] = useState<SuperbillFinding[]>([])
 
   const patients = patientsData?.data ?? []
   const canGenerate = Boolean(patientId && start && end) && !isGenerating
@@ -51,11 +52,13 @@ export function SuperbillsPage() {
     setFindings(null)
     setError(null)
     setDownloaded(null)
+    setWarnings([])
     try {
-      const blob = await fetchSuperbill(patientId, start, end)
+      const superbill = await fetchSuperbill(patientId, start, end)
       const filename = superbillFilename(start, end)
-      saveBlob(blob, filename)
+      saveBlob(superbill.blob, filename)
       setDownloaded(filename)
+      setWarnings(superbill.warnings)
     } catch (caught) {
       if (caught instanceof SuperbillRefusedError) {
         setFindings(caught.findings)
@@ -152,6 +155,20 @@ export function SuperbillsPage() {
               {findings.map((finding, index) => (
                 <li key={`${finding.field ?? finding.code}-${index}`} className="text-sm text-foreground">
                   {finding.message}
+                </li>
+              ))}
+            </ul>
+          </StatusBlock>
+        </SettingsCard>
+      )}
+
+      {warnings.length > 0 && (
+        <SettingsCard>
+          <StatusBlock icon={AlertCircle} tone="honey" title="Check before it is filed">
+            <ul className="mt-3 space-y-2" aria-label="Worth a look">
+              {warnings.map((warning, index) => (
+                <li key={`${warning.field ?? warning.code}-${index}`} className="text-sm text-foreground">
+                  {warning.message}
                 </li>
               ))}
             </ul>
