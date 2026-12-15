@@ -2,8 +2,9 @@
 
 """When the practice last saw a client before a date of service.
 
-"Seen" is a completed appointment or a signed note, held by any clinician in
-the practice, in the three years before the date. It is read through the
+"Seen" is a completed appointment, or a signed note on a session, held by any
+clinician in the practice, in the three years before the date. A note with no
+session is not a visit, so it does not count. It is read through the
 caller's row policies, which admit every visit and session of a client the
 caller holds a grant on, so a caller with no grant reads nothing.
 """
@@ -56,16 +57,16 @@ def last_seen_before(
         AppointmentRow.start_at >= since,
         AppointmentRow.start_at < before,
     )
-    note_date = func.coalesce(TherapySessionRow.session_date, NoteRow.finalized_at)
+    note_date = TherapySessionRow.session_date
     note = (
         select(func.max(note_date))
         .select_from(NoteRow)
-        .outerjoin(TherapySessionRow, TherapySessionRow.id == NoteRow.session_id)
+        .join(TherapySessionRow, TherapySessionRow.id == NoteRow.session_id)
         .where(
             NoteRow.patient_id == patient_id,
             NoteRow.finalized_at.is_not(None),
             NoteRow.deleted_at.is_(None),
-            NoteRow.session_id.is_(None) | TherapySessionRow.deleted_at.is_(None),
+            TherapySessionRow.deleted_at.is_(None),
             note_date >= since,
             note_date < before,
         )

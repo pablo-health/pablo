@@ -231,7 +231,7 @@ def test_a_new_patient_code_for_a_client_seen_before_warns_and_still_downloads(
             "severity": "warning",
             "code": "new_patient_seen_before",
             "message": "This client was seen in this practice on 10/14/2025. "
-            "The new-patient code 99203 may not be paid.",
+            "If that visit was in the same specialty, a payer may not pay new-patient code 99203.",
             "field": "lines[0].cpt",
         }
     ]

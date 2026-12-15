@@ -30,7 +30,7 @@ export class SuperbillRefusedError extends Error {
   }
 }
 
-/** The document, and what is worth a look before it is filed. */
+/** The document, and what is worth a look before it goes to the client. */
 export interface Superbill {
   blob: Blob
   warnings: SuperbillFinding[]

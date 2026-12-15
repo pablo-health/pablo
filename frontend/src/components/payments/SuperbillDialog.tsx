@@ -189,7 +189,7 @@ export function SuperbillDialog({ patientId, open, onOpenChange, today }: Superb
           )}
           {warnings.length > 0 && (
             <div role="status" className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
-              <p className="font-medium">Downloaded. Check before it is filed:</p>
+              <p className="font-medium">Downloaded. Check this before you give it to your {people.one}:</p>
               <ul className="mt-2 list-disc space-y-1 pl-5" aria-label="Worth a look">
                 {warnings.map((warning, index) => (
                   <li key={`${warning.field ?? warning.code}-${index}`}>{warning.message}</li>

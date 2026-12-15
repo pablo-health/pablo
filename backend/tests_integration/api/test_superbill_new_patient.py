@@ -208,12 +208,11 @@ def test_a_note_on_a_deleted_session_does_not_count(engine: Engine, tenant_schem
     assert _last_seen(engine, tenant_schema, _AVERY, patient) is None
 
 
-def test_a_standalone_signed_note_counts_on_the_day_it_was_signed(
-    engine: Engine, tenant_schema: str
-) -> None:
+def test_a_signed_note_with_no_session_does_not_count(engine: Engine, tenant_schema: str) -> None:
+    """Signing a note is not a visit: the copy says the client was seen on that date."""
     patient = _client_of_averys(engine, tenant_schema)
     _note(engine, tenant_schema, patient, _at(date(2026, 3, 1)), signed=True, standalone=True)
-    assert _last_seen(engine, tenant_schema, _AVERY, patient) == date(2026, 3, 3)
+    assert _last_seen(engine, tenant_schema, _AVERY, patient) is None
 
 
 def test_the_later_of_a_visit_and_a_note_is_named(engine: Engine, tenant_schema: str) -> None:
@@ -255,7 +254,7 @@ def test_a_superbill_for_a_client_seen_last_year_warns_and_is_still_issued(
             "severity": "warning",
             "code": "new_patient_seen_before",
             "message": f"This client was seen in this practice on {last_year:%m/%d/%Y}. "
-            "The new-patient code 99203 may not be paid.",
+            "If that visit was in the same specialty, a payer may not pay new-patient code 99203.",
             "field": "lines[0].cpt",
         }
     ]

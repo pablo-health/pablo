@@ -164,7 +164,7 @@ export function SuperbillsPage() {
 
       {warnings.length > 0 && (
         <SettingsCard>
-          <StatusBlock icon={AlertCircle} tone="honey" title="Check before it is filed">
+          <StatusBlock icon={AlertCircle} tone="honey" title={`Check this before you give it to your ${people.one}`}>
             <ul className="mt-3 space-y-2" aria-label="Worth a look">
               {warnings.map((warning, index) => (
                 <li key={`${warning.field ?? warning.code}-${index}`} className="text-sm text-foreground">

@@ -77,7 +77,7 @@ def test_a_visit_two_years_eleven_months_earlier_warns_once() -> None:
     assert finding.field == "lines[0].cpt"
     assert finding.message == (
         "This client was seen in this practice on 10/01/2023. "
-        "The new-patient code 99204 may not be paid."
+        "If that visit was in the same specialty, a payer may not pay new-patient code 99204."
     )
 
 
@@ -131,7 +131,7 @@ def test_a_code_with_no_new_patient_meaning_does_not_warn_or_ask(cpt: str) -> No
 def test_the_code_is_matched_however_it_was_typed() -> None:
     _, last_seen = _practice(_Visit(_local(date(2025, 9, 1))))
     (finding,) = new_patient_seen_before(_new_patient_claim(" 99203 "), last_seen)
-    assert "code 99203 " in finding.message
+    assert "code 99203." in finding.message
 
 
 def test_the_question_names_the_claims_client_and_the_lines_date() -> None:

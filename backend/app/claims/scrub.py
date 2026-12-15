@@ -602,7 +602,8 @@ def new_patient_findings(
             _warning(
                 "new_patient_seen_before",
                 f"This {one} was seen in this practice on {seen:%m/%d/%Y}. "
-                f"The new-patient code {cpt} may not be paid.",
+                f"If that visit was in the same specialty, a payer may not pay "
+                f"new-patient code {cpt}.",
                 field,
             )
         )

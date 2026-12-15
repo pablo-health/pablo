@@ -106,7 +106,7 @@ describe("SuperbillsPage", () => {
     const warning = {
   severity: "warning" as const,
   code: "new_patient_seen_before",
-  message: "This client was seen in this practice on 10/14/2025. The new-patient code 99203 may not be paid.",
+  message: "This client was seen in this practice on 10/14/2025. If that visit was in the same specialty, a payer may not pay new-patient code 99203.",
   field: "lines[0].cpt",
 }
     mockFetchSuperbill.mockResolvedValue({ blob: new Blob(["%PDF"]), warnings: [warning] })
@@ -119,6 +119,7 @@ describe("SuperbillsPage", () => {
     expect(await screen.findByRole("list", { name: "Worth a look" })).toHaveTextContent(
       warning.message,
     )
+    expect(screen.getByText("Check this before you give it to your client")).toBeInTheDocument()
     click.mockRestore()
   })
 

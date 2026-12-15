@@ -9,7 +9,7 @@ import { superbillWarnings } from "../superbills"
 const WARNING = {
   severity: "warning",
   code: "new_patient_seen_before",
-  message: "This client was seen in this practice on 10/14/2025. The new-patient code 99203 may not be paid.",
+  message: "This client was seen in this practice on 10/14/2025. If that visit was in the same specialty, a payer may not pay new-patient code 99203.",
   field: "lines[0].cpt",
 }
 
