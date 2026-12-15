@@ -482,7 +482,11 @@ class TestSearchWithArchived:
         ):
             repo.create(
                 Patient(
-                    id=other_id, first_name="Jane", last_name="Doe", created_at=_NOW, updated_at=_NOW
+                    id=other_id,
+                    first_name="Jane",
+                    last_name="Doe",
+                    created_at=_NOW,
+                    updated_at=_NOW,
                 ),
                 other_user,
             )
