@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from ..db.practice_directory_definitions import DIRECTORY_READ_TABLES
 from ..portal.clinicians import practice_clinicians
+from ..repositories.postgres.patient_clinicians import as_clinician
 from .merge_ledger import Ledger, carrier, clinician_grants, jsonb
 from .merge_registry import MergeRule, client_columns
 
@@ -159,27 +160,27 @@ def _refuse_records(pair: _Pair) -> None:
             )
 
 
-def _refuse_money(session: Session, pair: _Pair) -> None:
-    """Refusals that read billing rows: run under the move arm, which can see them."""
-    ids = {"s": pair.s, "a": pair.a}
-    pending = session.execute(
-        text(
-            "SELECT 1 FROM patient_charges WHERE patient_id IN (CAST(:s AS uuid), CAST(:a AS uuid))"
-            " AND kind = 'payment' AND status = 'pending' LIMIT 1"
-        ),
-        ids,
-    ).first()
-    if pending:
+def _refuse_money(session: Session, holders: dict[str, str]) -> None:
+    """Refusals that read billing rows, each record read as a clinician who holds it."""
+    found: set[str] = set()
+    for pid, holder in sorted(holders.items()):
+        found.update(
+            code
+            for (code,) in as_clinician(session, holder, _MONEY_CHECK.bindparams(p=pid))
+            if code
+        )
+    if "pending_payment" in found:
         raise MergeRefused("pending_payment", "A card payment is still going through.")
-    submitting = session.execute(
-        text(
-            "SELECT 1 FROM claims WHERE patient_id IN (CAST(:s AS uuid), CAST(:a AS uuid))"
-            " AND submission_pending_at IS NOT NULL AND submitted_at IS NULL LIMIT 1"
-        ),
-        ids,
-    ).first()
-    if submitting:
+    if "claim_submitting" in found:
         raise MergeRefused("claim_submitting", "A claim is being sent right now.")
+
+
+_MONEY_CHECK = text(
+    "SELECT CASE WHEN EXISTS (SELECT 1 FROM patient_charges WHERE patient_id = CAST(:p AS uuid)"
+    " AND kind = 'payment' AND status = 'pending') THEN 'pending_payment'"
+    " WHEN EXISTS (SELECT 1 FROM claims WHERE patient_id = CAST(:p AS uuid)"
+    " AND submission_pending_at IS NOT NULL AND submitted_at IS NULL) THEN 'claim_submitting' END"
+)
 
 
 def merged_fields(pair: _Pair, choices: MergeChoices) -> tuple[dict[str, Any], dict[str, Side]]:
@@ -465,6 +466,7 @@ def merge_clients(
     clinicians = practice_clinicians(session, current_schema(session))
     grants = clinician_grants(session, clinicians, (first_id, second_id))
     locked: dict[str, dict[str, Any]] = {}
+    holders: dict[str, str] = {}
     for pid in sorted((first_id, second_id)):
         holder = carrier(grants, pid)
         if holder is None:
@@ -473,6 +475,7 @@ def merge_clients(
             )
         try:
             locked[pid] = lock_patient(session, pid, holder)
+            holders[pid] = holder
         except MergeRefused:
             # A merge that held the lock first may have taken the holder's grant with it.
             refuse_if_merged(session, (first_id, second_id))
@@ -497,7 +500,7 @@ def merge_clients(
     # Only the composite client FKs are deferrable; children and parents move in turn.
     session.execute(text("SET CONSTRAINTS ALL DEFERRED"))
     arm_merge(session, merge_id, moving=True)
-    _refuse_money(session, pair)
+    _refuse_money(session, holders)
     revoke_portal(session, (pair.s, pair.a))
 
     ledger = Ledger(session, merge_id)

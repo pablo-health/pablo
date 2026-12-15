@@ -76,7 +76,7 @@ def preview_merge(
             {"m": merge_id, "s": pair.s, "a": pair.a, "me": caller_id},
         )
         arm_merge(session, merge_id, moving=True)
-        _refuse_money(session, pair)
+        _refuse_money(session, holders)
         return {
             "survivor_id": pair.s,
             "merged_id": pair.a,

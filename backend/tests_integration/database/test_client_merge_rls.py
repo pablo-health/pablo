@@ -36,11 +36,11 @@ _START = datetime(2026, 12, 1, 15, tzinfo=UTC)
 
 
 class _Practice:
-    def __init__(self, schema: str, x: str, y: str, z: str, sessions: dict[str, str]) -> None:
+    def __init__(self, schema: str, x: str, y: str, z: str, homework: dict[str, str]) -> None:
         self.schema = schema
         #: X and Y are the pair being merged; Z is a third client of A's.
         self.x, self.y, self.z = x, y, z
-        self.sessions = sessions
+        self.homework = homework
 
 
 def _as(conn: Connection, schema: str, user_id: str, merge_id: str = "") -> None:
@@ -70,18 +70,18 @@ def _client(conn: Connection, schema: str, primary: str, name: str) -> str:
     return pid
 
 
-def _session(conn: Connection, schema: str, user_id: str, patient_id: str) -> str:
-    sid = str(uuid.uuid4())
+def _homework(conn: Connection, schema: str, user_id: str, patient_id: str) -> str:
+    hid = str(uuid.uuid4())
     _as(conn, schema, user_id)
     conn.execute(
         text(
-            "INSERT INTO therapy_sessions (id, user_id, patient_id, session_date, session_number,"
-            " status, transcript, created_at) VALUES (CAST(:s AS uuid), CAST(:u AS uuid),"
-            " CAST(:p AS uuid), :start, 1, 'pending_review', CAST('{}' AS jsonb), now())"
+            "INSERT INTO homework_assignments (id, patient_id, body, status, origin, assigned_at,"
+            " created_at, updated_at) VALUES (CAST(:h AS uuid), CAST(:p AS uuid), 'Walk',"
+            " 'assigned', 'clinician', :start, now(), now())"
         ),
-        {"s": sid, "u": user_id, "p": patient_id, "start": _START},
+        {"h": hid, "p": patient_id, "start": _START},
     )
-    return sid
+    return hid
 
 
 @pytest.fixture(scope="module")
@@ -113,12 +113,12 @@ def practice(engine: Engine) -> Iterator[_Practice]:
                 ),
                 {"p": pid, "u": _COTREATER},
             )
-        sessions = {
-            "x": _session(conn, schema, _A, x),
-            "y": _session(conn, schema, _B, y),
-            "z": _session(conn, schema, _A, z),
+        homework = {
+            "x": _homework(conn, schema, _A, x),
+            "y": _homework(conn, schema, _B, y),
+            "z": _homework(conn, schema, _A, z),
         }
-    yield _Practice(schema, x, y, z, sessions)
+    yield _Practice(schema, x, y, z, homework)
     with engine.begin() as conn:
         conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         conn.execute(text("DELETE FROM platform.practices WHERE id = :id"), {"id": practice_id})
@@ -145,7 +145,7 @@ def _move(conn: Connection, p: _Practice, frm: str, to: str, merge_id: str = "")
     _as(conn, p.schema, _OWNER, merge_id)
     return conn.execute(
         text(
-            "UPDATE therapy_sessions SET patient_id = CAST(:to AS uuid)"
+            "UPDATE homework_assignments SET patient_id = CAST(:to AS uuid)"
             " WHERE patient_id = CAST(:frm AS uuid)"
         ),
         {"to": to, "frm": frm},
@@ -310,7 +310,7 @@ def test_who_may_arm_a_merge_made_earlier(
         if case == "undone":
             _update_merge(conn, practice.schema, _A, merge_id, "state = 'undone', moving = false")
             _hand_z_to_b(conn, practice)
-            _session(conn, practice.schema, _B, practice.z)
+            _homework(conn, practice.schema, _B, practice.z)
         sets = "moving = true" + ("" if arming != "cotreater" else f", {_CLOSE}")
         if allowed:
             _update_merge(conn, practice.schema, who[arming], merge_id, sets)
