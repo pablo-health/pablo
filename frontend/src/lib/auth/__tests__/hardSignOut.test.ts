@@ -70,6 +70,7 @@ describe("hardSignOut", () => {
     expect(fetchMock).toHaveBeenCalledWith("https://api.test/api/auth/sign-out", {
       method: "POST",
       headers: { Authorization: "Bearer id-token" },
+      keepalive: true,
     })
     expect(provider.signOut).toHaveBeenCalledWith({ wipePersisted: true })
     expect(assignSpy).toHaveBeenCalledWith("/api/logout")
@@ -83,6 +84,26 @@ describe("hardSignOut", () => {
 
     expect(provider.signOut).toHaveBeenCalledWith({ wipePersisted: true })
     expect(assignSpy).toHaveBeenCalledWith("/api/logout")
+  })
+
+  it("still signs this device out in time when reading the token hangs", async () => {
+    provider.id = "firebase"
+    provider.getIdToken.mockImplementation(() => new Promise(() => {}))
+    vi.useFakeTimers()
+    try {
+      const done = hardSignOut()
+
+      // Well inside the 3 s budget, the token read has given up.
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(provider.signOut).toHaveBeenCalledWith({ wipePersisted: true })
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(2000)
+      await done
+      expect(assignSpy).toHaveBeenCalledWith("/api/logout")
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("skips the API when it already signed the account out, and carries the reason", async () => {

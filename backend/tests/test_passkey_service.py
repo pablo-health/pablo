@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from app.models.passkey import PasskeyCredential
@@ -208,6 +209,26 @@ class TestFinishRegistration:
         )
 
         assert events == [("revoke", "fb-uid"), ("mint", "fb-uid")]
+
+    def test_a_failed_revocation_fails_the_enrolment_and_mints_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, events: list[tuple[str, str]]
+    ) -> None:
+        # The error must reach the request boundary, which rolls the enrolment back.
+        refuse = MagicMock(side_effect=RuntimeError("provider unavailable"))
+        monkeypatch.setattr(svc, "sign_out_everywhere", refuse)
+        service, _credentials, challenges = _build_service()
+        challenges.create("register", USER_ID, CHALLENGE)
+        _patch_registration_verify(monkeypatch)
+        monkeypatch.setattr(tokens, "initialize_firebase_app", lambda: None)
+        monkeypatch.setattr(tokens.firebase_auth, "create_custom_token", lambda *_: b"tok")
+
+        with pytest.raises(RuntimeError):
+            service.finish_registration(
+                user_id=USER_ID,
+                credential=_registration_credential(CHALLENGE),
+                device_label="My Key",
+            )
+        assert events == []
 
     def test_stores_fmt_and_attestation_verdict(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # py_webauthn returns fmt as a plain string; persist it verbatim and,

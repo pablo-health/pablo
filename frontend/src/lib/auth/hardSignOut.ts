@@ -36,6 +36,8 @@ async function signOutEverywhere(idToken: string): Promise<void> {
     await fetch(buildApiUrl("/api/auth/sign-out"), {
       method: "POST",
       headers: { Authorization: `Bearer ${idToken}` },
+      // The navigation at the end of the budget must not abort the request.
+      keepalive: true,
     })
   } catch {
     // The navigation below still ends this device's session.

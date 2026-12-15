@@ -244,6 +244,20 @@ class TestRevokeCredential:
             changes={"reason": "passkey_removed"},
         )
 
+    def test_a_failed_revocation_fails_the_removal_and_writes_no_row(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The error must reach the request boundary, which rolls the removal back.
+        refuse = MagicMock(side_effect=RuntimeError("provider unavailable"))
+        monkeypatch.setattr(routes.passkey, "sign_out_everywhere", refuse)
+        service, audit = MagicMock(), MagicMock()
+        service.revoke_credential.return_value = True
+        with pytest.raises(RuntimeError):
+            revoke_credential(
+                "cred-1", _request(mfa_satisfied=True), USER, service, self._identities(), audit
+            )
+        audit.log_account_security_event.assert_not_called()
+
     def test_account_without_firebase_identity_revokes_nothing(self, revoked: list[str]) -> None:
         service, audit = MagicMock(), MagicMock()
         service.revoke_credential.return_value = True
