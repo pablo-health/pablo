@@ -92,7 +92,6 @@ const mockPatient: PatientResponse = {
   created_at: "2024-01-01T00:00:00Z",
   updated_at: "2024-01-01T00:00:00Z",
   deleted_at: null,
-  restore_deadline: null,
   address_line1: null,
   address_line2: null,
   city: null,
@@ -337,6 +336,29 @@ describe("PatientForm", () => {
       expect(screen.getByLabelText(/phone/i)).toHaveValue("")
       expect(screen.getByLabelText(/date of birth/i)).toHaveValue("")
       expect(screen.queryByLabelText(/diagnosis/i)).not.toBeInTheDocument()
+    })
+
+    it("offers Archive only when the chart passes onArchive, and calls it", async () => {
+      const user = userEvent.setup()
+      const { Wrapper } = createWrapper()
+      const onArchive = vi.fn()
+      const { rerender } = render(
+        <PatientForm mode="edit" patient={mockPatient} open={true} onOpenChange={vi.fn()} />,
+        { wrapper: Wrapper },
+      )
+      expect(screen.queryByRole("button", { name: /archive/i })).not.toBeInTheDocument()
+
+      rerender(
+        <PatientForm
+          mode="edit"
+          patient={mockPatient}
+          open={true}
+          onOpenChange={vi.fn()}
+          onArchive={onArchive}
+        />,
+      )
+      await user.click(screen.getByRole("button", { name: "Archive client" }))
+      expect(onArchive).toHaveBeenCalledOnce()
     })
   })
 

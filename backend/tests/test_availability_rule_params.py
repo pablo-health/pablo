@@ -121,6 +121,52 @@ class TestValuesAreRangeChecked:
             validate_rule_params("block_day_of_week", {"day_of_week": True})
 
 
+_HOURS = {"day_of_week": 0, "start": "09:00", "end": "12:00"}
+_OFFICE = "7b1f8a52-1c3e-4b0f-9a59-6f7f3f0a1b2c"
+
+
+class TestABlockSaysWhere:
+    def test_the_five_place_keys_are_accepted(self) -> None:
+        params = {
+            **_HOURS,
+            "place": "office",
+            "location_id": _OFFICE,
+            "video_from_office": False,
+            "week": "b",
+            "week_a_start": "2027-01-04",
+        }
+        assert validate_rule_params("working_hours", params) == params
+        video = {**_HOURS, "place": "video", "week": "a", "week_a_start": "2027-01-04"}
+        assert validate_rule_params("working_hours", video) == video
+
+    def test_an_office_id_is_stored_in_canonical_form(self) -> None:
+        params = validate_rule_params("working_hours", {**_HOURS, "location_id": _OFFICE.upper()})
+        assert params["location_id"] == _OFFICE
+
+    @pytest.mark.parametrize(
+        ("extra", "expected"),
+        [
+            ({"room": "3"}, "room"),
+            ({"place": "home"}, "place"),
+            ({"location_id": "office-1"}, "location_id"),
+            ({"video_from_office": "yes"}, "video_from_office"),
+            ({"week": "c", "week_a_start": "2027-01-04"}, "week"),
+            ({"place": "video", "location_id": _OFFICE}, "video block"),
+            ({"place": "video", "video_from_office": True}, "video block"),
+            ({"week": "a"}, "come together"),
+            ({"week_a_start": "2027-01-04"}, "come together"),
+            ({"week": "a", "week_a_start": "2027-02-30"}, "week_a_start"),
+            ({"week": "a", "week_a_start": "04/01/2027"}, "week_a_start"),
+        ],
+    )
+    def test_a_place_key_out_of_shape_is_refused(
+        self, extra: dict[str, Any], expected: str
+    ) -> None:
+        with pytest.raises(AvailabilityRuleParamsError) as excinfo:
+            validate_rule_params("working_hours", {**_HOURS, **extra})
+        assert expected in str(excinfo.value)
+
+
 class TestFrontendSchemaIsCurrent:
     def test_the_committed_schema_matches_the_models(self) -> None:
         """AvailabilitySettings.tsx validates against this file, so a field

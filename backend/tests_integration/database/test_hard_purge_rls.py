@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
+from app.models.audit import AUDIT_LOG_RETENTION_DAYS
 from sqlalchemy import text
 
 if TYPE_CHECKING:
@@ -43,6 +44,8 @@ pytestmark = pytest.mark.skipif(
     ),
 )
 
+# Archived longer than the retention period, so the default run purges it.
+_PAST_RETENTION = AUDIT_LOG_RETENTION_DAYS + 15
 _CLINICIAN_A = "6a1f0c2e-7b3d-4e5f-8a9b-0c1d2e3f4a5b"
 _CLINICIAN_B = "7b2e1d3f-8c4e-4f6a-9b0c-1d2e3f4a5b6c"
 _PURGE_TABLES = (
@@ -253,12 +256,17 @@ def _run_purge(
         return hard_purge_cron.run([])
 
 
-def test_a_client_deleted_over_30_days_ago_is_purged_and_no_other(
+def test_only_a_client_archived_past_the_retention_period_is_purged(
     engine: Engine, tenant_schema: str
 ) -> None:
-    old = _seed_client(engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=45, hour=9)
-    recent = _seed_client(
-        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=10, hour=11
+    old = _seed_client(
+        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=_PAST_RETENTION, hour=9
+    )
+    month = _seed_client(
+        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=31, hour=11
+    )
+    two_years = _seed_client(
+        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=730, hour=12
     )
     live = _seed_client(
         engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=None, hour=13
@@ -269,14 +277,16 @@ def test_a_client_deleted_over_30_days_ago_is_purged_and_no_other(
 
     assert set(_rows_left(engine, tenant_schema, old).values()) == {0}
     assert storage.deleted == [f"audio-bucket/audio/{old['patient']}.wav"]
-    for kept in (recent, live):
+    for kept in (month, two_years, live):
         assert set(_rows_left(engine, tenant_schema, kept).values()) == {1}
 
 
 def test_the_purge_leaves_one_audit_entry_with_no_name_or_birth_date(
     engine: Engine, tenant_schema: str
 ) -> None:
-    old = _seed_client(engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=45, hour=9)
+    old = _seed_client(
+        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=_PAST_RETENTION, hour=9
+    )
 
     assert _run_purge(tenant_schema, _RecordingStorage()) == 0
 
@@ -300,7 +310,9 @@ def test_the_purge_leaves_one_audit_entry_with_no_name_or_birth_date(
 
 
 def test_without_the_setting_nothing_is_visible(engine: Engine, tenant_schema: str) -> None:
-    _seed_client(engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=45, hour=9)
+    _seed_client(
+        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=_PAST_RETENTION, hour=9
+    )
     _seed_client(engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=None, hour=13)
 
     with engine.begin() as conn:
@@ -311,7 +323,9 @@ def test_without_the_setting_nothing_is_visible(engine: Engine, tenant_schema: s
 
 
 def test_the_setting_reaches_soft_deleted_clients_only(engine: Engine, tenant_schema: str) -> None:
-    old = _seed_client(engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=45, hour=9)
+    old = _seed_client(
+        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=_PAST_RETENTION, hour=9
+    )
     recent = _seed_client(
         engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=10, hour=11
     )
@@ -674,7 +688,9 @@ def test_the_purge_leaves_none_of_the_rows_no_foreign_key_reached(
     not be purged at all. The control client, not deleted, keeps every row.
     """
     form = _intake_form(engine, tenant_schema)
-    old = _seed_client(engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=45, hour=9)
+    old = _seed_client(
+        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=_PAST_RETENTION, hour=9
+    )
     live = _seed_client(
         engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=None, hour=13
     )

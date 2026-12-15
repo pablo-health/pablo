@@ -221,6 +221,8 @@ def session(engine: Engine) -> Iterator[Session]:  # noqa: F811 — the imported
     with engine.connect() as conn:
         conn.execute(text(f"TRUNCATE {', '.join(f'{_SCHEMA}.{t}' for t in _TABLES)} CASCADE"))
         conn.execute(text(f"DELETE FROM {_SCHEMA}.payers"))  # noqa: S608 — module-owned schema
+        # A collect commits mid-step, so what it learned about payers outlives the rollback.
+        conn.execute(text("DELETE FROM platform.eligibility_payer_profiles"))
         conn.commit()
 
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from app.payments import fee_refund
+from app.payments.stripe import fee_refund
 from fastapi import HTTPException, status
 from pydantic import SecretStr
 

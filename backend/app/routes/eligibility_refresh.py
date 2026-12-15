@@ -13,6 +13,8 @@
 * ``POST /api/internal/jobs/collect-eligibility-refresh`` — the Cloud Tasks
   worker that polls the open pass and starts the next. The local stack has no
   queue, so there the same worker runs on a timer in this process.
+* ``GET /api/eligibility/payer-profiles/{payer_id}`` — what refreshes have
+  learned about one payer: payer-level counts, no client.
 
 All the practice routes are a practice admin's (403 for anyone else). Every
 check sent discloses a client to a payer, so each is audited when it goes out.
@@ -65,11 +67,12 @@ from ..claims.eligibility_refresh import (
 )
 from ..claims.eligibility_refresh_report import latest_run_id, report_view, run_view
 from ..claims.enrollment import clearinghouse_client_for_practice
+from ..claims.payer_profiles import PayerProfileProvider, payer_profile_provider
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
 from ..db.eligibility_refresh_models import OPEN_RUN_STATUSES
 from ..db.tenant_session import tenant_db_session
 from ..models.audit import AuditAction, ResourceType
-from ..models.eligibility_refresh import RefreshReportResponse, RefreshRunResponse
+from ..models.eligibility_refresh import PayerProfile, RefreshReportResponse, RefreshRunResponse
 from ..repositories import (
     get_patient_coverage_repository,
     get_patient_repository,
@@ -98,6 +101,11 @@ router = APIRouter(
     tags=["eligibility-refresh"],
     dependencies=[Depends(require_active_subscription), Depends(require_practice_admin)],
 )
+profiles_router = APIRouter(
+    prefix="/api/eligibility/payer-profiles",
+    tags=["eligibility-refresh"],
+    dependencies=[Depends(require_active_subscription), Depends(require_practice_admin)],
+)
 jobs_router = APIRouter(
     prefix="/api/internal/jobs",
     tags=["eligibility-refresh"],
@@ -113,10 +121,19 @@ Clearinghouse = Annotated[ClearinghouseClient | None, Depends(get_clearinghouse_
 Identity = Annotated[BillingIdentity | None, Depends(get_billing_identity)]
 DbSession = Annotated["Session", Depends(get_db_session)]
 
+
+def get_payer_profiles(session: DbSession) -> PayerProfileProvider:
+    """The deployment's payer profiles, as the engine reaches them."""
+    return payer_profile_provider(session)
+
+
+Profiles = Annotated[PayerProfileProvider, Depends(get_payer_profiles)]
+
 _RUN_NOT_FOUND = "No such eligibility refresh."
 _RUN_OPEN = "An eligibility refresh is already running. Wait for it to finish."
 _STILL_RUNNING = "This eligibility refresh is still running."
 _NOTHING_TO_RECHECK = "No client in this refresh has a check that a data fix could change."
+_NO_PROFILE = "Nothing has been learned about this payer yet."
 _VENDOR_REFUSED = "The insurance network refused the request. Check the practice's billing setup."
 _VENDOR_ERROR = "The insurance network returned an error. Start the refresh again."
 _SETUP_ERRORS = (
@@ -294,6 +311,7 @@ def get_refresh_report(
     request: Request,
     user: CurrentUser,
     session: DbSession,
+    profiles: Profiles,
     audit: AuditService = Depends(get_audit_service),
 ) -> RefreshReportResponse:
     """Each client the reader may see, grouped by what to do next. 409 while the run is open."""
@@ -303,6 +321,10 @@ def get_refresh_report(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_STILL_RUNNING) from exc
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_RUN_NOT_FOUND)
+    if report.payers:
+        learned = profiles.read([p.payer_id for p in report.payers])
+        for payer in report.payers:
+            payer.profile = learned.get(payer.payer_id)
     with audit.batched():
         for row in report.rows:
             audit.log(
@@ -366,6 +388,15 @@ def recheck_refresh_run(
     view = run_view(session, run.id)
     assert view is not None  # noqa: S101 — found above
     return view
+
+
+@profiles_router.get("/{payer_id}", response_model=PayerProfile)
+def get_payer_profile(payer_id: str, profiles: Profiles) -> PayerProfile:
+    """Payer-level counts from every practice's refreshes; 404 before the first."""
+    profile = profiles.read([payer_id]).get(payer_id)
+    if profile is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NO_PROFILE)
+    return profile
 
 
 class CollectRefreshJob(BaseModel):

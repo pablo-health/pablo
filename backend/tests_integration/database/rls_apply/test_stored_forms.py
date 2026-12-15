@@ -45,16 +45,16 @@ pytestmark = pytest.mark.skipif(
 def test_the_directory_policys_name_protects_nothing_on_another_table(
     engine: Engine, practice: str, desired: dict[str, DesiredTable]
 ) -> None:
-    """The file puts that policy on three tables; anywhere else it is a stray."""
+    """The file puts that policy on the tables the directory reads; anywhere else it is a stray."""
     _ddl(
         engine,
-        f'CREATE POLICY {_DIRECTORY_POLICY} ON "{practice}".therapy_sessions USING (true)',
+        f'CREATE POLICY {_DIRECTORY_POLICY} ON "{practice}".patient_documents USING (true)',
     )
 
     counts = _apply(engine, practice, desired)
 
     assert counts.altered == 1
-    assert ("therapy_sessions", _DIRECTORY_POLICY) not in _policies(engine, practice)
+    assert ("patient_documents", _DIRECTORY_POLICY) not in _policies(engine, practice)
     assert ("patients", _DIRECTORY_POLICY) in _policies(engine, practice)
 
 

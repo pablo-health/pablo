@@ -62,6 +62,11 @@ _GROUP_SESSIONS = (
     "test_a_clinician_outside_the_group_reaches_none_of_it"
 )
 
+_GROUP_NOTES = (
+    "api/test_group_notes_routes.py::TestWhoMayWrite::"
+    "test_only_a_leader_writes_and_only_after_the_session_ends"
+)
+
 _OWN_ROWS = (
     "The handler looks the parameter up only among the caller's own rows (it passes the "
     "caller's user id), so a colleague's id finds nothing to reach."
@@ -225,6 +230,15 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     ),
     "POST /api/groups/{group_id}/sessions/{session_id}/everyone-here": Case(_GROUP_SESSIONS),
     "POST /api/groups/{group_id}/sessions/{session_id}/end": Case(_GROUP_SESSIONS),
+    "GET /api/groups/{group_id}/sessions/{session_id}/notes": Case(_GROUP_NOTES),
+    "PUT /api/groups/{group_id}/sessions/{session_id}/notes/summary": Case(_GROUP_NOTES),
+    "PUT /api/groups/{group_id}/sessions/{session_id}/notes/members/{patient_id}": Case(
+        _GROUP_NOTES
+    ),
+    "POST /api/groups/{group_id}/sessions/{session_id}/notes/members/{patient_id}/names": Case(
+        _GROUP_NOTES
+    ),
+    "POST /api/groups/{group_id}/sessions/{session_id}/notes/sign": Case(_GROUP_NOTES),
     "POST /api/patients/{patient_id}/close-chart": _RECORD,
     "POST /api/patients/{patient_id}/coverage": _BILLING,
     "DELETE /api/patients/{patient_id}/coverage": _BILLING,

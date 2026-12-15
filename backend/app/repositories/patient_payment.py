@@ -62,7 +62,7 @@ class PatientPaymentRepository(ABC):
 
     @abstractmethod
     def start_card_setup(
-        self, *, patient_id: str, stripe_customer_id: str, user_id: str
+        self, *, patient_id: str, stripe_customer_id: str, user_id: str, processor_kind: str
     ) -> CardOnFile:
         """Create the card row for a newly-minted processor customer, and commit.
 
@@ -96,6 +96,7 @@ class PatientPaymentRepository(ABC):
         amount_cents: int,
         currency: str,
         user_id: str,
+        processor_kind: str,
         kind: str = "session",
         claim_id: str | None = None,
     ) -> PatientCharge:

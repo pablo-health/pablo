@@ -446,33 +446,32 @@ class PostgresPatientRepository(PatientRepository):
         self._session.flush()
         return True
 
-    def list_recently_deleted(
-        self,
-        user_id: str,
-        *,
-        window_days: int = 30,
-    ) -> list[tuple[Patient, datetime]]:
-        """Soft-deleted patients still inside the undo window."""
-        cutoff = utc_now() - timedelta(days=window_days)
-        rows = (
-            self._session.execute(
-                select(PatientRow)
-                .join(PatientClinicianRow, PatientClinicianRow.patient_id == PatientRow.id)
-                .where(
-                    PatientRow.deleted_at.isnot(None),
-                    PatientRow.deleted_at > cutoff,
-                    PatientRow.status != "pending",
-                    PatientRow.merged_into_id.is_(None),
-                    *live_grant(user_id),
-                )
-                .order_by(PatientRow.last_name_lower, PatientRow.first_name_lower)
+    def list_archived(
+        self, user_id: str, *, page: int = 1, page_size: int = 20
+    ) -> tuple[list[tuple[Patient, datetime]], int]:
+        """One page of archived (soft-deleted) patients and the total count."""
+        stmt = (
+            select(PatientRow)
+            .join(PatientClinicianRow, PatientClinicianRow.patient_id == PatientRow.id)
+            .where(
+                PatientRow.deleted_at.isnot(None),
+                PatientRow.status != "pending",
+                PatientRow.merged_into_id.is_(None),
+                *live_grant(user_id),
             )
+            .order_by(PatientRow.last_name_lower, PatientRow.first_name_lower, PatientRow.id)
+        )
+        total = self._session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        rows = (
+            self._session.execute(stmt.offset((page - 1) * page_size).limit(page_size))
             .scalars()
             .all()
         )
-        return [(_row_to_patient(r), r.deleted_at) for r in rows if r.deleted_at is not None]
+        return [(_row_to_patient(r), r.deleted_at) for r in rows if r.deleted_at is not None], total
 
-    def restore(self, patient_id: str, user_id: str, *, window_days: int = 30) -> Patient | None:
+    def restore(
+        self, patient_id: str, user_id: str, *, window_days: int | None = None
+    ) -> Patient | None:
         """Reverse a soft-delete by clearing ``deleted_at``."""
         if not _is_uuid(patient_id):
             return None
@@ -481,8 +480,7 @@ class PostgresPatientRepository(PatientRepository):
             return None
         if not self._has_access(patient_id, user_id):
             return None
-        cutoff = utc_now() - timedelta(days=window_days)
-        if row.deleted_at <= cutoff:
+        if window_days is not None and row.deleted_at <= utc_now() - timedelta(days=window_days):
             return None
 
         patient_stamp = row.deleted_at

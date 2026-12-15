@@ -136,6 +136,9 @@ PLATFORM_NO_RLS: dict[str, str] = {
     "companion_devices": f"enrolled desktop devices; {_APP_SCOPED} (user_id)",
     "companion_practice_slugs": f"portal slug to practice; {_APP_SCOPED} (slug)",
     "diagnostic_definitions": "global reference data, the same for every practice",
+    "eligibility_payer_profiles": (
+        "payer-level eligibility counts shared by every practice; names no client or practice"
+    ),
     "email_tenant_mappings": f"sign-in email to practice; {_APP_SCOPED} (email)",
     "icd10_codes": "global reference data, the same for every practice",
     "launch_intents": f"one-time launch handles; {_APP_SCOPED} (intent_hash, user_id)",

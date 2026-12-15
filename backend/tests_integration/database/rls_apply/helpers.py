@@ -36,10 +36,15 @@ _DIRECTORY_POLICY = "rls_practice_directory_read"
 _DIRECTORY_TABLES = {
     "appointment_types",
     "appointments",
+    "claim_lines",
+    "claims",
     "clinician_profiles",
+    "notes",
+    "patient_charges",
     "patient_clinicians",
     "patient_coverage",
     "patients",
+    "therapy_sessions",
 }
 
 

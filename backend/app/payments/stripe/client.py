@@ -28,11 +28,16 @@ from typing import Any
 import httpx
 from fastapi import HTTPException, status
 
-from ..reliability import HTTP_REQUEST, Idempotency, RetryExhaustedError, call_with_retry
+from ...reliability import HTTP_REQUEST, Idempotency, RetryExhaustedError, call_with_retry
 
 logger = logging.getLogger(__name__)
 
 STRIPE_API_BASE = "https://api.stripe.com"
+
+#: The Stripe API version these routes are written and tested against. Pinned so
+#: an account's default version cannot reshape requests (newer versions refuse
+#: ``payment_method_types``, which the card-only SetupIntent depends on).
+STRIPE_API_VERSION = "2026-03-25.dahlia"
 
 _REQUEST_TIMEOUT_SECONDS = 10.0
 
@@ -48,7 +53,7 @@ def _headers(*, idempotency_key: str | None, account_id: str | None) -> dict[str
     account (see :mod:`app.payments.provider`); the default configuration omits
     it, and a call with no header is a plain charge on the key's own account.
     """
-    headers: dict[str, str] = {}
+    headers = {"Stripe-Version": STRIPE_API_VERSION}
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
     if account_id:

@@ -84,6 +84,7 @@ from .routes import (
     ehr_routes,
     eligibility_refresh,
     good_faith_estimates,
+    group_notes,
     groups,
     homework,
     ical_sync,
@@ -136,6 +137,7 @@ from .routes import (
     practice_domains,
     practice_invites,
     practice_members,
+    practice_overview,
     public_booking,
     refill_requests,
     scheduling,
@@ -388,8 +390,10 @@ app.include_router(practice_billing.router)
 app.include_router(practice_domains.router)
 app.include_router(practice_admins.router)
 app.include_router(practice_members.router)
+app.include_router(practice_overview.router)
 app.include_router(patient_clinicians.router)
 app.include_router(groups.router)
+app.include_router(group_notes.router)
 app.include_router(practice_invites.router)
 app.include_router(practice_invites.invitee_router)
 # The single-VM install's update notice; answers 404 unless SELF_UPDATE_ENABLED.
@@ -403,6 +407,7 @@ app.include_router(coverage.router)
 app.include_router(coverage.jobs_router)
 app.include_router(eligibility_refresh.router)
 app.include_router(eligibility_refresh.jobs_router)
+app.include_router(eligibility_refresh.profiles_router)
 # The export router mounts ``/api/claims/export.csv`` and must come before
 # the claims router, whose ``/api/claims/{claim_id}`` would otherwise match it.
 app.include_router(claims_export.router)
