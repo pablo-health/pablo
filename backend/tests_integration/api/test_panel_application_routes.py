@@ -35,7 +35,7 @@ from alembic import command
 from alembic.config import Config
 from app.api_errors import register_exception_handlers
 from app.auth.route_access import subscription_exempt
-from app.auth.service import get_current_user, get_tenant_context
+from app.auth.service import TenantContext, get_current_user, get_tenant_context
 from app.db import arm_current_user_id, get_db_session, set_tenant_schema
 from app.db.models import PayerRow
 from app.db.platform_models import PlatformPanelApplicationRow
@@ -112,7 +112,9 @@ def harness(engine: Engine) -> Iterator[dict[str, Any]]:
     register_exception_handlers(app)
     app.include_router(credentialing_routes.router)
     app.dependency_overrides[get_current_user] = _user
-    app.dependency_overrides[get_tenant_context] = lambda: None
+    app.dependency_overrides[get_tenant_context] = lambda: TenantContext(
+        user_id=_USER_ID, practice_id=_PRACTICE_ID, practice_schema=_SCHEMA
+    )
     app.dependency_overrides[subscription_exempt] = lambda: None
     app.dependency_overrides[get_db_session] = lambda: session
     client = TestClient(app, raise_server_exceptions=False)
@@ -156,6 +158,29 @@ def _application(session: Session, payer_name: str, **overrides: Any) -> str:
     fields.update(overrides)
     session.add(PlatformPanelApplicationRow(**fields))
     session.commit()
+    return row_id
+
+
+def _colleagues_application(session: Session, **overrides: Any) -> str:
+    """A colleague's row, written by a session armed as the colleague."""
+    colleague = str(uuid.uuid4())
+    row_id = str(uuid.uuid4())
+    with Session(session.get_bind()) as other:
+        set_tenant_schema(other, _SCHEMA)
+        arm_current_user_id(other, colleague)
+        fields: dict[str, Any] = {
+            "id": row_id,
+            "user_id": colleague,
+            "practice_id": _PRACTICE_ID,
+            "payer_id": _payer(other, "Colleague's payer"),
+            "status": "submitted",
+            "action_owner": "therapist",
+            "created_at": _NOW,
+            "updated_at": _NOW,
+        }
+        fields.update(overrides)
+        other.add(PlatformPanelApplicationRow(**fields))
+        other.commit()
     return row_id
 
 
@@ -327,25 +352,257 @@ class TestSheSeesOnlyHerOwn:
         armed session and the policy is the only thing standing between it and
         the response.
         """
-        colleague = str(uuid.uuid4())
-        with Session(harness["session"].get_bind()) as other:
-            set_tenant_schema(other, _SCHEMA)
-            arm_current_user_id(other, colleague)
-            payer_id = _payer(other, "Colleague's payer")
-            other.add(
-                PlatformPanelApplicationRow(
-                    id=str(uuid.uuid4()),
-                    user_id=colleague,
-                    practice_id=_PRACTICE_ID,
-                    payer_id=payer_id,
-                    status="submitted",
-                    action_owner="therapist",
-                    created_at=_NOW,
-                    updated_at=_NOW,
-                )
-            )
-            other.commit()
+        _colleagues_application(harness["session"])
 
         body = harness["client"].get(_URL).json()
 
         assert body == {"data": [], "needs_you": 0}
+
+
+def _stored(session: Session, row_id: str) -> PlatformPanelApplicationRow | None:
+    session.expire_all()
+    return session.get(PlatformPanelApplicationRow, row_id)
+
+
+class TestSheFilesHerOwn:
+    def test_an_application_she_adds_is_hers_to_act_on(self, harness: dict[str, Any]) -> None:
+        payer_id = _payer(harness["session"], "Optum")
+        harness["session"].commit()
+
+        response = harness["client"].post(
+            _URL,
+            json={
+                "payer_id": payer_id,
+                "status": "submitted",
+                "submitted_at": "2026-12-06T05:00:00Z",
+                "due_at": "2027-01-10T05:00:00Z",
+                "reference": "OPT-1",
+                "notes": "Spoke to Dana.",
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        body = response.json()
+        assert body["payer_name"] == "Optum"
+        assert body["filed_by"] == "clinician"
+        assert body["action_owner"] == "therapist"
+        stored = _stored(harness["session"], body["id"])
+        assert stored is not None
+        assert stored.user_id == _USER_ID
+        assert stored.practice_id == _PRACTICE_ID
+        assert stored.filed_by == "clinician"
+        assert stored.reference == "OPT-1"
+        assert stored.notes == "Spoke to Dana."
+        assert _names(harness["client"].get(_URL).json()) == ["Optum"]
+
+    @pytest.mark.parametrize(
+        "extra",
+        [{"filed_by": "operator"}, {"action_owner": "pablo"}, {"awaiting": "Sign it"}],
+    )
+    def test_she_cannot_set_who_filed_it_whose_move_it_is_or_awaiting(
+        self, harness: dict[str, Any], extra: dict[str, str]
+    ) -> None:
+        payer_id = _payer(harness["session"], "Optum")
+        harness["session"].commit()
+
+        response = harness["client"].post(_URL, json={"payer_id": payer_id, **extra})
+
+        assert response.status_code == 422
+        assert harness["client"].get(_URL).json()["data"] == []
+
+    def test_a_payer_outside_her_practice_is_refused(self, harness: dict[str, Any]) -> None:
+        response = harness["client"].post(_URL, json={"payer_id": str(uuid.uuid4())})
+
+        assert response.status_code == 400
+        assert harness["client"].get(_URL).json()["data"] == []
+
+    def test_an_unknown_status_is_refused(self, harness: dict[str, Any]) -> None:
+        payer_id = _payer(harness["session"], "Optum")
+        harness["session"].commit()
+
+        response = harness["client"].post(_URL, json={"payer_id": payer_id, "status": "approved"})
+
+        assert response.status_code == 422
+
+
+class TestSheChangesHerOwn:
+    def test_she_can_mark_her_own_application_in_network(self, harness: dict[str, Any]) -> None:
+        """A self-hosted clinician has nobody else to record it."""
+        row_id = _application(harness["session"], "Optum", filed_by="clinician")
+
+        response = harness["client"].patch(
+            f"{_URL}/{row_id}",
+            json={"status": "effective", "effective_at": "2026-12-14T05:00:00Z"},
+        )
+
+        assert response.status_code == 200, response.text
+        stored = _stored(harness["session"], row_id)
+        assert stored is not None
+        assert stored.status == "effective"
+        assert stored.effective_at == datetime(2026, 12, 14, 5, tzinfo=UTC)
+        assert stored.filed_by == "clinician"
+
+    def test_fields_she_does_not_name_are_left_alone(self, harness: dict[str, Any]) -> None:
+        row_id = _application(harness["session"], "Optum", filed_by="clinician", reference="OPT-1")
+
+        harness["client"].patch(f"{_URL}/{row_id}", json={"notes": "Called again."})
+
+        stored = _stored(harness["session"], row_id)
+        assert stored is not None
+        assert (stored.reference, stored.notes) == ("OPT-1", "Called again.")
+
+    def test_she_can_clear_her_follow_up_date(self, harness: dict[str, Any]) -> None:
+        row_id = _application(harness["session"], "Optum", filed_by="clinician", due_at=_NOW)
+
+        harness["client"].patch(f"{_URL}/{row_id}", json={"due_at": None})
+
+        stored = _stored(harness["session"], row_id)
+        assert stored is not None
+        assert stored.due_at is None
+
+    @pytest.mark.parametrize(
+        "extra", [{"filed_by": "operator"}, {"action_owner": "pablo"}, {"status": None}]
+    )
+    def test_the_fixed_fields_cannot_be_changed(
+        self, harness: dict[str, Any], extra: dict[str, Any]
+    ) -> None:
+        row_id = _application(
+            harness["session"], "Optum", filed_by="clinician", action_owner="therapist"
+        )
+
+        response = harness["client"].patch(f"{_URL}/{row_id}", json=extra)
+
+        assert response.status_code in (400, 422)
+        stored = _stored(harness["session"], row_id)
+        assert stored is not None
+        assert (stored.filed_by, stored.action_owner, stored.status) == (
+            "clinician",
+            "therapist",
+            "submitted",
+        )
+
+    def test_she_can_delete_her_own(self, harness: dict[str, Any]) -> None:
+        row_id = _application(harness["session"], "Optum", filed_by="clinician")
+
+        response = harness["client"].delete(f"{_URL}/{row_id}")
+
+        assert response.status_code == 204
+        assert _stored(harness["session"], row_id) is None
+
+
+class TestRowsFiledForHer:
+    def test_an_operator_filed_row_cannot_be_changed(self, harness: dict[str, Any]) -> None:
+        row_id = _application(harness["session"], "Aetna", status="in_review")
+
+        response = harness["client"].patch(f"{_URL}/{row_id}", json={"status": "effective"})
+
+        assert response.status_code == 403
+        stored = _stored(harness["session"], row_id)
+        assert stored is not None
+        assert stored.status == "in_review"
+
+    def test_an_operator_filed_row_cannot_be_deleted(self, harness: dict[str, Any]) -> None:
+        row_id = _application(harness["session"], "Aetna")
+
+        assert harness["client"].delete(f"{_URL}/{row_id}").status_code == 403
+        assert _stored(harness["session"], row_id) is not None
+
+    def test_a_row_handed_to_an_operator_becomes_read_only(self, harness: dict[str, Any]) -> None:
+        """The hand-over happens outside this repo, by setting the column."""
+        session = harness["session"]
+        row_id = _application(session, "Cigna", filed_by="clinician")
+        assert harness["client"].patch(f"{_URL}/{row_id}", json={"notes": "a"}).status_code == 200
+
+        session.execute(
+            text("UPDATE platform.panel_applications SET filed_by = 'operator' WHERE id = :id"),
+            {"id": row_id},
+        )
+        session.commit()
+
+        assert harness["client"].patch(f"{_URL}/{row_id}", json={"notes": "b"}).status_code == 403
+        assert harness["client"].get(_URL).json()["data"][0]["filed_by"] == "operator"
+
+    def test_existing_rows_read_as_operator_filed(self, harness: dict[str, Any]) -> None:
+        """A writer that never names the column gets the server default."""
+        session = harness["session"]
+        payer_id = _payer(session, "Aetna")
+        session.execute(
+            text(
+                "INSERT INTO platform.panel_applications (id, user_id, practice_id, payer_id,"
+                " status, action_owner, created_at, updated_at) VALUES (:id, :user, :practice,"
+                " :payer, 'submitted', 'pablo', now(), now())"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "user": _USER_ID,
+                "practice": _PRACTICE_ID,
+                "payer": payer_id,
+            },
+        )
+        session.commit()
+
+        assert harness["client"].get(_URL).json()["data"][0]["filed_by"] == "operator"
+
+
+class TestAColleaguesRow:
+    @pytest.mark.parametrize("method", ["patch", "delete"])
+    def test_a_colleagues_row_is_not_found(self, harness: dict[str, Any], method: str) -> None:
+        row_id = _colleagues_application(harness["session"], filed_by="clinician")
+
+        kwargs: dict[str, Any] = {"json": {"notes": "x"}} if method == "patch" else {}
+        response = getattr(harness["client"], method)(f"{_URL}/{row_id}", **kwargs)
+
+        assert response.status_code == 404
+
+
+class TestAPayerSinceRemoved:
+    def test_the_row_still_shows_and_can_be_deleted(self, harness: dict[str, Any]) -> None:
+        session = harness["session"]
+        row_id = _application(session, "Gone Payer", filed_by="clinician")
+        session.execute(text(f"DELETE FROM {_SCHEMA}.payers"))  # noqa: S608 — schema name, not user input
+        session.commit()
+
+        listed = harness["client"].get(_URL)
+        assert listed.status_code == 200
+        assert listed.json()["data"][0]["payer_name"] is None
+
+        assert harness["client"].delete(f"{_URL}/{row_id}").status_code == 204
+
+
+class TestHerFollowUpDate:
+    def test_a_past_follow_up_date_counts_and_a_future_one_does_not(
+        self, harness: dict[str, Any]
+    ) -> None:
+        now = datetime.now(UTC)
+        session = harness["session"]
+        _application(
+            session,
+            "Past due",
+            filed_by="clinician",
+            action_owner="therapist",
+            due_at=now - timedelta(days=1),
+        )
+        _application(
+            session,
+            "Not yet",
+            filed_by="clinician",
+            action_owner="therapist",
+            due_at=now + timedelta(days=1),
+        )
+        _application(session, "No date", filed_by="clinician", action_owner="therapist")
+        _application(
+            session,
+            "Done",
+            filed_by="clinician",
+            action_owner="therapist",
+            status="effective",
+            due_at=now - timedelta(days=1),
+        )
+        _application(session, "Operator, hers", action_owner="therapist")
+        _application(session, "Operator, ours", action_owner="pablo")
+
+        body = harness["client"].get(_URL).json()
+
+        flagged = {row["payer_name"] for row in body["data"] if row["needs_you"]}
+        assert flagged == {"Past due", "Operator, hers"}
+        assert body["needs_you"] == 2

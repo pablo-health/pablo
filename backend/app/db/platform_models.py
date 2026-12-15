@@ -975,6 +975,10 @@ PANEL_APPLICATION_STATUSES: tuple[str, ...] = (
 #: carrying.
 PANEL_ACTION_OWNERS: tuple[str, ...] = ("pablo", "therapist")
 
+#: Who filed the application. A clinician writes only rows she filed herself;
+#: an operator's rows are read-only to her, because she is not their source.
+PANEL_FILED_BY: tuple[str, ...] = ("clinician", "operator")
+
 
 # --- The credentialing vocabulary ---------------------------------------
 #
@@ -1084,6 +1088,10 @@ class PlatformPanelApplicationRow(PlatformBase):
             f"action_owner IN ({_sql_in_list(PANEL_ACTION_OWNERS)})",
             name="ck_panel_applications_action_owner",
         ),
+        CheckConstraint(
+            f"filed_by IN ({_sql_in_list(PANEL_FILED_BY)})",
+            name="ck_panel_applications_filed_by",
+        ),
         # One live application per payer per clinician. A second one is a
         # recredentialing years later, not a duplicate — so this is not unique.
         Index("ix_panel_applications_user_id", "user_id"),
@@ -1102,6 +1110,11 @@ class PlatformPanelApplicationRow(PlatformBase):
     payer_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="researching")
     action_owner: Mapped[str] = mapped_column(String(16), nullable=False, default="pablo")
+    #: Which writer owns the row. The server default covers the operator
+    #: surface, which writes from outside this repo and never names it.
+    filed_by: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="operator", server_default="operator"
+    )
     #: What the current status is waiting on, and by when. NULL when nothing
     #: is pending — a submitted application with no answer yet is waiting on
     #: the payer's own clock, not on a date we set.
