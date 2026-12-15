@@ -91,6 +91,8 @@ class TestTheTemplateCarriesTheAccess:
                         ("appointment_types", CLAIM_APPOINTMENT_TYPE_COLUMNS),
                         ("clinician_profiles", CLAIM_CLINICIAN_COLUMNS),
                         ("patient_charges", CLAIM_CHARGE_COLUMNS),
+                        # Read by the billing policy, which the role evaluates.
+                        ("practice_admins", ("user_id",)),
                     )
                     for column in columns
                 }

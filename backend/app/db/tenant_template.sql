@@ -5369,6 +5369,8 @@ GRANT SELECT (id, state, adjudicated_at) ON __TENANT_SCHEMA__.claims TO pablo_pr
 
 GRANT SELECT (claim_id, appointment_id, line_number, paid_cents) ON __TENANT_SCHEMA__.claim_lines TO pablo_practice_directory;
 
+GRANT SELECT (user_id) ON __TENANT_SCHEMA__.practice_admins TO pablo_practice_directory;
+
 ALTER FUNCTION __TENANT_SCHEMA__.practice_client_directory() SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
 
 GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;

@@ -141,6 +141,7 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "claims",
         "claim_lines",
         "patient_charges",
+        "practice_admins",
     ):
         assert sql.count(f" ON practice_x.{table} TO {DIRECTORY_ROLE};") == 1
     for function in (
