@@ -26,7 +26,7 @@ const WORDS: { value: PeopleTerm; label: string }[] = [
 ]
 
 // The same choice names a visit, so the person choosing is told.
-// session-term-ok: names both words the choice sets
+// people-term-ok: names both words the choice sets; session-term-ok: names both words the choice sets
 const VISIT_WORD = "This also names a visit: sessions with clients, appointments with patients."
 
 /**
