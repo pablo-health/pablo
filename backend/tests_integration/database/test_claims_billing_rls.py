@@ -230,3 +230,54 @@ def test_the_sql_biller_test_and_can_bill_agree(
         ):
             in_python = can_bill(row, user)
     assert (in_sql, in_python) == (expected, expected)
+
+
+_DIRECTORY_ROLE = "pablo_practice_directory"
+
+
+@pytest.mark.parametrize(
+    "reader", [_OWNER, _ADMIN, _COLLEAGUE], ids=["owner", "admin", "colleague"]
+)
+def test_the_directory_role_evaluates_the_billing_policy(
+    engine: Engine, practice: _Practice, reader: str
+) -> None:
+    """The billing policy names no role, so the directory role evaluates its arms too."""
+    from app.repositories.postgres.claims import PostgresClaimRepository
+
+    with _session(engine, practice, _CLINICIAN) as session:
+        created = PostgresClaimRepository(session).create(
+            _claim(practice.client, practice.coverage, practice.payer)
+        )
+        session.commit()
+    with engine.connect() as conn:
+        _as(conn, practice.schema, reader)
+        conn.execute(text(f"SET ROLE {_DIRECTORY_ROLE}"))
+        read = conn.execute(
+            text("SELECT DISTINCT c.id FROM claims c JOIN claim_lines l ON l.claim_id = c.id")
+        ).scalars()
+        assert created.id in {str(claim_id) for claim_id in read}
+        # The real reader of claims as the role, called as the app calls it.
+        conn.execute(text("RESET ROLE"))
+        conn.execute(
+            text("SELECT * FROM practice_clinician_summary(now() - interval '1 day', now(), now())")
+        ).all()
+
+
+def test_the_directory_role_reads_only_what_the_billing_policy_needs(
+    engine: Engine, practice: _Practice
+) -> None:
+    with engine.connect() as conn:
+        granted = conn.execute(
+            text(
+                "SELECT table_schema = 'platform', table_name, column_name"
+                " FROM information_schema.column_privileges"
+                " WHERE grantee = :role AND table_name IN ('practice_admins', 'practices')"
+                " AND table_schema IN (:schema, 'platform')"
+            ),
+            {"role": _DIRECTORY_ROLE, "schema": practice.schema},
+        ).all()
+    assert sorted(tuple(row) for row in granted) == [
+        (False, "practice_admins", "user_id"),
+        (True, "practices", "owner_user_id"),
+        (True, "practices", "schema_name"),
+    ]

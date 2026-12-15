@@ -118,6 +118,11 @@ SUMMARY_CHARGE_COLUMNS = (
     "status",
     "created_at",
 )
+#: What the billing policy on claims, claim_lines and claim_events reads. It
+#: names no role, so the directory role evaluates it on every read of those
+#: tables and needs these, with no policy of its own. Its read of
+#: ``platform.practices`` is granted on the platform chain.
+POLICY_READS = (("practice_admins", ("user_id",)),)
 
 #: The read policy on each table a directory function reads, for the role alone.
 DIRECTORY_POLICY = "rls_practice_directory_read"
