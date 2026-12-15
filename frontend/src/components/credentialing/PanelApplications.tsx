@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { usePanelApplications } from "@/hooks/useCredentialingChecklist"
 import { usePreferences } from "@/hooks/usePreferences"
 import { formatDate } from "@/lib/dates"
-import type { PanelApplication } from "@/types/credentialing"
+import type { PanelApplication, PanelApplicationStatus } from "@/types/credentialing"
 import { PanelApplicationForm } from "./PanelApplicationForm"
 import { RequestReceived } from "./RequestReceived"
 import { STATUS_LABELS, isSettled } from "./panelStatus"
@@ -255,7 +255,8 @@ function detailParts(application: PanelApplication): string[] {
   }
   parts.push(application.filed_by === "clinician" ? "You filed this" : "Filed by Pablo")
   if (application.reference) parts.push(`Reference ${application.reference}`)
-  if (!settled) parts.push(filedLine(application.days_since_submitted))
+  const filed = settled ? null : filedLine(application)
+  if (filed) parts.push(filed)
   if (
     application.filed_by === "clinician" &&
     application.due_at &&
@@ -267,10 +268,15 @@ function detailParts(application: PanelApplication): string[] {
   return parts
 }
 
-function filedLine(days: number | null): string {
-  if (days === null) return "Not filed yet"
+/** Null when the status says filed but no past filing date was given. */
+function filedLine(application: PanelApplication): string | null {
+  const days = application.days_since_submitted
+  if (days === null) return UNFILED.has(application.status) ? "Not filed yet" : null
+  if (days < 0) return null
   if (days < 1) return "Filed today"
   return `Filed ${days} ${days === 1 ? "day" : "days"} ago`
 }
+
+const UNFILED: ReadonlySet<PanelApplicationStatus> = new Set(["researching", "caqh_ready"])
 
 const SHORT_DATE: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" }

@@ -506,7 +506,8 @@ class TestRowsFiledForHer:
     def test_an_operator_filed_row_cannot_be_deleted(self, harness: dict[str, Any]) -> None:
         row_id = _application(harness["session"], "Aetna")
 
-        assert harness["client"].delete(f"{_URL}/{row_id}").status_code == 403
+        deleted = harness["client"].delete(f"{_URL}/{row_id}")
+        assert deleted.status_code == 403
         assert _stored(harness["session"], row_id) is not None
 
     def test_a_row_handed_to_an_operator_becomes_read_only(self, harness: dict[str, Any]) -> None:
@@ -579,7 +580,8 @@ class TestAPayerSinceRemoved:
         assert listed.status_code == 200
         assert listed.json()["data"][0]["payer_name"] is None
 
-        assert harness["client"].delete(f"{_URL}/{row_id}").status_code == 204
+        deleted = harness["client"].delete(f"{_URL}/{row_id}")
+        assert deleted.status_code == 204
 
 
 class TestHerFollowUpDate:

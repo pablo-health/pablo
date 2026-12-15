@@ -72,7 +72,7 @@ test("she adds an application she filed, updates it, and a row filed for her sta
     asHer(me.id, `DELETE FROM platform.panel_applications WHERE user_id = '${me.id}'`)
 
     const suffix = Date.now()
-    const mine = await api.post<{ id: string }>("/api/payers", {
+    await api.post("/api/payers", {
       name: `Optum ${suffix}`,
       payer_id: "87726",
     })

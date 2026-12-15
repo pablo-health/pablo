@@ -351,6 +351,31 @@ describe("the words on a row", () => {
     expect(screen.getByText(/not filed yet/i)).toBeInTheDocument()
   })
 
+  it("does not call a filed application unfiled when it has no filing date", () => {
+    loaded([
+      application({
+        filed_by: "clinician",
+        action_owner: "therapist",
+        status: "submitted",
+        days_since_submitted: null,
+      }),
+    ])
+
+    render(<PanelApplications />)
+
+    expect(screen.queryByText(/not filed yet/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/filed today/i)).not.toBeInTheDocument()
+  })
+
+  it("does not call a filing date still to come today", () => {
+    loaded([application({ days_since_submitted: -3 })])
+
+    render(<PanelApplications />)
+
+    expect(screen.queryByText(/filed today/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/filed -3/i)).not.toBeInTheDocument()
+  })
+
   it("says who filed it", () => {
     loaded([
       application({ payer_name: "Aetna" }),
