@@ -24,6 +24,7 @@ import { usePatientList, useRestorePatient } from "@/hooks/usePatients"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import type { PatientResponse } from "@/types/patients"
+import { ListPager } from "./ListPager"
 
 export const ARCHIVED_PAGE_SIZE = 50
 
@@ -38,7 +39,6 @@ function formatArchivedAt(deletedAtIso: string | null): string {
 
 export function ArchivedPatients() {
   const people = usePeopleTerm()
-  const { showToast } = useToast()
   const { readOnly } = useReadOnlyMode()
   const [page, setPage] = useState(1)
   const { data, isLoading, error } = usePatientList({
@@ -46,22 +46,9 @@ export function ArchivedPatients() {
     page,
     page_size: ARCHIVED_PAGE_SIZE,
   })
-  const reactivate = useRestorePatient()
-
   const patients: PatientResponse[] = data?.data ?? []
   const total = data?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / ARCHIVED_PAGE_SIZE))
-
-  const handleReactivate = async (patient: PatientResponse) => {
-    try {
-      await reactivate.mutateAsync(patient.id)
-      // The last row on a later page leaves it empty: step back a page.
-      if (patients.length === 1 && page > 1) setPage(page - 1)
-      showToast(`Reactivated ${patient.first_name} ${patient.last_name}.`, "success")
-    } catch {
-      showToast(`Could not reactivate this ${people.one}. Please try again.`, "error")
-    }
-  }
 
   if (error) {
     return (
@@ -116,16 +103,13 @@ export function ArchivedPatients() {
                 <TableCell>{formatArchivedAt(patient.deleted_at)}</TableCell>
                 {!readOnly && (
                   <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Reactivate ${people.one} ${patient.first_name} ${patient.last_name}`}
-                      disabled={reactivate.isPending}
-                      onClick={() => handleReactivate(patient)}
-                    >
-                      <Undo2 className="w-4 h-4 mr-2" />
-                      Reactivate
-                    </Button>
+                    <ReactivateButton
+                      patient={patient}
+                      // The last row on a later page leaves it empty: step back a page.
+                      onReactivated={() => {
+                        if (patients.length === 1 && page > 1) setPage(page - 1)
+                      }}
+                    />
                   </TableCell>
                 )}
               </TableRow>
@@ -133,29 +117,43 @@ export function ArchivedPatients() {
           </TableBody>
         </Table>
       </div>
-      {pageCount > 1 && (
-        <div className="mt-3 flex items-center justify-end gap-3 text-sm text-neutral-500">
-          <span>
-            Page {page} of {pageCount}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => setPage((p) => p - 1)}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= pageCount}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      )}
+      <ListPager page={page} pageCount={pageCount} onPage={setPage} />
     </div>
+  )
+}
+
+/** Reactivate one archived client, with a toast either way. */
+export function ReactivateButton({
+  patient,
+  onReactivated,
+}: {
+  patient: PatientResponse
+  onReactivated?: () => void
+}) {
+  const people = usePeopleTerm()
+  const { showToast } = useToast()
+  const reactivate = useRestorePatient()
+
+  const handleReactivate = async () => {
+    try {
+      await reactivate.mutateAsync(patient.id)
+      onReactivated?.()
+      showToast(`Reactivated ${patient.first_name} ${patient.last_name}.`, "success")
+    } catch {
+      showToast(`Could not reactivate this ${people.one}. Please try again.`, "error")
+    }
+  }
+
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Reactivate ${people.one} ${patient.first_name} ${patient.last_name}`}
+      disabled={reactivate.isPending}
+      onClick={handleReactivate}
+    >
+      <Undo2 className="w-4 h-4 mr-2" />
+      Reactivate
+    </Button>
   )
 }
