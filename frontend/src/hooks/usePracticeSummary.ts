@@ -15,11 +15,11 @@ const NOTE_DAYS = 3
 /** The calendar month `now` falls in, in `timeZone`, from its first midnight to the next month's. */
 export function currentMonthWindow(timeZone: string, now: Date = new Date()): PracticeSummaryWindow {
   const [year, month] = civilDate(now, timeZone).split("-").map(Number)
-  const first = (y: number, m: number) => `${y}-${String(m).padStart(2, "0")}-01`
-  const next = month === 12 ? first(year + 1, 1) : first(year, month + 1)
+  // zonedInstant goes through Date.UTC, so month 13 is next January.
+  const first = (m: number) => `${year}-${m}-01`
   return {
-    start: new Date(zonedInstant(first(year, month), 0, timeZone)).toISOString(),
-    end: new Date(zonedInstant(next, 0, timeZone)).toISOString(),
+    start: new Date(zonedInstant(first(month), 0, timeZone)).toISOString(),
+    end: new Date(zonedInstant(first(month + 1), 0, timeZone)).toISOString(),
     noteDays: NOTE_DAYS,
   }
 }

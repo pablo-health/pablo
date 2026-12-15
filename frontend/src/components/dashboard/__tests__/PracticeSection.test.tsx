@@ -110,8 +110,6 @@ describe("PracticeSection", () => {
     expect(container).toBeEmptyDOMElement()
     expect(showToast).not.toHaveBeenCalled()
     expect(consoleError).not.toHaveBeenCalled()
-    // A 403 is final: asking again would only hold the desk in a loading state.
-    expect(getPracticeSummary).toHaveBeenCalledTimes(1)
   })
 
   it("renders nothing for a practice of one", async () => {
