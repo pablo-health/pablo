@@ -23,7 +23,7 @@ import { signInToFreshPractice } from "../fixtures/freshPractice"
 const COMPOSE_FILE = fileURLToPath(new URL("../../../docker-compose.e2e.yml", import.meta.url))
 const PRACTICE_ID = "e2e-fresh-panels"
 const CREDENTIALING = "/dashboard/billing/setup/credentialing"
-const URL = "/api/credentialing/panel-applications"
+const APPLICATIONS = "/api/credentialing/panel-applications"
 
 interface Application {
   id: string
@@ -116,7 +116,7 @@ test("she adds an application she filed, updates it, and a row filed for her sta
     await expect(myRow).toContainText("With the payer", { timeout: 15_000 })
     await expect(myRow).toContainText("You filed this")
 
-    const listed = await api.get<{ data: Application[] }>(URL)
+    const listed = await api.get<{ data: Application[] }>(APPLICATIONS)
     const stored = listed.data.find((app) => app.payer_name === `Optum ${suffix}`)
     expect(stored).toMatchObject({ status: "in_review", filed_by: "clinician" })
 
@@ -124,7 +124,7 @@ test("she adds an application she filed, updates it, and a row filed for her sta
     const operatorCard = page.locator("li", { hasText: `Aetna ${suffix}` })
     await expect(operatorCard).toContainText("Filed by Pablo")
     await expect(operatorCard.getByRole("button")).toHaveCount(0)
-    const refusal = await api.patch(`${URL}/${operatorRow}`, { status: "effective" }).then(
+    const refusal = await api.patch(`${APPLICATIONS}/${operatorRow}`, { status: "effective" }).then(
       () => null,
       (error: unknown) => error,
     )
