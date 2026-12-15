@@ -309,6 +309,57 @@
     "based_on": null
   },
   {
+    "key": "group_progress",
+    "label": "Group progress note",
+    "description": "One member's note from a group session: the group's shared summary, then how this member took part, responded and what comes next.",
+    "tier": "core",
+    "context": "session",
+    "sections": [
+      {
+        "key": "group",
+        "label": "Group session",
+        "fields": [
+          {
+            "key": "group_summary",
+            "label": "Group summary",
+            "kind": "text",
+            "ai_hint": ""
+          }
+        ]
+      },
+      {
+        "key": "member",
+        "label": "This member",
+        "fields": [
+          {
+            "key": "participation",
+            "label": "Took part",
+            "kind": "text",
+            "ai_hint": ""
+          },
+          {
+            "key": "response",
+            "label": "Response",
+            "kind": "text",
+            "ai_hint": ""
+          },
+          {
+            "key": "plan",
+            "label": "Plan",
+            "kind": "text",
+            "ai_hint": ""
+          }
+        ]
+      }
+    ],
+    "inputs": [],
+    "version": null,
+    "restricted": false,
+    "is_locked": false,
+    "spec": null,
+    "based_on": null
+  },
+  {
     "key": "intake",
     "label": "Intake",
     "description": "First-session biopsychosocial assessment, billed as CPT 90791. Patient-context document supporting medical necessity for the course of treatment. Required by CMS MBPM Ch. 15 §160, Joint Commission EC/PC standards, and CARF 1.H. before ongoing therapy is reimbursable.",

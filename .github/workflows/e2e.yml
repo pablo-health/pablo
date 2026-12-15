@@ -80,19 +80,25 @@ jobs:
           npm_config_fetch_retries: 5
           npm_config_fetch_retry_mintimeout: 20000
 
-      # --with-deps installs system packages through apt, so it fails outright
-      # when the runner cannot resolve the Ubuntu archive. The runner image
-      # already carries Chrome's system libraries, and the browser itself comes
-      # from Playwright's own CDN, so skip apt when the archive is unreachable.
+      - name: Read the Playwright version
+        id: playwright
+        working-directory: frontend
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      # No --with-deps: it runs apt-get update, and one broken third-party apt
+      # source on the runner image fails the job before a test runs. The
+      # runner image already carries Chrome's system libraries, and the
+      # browser comes from Playwright's CDN, or from the cache above, in
+      # which case this is a no-op.
       - name: Install the Playwright browser
         working-directory: frontend
-        run: |
-          if getent hosts archive.ubuntu.com >/dev/null; then
-            npx playwright install --with-deps chromium
-          else
-            echo "::warning::archive.ubuntu.com does not resolve; installing chromium without system packages"
-            npx playwright install chromium
-          fi
+        run: npx playwright install chromium
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -156,19 +162,25 @@ jobs:
           npm_config_fetch_retries: 5
           npm_config_fetch_retry_mintimeout: 20000
 
-      # --with-deps installs system packages through apt, so it fails outright
-      # when the runner cannot resolve the Ubuntu archive. The runner image
-      # already carries Chrome's system libraries, and the browser itself comes
-      # from Playwright's own CDN, so skip apt when the archive is unreachable.
+      - name: Read the Playwright version
+        id: playwright
+        working-directory: frontend
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      # No --with-deps: it runs apt-get update, and one broken third-party apt
+      # source on the runner image fails the job before a test runs. The
+      # runner image already carries Chrome's system libraries, and the
+      # browser comes from Playwright's CDN, or from the cache above, in
+      # which case this is a no-op.
       - name: Install the Playwright browser
         working-directory: frontend
-        run: |
-          if getent hosts archive.ubuntu.com >/dev/null; then
-            npx playwright install --with-deps chromium
-          else
-            echo "::warning::archive.ubuntu.com does not resolve; installing chromium without system packages"
-            npx playwright install chromium
-          fi
+        run: npx playwright install chromium
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -229,15 +241,27 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      # Same fallback as the chromium jobs above.
+      - name: Read the Playwright version
+        id: playwright
+        working-directory: frontend
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      # WebKit needs system libraries the runner image does not carry, so this
+      # job alone still asks apt for them. The browser itself installs first and
+      # an apt failure (a broken third-party source) is a warning, not a failed
+      # job: if a library is really missing, the audit step says so.
       - name: Install the Playwright browser
         working-directory: frontend
         run: |
-          if getent hosts archive.ubuntu.com >/dev/null; then
-            npx playwright install --with-deps webkit
-          else
-            echo "::warning::archive.ubuntu.com does not resolve; installing webkit without system packages"
-            npx playwright install webkit
+          npx playwright install webkit
+          if ! npx playwright install-deps webkit; then
+            echo "::warning::apt could not install WebKit's system libraries; trying the audit anyway"
           fi
 
       - name: Set up Docker Buildx

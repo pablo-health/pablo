@@ -99,7 +99,7 @@ def _arm_patient_purge(conn: Any) -> None:
 
 def _parse_purge_before(raw: str | None) -> datetime:
     if raw is None:
-        return datetime.now(UTC) - timedelta(days=30)
+        return datetime.now(UTC) - timedelta(days=AUDIT_LOG_RETENTION_DAYS)
     normalized = raw.strip().replace("Z", "+00:00")
     parsed = datetime.fromisoformat(normalized)
     if parsed.tzinfo is None:
@@ -579,7 +579,8 @@ def _parse_argv(argv: list[str] | None) -> argparse.Namespace:
         default=None,
         help=(
             "ISO-8601 cutoff (UTC). Rows with deleted_at strictly before this "
-            "instant are eligible. Default: now minus 30 days."
+            "instant are eligible. Default: now minus the retention period "
+            f"({AUDIT_LOG_RETENTION_DAYS} days)."
         ),
     )
     parser.add_argument(

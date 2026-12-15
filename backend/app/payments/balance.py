@@ -96,7 +96,7 @@ SESSION_KIND = "session"
 SETTLING_CHARGE_KINDS = frozenset({SESSION_KIND})
 
 #: Kinds that represent money the client actually handed over.
-_COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
+COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
 
 #: Statuses in which money is in the practice's hands. ``disputed`` is here
 #: deliberately: the funds are held pending the cardholder's bank, and the
@@ -189,7 +189,7 @@ def is_owed(charge: PatientCharge, bills: dict[tuple[str, str], PatientCharge]) 
 
 
 def _is_collected(charge: PatientCharge) -> bool:
-    return charge.kind in _COLLECTED_KINDS and charge.status in MONEY_ARRIVED
+    return charge.kind in COLLECTED_KINDS and charge.status in MONEY_ARRIVED
 
 
 def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:

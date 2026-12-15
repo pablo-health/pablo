@@ -9,8 +9,27 @@ const { readOnlyMode } = vi.hoisted(() => ({ readOnlyMode: { readOnly: false } }
 vi.mock("@/lib/access/readOnlyMode", () => ({ useReadOnlyMode: () => readOnlyMode }))
 // The form has its own suite; here it only has to report what it was asked to show.
 vi.mock("../PatientForm", () => ({
-  PatientForm: ({ mode, patient, open }: { mode: string; patient?: PatientResponse; open: boolean }) =>
-    open ? <div role="dialog">{`${mode} ${patient?.id}`}</div> : null,
+  PatientForm: ({
+    mode,
+    patient,
+    open,
+    onArchive,
+  }: {
+    mode: string
+    patient?: PatientResponse
+    open: boolean
+    onArchive?: () => void
+  }) =>
+    open ? (
+      <div role="dialog">
+        <span>{`${mode} ${patient?.id}`}</span>
+        {onArchive && <button onClick={onArchive}>Archive client</button>}
+      </div>
+    ) : null,
+}))
+vi.mock("../ArchivePatientDialog", () => ({
+  ArchivePatientDialog: ({ patient, open }: { patient: PatientResponse; open: boolean }) =>
+    open ? <div role="alertdialog">{`archive ${patient.id}`}</div> : null,
 }))
 
 import { EditPatientButton } from "../EditPatientButton"
@@ -28,7 +47,18 @@ describe("EditPatientButton", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }))
 
-    expect(screen.getByRole("dialog").textContent).toBe("edit patient-123")
+    expect(screen.getByRole("dialog").firstChild?.textContent).toBe("edit patient-123")
+  })
+
+  it("leads from the edit form to the archive confirm for this patient", () => {
+    render(<EditPatientButton patient={patient} />)
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Archive client" }))
+
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.getByRole("alertdialog").textContent).toBe("archive patient-123")
   })
 
   it("is hidden in read-only mode", () => {

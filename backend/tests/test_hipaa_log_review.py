@@ -15,6 +15,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from app.jobs import hipaa_log_review, log_review_practice, log_review_windows
+from app.repositories.audit import InMemoryAuditRepository
+from app.repositories.patient import InMemoryPatientRepository
+from app.repositories.session import InMemoryTherapySessionRepository
+from app.repositories.user import InMemoryUserRepository
+from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.services import refill_turnaround
 
 _DAY = log_review_windows.ReviewWindow(
@@ -895,6 +900,54 @@ class TestOwnerZone:
             repo.return_value.get_preferences.return_value.timezone = "America/Chicago"
             _owner, zone = refill_turnaround.owner_and_zone(session, "practice_x")
         assert zone == ZoneInfo("America/Chicago")
+
+    def test_a_bad_saved_zone_warning_names_no_feature(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        session = MagicMock()
+        session.query.return_value.filter.return_value.scalar.return_value = "owner"
+        with (
+            patch.object(refill_turnaround, "PostgresUserRepository") as repo,
+            caplog.at_level(logging.WARNING, logger=refill_turnaround.__name__),
+        ):
+            repo.return_value.get_preferences.return_value.timezone = "Not/AZone"
+            refill_turnaround.owner_and_zone(session, "practice_x")
+        assert [r.getMessage() for r in caplog.records] == [
+            "unresolvable timezone for owner owner, using UTC"
+        ]
+
+    def test_the_review_window_is_shown_in_the_owner_zone(self) -> None:
+        session = MagicMock()
+        session.query.return_value.filter.return_value.scalar.return_value = "owner"
+        pg = "app.repositories.postgres"
+        with (
+            patch("app.settings.get_settings"),
+            patch("app.db.create_standalone_session", return_value=session),
+            patch.object(hipaa_log_review, "practice_roster", return_value=None),
+            patch.object(hipaa_log_review, "practice_record", return_value={"owner_email": None}),
+            patch.object(hipaa_log_review, "practice_labels", return_value=[]),
+            patch.object(refill_turnaround, "PostgresUserRepository") as owner_prefs,
+            patch(f"{pg}.audit.PostgresAuditRepository", return_value=InMemoryAuditRepository()),
+            patch(
+                f"{pg}.patient.PostgresPatientRepository", return_value=InMemoryPatientRepository()
+            ),
+            patch(f"{pg}.user.PostgresUserRepository", return_value=InMemoryUserRepository()),
+            patch(
+                f"{pg}.appointment.PostgresAppointmentRepository",
+                return_value=InMemoryAppointmentRepository(),
+            ),
+            patch(
+                f"{pg}.session.PostgresTherapySessionRepository",
+                return_value=InMemoryTherapySessionRepository(),
+            ),
+        ):
+            owner_prefs.return_value.get_preferences.return_value.timezone = "America/Chicago"
+            out = hipaa_log_review._load_review_payload("practice_x", _DAY)
+
+        assert out["summary"]["review_window"]["span"] == (
+            "2026-12-07 12:00 → 2026-12-08 12:00 UTC "
+            "(2026-12-07 06:00 → 2026-12-08 06:00 America/Chicago)"
+        )
 
 
 class TestReviewWindows:

@@ -487,14 +487,17 @@ class TestSharedInstall:
     def test_revoking_one_users_row_leaves_the_other_working(
         self, two_user_client: TestClient, enrolled: dict, engine: Engine, shared_install: str
     ) -> None:
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "UPDATE platform.companion_devices SET revoked_at = now() "
-                    "WHERE install_id = :iid AND user_id = CAST(:uid AS uuid)"
-                ),
-                {"iid": shared_install, "uid": enrolled["user_id"]},
-            )
+        from app.repositories.postgres.companion_device import (
+            PostgresCompanionDeviceRepository,
+        )
+        from sqlalchemy.orm import Session
+
+        with Session(engine) as session:
+            repo = PostgresCompanionDeviceRepository(session)
+            assert repo.revoke(enrolled["user_id"], shared_install) is True
+            # Already revoked: nothing left to revoke, and revoked_at is not moved.
+            assert repo.revoke(enrolled["user_id"], shared_install) is False
+            session.commit()
 
         assert self._get(two_user_client, "token-a", shared_install, enrolled["key"]) == 401
         assert self._get(two_user_client, "token-b", shared_install, enrolled["key"]) == 200

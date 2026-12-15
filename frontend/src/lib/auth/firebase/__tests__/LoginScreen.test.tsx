@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useLayoutEffect } from "react"
-import { render } from "@testing-library/react"
+import { act, render } from "@testing-library/react"
 
 // A forced logout arrives on /login as a fresh page load. AuthProvider
 // initializes Firebase in its own effect, and React runs this screen's
@@ -11,7 +11,7 @@ import { render } from "@testing-library/react"
 // the login screen.
 
 const { authState, getFirebaseAuth, clearStaleSession, push, blockProps } = vi.hoisted(() => ({
-  authState: { user: null, loading: true },
+  authState: { user: null as { uid: string } | null, loading: true },
   getFirebaseAuth: vi.fn(),
   clearStaleSession: vi.fn(),
   push: vi.fn(),
@@ -87,9 +87,17 @@ describe("FirebaseLoginScreen forced-logout arrival", () => {
   })
 })
 
+/** Stub `window.location` at the address it holds now, so `assign` can be observed. */
+function stubLocation() {
+  const assign = vi.fn()
+  vi.stubGlobal("location", { ...window.location, assign })
+  return assign
+}
+
 describe("FirebaseLoginScreen destination", () => {
   beforeEach(() => {
     authState.loading = false
+    authState.user = null
     push.mockReset()
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null)))
   })
@@ -119,6 +127,7 @@ describe("FirebaseLoginScreen destination", () => {
     )
     expect(blockProps.skipPasskeyStepUp).toBe(true)
     window.history.replaceState({}, "", "/invite")
+    const assign = stubLocation()
 
     await (blockProps.onCredential as (c: unknown) => Promise<void>)(credential)
 
@@ -126,7 +135,46 @@ describe("FirebaseLoginScreen destination", () => {
       method: "POST",
       headers: { Authorization: "Bearer id-token", "X-Firebase-Refresh-Token": "r" },
     })
-    expect(push).toHaveBeenLastCalledWith("/invite")
+    expect(assign).toHaveBeenLastCalledWith("/invite")
+  })
+
+  // The auth listener's own sync can fail first and surface the user anyway,
+  // so the effect pushes a gated page with no cookie and lands back here.
+  it("still reaches the destination after a dropped sync, past the effect's cookie-less push", async () => {
+    window.history.replaceState({}, "", "/login")
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(new Response(null))
+    vi.stubGlobal("fetch", fetchMock)
+    const assign = stubLocation()
+    authState.user = { uid: "u1" }
+    render(<FirebaseLoginScreen />)
+    expect(push).toHaveBeenCalledWith("/dashboard")
+
+    await act(() => (blockProps.onCredential as (c: unknown) => Promise<void>)(credential))
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(assign).toHaveBeenCalledOnce()
+    expect(assign).toHaveBeenCalledWith("/dashboard")
+    expect(assign.mock.invocationCallOrder[0]).toBeGreaterThan(fetchMock.mock.invocationCallOrder[1])
+  })
+
+  it.each([
+    ["gets no answer twice", () => vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))],
+    ["is refused", () => vi.fn().mockResolvedValue(new Response(null, { status: 401 }))],
+  ])("fails the sign-in, going nowhere, when the cookie sync %s", async (_label, makeFetch) => {
+    window.history.replaceState({}, "", "/login")
+    vi.stubGlobal("fetch", makeFetch())
+    const assign = stubLocation()
+    render(<FirebaseLoginScreen />)
+
+    await expect(
+      (blockProps.onCredential as (c: unknown) => Promise<void>)(credential),
+    ).rejects.toThrow()
+
+    expect(assign).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
   })
 
   it("skips the passkey probe only on the way to an invitation", () => {

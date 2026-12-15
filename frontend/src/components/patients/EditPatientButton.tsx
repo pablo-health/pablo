@@ -7,6 +7,7 @@ import { Pencil } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import type { PatientResponse } from "@/types/patients"
+import { ArchivePatientDialog } from "./ArchivePatientDialog"
 import { PatientForm } from "./PatientForm"
 
 interface EditPatientButtonProps {
@@ -16,6 +17,7 @@ interface EditPatientButtonProps {
 export function EditPatientButton({ patient }: EditPatientButtonProps) {
   const { readOnly } = useReadOnlyMode()
   const [open, setOpen] = useState(false)
+  const [archiveOpen, setArchiveOpen] = useState(false)
 
   if (readOnly) return null
 
@@ -25,7 +27,17 @@ export function EditPatientButton({ patient }: EditPatientButtonProps) {
         <Pencil className="h-4 w-4" />
         Edit
       </Button>
-      <PatientForm mode="edit" patient={patient} open={open} onOpenChange={setOpen} />
+      <PatientForm
+        mode="edit"
+        patient={patient}
+        open={open}
+        onOpenChange={setOpen}
+        onArchive={() => {
+          setOpen(false)
+          setArchiveOpen(true)
+        }}
+      />
+      <ArchivePatientDialog patient={patient} open={archiveOpen} onOpenChange={setArchiveOpen} />
     </>
   )
 }

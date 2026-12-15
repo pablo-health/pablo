@@ -91,7 +91,9 @@ class DbPortalAuthStore:
         self._session.flush()
 
     def get_challenge(self, jti: str) -> InviteChallenge | None:
-        row = self._session.get(PortalInviteChallengeRow, jti)
+        # Locked until commit: the cap and single use are judged on this read,
+        # so a second redeem must not read the row until the first has written.
+        row = self._session.get(PortalInviteChallengeRow, jti, with_for_update=True)
         if row is None:
             return None
         return InviteChallenge(

@@ -249,6 +249,7 @@ class AppointmentResponse(BaseModel):
     #: from "ended, note in progress" without fetching each session. None when
     #: there is no session or the caller can't see it.
     session_status: SessionStatus | None = None
+    appointment_type_id: str | None = None
     service_code: str | None = None
     modifiers: list[str] | None = None
     unit_count: int | None = None

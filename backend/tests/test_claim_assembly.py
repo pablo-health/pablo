@@ -21,10 +21,12 @@ from app.claims.assembly import (
     ClientNotFoundError,
     NoActiveCoverageError,
     RenderingClinicianNotFoundError,
+    RenderingProfileUnreadableError,
     assemble_draft,
     build_claim_from_session,
     build_corrected_claim,
     build_void_claim,
+    claim_source_of,
     line_control_number,
     new_control_number,
 )
@@ -491,6 +493,94 @@ def test_a_session_whose_clinician_has_no_user_record_is_refused(sources: ClaimS
     )
     with pytest.raises(RenderingClinicianNotFoundError):
         build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, _user(), sources)
+
+
+def test_a_grant_holder_who_cannot_read_the_colleagues_profile_is_refused(
+    sources: ClaimSources,
+) -> None:
+    """Postgres returns no profile for a colleague; the practice NPI must not stand in."""
+    _colleagues_session(sources)
+    sources = dataclasses.replace(sources, clinician_profiles=InMemoryClinicianProfileRepository())
+    with pytest.raises(RenderingProfileUnreadableError):
+        build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, _user(), sources)
+
+
+@dataclasses.dataclass
+class _Untouched:
+    """A repository the billing path must not read: every call is recorded."""
+
+    calls: list[str] = dataclasses.field(default_factory=list)
+
+    def __getattr__(self, name: str) -> Any:
+        def call(*_args: Any, **_kwargs: Any) -> None:
+            self.calls.append(name)
+
+        return call
+
+
+def _billing_read(sources: ClaimSources) -> tuple[ClaimSources, list[_Untouched]]:
+    """``sources`` for a biller: the colleague's visit comes only from the billing read."""
+    visit = claim_source_of(
+        sources.appointments.get(_COLLEAGUE_APPOINTMENT_ID, _COLLEAGUE_ID),
+        _patient(),
+        sources.coverage.get_active(PATIENT_ID),
+        sources.appointment_types.get(_COLLEAGUE_TYPE_ID, _COLLEAGUE_ID),
+        sources.clinician_profiles.get(_COLLEAGUE_ID),
+    )
+    untouched = [_Untouched() for _ in range(5)]
+    billed = dataclasses.replace(
+        sources,
+        appointments=untouched[0],
+        appointment_types=untouched[1],
+        patients=untouched[2],
+        coverage=untouched[3],
+        clinician_profiles=untouched[4],
+        claim_source=lambda wanted: visit if wanted == _COLLEAGUE_APPOINTMENT_ID else None,
+    )
+    return billed, untouched
+
+
+def test_a_biller_builds_a_colleagues_session_from_the_billing_read_alone(
+    sources: ClaimSources,
+) -> None:
+    _colleagues_session(sources)
+    by_grant = build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, _user(), sources, now=_NOW)
+    billed, untouched = _billing_read(sources)
+    owner = _user(id="owner-with-no-grant")
+    claim = build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, owner, billed, now=_NOW)
+
+    assert [repo.calls for repo in untouched] == [[], [], [], [], []]
+    rendering = claim.billing_snapshot.rendering_provider
+    assert (rendering.user_id, rendering.npi) == (_COLLEAGUE_ID, "1245319599")
+    # The same visit read either way is the same claim, ids and control number aside.
+    volatile = {"id", "control_number", "lines"}
+    assert claim.model_dump(exclude=volatile) == by_grant.model_dump(exclude=volatile)
+    line_volatile = {"id", "claim_id", "line_control_number"}
+    assert [line.model_dump(exclude=line_volatile) for line in claim.lines] == [
+        line.model_dump(exclude=line_volatile) for line in by_grant.lines
+    ]
+
+
+def test_a_biller_gets_not_found_for_a_visit_the_billing_read_does_not_return(
+    sources: ClaimSources,
+) -> None:
+    _colleagues_session(sources)
+    billed, _ = _billing_read(sources)
+    with pytest.raises(AppointmentNotFoundError):
+        build_claim_from_session(APPOINTMENT_ID + "x", _user(), billed)
+
+
+def test_a_biller_is_refused_a_visit_whose_client_has_no_active_coverage(
+    sources: ClaimSources,
+) -> None:
+    _colleagues_session(sources)
+    billed, _ = _billing_read(sources)
+    visit = billed.claim_source(_COLLEAGUE_APPOINTMENT_ID) if billed.claim_source else None
+    assert visit is not None
+    uncovered = dataclasses.replace(visit, coverage_id=None, payer_id=None, member_id=None)
+    billed = dataclasses.replace(billed, claim_source=lambda _id: uncovered)
+    with pytest.raises(NoActiveCoverageError):
+        build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, _user(), billed)
 
 
 # ---------------------------------------------------------------------------

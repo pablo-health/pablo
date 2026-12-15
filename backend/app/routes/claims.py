@@ -102,7 +102,6 @@ from ..models.claims_holds import (
     RemittanceHoldResponse,
     ResolveHoldRequest,
 )
-from ..payments.balance import visit_is_paid
 from ..people_term_lookup import practice_row_for
 from ..repositories import (
     get_appointment_repository,
@@ -121,6 +120,7 @@ from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
+from .claim_access import ClaimSourceReader, client_name, require_claim, visit_paid
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -179,12 +179,12 @@ ChargesRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_
 _PAID_SELF_PAY = "The client has already paid this visit in full, so a claim would bill them twice."
 BillingProfile = Annotated["Mapping[str, object]", Depends(get_billing_profile_loader)]
 
-_CLAIM_NOT_FOUND = "Claim not found."
 _HOLD_NOT_FOUND = "Remittance hold not found."
 
 
 def get_claim_sources(
     user: CurrentUser,
+    claim_source: ClaimSourceReader,
     appointments: AppointmentsRepo,
     appointment_types: AppointmentTypesRepo,
     patients: PatientsRepo,
@@ -205,6 +205,7 @@ def get_claim_sources(
         users=users,
         billing_profile=lambda: billing_profile,
         timezone=_practice_timezone(users, user.id),
+        claim_source=claim_source,
     )
 
 
@@ -232,19 +233,6 @@ def _practice_timezone(users: UserRepository, user_id: str) -> tzinfo:
         return ZoneInfo(users.get_preferences(user_id).timezone)
     except (ZoneInfoNotFoundError, ValueError):
         return ZoneInfo("UTC")
-
-
-def _require_claim(
-    claims: ClaimRepository, patients: PatientRepository, claim_id: str, user_id: str
-) -> tuple[Claim, Patient]:
-    """404 for an absent claim, and for one whose client the caller cannot see."""
-    claim = claims.get(claim_id)
-    if claim is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_CLAIM_NOT_FOUND)
-    patient = patients.get(claim.patient_id, user_id)
-    if patient is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_CLAIM_NOT_FOUND)
-    return claim, patient
 
 
 def _require_past_draft(claim: Claim, verb: str) -> None:
@@ -298,13 +286,13 @@ def _deadlines(claim: Claim, payer: Payer | None, today: date) -> ClaimDeadlines
 
 
 def _to_tracker_item(
-    claim: Claim, patient: Patient, payer: Payer | None, today: date
+    claim: Claim, patient: Patient | None, payer: Payer | None, today: date
 ) -> ClaimTrackerItem:
     return ClaimTrackerItem(
         id=claim.id,
         control_number=claim.control_number,
         patient_id=claim.patient_id,
-        patient_name=patient.display_name,
+        patient_name=client_name(claim, patient),
         payer_id=claim.payer_id,
         payer_name=payer.name if payer is not None else None,
         state=claim.state,
@@ -333,7 +321,6 @@ def build_claim(
     user: CurrentUser,
     sources: Sources,
     claims: ClaimsRepo,
-    patients: PatientsRepo,
     charges: ChargesRepo,
     payload: BuildClaimRequest | None = None,
     audit: AuditService = Depends(get_audit_service),
@@ -350,18 +337,17 @@ def build_claim(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail
         ) from exc
-    if visit_is_paid(charges, appointment_id):
+    if visit_paid(charges, sources.claim_source, appointment_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
 
     created = claims.create(claim)
-    patient = visible_patient(patients, created.patient_id, user.id, client_not_found)
     audit.log(
         AuditAction.CLAIM_CREATED,
         user,
         request,
         resource_type=ResourceType.CLAIM,
         resource_id=created.id,
-        patient=patient,
+        patient_id=created.patient_id,
         changes={**_audit_changes(created), "appointment_id": appointment_id},
     )
     return _to_response(created)
@@ -369,7 +355,7 @@ def build_claim(
 
 def _to_detail(
     claim: Claim,
-    patient: Patient,
+    patient: Patient | None,
     payer: Payer | None,
     receipts: ClaimReceiptRepository,
     enrollment: str | None,
@@ -382,7 +368,7 @@ def _to_detail(
     collected = receipts.list_for_claim(claim.id)
     return ClaimDetailResponse(
         **claim.model_dump(),
-        patient_name=patient.display_name,
+        patient_name=client_name(claim, patient),
         payer_name=payer.name if payer is not None else None,
         findings=_to_findings(
             [*scrub(claim, today=today), *rendering_in_network(claim, enrollment)]
@@ -401,6 +387,7 @@ def list_claims(
     claims: ClaimsRepo,
     patients: PatientsRepo,
     payers: PayersRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
     state: ClaimState | None = None,
     from_date: Annotated[date | None, Query(alias="from")] = None,
@@ -415,11 +402,12 @@ def list_claims(
         raise UnprocessableEntityError("The range ends before it starts.")
     selected = claims.list_all(state=state, from_date=from_date, to_date=to_date)
     visible = patients.get_multiple(list({c.patient_id for c in selected}), user.id)
-    selected = [c for c in selected if c.patient_id in visible]
+    if claim_source is None:
+        selected = [c for c in selected if c.patient_id in visible]
     today = utc_now().date()
     payers_by_id = {payer_id: payers.get(payer_id) for payer_id in {c.payer_id for c in selected}}
     data = [
-        _to_tracker_item(claim, visible[claim.patient_id], payers_by_id[claim.payer_id], today)
+        _to_tracker_item(claim, visible.get(claim.patient_id), payers_by_id[claim.payer_id], today)
         for claim in selected
     ]
     audit.log(
@@ -745,16 +733,17 @@ def get_claim(
     patients: PatientsRepo,
     payers: PayersRepo,
     receipts: ReceiptsRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
-    claim, patient = _require_claim(claims, patients, claim_id, user.id)
+    claim, patient = require_claim(claims, patients, claim_id, user.id, claim_source)
     audit.log(
         AuditAction.CLAIM_VIEWED,
         user,
         request,
         resource_type=ResourceType.CLAIM,
         resource_id=claim.id,
-        patient=patient,
+        patient_id=claim.patient_id,
         changes=_audit_changes(claim),
     )
     return _to_detail(claim, patient, payers.get(claim.payer_id), receipts, enrollment(claim))
@@ -769,10 +758,11 @@ def validate_claim(
     patients: PatientsRepo,
     charges: ChargesRepo,
     enrollment: Enrollment,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ValidateClaimResponse:
     """Run the scrub; a clean claim becomes ``validated``, a blocked one stays a draft."""
-    claim, patient = _require_claim(claims, patients, claim_id, user.id)
+    claim, _ = require_claim(claims, patients, claim_id, user.id, claim_source)
     if claim.state != "draft":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -780,7 +770,7 @@ def validate_claim(
         )
     # A draft does not stop self-pay on its visit, so the visit may have been paid since.
     visits = {line.appointment_id for line in claim.lines if line.appointment_id is not None}
-    if claim.frequency_code != "8" and any(visit_is_paid(charges, v) for v in visits):
+    if claim.frequency_code != "8" and any(visit_paid(charges, claim_source, v) for v in visits):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
     try:
         validated = advance(claim, "validate", now=utc_now())
@@ -801,7 +791,7 @@ def validate_claim(
         request,
         resource_type=ResourceType.CLAIM,
         resource_id=saved.id,
-        patient=patient,
+        patient_id=claim.patient_id,
         changes=_audit_changes(saved),
     )
     return ValidateClaimResponse(claim=_to_response(saved), findings=warnings)
@@ -819,10 +809,11 @@ def correct_claim(
     sources: Sources,
     claims: ClaimsRepo,
     patients: PatientsRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimResponse:
     """A replacement claim, rebuilt from today's sources, with this one as its parent."""
-    parent, patient = _require_claim(claims, patients, claim_id, user.id)
+    parent, _ = require_claim(claims, patients, claim_id, user.id, claim_source)
     _require_past_draft(parent, "corrected")
     try:
         child = build_corrected_claim(parent, user, sources)
@@ -843,7 +834,7 @@ def correct_claim(
         request,
         resource_type=ResourceType.CLAIM,
         resource_id=created.id,
-        patient=patient,
+        patient_id=parent.patient_id,
         changes=_audit_changes(created),
     )
     return _to_response(created)
@@ -860,10 +851,11 @@ def void_claim(
     user: CurrentUser,
     claims: ClaimsRepo,
     patients: PatientsRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimResponse:
     """A void of this claim: the same claim restated with frequency ``8``."""
-    parent, patient = _require_claim(claims, patients, claim_id, user.id)
+    parent, _ = require_claim(claims, patients, claim_id, user.id, claim_source)
     _require_past_draft(parent, "voided")
     created = claims.create(build_void_claim(parent))
     audit.log(
@@ -872,7 +864,7 @@ def void_claim(
         request,
         resource_type=ResourceType.CLAIM,
         resource_id=created.id,
-        patient=patient,
+        patient_id=parent.patient_id,
         changes=_audit_changes(created),
     )
     return _to_response(created)

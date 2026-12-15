@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal
 
+from ..billing_access import ClaimSource
 from ..models.claims import (
     AddOnService,
     BillingProviderSnapshot,
@@ -40,7 +41,6 @@ from ..models.claims import (
     RenderingProviderSnapshot,
     SubscriberSnapshot,
 )
-from ..scheduling_engine.services.rate_resolver import resolve_rate_cents
 from ..utcnow import utc_now
 from .validation import MAX_DX_POINTERS_PER_LINE
 
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
     from ..models import User
     from ..models.claims import FrequencyCode
-    from ..models.coverage import PatientCoverage, Payer
+    from ..models.coverage import PatientCoverage, Payer, SubscriberRelationship
     from ..models.patient import Patient
     from ..repositories.clinician_profile import ClinicianProfile, ClinicianProfileRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
@@ -87,6 +87,17 @@ class RenderingClinicianNotFoundError(ClaimBuildError):
     """The clinician who held the session has no user record."""
 
     detail = "The clinician who held this session is no longer on file."
+
+
+class RenderingProfileUnreadableError(ClaimBuildError):
+    """The builder cannot read the profile of the colleague who held the session.
+
+    Building anyway would file the claim under the practice's NPI instead of theirs.
+    """
+
+    detail = (
+        "This session is a colleague's, so the practice owner or an admin needs to build its claim."
+    )
 
 
 class PayerNotFoundError(ClaimBuildError):
@@ -149,6 +160,9 @@ class ClaimSources:
     users: UserRepository
     billing_profile: Callable[[], Mapping[str, object]]
     timezone: tzinfo
+    #: The billing read (``billing_access.read_claim_source``) when the builder
+    #: may bill the practice; ``None`` keeps the build to the builder's grants.
+    claim_source: Callable[[str], ClaimSource | None] | None = None
 
 
 def build_claim_from_session(
@@ -264,6 +278,45 @@ def _build(  # noqa: PLR0913 — the loader's inputs, keyword-only past the id
     frequency_code: FrequencyCode = "1",
     parent_claim_id: str | None = None,
 ) -> Claim:
+    if sources.claim_source is not None:
+        source = sources.claim_source(appointment_id)
+        if source is None:
+            raise AppointmentNotFoundError(appointment_id)
+        clinician = _rendering_clinician(source.clinician_id, user, sources)
+    else:
+        source, clinician = _granted_source(appointment_id, user, sources)
+    coverage_id, member_id = source.coverage_id, source.member_id
+    if coverage_id is None or member_id is None or source.payer_id is None:
+        raise NoActiveCoverageError(source.patient_id)
+    payer = sources.payers.get(source.payer_id)
+    if payer is None:
+        raise PayerNotFoundError(source.payer_id)
+    return _assemble(
+        source,
+        coverage_id=coverage_id,
+        member_id=member_id,
+        payer=payer,
+        billing_profile=sources.billing_profile(),
+        clinician=clinician,
+        timezone=sources.timezone,
+        add_on=add_on,
+        now=now,
+        frequency_code=frequency_code,
+        parent_claim_id=parent_claim_id,
+    )
+
+
+def _rendering_clinician(clinician_id: str, user: User, sources: ClaimSources) -> User:
+    clinician = user if clinician_id == user.id else sources.users.get(clinician_id)
+    if clinician is None:
+        raise RenderingClinicianNotFoundError(clinician_id)
+    return clinician
+
+
+def _granted_source(
+    appointment_id: str, user: User, sources: ClaimSources
+) -> tuple[ClaimSource, User]:
+    """The visit read through ``user``'s own grants, and its clinician."""
     appointment = sources.appointments.get(appointment_id, user.id)
     if appointment is None:
         raise AppointmentNotFoundError(appointment_id)
@@ -273,32 +326,68 @@ def _build(  # noqa: PLR0913 — the loader's inputs, keyword-only past the id
     coverage = sources.coverage.get_active(patient.id)
     if coverage is None:
         raise NoActiveCoverageError(patient.id)
-    payer = sources.payers.get(coverage.payer_id)
-    if payer is None:
-        raise PayerNotFoundError(coverage.payer_id)
-    clinician_id = appointment.user_id
-    clinician = user if clinician_id == user.id else sources.users.get(clinician_id)
-    if clinician is None:
-        raise RenderingClinicianNotFoundError(clinician_id)
+    clinician = _rendering_clinician(appointment.user_id, user, sources)
     appointment_type = None
     if appointment.appointment_type_id is not None:
         appointment_type = sources.appointment_types.get(
-            appointment.appointment_type_id, clinician_id
+            appointment.appointment_type_id, clinician.id
         )
-    return assemble_draft(
-        appointment=appointment,
-        patient=patient,
-        coverage=coverage,
-        payer=payer,
-        appointment_type=appointment_type,
-        billing_profile=sources.billing_profile(),
-        rendering_provider=sources.clinician_profiles.get(clinician_id),
-        clinician=clinician,
-        timezone=sources.timezone,
-        add_on=add_on,
-        now=now,
-        frequency_code=frequency_code,
-        parent_claim_id=parent_claim_id,
+    profile = sources.clinician_profiles.get(clinician.id)
+    # Profiles are readable by their own clinician only, so a colleague's reads as None.
+    if profile is None and clinician.id != user.id:
+        raise RenderingProfileUnreadableError(clinician.id)
+    return claim_source_of(appointment, patient, coverage, appointment_type, profile), clinician
+
+
+def claim_source_of(
+    appointment: Appointment,
+    patient: Patient,
+    coverage: PatientCoverage,
+    appointment_type: AppointmentType | None,
+    rendering_provider: ClinicianProfile | None,
+) -> ClaimSource:
+    """The rows a grant reads, as the one shape the billing read returns."""
+    return ClaimSource(
+        appointment_id=appointment.id,
+        clinician_id=appointment.user_id,
+        patient_id=patient.id,
+        appointment_type_id=appointment.appointment_type_id,
+        start_at=appointment.start_at,
+        service_code=appointment.service_code,
+        unit_count=appointment.unit_count,
+        modifiers=appointment.modifiers,
+        diagnosis_codes=appointment.diagnosis_codes,
+        place_of_service=appointment.place_of_service,
+        video_link=appointment.video_link,
+        first_name=patient.first_name,
+        last_name=patient.last_name,
+        date_of_birth=_iso_date(patient.date_of_birth),
+        sex=patient.sex,
+        address_line1=patient.address_line1,
+        address_line2=patient.address_line2,
+        city=patient.city,
+        state=patient.state,
+        postal_code=patient.postal_code,
+        phone=patient.phone,
+        rate_cents=patient.rate_cents,
+        coverage_id=coverage.id,
+        payer_id=coverage.payer_id,
+        member_id=coverage.member_id,
+        group_number=coverage.group_number,
+        plan_name=coverage.plan_name,
+        subscriber_relationship=coverage.subscriber_relationship,
+        subscriber_first_name=coverage.subscriber_first_name,
+        subscriber_last_name=coverage.subscriber_last_name,
+        subscriber_date_of_birth=coverage.subscriber_date_of_birth,
+        subscriber_sex=coverage.subscriber_sex,
+        subscriber_address_line1=coverage.subscriber_address_line1,
+        subscriber_address_line2=coverage.subscriber_address_line2,
+        subscriber_city=coverage.subscriber_city,
+        subscriber_state=coverage.subscriber_state,
+        subscriber_postal_code=coverage.subscriber_postal_code,
+        default_fee_cents=appointment_type.default_fee_cents if appointment_type else None,
+        npi_number=rendering_provider.npi_number if rendering_provider else None,
+        taxonomy_code=rendering_provider.taxonomy_code if rendering_provider else None,
     )
 
 
@@ -323,25 +412,58 @@ def assemble_draft(  # noqa: PLR0913 — every source row the claim snapshots, k
     No I/O and no clock beyond ``now``; :func:`build_claim_from_session` is
     the loader in front of it.
     """
+    return _assemble(
+        claim_source_of(appointment, patient, coverage, appointment_type, rendering_provider),
+        coverage_id=coverage.id,
+        member_id=coverage.member_id,
+        payer=payer,
+        billing_profile=billing_profile,
+        clinician=clinician,
+        timezone=timezone,
+        add_on=add_on,
+        now=now,
+        frequency_code=frequency_code,
+        parent_claim_id=parent_claim_id,
+        coverage_active=coverage.active,
+    )
+
+
+def _assemble(  # noqa: PLR0913 — the source, then everything it does not carry
+    source: ClaimSource,
+    *,
+    coverage_id: str,
+    member_id: str,
+    payer: Payer,
+    billing_profile: Mapping[str, object],
+    clinician: User,
+    timezone: tzinfo,
+    add_on: AddOnService | None,
+    now: datetime | None,
+    frequency_code: FrequencyCode,
+    parent_claim_id: str | None,
+    coverage_active: bool = True,
+) -> Claim:
     built_at = now or utc_now()
     claim_id = str(uuid.uuid4())
     control = new_control_number(built_at)
-    service_date = appointment.start_at.astimezone(timezone).date()
-    diagnosis_codes = list(appointment.diagnosis_codes or [])
+    service_date = source.start_at.astimezone(timezone).date()
+    diagnosis_codes = list(source.diagnosis_codes or [])
     pointers = list(range(1, min(len(diagnosis_codes), MAX_DX_POINTERS_PER_LINE) + 1))
-    telehealth = bool(appointment.video_link)
+    telehealth = bool(source.video_link)
+    # The order ``resolve_rate_cents`` uses: the client's override, then the type's default.
+    rate = source.rate_cents if source.rate_cents is not None else source.default_fee_cents
 
     def line(number: int, cpt: str, units: int, charge_cents: int) -> ClaimLine:
         return ClaimLine(
             id=str(uuid.uuid4()),
             claim_id=claim_id,
-            patient_id=patient.id,
-            appointment_id=appointment.id,
+            patient_id=source.patient_id,
+            appointment_id=source.appointment_id,
             line_number=number,
             line_control_number=line_control_number(control, number),
             service_date=service_date,
             cpt=cpt,
-            modifiers=list(appointment.modifiers or []),
+            modifiers=list(source.modifiers or []),
             units=units,
             charge_cents=charge_cents,
             dx_pointers=list(pointers),
@@ -352,9 +474,9 @@ def assemble_draft(  # noqa: PLR0913 — every source row the claim snapshots, k
     lines = [
         line(
             _VISIT_LINE_NUMBER,
-            (appointment.service_code or "").strip(),
-            appointment.unit_count or 1,
-            resolve_rate_cents(patient.rate_cents, appointment_type) or 0,
+            (source.service_code or "").strip(),
+            source.unit_count or 1,
+            rate or 0,
         )
     ]
     if add_on is not None:
@@ -363,8 +485,8 @@ def assemble_draft(  # noqa: PLR0913 — every source row the claim snapshots, k
     return Claim(
         id=claim_id,
         control_number=control,
-        patient_id=patient.id,
-        coverage_id=coverage.id,
+        patient_id=source.patient_id,
+        coverage_id=coverage_id,
         payer_id=payer.id,
         state="draft",
         frequency_code=frequency_code,
@@ -372,9 +494,13 @@ def assemble_draft(  # noqa: PLR0913 — every source row the claim snapshots, k
         total_charge_cents=sum(line.charge_cents for line in lines),
         total_paid_cents=0,
         diagnosis_codes=diagnosis_codes,
-        place_of_service=appointment.place_of_service,
-        billing_snapshot=billing_snapshot(billing_profile, rendering_provider, clinician),
-        subscriber_snapshot=_subscriber_snapshot(patient, coverage, payer),
+        place_of_service=source.place_of_service,
+        billing_snapshot=_billing_snapshot(
+            billing_profile, source.npi_number, source.taxonomy_code, clinician
+        ),
+        subscriber_snapshot=_subscriber_snapshot(
+            source, payer, member_id=member_id, coverage_active=coverage_active
+        ),
         created_at=built_at,
         updated_at=built_at,
         lines=lines,
@@ -390,7 +516,20 @@ def billing_snapshot(
 
     Shared with the superbill, which prints the same two parties a claim names.
     """
-    rendering_npi = rendering_provider.npi_number if rendering_provider is not None else None
+    return _billing_snapshot(
+        billing_profile,
+        rendering_provider.npi_number if rendering_provider is not None else None,
+        rendering_provider.taxonomy_code if rendering_provider is not None else None,
+        clinician,
+    )
+
+
+def _billing_snapshot(
+    billing_profile: Mapping[str, object],
+    rendering_npi: str | None,
+    taxonomy_code: str | None,
+    clinician: User,
+) -> BillingSnapshot:
     first_name, last_name = _split_name(clinician.legal_name or clinician.name)
     return BillingSnapshot(
         billing_provider=BillingProviderSnapshot(
@@ -411,37 +550,46 @@ def billing_snapshot(
             first_name=first_name,
             last_name=last_name,
             npi=rendering_npi,
-            taxonomy_code=(
-                rendering_provider.taxonomy_code if rendering_provider is not None else None
-            ),
+            taxonomy_code=taxonomy_code,
         ),
     )
 
 
 def _subscriber_snapshot(
-    patient: Patient, coverage: PatientCoverage, payer: Payer
+    source: ClaimSource, payer: Payer, *, member_id: str, coverage_active: bool
 ) -> SubscriberSnapshot:
-    client = client_snapshot(patient)
-    if coverage.subscriber_relationship == "self":
+    client = PersonSnapshot(
+        first_name=source.first_name,
+        last_name=source.last_name,
+        date_of_birth=source.date_of_birth,
+        sex=_sex(source.sex),
+        address_line1=source.address_line1,
+        address_line2=source.address_line2,
+        city=source.city,
+        state=source.state,
+        postal_code=source.postal_code,
+        phone=source.phone,
+    )
+    if source.subscriber_relationship == "self":
         subscriber = client.model_copy()
     else:
         subscriber = PersonSnapshot(
-            first_name=coverage.subscriber_first_name,
-            last_name=coverage.subscriber_last_name,
-            date_of_birth=coverage.subscriber_date_of_birth,
-            sex=coverage.subscriber_sex,
-            address_line1=coverage.subscriber_address_line1,
-            address_line2=coverage.subscriber_address_line2,
-            city=coverage.subscriber_city,
-            state=coverage.subscriber_state,
-            postal_code=coverage.subscriber_postal_code,
+            first_name=source.subscriber_first_name,
+            last_name=source.subscriber_last_name,
+            date_of_birth=source.subscriber_date_of_birth,
+            sex=_sex(source.subscriber_sex),
+            address_line1=source.subscriber_address_line1,
+            address_line2=source.subscriber_address_line2,
+            city=source.subscriber_city,
+            state=source.subscriber_state,
+            postal_code=source.subscriber_postal_code,
         )
     return SubscriberSnapshot(
-        member_id=coverage.member_id,
-        group_number=coverage.group_number,
-        plan_name=coverage.plan_name,
-        relationship=coverage.subscriber_relationship,
-        coverage_active=coverage.active,
+        member_id=member_id,
+        group_number=source.group_number,
+        plan_name=source.plan_name,
+        relationship=_RELATIONSHIPS.get(source.subscriber_relationship or "", "self"),
+        coverage_active=coverage_active,
         payer_id=payer.payer_id,
         payer_name=payer.name,
         subscriber=subscriber,
@@ -499,6 +647,14 @@ def _tax_id_type(value: object) -> Literal["ein", "ssn"] | None:
     if value == "ssn":
         return "ssn"
     return None
+
+
+_RELATIONSHIPS: dict[str, SubscriberRelationship] = {
+    "self": "self",
+    "spouse": "spouse",
+    "child": "child",
+    "other": "other",
+}
 
 
 def _sex(value: str | None) -> Literal["M", "F", "U"] | None:

@@ -211,7 +211,10 @@ class TestSecurityHeadersMiddleware:
         """Content-Security-Policy header should restrict resource loading."""
         client = TestClient(app_with_security_headers)
         response = client.get("/test")
-        assert response.headers["Content-Security-Policy"] == "default-src 'self'"
+        assert response.headers["Content-Security-Policy"] == (
+            "default-src 'self'; object-src 'none'; base-uri 'self'; "
+            "form-action 'self'; frame-ancestors 'none'"
+        )
 
     def test_referrer_policy_header(self, app_with_security_headers: FastAPI) -> None:
         """Referrer-Policy header should control referrer information."""

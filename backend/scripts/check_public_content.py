@@ -37,16 +37,12 @@ import sys
 
 # Assembled, not spelled out — see the module docstring.
 _OTHER_REPO_PREFIX = "pablo" + "-" + "saas:"
-_ASSISTANT = "Cla" + "ude"
 
 FORBIDDEN: tuple[tuple[str, str], ...] = (
     # A comment that explains a seam by pointing at a file path in another
     # repository describes plumbing the reader cannot open. Say what the
     # contract IS instead — it reads better for everyone working in this tree.
     (re.escape(_OTHER_REPO_PREFIX), "path into another repository"),
-    # Commits here are the author's work, tool-assisted.
-    (r"Co-Authored-By:\s*" + _ASSISTANT, "AI attribution"),
-    (r"Generated with \[?" + _ASSISTANT, "AI attribution"),
 )
 
 

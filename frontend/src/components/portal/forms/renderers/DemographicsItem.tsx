@@ -66,7 +66,7 @@ function DemographicsItem({ value, onChange, form, readOnly }: ItemRendererProps
       {identity && (
         <dl className="mt-4 space-y-2 rounded-md border border-neutral-200 p-4 text-sm">
           <div className="flex justify-between gap-4">
-            <dt className="text-neutral-500">{IDENTITY_NAME_LABEL}</dt>
+            <dt className="text-neutral-600">{IDENTITY_NAME_LABEL}</dt>
             <dd
               data-testid="forms-identity-name"
               className="text-right font-medium text-neutral-900"
@@ -76,7 +76,7 @@ function DemographicsItem({ value, onChange, form, readOnly }: ItemRendererProps
           </div>
           {identity.date_of_birth && (
             <div className="flex justify-between gap-4">
-              <dt className="text-neutral-500">{IDENTITY_DOB_LABEL}</dt>
+              <dt className="text-neutral-600">{IDENTITY_DOB_LABEL}</dt>
               <dd
                 data-testid="forms-identity-dob"
                 className="text-right font-medium text-neutral-900"
@@ -124,7 +124,7 @@ function DemographicsItem({ value, onChange, form, readOnly }: ItemRendererProps
             maxLength={CORRECTIONS_MAX}
             onChange={(e) => onChange?.(answer(false, e.target.value))}
           />
-          <p className="text-xs text-neutral-500">{IDENTITY_CORRECTIONS_NOTE}</p>
+          <p className="text-xs text-neutral-600">{IDENTITY_CORRECTIONS_NOTE}</p>
         </div>
       )}
     </section>

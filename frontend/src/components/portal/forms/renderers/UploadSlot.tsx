@@ -184,7 +184,7 @@ export function UploadSlot({
             <button
               type="button"
               data-testid={`${testId}-preview`}
-              className="text-sm text-primary-700 underline"
+              className="text-sm text-primary-800 underline"
               onClick={() => void showPreview()}
             >
               View

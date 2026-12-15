@@ -18,6 +18,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..payments.processor import DEFAULT_PROCESSOR
+
 #: Largest single charge the API will attempt, in minor units. Not a processor
 #: limit — a blast-radius cap on a fat-fingered amount (cents typed into a
 #: dollars box, or a UI regression sending 100x). Far above any plausible
@@ -36,6 +38,7 @@ class CardOnFile(BaseModel):
 
     id: str
     patient_id: str
+    processor_kind: str = DEFAULT_PROCESSOR
     stripe_customer_id: str
     stripe_payment_method_id: str | None = None
     card_brand: str | None = None
@@ -72,6 +75,7 @@ class PatientCharge(BaseModel):
     currency: str
     status: str
     status_detail: str | None = None
+    processor_kind: str = DEFAULT_PROCESSOR
     stripe_payment_intent_id: str | None = None
     created_by_user_id: str
     created_at: datetime
