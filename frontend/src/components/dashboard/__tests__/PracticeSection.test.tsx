@@ -91,6 +91,25 @@ describe("PracticeSection", () => {
     expect(screen.getAllByRole("row")).toHaveLength(3)
   })
 
+  it("asks for the month in the clinician's zone", async () => {
+    // 22:00 on 31 March in New York is already April in UTC.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-04-01T02:00:00Z"))
+    try {
+      getPracticeSummary.mockResolvedValue(TWO)
+      renderSection()
+
+      await waitFor(() => expect(getPracticeSummary).toHaveBeenCalled())
+      expect(getPracticeSummary.mock.calls[0][0]).toEqual({
+        start: "2026-03-01T05:00:00.000Z",
+        end: "2026-04-01T04:00:00.000Z",
+        noteDays: 3,
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("leaves money out", async () => {
     getPracticeSummary.mockResolvedValue(TWO)
     const { container } = renderSection()
