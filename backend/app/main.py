@@ -134,6 +134,7 @@ from .routes import (
     practice_billing,
     practice_client_video_link,
     practice_domains,
+    practice_hold,
     practice_invites,
     practice_members,
     practice_overview,
@@ -376,6 +377,7 @@ app.include_router(practice_agreement.router)
 app.include_router(people_term.router)
 app.include_router(practice_ai_notes_consent.router)
 app.include_router(practice_client_video_link.router)
+app.include_router(practice_hold.router)
 # Before the patients router, whose /{patient_id} paths would otherwise match it.
 app.include_router(coverage_import.router)
 app.include_router(patients.router)

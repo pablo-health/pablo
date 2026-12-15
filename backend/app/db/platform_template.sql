@@ -551,6 +551,23 @@ CREATE TABLE platform.practice_email_senders (
     updated_by character varying(128)
 );
 
+CREATE TABLE platform.practice_holds (
+    id uuid NOT NULL,
+    practice_id character varying(128) NOT NULL,
+    reason text NOT NULL,
+    message text NOT NULL,
+    later_message text,
+    later_after_business_days smallint,
+    held_at timestamp with time zone NOT NULL,
+    held_by character varying(255) NOT NULL,
+    released_at timestamp with time zone,
+    released_by character varying(255),
+    release_reason text,
+    CONSTRAINT ck_practice_holds_later_after_positive CHECK (((later_after_business_days IS NULL) OR (later_after_business_days >= 1))),
+    CONSTRAINT ck_practice_holds_later_pair CHECK (((later_message IS NULL) = (later_after_business_days IS NULL))),
+    CONSTRAINT ck_practice_holds_release_pair CHECK (((released_at IS NULL) = (released_by IS NULL)))
+);
+
 CREATE TABLE platform.practice_invites (
     id uuid NOT NULL,
     practice_id character varying(128) NOT NULL,
@@ -839,6 +856,9 @@ ALTER TABLE ONLY platform.practice_domains
 ALTER TABLE ONLY platform.practice_email_senders
     ADD CONSTRAINT practice_email_senders_pkey PRIMARY KEY (practice_id);
 
+ALTER TABLE ONLY platform.practice_holds
+    ADD CONSTRAINT practice_holds_pkey PRIMARY KEY (id);
+
 ALTER TABLE ONLY platform.practice_invites
     ADD CONSTRAINT practice_invites_pkey PRIMARY KEY (id);
 
@@ -997,6 +1017,8 @@ CREATE INDEX ix_practice_members_practice_id ON platform.practice_members USING 
 
 CREATE UNIQUE INDEX uq_practice_domains_primary ON platform.practice_domains USING btree (practice_id, purpose) WHERE is_primary;
 
+CREATE UNIQUE INDEX uq_practice_holds_active ON platform.practice_holds USING btree (practice_id) WHERE (released_at IS NULL);
+
 CREATE UNIQUE INDEX uq_practice_sites_preview_token_hash ON platform.practice_sites USING btree (preview_token_hash) WHERE (preview_token_hash IS NOT NULL);
 
 CREATE UNIQUE INDEX ux_credential_liability_policies_one_current ON platform.credential_liability_policies USING btree (user_id) WHERE is_current;
@@ -1021,6 +1043,9 @@ ALTER TABLE ONLY platform.payer_participation_events
 
 ALTER TABLE ONLY platform.practice_booking_buttons
     ADD CONSTRAINT practice_booking_buttons_practice_id_fkey FOREIGN KEY (practice_id) REFERENCES platform.practices(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY platform.practice_holds
+    ADD CONSTRAINT practice_holds_practice_id_fkey FOREIGN KEY (practice_id) REFERENCES platform.practices(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY platform.practice_invites
     ADD CONSTRAINT practice_invites_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES platform.users(id) ON DELETE SET NULL;

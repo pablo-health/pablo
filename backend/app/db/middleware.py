@@ -258,12 +258,35 @@ def _resolve_schema_from_request(request: Request) -> tuple[str | None, str]:
             # The earliest point the practice is known, and before any route
             # or dependency logs: every line for the request carries it.
             bind_log_tenant_id(practice[0])
+            request.state.resolved_practice_id = practice[0]
             return practice[1], "resolved"  # schema_name
     except Exception as exc:
         # Exception TYPE only — never the message, which can carry the email
         # or row content (guardrail #5).
         return None, f"{UNRESOLVED_LOOKUP_RAISED}:{type(exc).__name__}"
     return None, UNRESOLVED_NO_MAPPING
+
+
+def _note_practice_hold(request: Request, session: Session) -> None:
+    """Put the resolved practice's current hold message on the request, ``None`` when not held."""
+    from ..practice_hold import PRACTICE_HOLD_STATE, active_hold
+
+    practice_id = getattr(request.state, "resolved_practice_id", None)
+    hold = None if practice_id is None else active_hold(session, practice_id)
+    setattr(request.state, PRACTICE_HOLD_STATE, None if hold is None else hold.current_message())
+
+
+def _practice_hold_refusal(request: Request) -> JSONResponse | None:
+    """The 403 for a held practice's member, except on the paths a held member still needs."""
+    from ..practice_hold import PRACTICE_HOLD_STATE, PRACTICE_ON_HOLD, reachable_while_held
+
+    message = getattr(request.state, PRACTICE_HOLD_STATE, None)
+    if message is None or reachable_while_held(request.url.path):
+        return None
+    return JSONResponse(
+        {"error": {"code": PRACTICE_ON_HOLD, "message": message, "details": {}}},
+        status_code=403,
+    )
 
 
 class DatabaseSessionMiddleware(BaseHTTPMiddleware):
@@ -353,6 +376,12 @@ class DatabaseSessionMiddleware(BaseHTTPMiddleware):
             session.close()
             _request_session.set(None)
             return _database_unavailable_response(request, exc)
+
+        hold_refusal = _practice_hold_refusal(request)
+        if hold_refusal is not None:
+            session.close()
+            _request_session.set(None)
+            return hold_refusal
 
         # `set_tenant_schema` also stashes the schema in the
         # `_current_tenant_schema` ContextVar, so the pool-checkout listener
@@ -476,6 +505,7 @@ class DatabaseSessionMiddleware(BaseHTTPMiddleware):
         resolved, reason = _resolve_schema_from_request(request)
         if resolved:
             set_tenant_schema(session, resolved)
+            _note_practice_hold(request, session)
             return resolved, None
         if reason == UNRESOLVED_UNAUTHENTICATED:
             set_tenant_schema(session, DEFAULT_PRACTICE_SCHEMA)
