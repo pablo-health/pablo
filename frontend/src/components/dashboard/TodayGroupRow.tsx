@@ -10,6 +10,7 @@ import { memberCount } from "@/components/groups/groupCopy"
 import { Button } from "@/components/ui/button"
 import { formatTime } from "@/lib/dates"
 import type { CalendarGroupSession } from "@/types/groups"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 export function TodayGroupRow({
   session,
@@ -18,6 +19,7 @@ export function TodayGroupRow({
   session: CalendarGroupSession
   timeZone: string
 }) {
+  const visit = useSessionWords()
   const start = new Date(session.start_at)
   const minutes = Math.round((new Date(session.end_at).getTime() - start.getTime()) / 60_000)
   const where = session.place === "video" ? "Video" : session.room
@@ -43,7 +45,7 @@ export function TodayGroupRow({
       ) : (
         <Button asChild size="sm" variant={session.status === "scheduled" ? "default" : "outline"}>
           <Link href={`/dashboard/groups/${session.group_id}/sessions/${session.id}`}>
-            {session.status === "scheduled" ? "Start session" : "Open"}
+            {session.status === "scheduled" ? `Start ${visit.one}` : "Open"}
           </Link>
         </Button>
       )}

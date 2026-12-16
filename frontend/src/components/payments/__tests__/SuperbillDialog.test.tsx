@@ -33,6 +33,13 @@ vi.mock("@/lib/api/superbills", async (importOriginal) => {
 
 const TODAY = new Date(2026, 4, 15) // 15 May 2026
 
+const WARNING = {
+  severity: "warning" as const,
+  code: "new_patient_seen_before",
+  message: "This client was seen in this practice on 10/14/2025. If that visit was in the same specialty, a payer may not pay new-patient code 99203.",
+  field: "lines[0].cpt",
+}
+
 function setup(includesDiagnosis = false) {
   mockPatient.mockReturnValue({ data: { superbill_includes_diagnosis: includesDiagnosis } })
   render(
@@ -63,13 +70,26 @@ describe("SuperbillDialog", () => {
   })
 
   it("asks for last month's superbill", async () => {
-    mockFetchSuperbill.mockResolvedValue(new Blob(["%PDF"]))
+    mockFetchSuperbill.mockResolvedValue({ blob: new Blob(["%PDF"]), warnings: [] })
     setup()
 
     await userEvent.click(screen.getByRole("button", { name: /Download PDF/ }))
 
     expect(mockFetchSuperbill).toHaveBeenCalledWith("patient-1", "2026-04-01", "2026-04-30")
     await waitFor(() => expect(mockOnOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it("downloads a superbill with warnings and stays open to show them", async () => {
+    mockFetchSuperbill.mockResolvedValue({ blob: new Blob(["%PDF"]), warnings: [WARNING] })
+    setup()
+
+    await userEvent.click(screen.getByRole("button", { name: /Download PDF/ }))
+
+    const list = await screen.findByRole("list", { name: "Worth a look" })
+    expect(list).toHaveTextContent(WARNING.message)
+    expect(screen.getByText("Downloaded. Check this before you give it to your client:")).toBeInTheDocument()
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
+    expect(mockOnOpenChange).not.toHaveBeenCalled()
   })
 
   it("shows the client's diagnosis setting as it is saved", () => {

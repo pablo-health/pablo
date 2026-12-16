@@ -17,6 +17,7 @@ import { ThemeSync } from "@/components/theme/ThemeSync"
 import { DraftNotices } from "@/components/sessions/DraftNotices"
 import { UpdateNotice } from "@/components/layout/UpdateNotice"
 import { errorCode } from "@/lib/errors/errorCode"
+import { PRACTICE_HOLD_PATH, PRACTICE_ON_HOLD } from "@/lib/practiceHold"
 import { PeopleTermProvider } from "@/hooks/usePeopleTerm"
 import type { PeopleTerm } from "@/lib/peopleTerm"
 
@@ -121,6 +122,11 @@ export default async function DashboardLayout({
       // it). /login would bounce straight back here; verifying is the way out.
       if (error instanceof ApiError && error.code === "EMAIL_NOT_VERIFIED") {
         redirect(VERIFY_EMAIL_PATH)
+      }
+      // An operator has put the practice on hold: every API call answers so
+      // until it is released, and the notice is the only page left to show.
+      if (error instanceof ApiError && error.code === PRACTICE_ON_HOLD) {
+        redirect(PRACTICE_HOLD_PATH)
       }
       redirect("/login")
     }

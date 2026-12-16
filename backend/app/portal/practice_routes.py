@@ -37,6 +37,7 @@ from ..auth.service import _resolve_practice, require_active_subscription
 from ..db import create_standalone_session
 from ..db.platform_models import PortalPracticeSlugRow, PracticePortalSettingsRow, PracticeRow
 from ..models import User
+from ..people_term import DEFAULT_PEOPLE_TERM, PeopleTerm, as_people_term
 from ..rate_limit import require_portal_practice_resolve_rate_limit
 
 # Runtime import: FastAPI resolves this annotation when it builds the route,
@@ -81,6 +82,9 @@ class PortalPracticeResolution(BaseModel):
     #: Where the practice's "Book a session" link in the portal goes, when it
     #: shows one (:mod:`app.portal.booking_button`); ``None`` for no link.
     booking_url: str | None = None
+    #: The practice's default word (``app.people_term``), so the portal says
+    #: "appointment" where a practice that says patients would.
+    people_term: PeopleTerm = DEFAULT_PEOPLE_TERM
 
 
 class PortalPracticeSlugResponse(BaseModel):
@@ -130,6 +134,9 @@ def resolve_portal_practice(
             if row is not None and offered
             else None
         )
+        practice = (
+            session.get(PracticeRow, row.practice_id) if row is not None and offered else None
+        )
     finally:
         session.close()
 
@@ -140,6 +147,8 @@ def resolve_portal_practice(
         display_name=row.display_name,
         captcha_site_key=verifier.site_key,
         booking_url=booking_url,
+        people_term=as_people_term(practice.people_term if practice else None)
+        or DEFAULT_PEOPLE_TERM,
     )
 
 

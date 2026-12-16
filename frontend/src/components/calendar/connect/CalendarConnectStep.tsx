@@ -7,6 +7,7 @@ import { Check, Link2Off, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InfoPopover } from "@/components/ui/InfoPopover"
 import { SetupStepHead } from "@/components/setup"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import type { GoogleCalendarStatus } from "@/lib/api/scheduling"
 import { DisconnectCalendarDialog } from "./DisconnectCalendarDialog"
 
@@ -31,6 +32,7 @@ export function CalendarConnectStep({
   onConnect,
   onDisconnect,
 }: CalendarConnectStepProps) {
+  const visit = useSessionWords()
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
 
   if (status?.connected) {
@@ -39,7 +41,7 @@ export function CalendarConnectStep({
         <SetupStepHead
           eyebrow={`Step ${step}`}
           title="Google Calendar is connected"
-          lede="Pablo adds sessions to the calendar below."
+          lede={`Pablo adds ${visit.many} to the calendar below.`}
         />
         <div className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
           <div>
@@ -50,7 +52,7 @@ export function CalendarConnectStep({
             <p className="mt-0.5 text-xs text-muted-foreground">
               {status.write_target === "primary"
                 ? "Your main calendar"
-                : "A separate calendar for Pablo sessions"}
+                : `A separate calendar for Pablo ${visit.many}`}
             </p>
           </div>
           <Button
@@ -82,7 +84,7 @@ export function CalendarConnectStep({
       <SetupStepHead
         eyebrow={`Step ${step}`}
         title="Connect Google Calendar"
-        lede="Connect Google Calendar to add sessions and check for scheduling conflicts."
+        lede={`Connect Google Calendar to add ${visit.many} and check for scheduling conflicts.`}
       />
       <div className="flex items-center gap-2">
         <Button onClick={onConnect} disabled={connecting}>

@@ -8,7 +8,7 @@ import {
   type AppointmentResponse,
   type GoogleChangeResolution,
 } from "@/types/scheduling"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { NoticeButton, type ResolveGoogleChange } from "./GoogleChangeNotice"
 
 interface GoogleChangesBannerProps {
@@ -49,6 +49,7 @@ export function GoogleChangesBanner({
   now = new Date(),
 }: GoogleChangesBannerProps) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const removed = appointments.filter(
     (a) =>
       a.google_sync_status === GOOGLE_SYNC_STATUS.removedInGoogle &&
@@ -70,8 +71,8 @@ export function GoogleChangesBanner({
         <div data-testid="outside-sessions-line" className="flex flex-wrap items-center gap-2">
           <p className="mr-auto font-medium">
             {outsideCount === 1
-              ? `1 session from ${outsideFrom} needs a ${people.one}`
-              : `${outsideCount} sessions from ${outsideFrom} need a ${people.one}`}
+              ? `1 ${visit.one} from ${outsideFrom} needs a ${people.one}`
+              : `${outsideCount} ${visit.many} from ${outsideFrom} need a ${people.one}`}
           </p>
           <NoticeButton disabled={pending} onClick={() => onReviewOutside?.()}>
             Review
@@ -82,8 +83,8 @@ export function GoogleChangesBanner({
         <div data-testid="google-held-removals" className="flex flex-wrap items-center gap-2">
           <p className="mr-auto font-medium">
             {heldCount === 1
-              ? "1 session was removed from Google Calendar with many others, so it's still booked here."
-              : `${heldCount} sessions were removed from Google Calendar at once, so they're still booked here.`}
+              ? `1 ${visit.one} was removed from Google Calendar with many others, so it's still booked here.`
+              : `${heldCount} ${visit.many} were removed from Google Calendar at once, so they're still booked here.`}
           </p>
           <NoticeButton disabled={pending} onClick={() => onResolveHeld("keep_pablo")}>
             Put back in Google Calendar

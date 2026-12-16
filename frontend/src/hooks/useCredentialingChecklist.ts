@@ -3,6 +3,8 @@
 "use client"
 
 import {
+  createPanelApplication,
+  deletePanelApplication,
   getChecklist,
   getPayerAuthorization,
   listConfirmations,
@@ -14,12 +16,15 @@ import {
   searchNpi,
   recordConfirmation,
   saveChecklistAnswers,
+  updatePanelApplication,
 } from "@/lib/api/credentialing"
 import { queryKeys } from "@/lib/api/queryKeys"
 import type {
   ConfirmationPayload,
   ChecklistAnswers,
+  NewPanelApplication,
   NppesSearchQuery,
+  PanelApplicationChanges,
   SignPayerAuthorization,
 } from "@/types/credentialing"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
@@ -113,16 +118,37 @@ export function useNpiSearch(query: NppesSearchQuery | null, token?: string) {
 /**
  * Where her panel applications stand.
  *
- * Nothing on this screen is hers to change — Pablo moves these — so there is
- * no mutation beside it and no optimistic anything. It goes stale on its own
- * clock because the answer changes when a payer answers, which is on the order
- * of weeks.
+ * It goes stale on its own clock because the answer changes when a payer
+ * answers, which is on the order of weeks. Her own edits invalidate it.
  */
 export function usePanelApplications(token?: string) {
   return useAuthQuery({
     queryKey: queryKeys.credentialing.panelApplications(),
     queryFn: () => listPanelApplications(token),
     staleTime: 5 * 60 * 1000,
+  })
+}
+
+export function useCreatePanelApplication(token?: string) {
+  return useAuthMutation({
+    mutationFn: (application: NewPanelApplication) =>
+      createPanelApplication(application, token),
+    invalidateKeys: [queryKeys.credentialing.panelApplications()],
+  })
+}
+
+export function useUpdatePanelApplication(token?: string) {
+  return useAuthMutation({
+    mutationFn: ({ id, changes }: { id: string; changes: PanelApplicationChanges }) =>
+      updatePanelApplication(id, changes, token),
+    invalidateKeys: [queryKeys.credentialing.panelApplications()],
+  })
+}
+
+export function useDeletePanelApplication(token?: string) {
+  return useAuthMutation({
+    mutationFn: (id: string) => deletePanelApplication(id, token),
+    invalidateKeys: [queryKeys.credentialing.panelApplications()],
   })
 }
 

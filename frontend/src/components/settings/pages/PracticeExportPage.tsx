@@ -8,6 +8,7 @@ import { SettingsCard } from "../ui"
 import { ApiError } from "@/lib/api/client"
 import { downloadPracticeExport } from "@/lib/api/practiceExport"
 import { saveFile } from "@/lib/saveFile"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 type Step = "ready" | "exporting" | "complete"
 
@@ -27,6 +28,7 @@ function refusalMessage(error: unknown): string {
 /** Practice > Export. Everything in this practice, as one file. */
 export function PracticeExportPage() {
   const [step, setStep] = useState<Step>("ready")
+  const visit = useSessionWords()
   const [refusal, setRefusal] = useState<string | null>(null)
   // Both start off, matching the export's defaults: the right of access does
   // not reach psychotherapy notes, and transcripts are the rawest part of a
@@ -62,7 +64,7 @@ export function PracticeExportPage() {
             disabled={step === "exporting"}
             onChange={(e) => setIncludeTranscripts(e.target.checked)}
           />
-          <span>Include session transcripts</span>
+          <span>Include {visit.one} transcripts</span>
         </label>
         <label
           htmlFor="practice-export-include-psychotherapy-notes"

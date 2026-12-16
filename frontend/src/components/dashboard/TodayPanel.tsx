@@ -20,9 +20,11 @@ import { ChartUpdatesWaitingLink, PeopleWithChartUpdates } from "./ChartUpdatesL
 import { CompanionGetDialog } from "./CompanionGetDialog"
 import { StartSessionButton } from "./StartSessionButton"
 import { TodayGroupRow } from "./TodayGroupRow"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 export function TodayPanel() {
   const timeZone = useUserTimeZone()
+  const visit = useSessionWords()
   const { data, isLoading, isError, refetch } = useDashboardSummary()
   const [companionDialogOpen, setCompanionDialogOpen] = useState(false)
   // Smart detection: only consider the companion handoff on a platform that
@@ -75,7 +77,7 @@ export function TodayPanel() {
             Today
           </h2>
           <p className="text-sm text-neutral-600 mt-1">
-            Sessions scheduled for {todayLabel(timeZone)}.
+            {visit.Many} scheduled for {todayLabel(timeZone)}.
           </p>
           <PeopleWithChartUpdates count={data?.pending_chart_updates_total ?? 0} />
         </div>
@@ -97,7 +99,7 @@ export function TodayPanel() {
       ) : isError && !data ? (
         // Without this a failed load fell through to "No sessions today".
         <PanelLoadError
-          message="Today’s sessions didn’t load."
+          message={`Today’s ${visit.many} didn’t load.`}
           onRetry={() => void refetch()}
         />
       ) : rows.length === 0 ? (
@@ -167,7 +169,8 @@ function AppointmentRow({
 }: AppointmentRowProps) {
   const start = new Date(appointment.start_at)
   const time = formatTime(start, { locale: "en-US", timeZone })
-  const badge = appointmentBadge(appointment)
+  const visit = useSessionWords()
+  const badge = appointmentBadge(appointment, visit)
   // Only confirmed, not-yet-recorded appointments are launchable.
   const launchable =
     appointment.status === "confirmed" && !appointment.session_id
@@ -245,11 +248,12 @@ function DeviceCheckFailedFooter({ onRetry }: { onRetry: () => void }) {
 }
 
 function EmptyDay() {
+  const visit = useSessionWords()
   return (
     <div className="flex flex-col items-center text-center py-6">
       <Image src="/pablo-rest.webp" alt="Pablo bear" width={72} height={72} />
       <p className="text-sm text-neutral-700 mt-3">
-        No sessions today. Enjoy the breathing room.
+        No {visit.many} today. Enjoy the breathing room.
       </p>
     </div>
   )

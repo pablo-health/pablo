@@ -975,6 +975,10 @@ PANEL_APPLICATION_STATUSES: tuple[str, ...] = (
 #: carrying.
 PANEL_ACTION_OWNERS: tuple[str, ...] = ("pablo", "therapist")
 
+#: Who filed the application. A clinician writes only rows she filed herself;
+#: an operator's rows are read-only to her, because she is not their source.
+PANEL_FILED_BY: tuple[str, ...] = ("clinician", "operator")
+
 
 # --- The credentialing vocabulary ---------------------------------------
 #
@@ -1040,35 +1044,17 @@ def _sql_in_list(values: tuple[str, ...]) -> str:
 class PlatformPanelApplicationRow(PlatformBase):
     """One application to join a payer's panel, and whose move it is.
 
-    **Platform-scoped, and the only platform table with row-level security.**
+    **Platform-scoped, with row-level security.** An operator filing for many
+    clinicians reads it across every practice in one indexed query; RLS on
+    ``app.current_user_id`` still limits a clinician to her own rows, and the
+    operator reaches across through a policy naming ``pablo_credentialing_ops``
+    (one role, one table, NOBYPASSRLS). The isolation matters: this table holds
+    which panels refused her and what she is appealing.
 
-    It lived in each practice schema first, which was the wrong shape for what
-    reads it. Pablo runs the applications, so the primary consumer is an
-    operator working across every practice at once — and a per-tenant table
-    makes that a scan of every schema in the database. On an environment with
-    a hundred-odd practices that is a catalog scan plus a union with a branch
-    per schema, to answer a question about a few dozen rows.
+    PHI-free: a clinician and an insurer, no patient.
 
-    Moving it here makes that one indexed query. The isolation it had as a
-    per-tenant table is kept rather than traded away: RLS is enabled below
-    with the same ``app.current_user_id`` predicate the practice schemas use,
-    so a clinician still sees only her own applications and the database is
-    still the thing enforcing it. The operator reaches across by a policy
-    naming ``pablo_credentialing_ops`` — one role, one table, NOBYPASSRLS.
-
-    That isolation is not decoration. This table accumulates exactly the facts
-    somebody would rather their colleagues did not browse: which panels
-    rejected her, what she is appealing, how long she has been waiting.
-
-    PHI-free — an application is about a clinician and an insurer, and no
-    patient appears in it.
-
-    ``payer_id`` refers to a row in the PRACTICE schema's ``payers`` table and
-    therefore carries no foreign key: a platform table cannot reference a
-    per-tenant one. ``practice_id`` is what makes that resolvable — it says
-    which schema the payer lives in, and it is what the operator surface
-    groups by to resolve names for the practices that actually have
-    applications rather than for every practice that exists.
+    ``payer_id`` is a row in the PRACTICE schema's ``payers`` and so carries no
+    foreign key; ``practice_id`` says which schema to resolve it in.
     """
 
     __tablename__ = "panel_applications"
@@ -1083,6 +1069,10 @@ class PlatformPanelApplicationRow(PlatformBase):
         CheckConstraint(
             f"action_owner IN ({_sql_in_list(PANEL_ACTION_OWNERS)})",
             name="ck_panel_applications_action_owner",
+        ),
+        CheckConstraint(
+            f"filed_by IN ({_sql_in_list(PANEL_FILED_BY)})",
+            name="ck_panel_applications_filed_by",
         ),
         # One live application per payer per clinician. A second one is a
         # recredentialing years later, not a duplicate — so this is not unique.
@@ -1102,6 +1092,10 @@ class PlatformPanelApplicationRow(PlatformBase):
     payer_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="researching")
     action_owner: Mapped[str] = mapped_column(String(16), nullable=False, default="pablo")
+    #: The server default covers an operator writer that never names it.
+    filed_by: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="operator", server_default="operator"
+    )
     #: What the current status is waiting on, and by when. NULL when nothing
     #: is pending — a submitted application with no answer yet is waiting on
     #: the payer's own clock, not on a date we set.

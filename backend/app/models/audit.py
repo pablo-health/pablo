@@ -815,6 +815,8 @@ class AuditAction(StrEnum):
     GOOD_FAITH_ESTIMATE_ISSUED = "good_faith_estimate_issued"
     GOOD_FAITH_ESTIMATE_VOIDED = "good_faith_estimate_voided"
     GOOD_FAITH_ESTIMATE_DOWNLOADED = "good_faith_estimate_downloaded"
+    GOOD_FAITH_ESTIMATE_ACKNOWLEDGED = "good_faith_estimate_acknowledged"
+    GOOD_FAITH_ESTIMATE_REQUESTED = "good_faith_estimate_requested"
 
     # Statements: one client's financial history as a document. The payload names the ledger
     # rows totalled and the balance printed, never a service, a visit's date or anything clinical.

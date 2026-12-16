@@ -3,6 +3,7 @@
 "use client"
 
 import { formatInUserTimeZone, useUserTimeZone } from "@/hooks/usePreferences"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { inboxKeys } from "@/hooks/inboxKeys"
 import { useAuthMutation } from "@/hooks/useAuthQuery"
 import { withDashboard } from "@/hooks/dashboardFreshness"
@@ -23,6 +24,7 @@ const INVALIDATE = withDashboard([inboxKeys.all, queryKeys.appointments.all])
  */
 export function CalendarChangeItem({ item }: InboxItemRendererProps) {
   const timeZone = useUserTimeZone()
+  const visit = useSessionWords()
   const appointmentId = item.context.appointment_id
   const status = item.context.google_sync_status
   const startAt = item.context.start_at
@@ -41,7 +43,7 @@ export function CalendarChangeItem({ item }: InboxItemRendererProps) {
     <ItemPanel item={item}>
       {startAt && (
         <p className="text-sm text-neutral-800">
-          Session on {formatInUserTimeZone(startAt, timeZone, WHEN)}
+          {visit.One} on {formatInUserTimeZone(startAt, timeZone, WHEN)}
         </p>
       )}
       <div className="flex flex-wrap gap-2 text-neutral-800" data-testid="inbox-calendar-actions">

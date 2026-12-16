@@ -14,7 +14,7 @@ import { use } from "react"
 import Link from "next/link"
 import { ArrowLeft, FileText } from "lucide-react"
 import { usePatient } from "@/hooks/usePatients"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { usePatientNotes } from "@/hooks/useNotes"
 import { useNoteTypeLabel } from "@/hooks/useNoteTypes"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -38,6 +38,7 @@ export default function PatientNotesListPage({ params }: PageProps) {
   const { data: notesData, isLoading: notesLoading, error } = usePatientNotes(id)
   const noteTypeLabel = useNoteTypeLabel()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
 
   if (patientLoading) {
     return (
@@ -93,7 +94,7 @@ export default function PatientNotesListPage({ params }: PageProps) {
           <p className="text-neutral-600">No notes yet for this {people.one}.</p>
           <p className="text-sm text-neutral-500 mt-1">
             Use the <strong>New note</strong> button to create a standalone
-            note, or generate one from a recorded session.
+            note, or generate one from a recorded {visit.one}.
           </p>
         </div>
       ) : (
@@ -136,7 +137,7 @@ export default function PatientNotesListPage({ params }: PageProps) {
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-4 text-sm text-neutral-600">{noteOrigin(note)}</td>
+                    <td className="px-4 py-4 text-sm text-neutral-600">{noteOrigin(note, visit)}</td>
                     <td className="px-4 py-4 text-sm text-neutral-600">
                       {formatNoteDateTime(noteListDate(note))}
                     </td>

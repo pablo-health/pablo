@@ -7,9 +7,9 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from ..claims.good_faith_estimate import EstimateLine
+from ..claims.good_faith_estimate import EstimateLine, over_by_300
 
 if TYPE_CHECKING:
     from ..db.good_faith_estimate_models import GoodFaithEstimateRow
@@ -47,10 +47,15 @@ class GoodFaithEstimateResponse(BaseModel):
     issued_at: datetime | None
     supersedes_id: str | None
     created_at: datetime
+    reissue_reason: str | None = None
+    acknowledged_at: datetime | None = None
+    #: On an issued estimate read by the clinician: charges posted inside its period.
+    billed_cents: int | None = None
+    over_by_300: bool = False
 
     @classmethod
     def from_row(
-        cls, row: GoodFaithEstimateRow, today: date | None = None
+        cls, row: GoodFaithEstimateRow, today: date | None = None, billed: int | None = None
     ) -> GoodFaithEstimateResponse:
         return cls(
             id=row.id,
@@ -73,6 +78,10 @@ class GoodFaithEstimateResponse(BaseModel):
             issued_at=row.issued_at,
             supersedes_id=row.supersedes_id,
             created_at=row.created_at,
+            reissue_reason=row.reissue_reason,
+            acknowledged_at=row.acknowledged_at,
+            billed_cents=billed,
+            over_by_300=billed is not None and over_by_300(billed, row.total_cents),
         )
 
 
@@ -102,3 +111,33 @@ class UpdateGoodFaithEstimateRequest(BaseModel):
 class EstimateIncompleteResponse(BaseModel):
     message: str
     missing: list[str]
+
+
+class PacketEstimateResponse(BaseModel):
+    """The estimate page in the intake packet: what the client reads, and the digest they sign."""
+
+    item_id: str
+    client_name: str
+    client_date_of_birth: date | None
+    period_start: date
+    period_end: date
+    line_items: list[EstimateLineModel]
+    total_cents: int
+    provider: dict[str, str | None]
+    content_digest: str
+
+
+class SignPacketEstimateRequest(BaseModel):
+    """``content_digest`` is the one the page was shown with; a changed estimate is refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    signer_role: str = Field("patient", max_length=16)
+    typed_name: str = Field(max_length=160)
+    affirm: bool = False
+    content_digest: str = Field(min_length=64, max_length=64)
+
+
+class PacketEstimateSignedResponse(BaseModel):
+    signature_id: str
+    estimate: GoodFaithEstimateResponse

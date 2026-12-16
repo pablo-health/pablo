@@ -149,6 +149,22 @@ describe("PortalShell", () => {
     expect(screen.queryByTestId("portal-book-session")).toBeNull()
   })
 
+  it("says Book an appointment for a practice that says patients", async () => {
+    resolvePortalPractice.mockResolvedValue({
+      ok: true,
+      data: {
+        slug: "example-therapy",
+        display_name: "Example Therapy",
+        booking_url: "https://portal.example.com/book/first-visit",
+        people_term: "patients",
+      },
+    })
+    bootstrapSession.mockResolvedValue({ status: "none" })
+    render(<PortalShell slug="example-therapy"><PortalHome /></PortalShell>)
+    expect(await screen.findByTestId("portal-shell-no-session")).toBeTruthy()
+    expect(screen.getByTestId("portal-book-session").textContent).toBe("Book an appointment")
+  })
+
   it("renders the code form when the URL carries an invitation and there is no session", async () => {
     arriveWithInvitation("tok-1")
     resolvePortalPractice.mockResolvedValue({

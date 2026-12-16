@@ -4,6 +4,7 @@
 
 import { zonedInstant } from "@/components/calendar/editorial/schedule"
 import { civilDate, clockToMinutes } from "@/lib/dates"
+import type { SessionWords } from "@/lib/peopleTerm"
 import type {
   AttendanceMark,
   AttendanceStatus,
@@ -94,8 +95,8 @@ export const MARK_WORDS: Record<AttendanceStatus, string> = {
 const came = (s: AttendanceStatus) => s === "present" || s === "late"
 
 /** The short line beside a member's last marks: the run they are on now. */
-export function attendanceLabel(recent: AttendanceMark[]): string {
-  if (recent.length === 0) return "No sessions yet"
+export function attendanceLabel(recent: AttendanceMark[], visit: SessionWords): string {
+  if (recent.length === 0) return `No ${visit.many} yet`
   let run = 0
   const last = came(recent[recent.length - 1].status)
   for (let i = recent.length - 1; i >= 0 && came(recent[i].status) === last; i--) run++

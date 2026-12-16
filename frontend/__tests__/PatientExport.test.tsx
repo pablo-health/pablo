@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { PatientExport, exportSummary } from "@/components/patients/PatientExport"
+import { sessionWords } from "@/lib/peopleTerm"
 
 const mockDownload = vi.fn()
 const mockSave = vi.fn()
@@ -166,14 +167,17 @@ describe("PatientExport", () => {
 
 describe("exportSummary", () => {
   it("names only what is going in", () => {
-    expect(exportSummary("json", "Sam Lee", true, false)).toBe(
+    expect(exportSummary("json", "Sam Lee", true, false, sessionWords("clients"))).toBe(
       "The JSON file will include Sam Lee's details, sessions, notes and session transcripts.",
     )
-    expect(exportSummary("pdf", "Sam Lee", false, true)).toBe(
+    expect(exportSummary("pdf", "Sam Lee", false, true, sessionWords("clients"))).toBe(
       "The PDF will include Sam Lee's details, sessions and notes, plus your psychotherapy notes.",
     )
-    expect(exportSummary("zip", "Sam Lee", false, false)).toBe(
+    expect(exportSummary("zip", "Sam Lee", false, false, sessionWords("clients"))).toBe(
       "The archive will include Sam Lee's details, sessions and notes.",
+    )
+    expect(exportSummary("json", "Sam Lee", true, false, sessionWords("patients"))).toBe(
+      "The JSON file will include Sam Lee's details, appointments, notes and appointment transcripts.",
     )
   })
 })

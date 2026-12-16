@@ -19,11 +19,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 from app.main import app
-from app.routes.scheduling import (
-    APPOINTMENT_TYPE_NAME_TAKEN,
-    _ensure_default_appointment_types,
-    get_appointment_type_repository,
-)
+from app.routes._seed_appointment_types import ensure_default_appointment_types
+from app.routes.appointment_types import APPOINTMENT_TYPE_NAME_TAKEN
+from app.routes.scheduling import get_appointment_type_repository
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.scheduling_engine.repositories.appointment_type import (
     InMemoryAppointmentTypeRepository,
@@ -119,7 +117,7 @@ def test_seeding_skips_a_type_a_concurrent_first_read_already_wrote() -> None:
     repo = _RacedRepository()
     repo.create(AppointmentType(id="raced", user_id=USER_ID, name="Session"))
 
-    types, migrated = _ensure_default_appointment_types(repo, USER_ID)
+    types, migrated = ensure_default_appointment_types(repo, USER_ID)
 
     assert sorted(t.name for t in types) == ["Consultation", "Intake", "Session"]
     # The row the faster read wrote is the one that stays.

@@ -26,12 +26,12 @@ from datetime import UTC, datetime
 
 import pytest
 from app.api_errors import NotFoundError
-from app.models.scheduling import (
+from app.models.appointment_types import (
     CreateAppointmentTypeRequest,
     UpdateAppointmentTypeRequest,
 )
 from app.routes._appointment_type import apply_appointment_type
-from app.routes.scheduling import _ensure_default_appointment_types
+from app.routes._seed_appointment_types import ensure_default_appointment_types
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.scheduling_engine.repositories.appointment_type import (
@@ -304,7 +304,7 @@ class TestDefaultAppointmentTypeSeeding:
     def test_a_practice_with_no_types_gets_all_three_seeds(self) -> None:
         repo = InMemoryAppointmentTypeRepository()
 
-        types, migrated = _ensure_default_appointment_types(repo, "u1")
+        types, migrated = ensure_default_appointment_types(repo, "u1")
 
         assert {t.name for t in types} == {"Session", "Consultation", "Intake"}
         assert migrated is False
@@ -312,7 +312,7 @@ class TestDefaultAppointmentTypeSeeding:
     def test_seed_windows_match_the_handoff_table(self) -> None:
         repo = InMemoryAppointmentTypeRepository()
 
-        types, _ = _ensure_default_appointment_types(repo, "u1")
+        types, _ = ensure_default_appointment_types(repo, "u1")
         by_name = {t.name: t for t in types}
 
         assert by_name["Session"].duration_minutes == 50
@@ -337,8 +337,8 @@ class TestDefaultAppointmentTypeSeeding:
     def test_seeding_a_fresh_practice_is_idempotent(self) -> None:
         repo = InMemoryAppointmentTypeRepository()
 
-        _ensure_default_appointment_types(repo, "u1")
-        types, migrated = _ensure_default_appointment_types(repo, "u1")
+        ensure_default_appointment_types(repo, "u1")
+        types, migrated = ensure_default_appointment_types(repo, "u1")
 
         assert len(types) == 3
         assert migrated is False
@@ -348,7 +348,7 @@ class TestDefaultAppointmentTypeSeeding:
         for name in ("Individual", "Couples", "Group"):
             repo.create(AppointmentType(id=name, user_id="u1", name=name))
 
-        types, migrated = _ensure_default_appointment_types(repo, "u1")
+        types, migrated = ensure_default_appointment_types(repo, "u1")
 
         assert {t.name for t in types} == {
             "Individual",
@@ -367,8 +367,8 @@ class TestDefaultAppointmentTypeSeeding:
         repo = InMemoryAppointmentTypeRepository()
         repo.create(AppointmentType(id="i1", user_id="u1", name="Individual"))
 
-        _ensure_default_appointment_types(repo, "u1")
-        types, migrated = _ensure_default_appointment_types(repo, "u1")
+        ensure_default_appointment_types(repo, "u1")
+        types, migrated = ensure_default_appointment_types(repo, "u1")
 
         assert len(types) == 3
         assert migrated is True
@@ -376,8 +376,8 @@ class TestDefaultAppointmentTypeSeeding:
     def test_seeding_is_scoped_to_the_calling_practice(self) -> None:
         repo = InMemoryAppointmentTypeRepository()
 
-        _ensure_default_appointment_types(repo, "u1")
-        other_types, other_migrated = _ensure_default_appointment_types(repo, "u2")
+        ensure_default_appointment_types(repo, "u1")
+        other_types, other_migrated = ensure_default_appointment_types(repo, "u2")
 
         assert {t.name for t in other_types} == {"Session", "Consultation", "Intake"}
         assert other_migrated is False

@@ -64,15 +64,12 @@ from ..models.enums import (
 from ..models.scheduling import (
     AppointmentListResponse,
     AppointmentResponse,
-    AppointmentTypeListResponse,
-    AppointmentTypeResponse,
     AvailabilityRuleListResponse,
     AvailabilityRuleResponse,
     CheckConflictsRequest,
     CheckConflictsResponse,
     ConflictResponse,
     CreateAppointmentRequest,
-    CreateAppointmentTypeRequest,
     CreateAvailabilityRuleRequest,
     CreateRecurringAppointmentRequest,
     EditSeriesRequest,
@@ -96,7 +93,6 @@ from ..models.scheduling import (
     StartSessionFromAppointmentRequest,
     TimeSlotResponse,
     UpdateAppointmentRequest,
-    UpdateAppointmentTypeRequest,
     UpdateAvailabilityRuleRequest,
     UpdateSchedulingPolicyRequest,
     is_telehealth,
@@ -104,6 +100,7 @@ from ..models.scheduling import (
 from ..notes import NoteTypeAuthorizer, get_default_registry, get_note_type_authorizer
 from ..notes.practice_types import validate_note_inputs
 from ..permissions.clinician_roles import BILLING_CODE_FIELDS, require_visit_coding
+from ..practice_locations.block_write import check_block_write
 from ..problems.dependencies import get_problem_service
 from ..rate_limit import get_availability_parse_limiter
 from ..repositories import (
@@ -142,17 +139,11 @@ from ..repositories import (
 from ..scheduling_engine.exceptions import (
     AppointmentConflictError,
     AppointmentNotFoundError,
-    AppointmentTypeNameTakenError,
     InvalidAppointmentError,
     InvalidRecurrenceError,
     RuleViolationError,
 )
 from ..scheduling_engine.models.appointment import AppointmentStatus
-from ..scheduling_engine.models.appointment_type import (
-    SEED_APPOINTMENT_TYPES,
-    AppointmentType,
-    SeedAppointmentType,
-)
 from ..scheduling_engine.models.availability import AvailabilityRule, EnforcementLevel, RuleType
 from ..scheduling_engine.services import floating_block
 from ..scheduling_engine.services.availability import AvailabilityEngine
@@ -216,6 +207,8 @@ from ..settings import get_settings
 from ..utcnow import utc_now
 from ._appointment_type import apply_appointment_type, own_appointment_type
 from ._deps import patient_not_found, visible_patient
+from ._seed_appointment_types import ensure_default_appointment_types
+from .practice_locations import get_practice_location_repository
 from .users import require_practice_admin
 
 #: Where an authorization code may be delivered. Shared with every other
@@ -224,6 +217,7 @@ _is_valid_gcal_redirect_uri = is_allowed_oauth_redirect_uri
 
 
 if TYPE_CHECKING:
+    from ..practice_locations.repository import PracticeLocationRepository
     from ..problems.service import ProblemService
     from ..repositories.external_calendar_event import ExternalCalendarEventRepository
     from ..scheduling_engine.models.appointment import Appointment
@@ -1997,6 +1991,7 @@ def create_availability_rule(
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
     type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
     engine: AvailabilityEngine = Depends(get_availability_engine),
+    offices: PracticeLocationRepository = Depends(get_practice_location_repository),
 ) -> AvailabilityRuleResponse:
     """Create a new availability rule.
 
@@ -2022,6 +2017,7 @@ def create_availability_rule(
         created_at=now,
         updated_at=now,
     )
+    rule.params = check_block_write(rule, rules=rule_repo, offices=offices)
     created = rule_repo.create(rule)
     return _rule_to_response(created, engine.exclusivity_warnings(created))
 
@@ -2037,6 +2033,7 @@ def update_availability_rule(
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
     type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
     engine: AvailabilityEngine = Depends(get_availability_engine),
+    offices: PracticeLocationRepository = Depends(get_practice_location_repository),
 ) -> AvailabilityRuleResponse:
     """Update an existing availability rule.
 
@@ -2051,6 +2048,7 @@ def update_availability_rule(
     rule = rule_repo.get(rule_id, ctx.user_id)
     if not rule:
         raise NotFoundError(f"Rule not found: {rule_id}")
+    kept_location_id = rule.params.get("location_id")
 
     if request.rule_type is not None or request.params is not None:
         rule_type = request.rule_type or RuleType(rule.rule_type)
@@ -2075,6 +2073,10 @@ def update_availability_rule(
     if request.allow_other_types is not None:
         rule.allow_other_types = request.allow_other_types
 
+    if {"rule_type", "params", "appointment_type_id"} & request.model_fields_set:
+        rule.params = check_block_write(
+            rule, rules=rule_repo, offices=offices, kept_location_id=kept_location_id
+        )
     rule.updated_at = utc_now()
     updated = rule_repo.update(rule)
     return _rule_to_response(updated, engine.exclusivity_warnings(updated))
@@ -2140,7 +2142,7 @@ def parse_availability_rules(
     # practice whose first stop is its hours (before it has ever opened the
     # types card) can still say "only two intakes a week" and be understood.
     # The release below commits the seed.
-    appointment_types, _ = _ensure_default_appointment_types(type_repo, ctx.user_id)
+    appointment_types, _ = ensure_default_appointment_types(type_repo, ctx.user_id)
 
     # Release the request-scoped DB connection before the LLM call, same
     # seam as the note-import route (sessions.py) -- otherwise the pooled
@@ -2191,98 +2193,7 @@ def parse_availability_rules(
     )
 
 
-# --- Appointment type endpoints ---
-
-#: Shown on the settings page when a create or rename collides with a name
-#: the clinician already uses.
-APPOINTMENT_TYPE_NAME_TAKEN = "An appointment type with that name already exists."
-
-#: Names of the two seeded types every practice is supposed to have alongside
-#: whatever it already had, per the scheduling settings brief. Kept separate
-#: from ``SEED_APPOINTMENT_TYPES`` so a migrated practice can be
-#: recognized without hardcoding "Session" a second time.
-_ALWAYS_SEEDED_NAMES = ("Consultation", "Intake")
-
-
-#: Every seed type's name, so "did this practice always have exactly the
-#: seed set" can be answered without a second constant to keep in sync.
-_SEED_NAMES = frozenset(seed["name"] for seed in SEED_APPOINTMENT_TYPES)
-
-
-def _ensure_default_appointment_types(
-    type_repo: AppointmentTypeRepository, user_id: str
-) -> tuple[list[AppointmentType], bool]:
-    """Seed the practice's appointment types on first read, and report whether
-    this was a join rather than a fresh creation.
-
-    A practice with no types yet gets all three seed types — a brand-new
-    practice starting from nothing. A practice that already had types (its
-    own, hand-created ones) keeps them untouched and simply gains whichever
-    of Consultation / Intake it is missing; that is the "migrated" case the
-    settings page's card description names.
-
-    Reading is not usually where writes happen, but the seed values are fixed
-    and idempotent (checked by name). Names are unique per clinician, so when
-    two first reads race, the slower one's seed insert is refused; it skips
-    that seed and reads back the row the faster one wrote.
-    """
-    existing = type_repo.list_by_user(user_id)
-    if not existing:
-        now = utc_now()
-        for seed in SEED_APPOINTMENT_TYPES:
-            _create_seed(type_repo, user_id, now, seed)
-        return type_repo.list_by_user(user_id), False
-
-    existing_names = {t.name for t in existing}
-    missing = [
-        seed
-        for seed in SEED_APPOINTMENT_TYPES
-        if seed["name"] in _ALWAYS_SEEDED_NAMES and seed["name"] not in existing_names
-    ]
-    if not missing:
-        migrated = any(name not in _SEED_NAMES for name in existing_names)
-        return existing, migrated
-
-    now = utc_now()
-    for seed in missing:
-        _create_seed(type_repo, user_id, now, seed)
-    return type_repo.list_by_user(user_id), True
-
-
-def _create_seed(
-    type_repo: AppointmentTypeRepository,
-    user_id: str,
-    now: datetime,
-    seed: SeedAppointmentType,
-) -> None:
-    """Write one seed type, leaving it be if a concurrent read already did."""
-    with contextlib.suppress(AppointmentTypeNameTakenError):
-        type_repo.create(
-            AppointmentType(
-                id=str(uuid.uuid4()), user_id=user_id, created_at=now, updated_at=now, **seed
-            )
-        )
-
-
-def _appointment_type_to_response(appointment_type: AppointmentType) -> AppointmentTypeResponse:
-    return AppointmentTypeResponse(
-        id=appointment_type.id,
-        user_id=appointment_type.user_id,
-        name=appointment_type.name,
-        default_fee_cents=appointment_type.default_fee_cents,
-        duration_minutes=appointment_type.duration_minutes,
-        cpt=appointment_type.cpt,
-        audience=appointment_type.audience,
-        min_notice_hours=appointment_type.min_notice_hours,
-        earliest_offer_business_days=appointment_type.earliest_offer_business_days,
-        horizon=appointment_type.horizon,
-        horizon_unit=appointment_type.horizon_unit,
-        self_bookable=appointment_type.self_bookable,
-        offerable=appointment_type.offerable,
-        modality=appointment_type.modality,
-        created_at=appointment_type.created_at,
-        updated_at=appointment_type.updated_at,
-    )
+# --- Scheduling policy endpoints ---
 
 
 @router.get("/api/scheduling/policy", response_model=SchedulingPolicyResponse)
@@ -2315,115 +2226,6 @@ def update_scheduling_policy(
     merged = update_policy(session, request.model_dump(exclude_unset=True))
     session.commit()
     return SchedulingPolicyResponse(**merged)
-
-
-@router.get("/api/appointment-types", response_model=AppointmentTypeListResponse)
-def list_appointment_types(
-    ctx: TenantContext = Depends(get_tenant_context),
-    type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
-) -> AppointmentTypeListResponse:
-    """List all appointment types for the current user.
-
-    Seeds the practice's default types on first read (see
-    ``_ensure_default_appointment_types``) so a brand-new practice, or one
-    that only ever had its own hand-created types, sees Consultation and
-    Intake without anyone having to click "Add a type" first.
-    """
-    types, migrated = _ensure_default_appointment_types(type_repo, ctx.user_id)
-    return AppointmentTypeListResponse(
-        data=[_appointment_type_to_response(t) for t in types],
-        total=len(types),
-        migrated=migrated,
-    )
-
-
-@router.post(
-    "/api/appointment-types",
-    response_model=AppointmentTypeResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_appointment_type(
-    request: CreateAppointmentTypeRequest,
-    ctx: TenantContext = Depends(get_tenant_context),
-    type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
-) -> AppointmentTypeResponse:
-    """Create a new appointment type.
-
-    Unspecified scheduling fields take the request model's defaults, which
-    describe a standard session, so a caller that only sends a name gets a
-    usable type rather than one that can never be offered.
-    """
-    now = utc_now()
-    appointment_type = AppointmentType(
-        id=str(uuid.uuid4()),
-        user_id=ctx.user_id,
-        name=request.name,
-        default_fee_cents=request.default_fee_cents,
-        duration_minutes=request.duration_minutes,
-        cpt=request.cpt,
-        audience=request.audience,
-        min_notice_hours=request.min_notice_hours,
-        earliest_offer_business_days=request.earliest_offer_business_days,
-        horizon=request.horizon,
-        horizon_unit=request.horizon_unit,
-        self_bookable=request.self_bookable,
-        offerable=request.offerable,
-        created_at=now,
-        updated_at=now,
-    )
-    try:
-        created = type_repo.create(appointment_type)
-    except AppointmentTypeNameTakenError as e:
-        raise ConflictError(APPOINTMENT_TYPE_NAME_TAKEN) from e
-    return _appointment_type_to_response(created)
-
-
-@router.patch(
-    "/api/appointment-types/{appointment_type_id}",
-    response_model=AppointmentTypeResponse,
-)
-def update_appointment_type(
-    appointment_type_id: str,
-    request: UpdateAppointmentTypeRequest,
-    ctx: TenantContext = Depends(get_tenant_context),
-    type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
-) -> AppointmentTypeResponse:
-    """Update an existing appointment type.
-
-    Only fields the caller actually sent are touched. That distinction matters
-    for ``min_notice_hours``, where ``null`` is a real value meaning "defer to
-    the practice default" — an omitted field leaves it alone, an explicit null
-    clears it. ``exclude_unset`` is what separates the two, so do not simplify
-    this to an ``is not None`` check per field.
-    """
-    appointment_type = type_repo.get(appointment_type_id, ctx.user_id)
-    if not appointment_type:
-        raise NotFoundError(f"Appointment type not found: {appointment_type_id}")
-
-    for name, value in request.model_dump(exclude_unset=True).items():
-        setattr(appointment_type, name, value)
-
-    appointment_type.updated_at = utc_now()
-    try:
-        updated = type_repo.update(appointment_type)
-    except AppointmentTypeNameTakenError as e:
-        raise ConflictError(APPOINTMENT_TYPE_NAME_TAKEN) from e
-    return _appointment_type_to_response(updated)
-
-
-@router.delete(
-    "/api/appointment-types/{appointment_type_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-def delete_appointment_type(
-    appointment_type_id: str,
-    ctx: TenantContext = Depends(get_tenant_context),
-    type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
-) -> None:
-    """Delete an appointment type."""
-    deleted = type_repo.delete(appointment_type_id, ctx.user_id)
-    if not deleted:
-        raise NotFoundError(f"Appointment type not found: {appointment_type_id}")
 
 
 # --- Google Calendar endpoints ---

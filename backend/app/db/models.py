@@ -828,7 +828,7 @@ class IntakeItemDefinitionRow(Base):
             "'section','instructions','demographics','reason','free_text',"
             "'single_choice','multi_choice','yes_no','scale','number','date',"
             "'instrument','emergency_contact','guardian','consent_document',"
-            "'insurance_card','document_request')",
+            "'insurance_card','document_request','payment_method','good_faith_estimate')",
             name="ck_intake_item_definitions_type",
         ),
         UniqueConstraint("version_id", "position", name="uq_intake_item_definitions_position"),
@@ -1254,21 +1254,17 @@ class PatientIntakeReviewEventRow(Base):
 
 
 class PatientIntakeSignatureRow(Base):
-    """One person typing their name against one consent document.
+    """One person typing their name against one consent document or Good Faith Estimate.
 
-    The evidence record for a signature, and the one table in this feature
-    that exists to be read years after it was written. Everything on it is
-    chosen so that "what did this person agree to, and how do we know it was
-    them" can be answered from the row alone.
+    The evidence record for a signature, read years after it was written: "what did this
+    person agree to, and how do we know it was them" is answered from the row alone.
 
-    **It records the version, not the document.** ``document_version_id``
-    points at the exact revision that was on the screen, and
-    ``document_digest`` is that revision's digest copied at signing. The
-    copy is not redundant with the foreign key: the digest travels with the
-    signature, so a signed record still names its text even when it is read
-    through an export that never joined to ``intake_documents``. The route
-    checks the two agree before it writes, so a copy that has drifted cannot
-    be created.
+    **It records the version, not the document.** For a document (``subject_kind``
+    ``document``), ``document_version_id`` is the exact revision on the screen and
+    ``document_digest`` its digest copied at signing, so an export that never joins
+    ``intake_documents`` still names the text. For an estimate the version is NULL and the
+    digest is the estimate's content, also kept on the estimate row. The route checks the
+    two agree before it writes.
 
     **The session is named by its handle, never by its token.**
     ``session_id`` is the server-side id of the portal session the request
@@ -1300,13 +1296,9 @@ class PatientIntakeSignatureRow(Base):
     says plainly which one is being taken.
 
     The partial unique index is the rule that one person signs one document
-    once per form. ``superseded_at`` is what takes a row out of it: a
-    signature invalidated by a newer version of the document is superseded
-    rather than deleted, because a signature that was taken is a fact
-    whatever happened afterwards. Nothing writes it yet — the re-sign rule
-    today refuses to take a stale signature at all, rather than taking one
-    and retiring the old — so it ships with the column it belongs to rather
-    than costing a migration later, exactly as ``superseded_by`` does on
+    once per form. ``superseded_at`` takes a row out of it: a signature a newer
+    version invalidates is superseded, never deleted. Nothing writes it yet (the
+    re-sign rule refuses a stale signature instead), as with ``superseded_by`` on
     :class:`PatientIntakeResponseRow`.
 
     ``patient_id`` is denormalized from the assignment and held honest by
@@ -1327,14 +1319,14 @@ class PatientIntakeSignatureRow(Base):
         ),
         nullable=False,
     )
-    document_version_id: Mapped[str] = mapped_column(
+    document_version_id: Mapped[str | None] = mapped_column(
         Uuid(as_uuid=False),
         ForeignKey(
             "intake_documents.id",
             name="fk_patient_intake_signatures_document",
         ),
-        nullable=False,
     )
+    subject_kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="document")
     document_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     signer_role: Mapped[str] = mapped_column(String(16), nullable=False)
     signer_typed_name: Mapped[str] = mapped_column(String(160), nullable=False)
@@ -1352,6 +1344,14 @@ class PatientIntakeSignatureRow(Base):
         CheckConstraint(
             "signer_role IN ('patient','guardian')",
             name="ck_patient_intake_signatures_role",
+        ),
+        CheckConstraint(
+            "subject_kind IN ('document','estimate')",
+            name="ck_patient_intake_signatures_subject_kind",
+        ),
+        CheckConstraint(
+            "(subject_kind = 'document') = (document_version_id IS NOT NULL)",
+            name="ck_patient_intake_signatures_subject",
         ),
         ForeignKeyConstraint(
             ["assignment_id", "patient_id"],

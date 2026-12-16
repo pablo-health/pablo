@@ -11,6 +11,7 @@ one row per client, so a change of role is an upsert of that row.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select, text, update
@@ -22,18 +23,20 @@ from ...models.enums import ClinicianRole
 from ._grants import grant_in_force
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
     from datetime import datetime
 
     from sqlalchemy import ColumnElement, Executable
     from sqlalchemy.orm import Session
 
 
-def as_clinician(session: Session, user_id: str, statement: Executable) -> list[tuple[str]]:
-    """Run one write as *user_id*, then put the caller's identity back.
+@contextmanager
+def acting_as(session: Session, user_id: str) -> Iterator[None]:
+    """Run a block as *user_id*, then put the caller's identity back.
 
     The setting is transaction-local and made inside a savepoint, so a failed
     statement reverts it, and nothing re-arms the borrowed identity later.
+    Pending ORM writes are flushed before the identity is handed back.
     """
     savepoint = session.begin_nested()
     try:
@@ -43,7 +46,8 @@ def as_clinician(session: Session, user_id: str, statement: Executable) -> list[
         session.execute(
             text("SELECT set_config('app.current_user_id', :value, true)"), {"value": user_id}
         )
-        rows = [(row[0],) for row in session.execute(statement).all()]
+        yield
+        session.flush()
         session.execute(
             text("SELECT set_config('app.current_user_id', :value, true)"),
             {"value": previous or ""},
@@ -52,7 +56,12 @@ def as_clinician(session: Session, user_id: str, statement: Executable) -> list[
         savepoint.rollback()
         raise
     savepoint.commit()
-    return rows
+
+
+def as_clinician(session: Session, user_id: str, statement: Executable) -> list[tuple[str]]:
+    """Run one write as *user_id* (:func:`acting_as`)."""
+    with acting_as(session, user_id):
+        return [(row[0],) for row in session.execute(statement).all()]
 
 
 def grant(  # noqa: PLR0913 — the row's columns

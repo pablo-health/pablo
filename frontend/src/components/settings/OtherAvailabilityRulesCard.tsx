@@ -12,10 +12,12 @@
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { useAvailabilityRules, useDeleteAvailabilityRule } from "@/hooks/useAvailability"
 import { useAppointmentTypes } from "@/hooks/useAppointmentTypes"
 import { isPracticeWide, type AvailabilityRule, type RuleType } from "@/types/availability"
-import { RULE_TYPE_LABELS, summarize } from "./AvailabilitySettings"
+import { RULE_TYPE_LABELS } from "./AvailabilitySettings"
+import { summarize } from "./availabilitySummary"
 
 /** Practice-wide rule types another card already lists and edits. */
 const SHOWN_ELSEWHERE: RuleType[] = [
@@ -41,6 +43,7 @@ export function scopeLabel(rule: AvailabilityRule, typeName: string | null): str
 }
 
 export function OtherAvailabilityRulesCard() {
+  const visit = useSessionWords()
   const { data } = useAvailabilityRules()
   const { data: types } = useAppointmentTypes()
   const deleteMutation = useDeleteAvailabilityRule()
@@ -73,7 +76,7 @@ export function OtherAvailabilityRulesCard() {
                   {RULE_TYPE_LABELS[rule.rule_type]}
                 </p>
                 <p className="text-[12.5px] text-muted-foreground">
-                  {summarize(rule)}
+                  {summarize(rule, visit)}
                   {scope ? ` · ${scope}` : ""}
                 </p>
               </div>

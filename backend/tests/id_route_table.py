@@ -53,6 +53,11 @@ _GRANTS = (
     "test_an_outsider_gets_404_for_a_real_client_and_a_made_up_one"
 )
 
+_PANELS = (
+    "api/test_panel_application_routes.py::TestAColleaguesRow::"
+    "test_a_colleagues_row_answers_as_an_unknown_one_and_is_untouched"
+)
+
 _GROUPS = (
     "api/test_groups_routes.py::TestWhoMay::test_only_leaders_and_admins_read_or_change_a_group"
 )
@@ -144,6 +149,8 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "POST /api/covering/{period_id}/decline": _OPERATIONS,
     "PUT /api/credentialing/checklist/confirmations/{field_key}": Exempt(_OWN_ROWS),
     "GET /api/credentialing/nppes/{npi}": Exempt(_NPPES),
+    "DELETE /api/credentialing/panel-applications/{application_id}": Case(_PANELS),
+    "PATCH /api/credentialing/panel-applications/{application_id}": Case(_PANELS),
     "DELETE /api/diagnostic-assessments/{assessment_id}": _CHART,
     "GET /api/diagnostic-assessments/{assessment_id}": _CHART,
     "GET /api/diagnostic-definitions/{code}/prescribing-support": Exempt(_DEFINITIONS),

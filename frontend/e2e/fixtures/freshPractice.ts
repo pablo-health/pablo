@@ -47,6 +47,8 @@ export type FreshPracticeName =
   | "membership-gone"
   | "invites"
   | "refresh"
+  | "panels"
+  | "hold"
 
 const PASSWORD = "E2e-fresh-practice-password-long-enough"
 
@@ -80,19 +82,22 @@ export async function signInToFreshPractice(
   browser: Browser,
   name: FreshPracticeName,
   options: Pick<BrowserContextOptions, "timezoneId" | "userAgent"> = {},
+  landing: RegExp = /\/dashboard/,
 ): Promise<FreshPractice> {
-  return signInAs(browser, addressOf(name), PASSWORD, options)
+  return signInAs(browser, addressOf(name), PASSWORD, options, landing)
 }
 
 /**
  * Sign in as any seeded address — a practice's colleague, say — in a
  * browser context of its own. The same rules as {@link signInToFreshPractice}.
+ * Waits for the page the sign-in lands on, the dashboard unless *landing* says otherwise.
  */
 export async function signInAs(
   browser: Browser,
   email: string,
   password: string,
   options: Pick<BrowserContextOptions, "timezoneId" | "userAgent"> = {},
+  landing: RegExp = /\/dashboard/,
 ): Promise<FreshPractice> {
   await ensureEmulatorUser(email, password)
 
@@ -110,7 +115,7 @@ export async function signInAs(
   await page.getByLabel("Email").fill(email)
   await page.getByLabel("Password", { exact: true }).fill(password)
   await page.getByRole("button", { name: "Sign In", exact: true }).click()
-  await page.waitForURL(/\/dashboard/)
+  await page.waitForURL(landing)
 
   return { page, context, api: await ApiClient.forUser(email, password) }
 }

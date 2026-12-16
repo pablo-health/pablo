@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { usePatientList } from "@/hooks/usePatients"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import {
   fetchSuperbill,
   superbillFilename,
@@ -32,6 +32,7 @@ import { SettingsCard, StatusBlock } from "../ui"
  */
 export function SuperbillsPage() {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { data: patientsData, isLoading: isLoadingPatients } = usePatientList({ page_size: 100 })
   const [patientId, setPatientId] = useState("")
   const [start, setStart] = useState("")
@@ -40,6 +41,7 @@ export function SuperbillsPage() {
   const [findings, setFindings] = useState<SuperbillFinding[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [downloaded, setDownloaded] = useState<string | null>(null)
+  const [warnings, setWarnings] = useState<SuperbillFinding[]>([])
 
   const patients = patientsData?.data ?? []
   const canGenerate = Boolean(patientId && start && end) && !isGenerating
@@ -51,11 +53,13 @@ export function SuperbillsPage() {
     setFindings(null)
     setError(null)
     setDownloaded(null)
+    setWarnings([])
     try {
-      const blob = await fetchSuperbill(patientId, start, end)
+      const superbill = await fetchSuperbill(patientId, start, end)
       const filename = superbillFilename(start, end)
-      saveBlob(blob, filename)
+      saveBlob(superbill.blob, filename)
       setDownloaded(filename)
+      setWarnings(superbill.warnings)
     } catch (caught) {
       if (caught instanceof SuperbillRefusedError) {
         setFindings(caught.findings)
@@ -132,7 +136,7 @@ export function SuperbillsPage() {
           </div>
         </form>
         <p className="mt-4 text-sm text-muted-foreground">
-          Session fees are set on each appointment type, in{" "}
+          {visit.One} fees are set on each appointment type, in{" "}
           <Link href="/dashboard/settings/scheduling" className="underline">
             Scheduling
           </Link>
@@ -152,6 +156,20 @@ export function SuperbillsPage() {
               {findings.map((finding, index) => (
                 <li key={`${finding.field ?? finding.code}-${index}`} className="text-sm text-foreground">
                   {finding.message}
+                </li>
+              ))}
+            </ul>
+          </StatusBlock>
+        </SettingsCard>
+      )}
+
+      {warnings.length > 0 && (
+        <SettingsCard>
+          <StatusBlock icon={AlertCircle} tone="honey" title={`Check this before you give it to your ${people.one}`}>
+            <ul className="mt-3 space-y-2" aria-label="Worth a look">
+              {warnings.map((warning, index) => (
+                <li key={`${warning.field ?? warning.code}-${index}`} className="text-sm text-foreground">
+                  {warning.message}
                 </li>
               ))}
             </ul>

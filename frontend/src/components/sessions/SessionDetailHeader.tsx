@@ -23,6 +23,7 @@ import { ArrowLeft, Calendar, Check, Pencil, X } from "lucide-react"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import type { SessionStatus } from "@/types/sessions"
 import { SessionStatusBadge } from "./SessionStatusBadge"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 export interface SessionDetailHeaderProps {
   patientName: string
@@ -56,6 +57,7 @@ export function SessionDetailHeader({
 }: SessionDetailHeaderProps) {
   const formattedDate = format(new Date(sessionDate), "MMMM d, yyyy")
   const { readOnly } = useReadOnlyMode()
+  const visit = useSessionWords()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState("")
   const canEditDate = editableSessionDate && !readOnly
@@ -92,7 +94,7 @@ export function SessionDetailHeader({
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
                   className="rounded-md border border-neutral-300 px-2 py-1 text-sm"
-                  aria-label="Session date and time"
+                  aria-label={`${visit.One} date and time`}
                   autoFocus
                 />
                 <button
@@ -120,7 +122,7 @@ export function SessionDetailHeader({
                   <button
                     type="button"
                     onClick={startEditing}
-                    aria-label="Edit session date"
+                    aria-label={`Edit ${visit.one} date`}
                     className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800"
                   >
                     <Pencil className="h-3 w-3" />
@@ -130,7 +132,7 @@ export function SessionDetailHeader({
               </>
             )}
             <span className="text-neutral-400">•</span>
-            <span>Session #{sessionNumber}</span>
+            <span>{visit.One} #{sessionNumber}</span>
           </div>
         </div>
         <SessionStatusBadge status={status} sessionId={sessionId} signable={signable} />
