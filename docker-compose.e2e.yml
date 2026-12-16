@@ -20,7 +20,7 @@ name: pablo-e2e
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: mirror.gcr.io/library/postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
     environment:
       POSTGRES_USER: pablo
       POSTGRES_PASSWORD: pablo_dev
@@ -40,7 +40,7 @@ services:
   # rather than drop the verifier (app.calendar_providers.pkce_store). So
   # the stack runs one, as a deployment does.
   redis:
-    image: redis:7-alpine
+    image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
@@ -784,7 +784,7 @@ services:
   # so the portal page there calls the API on its own origin as it does when
   # deployed.
   practice-host-lb:
-    image: nginx:1.27-alpine
+    image: mirror.gcr.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     volumes:
       - ./scripts/e2e/practice-host-lb.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
