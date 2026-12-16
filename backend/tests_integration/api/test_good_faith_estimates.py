@@ -404,7 +404,7 @@ def test_clinician_drafts_on_request_edits_issues_and_voids(
     assert row is not None
     assert row.tax_id_encrypted
     assert "84-4459714" not in row.tax_id_encrypted
-    assert (row.issued_by, row.delivered_via) == (_USER_ID, "clinician")
+    assert (row.issued_by, row.delivered_via) == (_USER_ID, "portal")  # tests run portal-on
 
     assert client.post(f"{base}/{estimate}/void").json()["status"] == "void"
     actions = _actions(api["audit"])

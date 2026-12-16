@@ -30,7 +30,14 @@ from .models import Base, _sql_in_list
 
 STATUSES = ("draft", "issued", "superseded", "void")
 TRIGGERS = ("packet", "scheduled", "requested", "reissue")
-DELIVERIES = ("packet_signature", "clinician")
+DELIVERIES = ("packet_signature", "clinician", "portal")
+REISSUE_REASONS = (
+    "services_changed",
+    "frequency_changed",
+    "fee_changed",
+    "period_ending",
+    "client_request",
+)
 
 
 class GoodFaithEstimateRow(Base):
@@ -49,6 +56,10 @@ class GoodFaithEstimateRow(Base):
             name="ck_good_faith_estimates_delivered_via",
         ),
         CheckConstraint(
+            f"reissue_reason IS NULL OR reissue_reason IN ({_sql_in_list(REISSUE_REASONS)})",
+            name="ck_good_faith_estimates_reissue_reason",
+        ),
+        CheckConstraint(
             "period_end >= period_start AND period_end < period_start + 366",
             name="ck_good_faith_estimates_period",
         ),
@@ -57,6 +68,13 @@ class GoodFaithEstimateRow(Base):
             "draft_key",
             unique=True,
             postgresql_where=text("draft_key IS NOT NULL"),
+        ),
+        # At most one re-issue waits for the clinician per client.
+        Index(
+            "uq_good_faith_estimates_pending_reissue",
+            "patient_id",
+            unique=True,
+            postgresql_where=text("trigger = 'reissue' AND status = 'draft'"),
         ),
     )
 
@@ -97,5 +115,13 @@ class GoodFaithEstimateRow(Base):
         Uuid(as_uuid=False), ForeignKey("good_faith_estimates.id", ondelete="SET NULL")
     )
     created_by: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
+    reissue_reason: Mapped[str | None] = mapped_column(String(30))
+    # A re-issue draft follows the schedule and fee until the clinician first edits it.
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # On an issued estimate: the series and fees it was last checked against, so a
+    # change from them opens a re-issue once. Not part of what the client was given.
+    schedule_basis: Mapped[dict | None] = mapped_column(JSONB)
+    renewal_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

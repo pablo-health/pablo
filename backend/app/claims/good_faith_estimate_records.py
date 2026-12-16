@@ -159,7 +159,7 @@ def update_draft(  # noqa: PLR0913 — every editable field, keyword-only
     if end < start or end > twelve_months_from(start):
         raise ValueError("A period of care runs at most 12 months.")
     row.period_start, row.period_end = start, end
-    row.updated_at = now
+    row.updated_at = row.edited_at = now
 
 
 def issue(  # noqa: PLR0913 — the row, who issued it and how, what was printed and where it went

@@ -136,6 +136,14 @@ class Quote:
         return self.line.unit_cents is not None
 
 
+#: The dispute line is $400 over; the warning comes at $300 so there is time to re-issue.
+OVER_BY_CENTS = 30_000
+
+
+def over_by_300(billed_cents: int, total_cents: int | None) -> bool:
+    return total_cents is not None and billed_cents >= total_cents + OVER_BY_CENTS
+
+
 def twelve_months_from(start: date) -> date:
     """The last day of a period of care that starts on ``start`` and runs 12 months."""
     return start + relativedelta(months=12) - timedelta(days=1)
