@@ -10,7 +10,8 @@ import { ChevronRight } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import type { SourceKey } from "@/lib/chat/types"
-import { FAMILY_STYLES, SOURCE_META } from "@/lib/chat/sourceMeta"
+import { FAMILY_STYLES, SOURCE_META, sourceLabel } from "@/lib/chat/sourceMeta"
+import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 
 export interface SourceChipProps {
   sourceKey: SourceKey
@@ -32,7 +33,9 @@ export function SourceChip({
   onToggle,
   onOpenDetail,
 }: SourceChipProps) {
+  const people = usePeopleTerm()
   const meta = SOURCE_META[sourceKey]
+  const label = sourceLabel(sourceKey, people)
   const styles = FAMILY_STYLES[meta.family]
   const Icon = meta.icon
 
@@ -61,7 +64,7 @@ export function SourceChip({
         )}
       >
         <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>{meta.label}</span>
+        <span>{label}</span>
         {secondary ? (
           <span className="text-[10px] text-neutral-500 font-normal whitespace-nowrap">
             {secondary}
@@ -72,7 +75,7 @@ export function SourceChip({
         type="button"
         onClick={() => !disabled && onOpenDetail(sourceKey)}
         disabled={disabled}
-        aria-label={`Details for ${meta.label}`}
+        aria-label={`Details for ${label}`}
         className={cn(
           "flex items-center px-1.5 border-l border-neutral-200 text-neutral-500",
           !disabled && "hover:bg-black/[0.03] hover:text-neutral-700 cursor-pointer",

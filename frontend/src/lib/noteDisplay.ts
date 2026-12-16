@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
+import type { SessionWords } from "@/lib/peopleTerm"
 import type { Note, NoteSource } from "@/types/notes"
 
 /**
@@ -66,11 +67,11 @@ export function withNoteSuffix(typeLabel: string): string {
  * Where a note came from, for a list's Source column: the system it was
  * imported from, else whether it hangs off a session.
  */
-export function noteOrigin(note: Note): string {
+export function noteOrigin(note: Note, visit: SessionWords): string {
   const system = sourceSystemName(note.source?.system)
   if (system) return `Imported from ${system}`
   if (note.imported) return "Imported"
-  return note.session_id ? "Session" : "Standalone"
+  return note.session_id ? visit.One : "Standalone"
 }
 
 /**

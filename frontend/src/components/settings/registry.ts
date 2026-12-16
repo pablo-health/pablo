@@ -189,7 +189,7 @@ const baseGroups: SettingsGroup[] = [
         label: "Scheduling",
         icon: CalendarClock,
         page: SchedulingPage,
-        desc: "Which appointments exist, how new {people} start, and what Pablo may offer versus what {people} may book. Session fees are set here too.",
+        desc: "Which appointments exist, how new {people} start, and what Pablo may offer versus what {people} may book. {Session} fees are set here too.",
         keywords: "rates prices",
       },
       {
@@ -208,7 +208,7 @@ const baseGroups: SettingsGroup[] = [
       },
       {
         id: "sessions",
-        label: "Sessions & recording",
+        label: "{Sessions} & recording",
         icon: Mic,
         page: SessionsPage,
         desc: "Defaults for new appointments and how recordings are handled.",

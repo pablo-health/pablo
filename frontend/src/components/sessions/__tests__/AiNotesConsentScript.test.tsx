@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event"
 
 import { AiNotesConsentScriptButton, consentScript, formatRetention } from "../AiNotesConsentScript"
 import type { AiNotesConsentSetting } from "@/types/aiConsent"
+import { sessionWords } from "@/lib/peopleTerm"
 
 const mockSetting = vi.fn()
 
@@ -37,7 +38,7 @@ describe("formatRetention", () => {
 
 describe("consentScript", () => {
   it("covers recording, AI drafting, review, retention and saying no", () => {
-    const text = consentScript(90).join(" ")
+    const text = consentScript(90, sessionWords("clients")).join(" ")
     // Read once recording has started, so the answer is on it.
     expect(text).toContain("I've started recording our session.")
     expect(text).toContain("AI tool uses it to draft my notes")
@@ -47,9 +48,13 @@ describe("consentScript", () => {
   })
 
   it("says the audio goes at signing when the practice deletes it then", () => {
-    const text = consentScript(0).join(" ")
+    const text = consentScript(0, sessionWords("clients")).join(" ")
     expect(text).toContain("The audio is deleted once your note is signed.")
     expect(text).not.toContain("kept for up to")
+  })
+
+  it("says appointment for a practice that sees patients", () => {
+    expect(consentScript(90, sessionWords("patients"))[0]).toBe("I've started recording our appointment.")
   })
 })
 

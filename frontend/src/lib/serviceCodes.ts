@@ -23,17 +23,25 @@ export interface ServiceCodeSuggestion {
 export const COMMON_SERVICE_CODES: ServiceCodeSuggestion[] = [
   { code: "90791", description: "First visit — diagnostic evaluation" },
   { code: "90792", description: "First visit — evaluation with medical services" },
+  // session-term-ok: billing code descriptor
   { code: "90832", description: "Therapy session — around 30 minutes" },
+  // session-term-ok: billing code descriptor
   { code: "90834", description: "Therapy session — around 45 minutes" },
+  // session-term-ok: billing code descriptor
   { code: "90837", description: "Therapy session — 60 minutes or more" },
-  // people-term-ok: these two codes are defined by whether the patient is present
+  // people-term-ok: these two codes are defined by whether the patient is present; session-term-ok: billing code descriptor
   { code: "90846", description: "Family session — patient not present" },
-  // people-term-ok: these two codes are defined by whether the patient is present
+  // people-term-ok: these two codes are defined by whether the patient is present; session-term-ok: billing code descriptor
   { code: "90847", description: "Family or couples session — patient present" },
+  // session-term-ok: billing code descriptor
   { code: "90853", description: "Group session" },
+  // session-term-ok: billing code descriptor
   { code: "90839", description: "Crisis session — first 60 minutes" },
+  // session-term-ok: billing code descriptor
   { code: "90840", description: "Crisis session — each additional 30 minutes" },
+  // session-term-ok: billing code descriptor
   { code: "90845", description: "Psychoanalysis session" },
+  // session-term-ok: billing code descriptor
   { code: "90785", description: "Add-on — session needed extra communication support" },
   { code: "99202", description: "Medical visit, new — straightforward" },
   { code: "99203", description: "Medical visit, new — low complexity" },

@@ -534,14 +534,7 @@ def _validate_entry(
     """
     from ..intake.answers import SIGNED_ITEM_TYPES
 
-    row = next(
-        (
-            item
-            for item in service.items(str(assignment["version_id"]))
-            if str(item["id"]) == item_id
-        ),
-        None,
-    )
+    row = service.item(str(assignment["version_id"]), item_id)
     if row is None:
         raise NotFoundError("Question not found", {"item_id": item_id})
 

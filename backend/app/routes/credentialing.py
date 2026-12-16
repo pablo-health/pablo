@@ -19,15 +19,16 @@ The encrypted identifiers are not among them; those go through
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from ..api_errors import BadRequestError, NotFoundError, ServiceUnavailableError
+from ..api_errors import BadRequestError, ForbiddenError, NotFoundError, ServiceUnavailableError
 from ..auth.route_access import subscription_exempt
-from ..auth.service import get_current_user, get_tenant_context
+from ..auth.service import TenantContext, get_current_user, get_tenant_context
 from ..credentialing import (
     authorization,
     checklist,
@@ -42,6 +43,12 @@ from ..db.models import ClinicianProfileRow
 from ..db.platform_models import CREDENTIAL_CONFIRMATION_SOURCES
 from ..models import User
 from ..models.audit import AuditAction
+from ..models.panel_applications import (
+    PanelApplicationCreate,
+    PanelApplicationResponse,
+    PanelApplicationsResponse,
+    PanelApplicationUpdate,
+)
 from ..services.audit_service import AuditService, get_audit_service
 from ..settings import get_settings
 
@@ -64,6 +71,7 @@ DbSession = Annotated["Session", Depends(get_db_session)]
 UserDep = Annotated[User, Depends(get_current_user)]
 AuditDep = Annotated[AuditService, Depends(get_audit_service)]
 SubscriptionExemptDep = Annotated[None, Depends(subscription_exempt)]
+TenantDep = Annotated[TenantContext, Depends(get_tenant_context)]
 
 
 class ChecklistFieldResponse(BaseModel):
@@ -470,39 +478,13 @@ def look_up_npi(
 # ---------------------------------------------------------------------------
 
 
-class PanelApplicationResponse(BaseModel):
-    """One application to join a payer's panel, as she needs to read it."""
-
-    id: str
-    payer_name: str
-    status: str
-    #: ``"therapist"`` when the next move is hers. The screen leads on this.
-    action_owner: str
-    #: What it is waiting for, in her words. Written for her when the owner is
-    #: hers, so it is shown verbatim rather than mapped through a status label.
-    awaiting: str | None = None
-    due_at: datetime | None = None
-    reference: str | None = None
-    submitted_at: datetime | None = None
-    effective_at: datetime | None = None
-    #: Days since it went in, or ``None`` if it has not been submitted yet.
-    #: This is the answer to the question she actually has, which is whether
-    #: the silence means something is wrong — "in review" alone does not say.
-    days_since_submitted: int | None = None
-
-
-class PanelApplicationsResponse(BaseModel):
-    """Every application, with the one number the screen leads on.
-
-    ``needs_you`` is reported rather than left to the caller to count, so the
-    screen and any reminder built on this cannot disagree about whether she
-    owes anything. Zero is a meaningful answer and the screen says so out
-    loud: a clinician who owes nothing should be told that, not shown an empty
-    table and left to infer it.
-    """
-
-    data: list[PanelApplicationResponse]
-    needs_you: int
+def _own_application(
+    session: Session, user_id: str, application_id: str
+) -> panels.PanelApplication:
+    found = panels.get_own(session, user_id, application_id)
+    if found is None:
+        raise NotFoundError("No such application.")
+    return found
 
 
 @router.get("/panel-applications", response_model=PanelApplicationsResponse)
@@ -518,26 +500,86 @@ def list_panel_applications(
     query asked for them — the explicit ``user.id`` is the same answer stated
     twice rather than a second mechanism.
     """
-    applications = panels.list_for(session, user.id)
     now = datetime.now(UTC)
-    return PanelApplicationsResponse(
-        data=[
-            PanelApplicationResponse(
-                id=app.row.id,
-                payer_name=app.payer_name,
-                status=app.row.status,
-                action_owner=app.row.action_owner,
-                awaiting=app.row.awaiting,
-                due_at=app.row.due_at,
-                reference=app.row.reference,
-                submitted_at=app.row.submitted_at,
-                effective_at=app.row.effective_at,
-                days_since_submitted=app.days_since_submitted(now),
-            )
-            for app in applications
-        ],
-        needs_you=sum(1 for app in applications if app.mine_to_act_on and not app.settled),
-    )
+    data = [PanelApplicationResponse.of(app, now) for app in panels.list_for(session, user.id)]
+    return PanelApplicationsResponse(data=data, needs_you=sum(1 for app in data if app.needs_you))
+
+
+@router.post(
+    "/panel-applications",
+    response_model=PanelApplicationResponse,
+    status_code=201,
+    dependencies=[Depends(subscription_exempt)],
+)
+def create_panel_application(
+    payload: PanelApplicationCreate,
+    user: UserDep,
+    tenant: TenantDep,
+    session: DbSession,
+) -> PanelApplicationResponse:
+    """Add an application she filed herself."""
+    if tenant.practice_id is None:
+        raise BadRequestError("Your account is not part of a practice yet.")
+    now = datetime.now(UTC)
+    try:
+        created = panels.create(
+            session,
+            user_id=user.id,
+            practice_id=tenant.practice_id,
+            fields=payload.model_dump(exclude_none=True),
+            now=now,
+        )
+    except panels.UnknownPayerError as exc:
+        raise BadRequestError("Choose one of your practice's payers.") from exc
+    session.commit()
+    return PanelApplicationResponse.of(created, now)
+
+
+@router.patch(
+    "/panel-applications/{application_id}",
+    response_model=PanelApplicationResponse,
+    dependencies=[Depends(subscription_exempt)],
+)
+def update_panel_application(
+    application_id: uuid.UUID,
+    payload: PanelApplicationUpdate,
+    user: UserDep,
+    session: DbSession,
+) -> PanelApplicationResponse:
+    """Change an application she filed. Two tabs editing one row: the last save wins."""
+    fields = payload.model_dump(exclude_unset=True)
+    if fields.get("status", "") is None:
+        raise BadRequestError("An application needs a status.")
+    application = _own_application(session, user.id, str(application_id))
+    now = datetime.now(UTC)
+    try:
+        panels.update(session, application, fields, now)
+    except panels.OperatorFiledError as exc:
+        raise ForbiddenError(_OPERATOR_FILED) from exc
+    session.commit()
+    return PanelApplicationResponse.of(application, now)
+
+
+@router.delete(
+    "/panel-applications/{application_id}",
+    status_code=204,
+    dependencies=[Depends(subscription_exempt)],
+)
+def delete_panel_application(
+    application_id: uuid.UUID,
+    user: UserDep,
+    session: DbSession,
+) -> None:
+    """Remove an application she filed."""
+    application = _own_application(session, user.id, str(application_id))
+    try:
+        panels.remove(session, application)
+    except panels.OperatorFiledError as exc:
+        raise ForbiddenError(_OPERATOR_FILED) from exc
+    session.commit()
+
+
+_OPERATOR_FILED = "This application was filed for you, so only the person running it can change it."
 
 
 # ---------------------------------------------------------------------------

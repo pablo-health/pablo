@@ -86,7 +86,7 @@ _DISPLAY_ONLY = frozenset({"section", "instructions"})
 #: would be asserting a signature nobody took. The save path refuses every
 #: type named here, so the only writer is the route that also writes the row
 #: the value points at. See ``IntakeAssignmentService.save_answer``.
-SIGNED_ITEM_TYPES: frozenset[str] = frozenset({"consent_document"})
+SIGNED_ITEM_TYPES: frozenset[str] = frozenset({"consent_document", "good_faith_estimate"})
 
 #: Questions answered by sending a file, whose value names the documents
 #: that arrived.
@@ -323,6 +323,16 @@ def _attached(value: Mapping[str, object], message: str) -> list[Mapping[str, ob
     return entries
 
 
+#: The answers ``payment_method`` takes, and whether each means the client pays for themselves.
+PAYMENT_METHODS: dict[str, bool] = {"insurance": False, "self_pay": True}
+
+
+def validate_payment_method(value: Mapping[str, object]) -> None:
+    """Insurance or self-pay: ``{"key": "insurance" | "self_pay"}``, like a single choice."""
+    if value.get("key") not in PAYMENT_METHODS:
+        raise AnswerError("Choose insurance or paying for yourself.")
+
+
 def validate_insurance_card(value: Mapping[str, object], config: InsuranceCardConfig) -> None:
     """A photograph of each side the question asked for.
 
@@ -432,6 +442,8 @@ _FIXED_SHAPE = {
     "emergency_contact": validate_emergency_contact,
     "guardian": validate_guardian,
     "consent_document": validate_consent_document,
+    "payment_method": validate_payment_method,
+    "good_faith_estimate": validate_consent_document,
 }
 
 
@@ -447,6 +459,7 @@ def is_answered(config: ItemConfig, value: object, *, today: date | None = None)
 __all__ = [
     "CARD_SIDES",
     "CONTACT_MAX_LEN",
+    "PAYMENT_METHODS",
     "REASON_MAX_LEN",
     "ROUTE_WRITTEN_ITEM_TYPES",
     "SIGNED_ITEM_TYPES",
@@ -465,6 +478,7 @@ __all__ = [
     "validate_insurance_card",
     "validate_multi_choice",
     "validate_number",
+    "validate_payment_method",
     "validate_reason",
     "validate_scale",
     "validate_single_choice",

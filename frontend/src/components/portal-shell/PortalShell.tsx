@@ -59,6 +59,7 @@ import {
   requestSignInCode,
   resolvePortalPractice,
 } from "@/lib/portal-shell/api"
+import { DEFAULT_PEOPLE_TERM, type PeopleTerm } from "@/lib/peopleTerm"
 import { portalLocation } from "@/lib/portal-shell/paths"
 import { bootstrapSession, redeemAndStore, signOutAndForget } from "@/lib/portal-shell/session"
 import { type CapabilitiesState, type PortalView, PortalViewProvider } from "./context"
@@ -96,6 +97,7 @@ export function PortalShell({ slug, children }: { slug: string; children?: React
   const [displayName, setDisplayName] = useState<string | null>(null)
   const [captchaSiteKey, setCaptchaSiteKey] = useState<string | null>(null)
   const [bookingUrl, setBookingUrl] = useState<string | null>(null)
+  const [peopleTerm, setPeopleTerm] = useState<PeopleTerm>(DEFAULT_PEOPLE_TERM)
   const [sessionToken, setSessionToken] = useState<string | null>(null)
   const [invitation, setInvitation] = useState<string | null>(null)
   const [otp, setOtp] = useState("")
@@ -129,6 +131,7 @@ export function PortalShell({ slug, children }: { slug: string; children?: React
       setDisplayName(resolved.data.display_name)
       setCaptchaSiteKey(resolved.data.captcha_site_key ?? null)
       setBookingUrl(resolved.data.booking_url ?? null)
+      setPeopleTerm(resolved.data.people_term ?? DEFAULT_PEOPLE_TERM)
 
       const bootstrap = await bootstrapSession(slug)
       if (cancelled) return
@@ -249,6 +252,7 @@ export function PortalShell({ slug, children }: { slug: string; children?: React
         onSignOut={signedIn ? handleSignOut : undefined}
         signingOut={signingOut}
         bookingUrl={signedOut || signedIn ? bookingUrl : null}
+        peopleTerm={peopleTerm}
         session={view}
       />
       <main

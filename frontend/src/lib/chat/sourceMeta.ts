@@ -24,7 +24,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
-import type { PeopleWords } from "@/lib/peopleTerm"
+import { sayPeople, sessionWords, type PeopleWords } from "@/lib/peopleTerm"
 
 import type { SourceFamily, SourceKey } from "./types"
 
@@ -49,7 +49,7 @@ export const SUPPORTED_SOURCE_KEYS: readonly SourceKey[] = [
 ]
 
 interface SourceMeta {
-  /** Display label for the chip + manifest. */
+  /** Display label for the chip + manifest; may hold `{sessions}`, read it through `sourceLabel`. */
   label: string
   /**
    * Slightly longer description for the popover header / add-source menu.
@@ -83,13 +83,14 @@ export const SOURCE_META: Record<SourceKey, SourceMeta> = {
   },
   progress_notes_recent: {
     label: "Progress notes",
-    description: "Most recent session notes.",
+    description: (people) => `Most recent ${sessionWords(people.term).one} notes.`,
     family: "sessions",
     icon: Notebook,
   },
   progress_notes_explicit: {
-    label: "Selected sessions",
-    description: "Specific session notes you've pinned to this conversation.",
+    label: "Selected {sessions}",
+    description: (people) =>
+      `Specific ${sessionWords(people.term).one} notes you've pinned to this conversation.`,
     family: "sessions",
     icon: FileText,
   },
@@ -124,6 +125,11 @@ export const SOURCE_META: Record<SourceKey, SourceMeta> = {
     family: "documents",
     icon: HeartPulse,
   },
+}
+
+/** A source's chip label, with any `{sessions}`-style placeholder filled in. */
+export function sourceLabel(key: SourceKey, people: PeopleWords): string {
+  return sayPeople(SOURCE_META[key].label, people)
 }
 
 /** A source's longer description, in the clinician's own word for the people they see. */

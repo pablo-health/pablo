@@ -47,7 +47,7 @@ import { ApiError } from "@/lib/api/client"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { filledInputs } from "@/lib/noteInputs"
 import { useNoteTypes } from "@/hooks/useNoteTypes"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { useCreateStandaloneNote } from "@/hooks/useNotes"
 import { lockedNoteTypeMessage, type NoteTypeSchema } from "@/types/noteTypes"
 
@@ -70,6 +70,7 @@ export function NewNoteButton({ patientId }: NewNoteButtonProps) {
   const createNote = useCreateStandaloneNote()
   const { readOnly } = useReadOnlyMode()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
 
   // Both on-ramps (transcript upload, blank note) and the import dialog hang
   // off this button, so hiding it closes the whole note-authoring flow.
@@ -186,7 +187,7 @@ export function NewNoteButton({ patientId }: NewNoteButtonProps) {
         <DialogHeader>
           <DialogTitle>New note</DialogTitle>
           <DialogDescription>
-            Start from a session transcript, or create a blank note to fill in
+            Start from {visit.aOne} transcript, or create a blank note to fill in
             yourself. Everything is saved against this {people.one}.
           </DialogDescription>
         </DialogHeader>
@@ -206,7 +207,7 @@ export function NewNoteButton({ patientId }: NewNoteButtonProps) {
                   From a transcript
                 </div>
                 <div className="text-sm text-neutral-600">
-                  Upload a session transcript (VTT, JSON, or TXT) to draft a
+                  Upload {visit.aOne} transcript (VTT, JSON, or TXT) to draft a
                   note.
                 </div>
               </div>

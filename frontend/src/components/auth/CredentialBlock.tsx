@@ -481,6 +481,7 @@ export function CredentialBlock({
     const handleResendVerification = async () => {
       const auth = getFirebaseAuth()
       if (!auth.currentUser) {
+        // session-term-ok: the sign-in session
         setVerifyEmailError("Session expired. Please sign up again.")
         return
       }

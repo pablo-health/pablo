@@ -15,7 +15,7 @@ import { AlertCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useSessionList } from "@/hooks/useSessions"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import type { SessionResponse } from "@/types/sessions"
 import { QualityRating } from "./QualityRating"
 import { SessionStatusBadge } from "./SessionStatusBadge"
@@ -40,8 +40,9 @@ function formatSessionDate(dateString: string): string {
 }
 
 function SessionsTableSkeleton() {
+  const visit = useSessionWords()
   return (
-    <div className="space-y-2" role="status" aria-label="Loading sessions">
+    <div className="space-y-2" role="status" aria-label={`Loading ${visit.many}`}>
       {[...Array(5)].map((_, i) => (
         <div
           key={i}
@@ -60,6 +61,7 @@ export function SessionsTable({
   const router = useRouter()
   const { data, isLoading, isError, error, refetch } = useSessionList()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
 
   if (isLoading) {
     return <SessionsTableSkeleton />
@@ -74,7 +76,7 @@ export function SessionsTable({
       >
         <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
         <h3 className="text-lg font-semibold text-neutral-900 mb-2">
-          Failed to load sessions
+          Failed to load {visit.many}
         </h3>
         <p className="text-sm text-neutral-600 mb-4">
           {error instanceof Error ? error.message : "An error occurred"}
@@ -94,7 +96,7 @@ export function SessionsTable({
       <div className="card text-center py-12">
         {emptyState ?? (
           <p className="text-neutral-600">
-            No sessions found. Upload a transcript to get started.
+            No {visit.many} found. Upload a transcript to get started.
           </p>
         )}
       </div>
@@ -114,7 +116,7 @@ export function SessionsTable({
                 Date
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
-                Session #
+                {visit.One} #
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                 Status
@@ -138,7 +140,7 @@ export function SessionsTable({
                     router.push(`/dashboard/sessions/${session.id}`)
                   }
                 }}
-                aria-label={`View session for ${session.patient_name}`}
+                aria-label={`View ${visit.one} for ${session.patient_name}`}
               >
                 <td className="px-4 py-4 text-sm text-neutral-900">
                   {session.patient_name}

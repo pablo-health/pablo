@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { SchemaNoteBody } from "@/components/sessions/SchemaNoteView"
 import { usePreviewNoteDraft } from "@/hooks/useNoteTypes"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { useSessionList } from "@/hooks/useSessions"
 import { ApiError } from "@/lib/api/client"
 import { isReviewInput } from "@/lib/mdm"
@@ -44,12 +45,13 @@ export function TryItPanel({ spec, shape = spec, samples, onInvalid }: TryItPane
   // The medical decision making choices are made at review and never reach a draft.
   const draftInputs = shape.inputs.filter((input) => !isReviewInput(input.key))
   const preview = usePreviewNoteDraft()
+  const visit = useSessionWords()
   const { data: sessionList } = useSessionList(undefined, { enabled: source === "session" })
 
   const sessions = (sessionList?.data ?? []).filter((s) => s.transcript?.content?.trim())
   const options: SegmentedOption<Source>[] = [
     ...(samples.length > 0 ? [{ value: "sample" as const, label: "Sample visit" }] : []),
-    { value: "session", label: "One of your sessions" },
+    { value: "session", label: `One of your ${visit.many}` },
     { value: "paste", label: "Paste a transcript" },
   ]
 
@@ -108,10 +110,10 @@ export function TryItPanel({ spec, shape = spec, samples, onInvalid }: TryItPane
         </Labelled>
       )}
       {source === "session" && (
-        <Labelled label="Session" hint="its note stays as it is" messages={[]}>
+        <Labelled label={visit.One} hint="its note stays as it is" messages={[]}>
           {(props) => (
             <select {...props} value={sessionId} onChange={(e) => setSessionId(e.target.value)} className={SELECT_CLASS}>
-              <option value="">{sessions.length ? "Choose a session…" : "No recorded sessions yet"}</option>
+              <option value="">{sessions.length ? `Choose ${visit.aOne}…` : `No recorded ${visit.many} yet`}</option>
               {sessions.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.patient_name} · {new Date(s.session_date).toLocaleDateString()}

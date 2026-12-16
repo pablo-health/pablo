@@ -22,7 +22,7 @@ import {
   SourceKey,
   SourceSelection,
 } from "@/lib/chat/types"
-import { SOURCE_META, SUPPORTED_SOURCE_KEYS, sourceDescription } from "@/lib/chat/sourceMeta"
+import { SOURCE_META, SUPPORTED_SOURCE_KEYS, sourceDescription, sourceLabel } from "@/lib/chat/sourceMeta"
 
 import { SourceChip } from "./SourceChip"
 
@@ -158,7 +158,7 @@ function AddSourceButton({
                 >
                   <Icon className="size-3.5 text-neutral-500 shrink-0" />
                   <span className="flex-1 min-w-0">
-                    <span className="block font-medium">{meta.label}</span>
+                    <span className="block font-medium">{sourceLabel(key, people)}</span>
                     <span className="block text-[11px] text-neutral-500 truncate">
                       {sourceDescription(key, people)}
                     </span>

@@ -5,9 +5,11 @@
 import Link from "next/link"
 import { PanelLoadError } from "@/components/support/PanelLoadError"
 import { useDashboardSummary } from "@/hooks/useDashboard"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 export function WeekPanel() {
   const { data, isLoading: sessionsLoading, isError, refetch } = useDashboardSummary()
+  const visit = useSessionWords()
 
   const stats = {
     notesPending: data?.notes_pending_count ?? 0,
@@ -46,7 +48,7 @@ export function WeekPanel() {
             href="/dashboard/sessions"
           />
           <StatRow
-            label="Upcoming sessions"
+            label={`Upcoming ${visit.many}`}
             value={stats.upcoming}
             loading={false}
             href="/dashboard/calendar"

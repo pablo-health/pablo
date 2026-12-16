@@ -2,21 +2,28 @@
 
 import { afterEach, describe, expect, it } from "vitest"
 import type { AttendanceStatus } from "@/types/groups"
+import { sessionWords } from "@/lib/peopleTerm"
 import { attendanceLabel, memberCount, nextMeeting } from "../groupCopy"
+
+const visit = sessionWords("clients")
 
 const marks = (...statuses: AttendanceStatus[]) =>
   statuses.map((status, i) => ({ start_at: `2026-11-${10 + i}T18:00:00Z`, status }))
 
 describe("attendanceLabel", () => {
   it("names the run a member is on now", () => {
-    expect(attendanceLabel([])).toBe("No sessions yet")
-    expect(attendanceLabel(marks(...Array<AttendanceStatus>(8).fill("present")))).toBe("8 in a row")
-    expect(attendanceLabel(marks("absent", "present", "late"))).toBe("2 in a row")
-    expect(attendanceLabel(marks("absent", "present"))).toBe("Came last time")
-    expect(attendanceLabel(marks("present", "present", "absent", "excused"))).toBe(
+    expect(attendanceLabel([], visit)).toBe("No sessions yet")
+    expect(attendanceLabel(marks(...Array<AttendanceStatus>(8).fill("present")), visit)).toBe("8 in a row")
+    expect(attendanceLabel(marks("absent", "present", "late"), visit)).toBe("2 in a row")
+    expect(attendanceLabel(marks("absent", "present"), visit)).toBe("Came last time")
+    expect(attendanceLabel(marks("present", "present", "absent", "excused"), visit)).toBe(
       "Missed the last 2",
     )
-    expect(attendanceLabel(marks("present", "absent"))).toBe("Missed the last one")
+    expect(attendanceLabel(marks("present", "absent"), visit)).toBe("Missed the last one")
+  })
+
+  it("says appointments for a practice that sees patients", () => {
+    expect(attendanceLabel([], sessionWords("patients"))).toBe("No appointments yet")
   })
 })
 

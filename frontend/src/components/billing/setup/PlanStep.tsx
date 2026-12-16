@@ -5,7 +5,7 @@
 import { SetupStepHead } from "@/components/setup"
 import { useCredentialingOffered } from "@/components/settings/useCredentialingOffered"
 import { Button } from "@/components/ui/button"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import type { PeopleWords } from "@/lib/peopleTerm"
 import type { CurrentStateId } from "./routes"
 import { HAS_PAYMENTS_SETUP } from "./setupSlots.extensions"
@@ -56,6 +56,7 @@ export function PlanStep({
   onContinue: () => void
 }) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const planLine = planLines(people)
   const credentialingOffered = useCredentialingOffered()
   const onPlatform = selected.includes("platform")
@@ -113,7 +114,7 @@ export function PlanStep({
             </span>
             <span className="mt-1 block text-sm text-muted-foreground">
               Connect a payment processor to keep a card on file for each {people.one} and
-              charge it after a session.
+              charge it after {visit.aOne}.
             </span>
           </span>
         </label>

@@ -22,7 +22,7 @@ import {
 import { useToast } from "@/components/ui/Toast"
 import { usePatientList, useRestorePatient } from "@/hooks/usePatients"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import type { PatientResponse } from "@/types/patients"
 import { ListPager } from "./ListPager"
 
@@ -39,6 +39,7 @@ function formatArchivedAt(deletedAtIso: string | null): string {
 
 export function ArchivedPatients() {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { readOnly } = useReadOnlyMode()
   const [page, setPage] = useState(1)
   const { data, isLoading, error } = usePatientList({
@@ -86,7 +87,7 @@ export function ArchivedPatients() {
           <TableHeader>
             <TableRow>
               <TableHead>Name</TableHead>
-              <TableHead>Sessions</TableHead>
+              <TableHead>{visit.Many}</TableHead>
               <TableHead>Archived</TableHead>
               {!readOnly && (
                 <TableHead className="text-right">Actions</TableHead>

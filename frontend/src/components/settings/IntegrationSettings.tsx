@@ -23,10 +23,11 @@ import {
 } from "lucide-react"
 import { useAuth } from "@/lib/auth-context"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
-import { type PeopleWords } from "@/lib/peopleTerm"
+import { type PeopleWords, sessionWords } from "@/lib/peopleTerm"
 
 const EHR_OPTIONS = [
   { value: "simplepractice", label: "SimplePractice" },
+  // session-term-ok: product name
   { value: "sessions_health", label: "Sessions Health" },
 ] as const
 
@@ -34,6 +35,7 @@ function urlHints(people: PeopleWords): Record<string, string> {
   return {
     simplepractice: `Find this in SimplePractice: Settings > Calendar > Apple Calendar section. Set the calendar display to show full names, so Pablo can tell ${people.many} apart.`,
     sessions_health:
+      // session-term-ok: product name
       "Find this in Sessions Health: Settings > Calendar Integration > iCal Feed URL.",
   }
 }
@@ -43,7 +45,7 @@ function urlHints(people: PeopleWords): Record<string, string> {
 // calendar sync; this only says what the feed shows and what changes if they
 // do. The reasoning is in outside_sessions.py.
 function initialsNote(people: PeopleWords): string {
-  return `This feed shows ${people.many} by their initials, so Pablo asks about every session. Showing full names in the calendar sync means fewer questions.`
+  return `This feed shows ${people.many} by their initials, so Pablo asks about every ${sessionWords(people.term).one}. Showing full names in the calendar sync means fewer questions.`
 }
 
 export function IntegrationSettings() {

@@ -14,6 +14,7 @@
  */
 
 import { buildApiUrl } from "@/lib/api/client"
+import type { PeopleTerm } from "@/lib/peopleTerm"
 
 /** Mirrors the backend's practice resolution response. */
 export interface PortalPracticeResolution {
@@ -27,6 +28,8 @@ export interface PortalPracticeResolution {
   captcha_site_key?: string | null
   /** Where the practice's "Book a session" link goes, when it shows one in the portal. */
   booking_url?: string | null
+  /** The practice's default word, which also says "session" or "appointment". */
+  people_term?: PeopleTerm
 }
 
 export type ResolvePracticeResult = { ok: true; data: PortalPracticeResolution } | { ok: false }

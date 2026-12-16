@@ -49,6 +49,7 @@ export const SECTION_SUBFIELDS: Record<string, SubFieldDef[]> = {
     { key: "interventions_used", label: "Interventions Used", type: "list" },
     { key: "homework_assignments", label: "Homework Assignments", type: "list" },
     { key: "next_steps", label: "Next Steps", type: "list" },
+    // session-term-ok: the built-in SOAP template's field name, stored with the note
     { key: "next_session", label: "Next Session", type: "text" },
   ],
 }
@@ -182,6 +183,7 @@ export function structuredToNarrative(state: StructuredEditState) {
       formatListField("Interventions Used", p.interventions_used),
       formatListField("Homework Assignments", p.homework_assignments),
       formatListField("Next Steps", p.next_steps),
+      // session-term-ok: matches the backend's to_narrative() label, parsed back below
       formatField("Next Session", p.next_session),
     ]),
   }

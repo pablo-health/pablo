@@ -6,6 +6,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAudioRetention, useAudioRetentionSetting } from "@/hooks/useAudioRetention"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { ApiError } from "@/lib/api/client"
 import {
   AUDIO_RETENTION_DEFAULT_DAYS,
@@ -50,6 +51,7 @@ function RetentionForm({ savedDays: initialSaved }: { savedDays: number }) {
   const [showSaved, setShowSaved] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const mutation = useAudioRetention()
+  const visit = useSessionWords()
 
   const days = choice === "on_signing" ? AUDIO_RETENTION_ON_SIGNING : Number(daysText)
   const daysValid =
@@ -80,7 +82,7 @@ function RetentionForm({ savedDays: initialSaved }: { savedDays: number }) {
   return (
     <div className="space-y-4">
       <fieldset className="space-y-3" disabled={isSaving}>
-        <legend className="sr-only">When session audio is deleted</legend>
+        <legend className="sr-only">When {visit.one} audio is deleted</legend>
         <label className="flex items-center gap-2 text-sm text-neutral-900">
           <input
             type="radio"
@@ -105,7 +107,7 @@ function RetentionForm({ savedDays: initialSaved }: { savedDays: number }) {
           <Input
             type="number"
             inputMode="numeric"
-            aria-label="Days to keep session audio"
+            aria-label={`Days to keep ${visit.one} audio`}
             min={AUDIO_RETENTION_MIN_DAYS}
             max={AUDIO_RETENTION_MAX_DAYS}
             value={daysText}
@@ -115,7 +117,7 @@ function RetentionForm({ savedDays: initialSaved }: { savedDays: number }) {
             }}
             className="w-24"
           />
-          <span>days after the session</span>
+          <span>days after the {visit.one}</span>
         </div>
       </fieldset>
 

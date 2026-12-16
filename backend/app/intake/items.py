@@ -65,11 +65,17 @@ ITEM_TYPES: tuple[str, ...] = (
     "consent_document",
     "insurance_card",
     "document_request",
+    "payment_method",
+    "good_faith_estimate",
 )
 
 #: Items that show text and collect nothing. They are never required, are
 #: excluded from completion, and nothing may branch on them.
 DISPLAY_ONLY_ITEM_TYPES = DISPLAY_ONLY_TARGETS
+
+#: Items publishing never marks required. The estimate page is shown only when the client
+#: pays for themselves and an estimate can be priced; otherwise the clinician drafts one.
+NEVER_REQUIRED_ITEM_TYPES: frozenset[str] = DISPLAY_ONLY_ITEM_TYPES | {"good_faith_estimate"}
 
 #: Items a practice writes the question for, and so may not publish without
 #: one.
@@ -188,11 +194,19 @@ class _NoConfig(_BaseConfig):
 
     ``demographics`` asks the chart's own identity fields, ``reason`` asks
     what brings the patient in, ``emergency_contact`` and ``guardian`` ask
-    their standard blocks. There is nothing to configure, which is why they
-    share one member.
+    their standard blocks. ``payment_method`` asks insurance or self-pay, and
+    ``good_faith_estimate`` is the estimate page a self-pay client signs.
+    There is nothing to configure, which is why they share one member.
     """
 
-    item_type: Literal["demographics", "reason", "emergency_contact", "guardian"]
+    item_type: Literal[
+        "demographics",
+        "reason",
+        "emergency_contact",
+        "guardian",
+        "payment_method",
+        "good_faith_estimate",
+    ]
 
 
 class SectionConfig(_BaseConfig):
@@ -688,6 +702,7 @@ __all__ = [
     "ITEM_TYPES",
     "LABEL_MAX_LEN",
     "LABEL_REQUIRED_ITEM_TYPES",
+    "NEVER_REQUIRED_ITEM_TYPES",
     "RESTRICTED_INSTRUMENTS",
     "SELF_REPORT_INSTRUMENTS",
     "UPLOAD_MIME_TYPES",

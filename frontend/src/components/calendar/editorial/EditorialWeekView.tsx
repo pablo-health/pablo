@@ -5,9 +5,10 @@
 import { useEffect, useMemo, useRef } from "react"
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react"
 import { format, isSameDay, isToday, startOfDay } from "date-fns"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import type { AppointmentResponse } from "@/types/scheduling"
 import type { AvailabilityRule } from "@/types/availability"
-import { summarize } from "@/components/settings/AvailabilitySettings"
+import { summarize } from "@/components/settings/availabilitySummary"
 import {
   EditorialEventCard,
   EVENT_COMPACT_PX,
@@ -196,6 +197,7 @@ function DayHeaderRow({
   configured: boolean
   selection?: DayRangeHandlers
 }) {
+  const visit = useSessionWords()
   return (
     <div
       className="flex select-none border-b"
@@ -265,7 +267,7 @@ function DayHeaderRow({
                     color: "var(--ed-ink-muted)",
                   }}
                 >
-                  {summarize(blockRule)}
+                  {summarize(blockRule, visit)}
                 </span>
               )}
             </div>
@@ -346,6 +348,7 @@ function DayColumn({
   timeZone?: string
   groups?: GroupLayer
 }) {
+  const visit = useSessionWords()
   const today = isToday(day)
   const totalHeight = rowHeightPx * (dayEnd - dayStart)
   const startOffsetMin = dayStart * 60
@@ -361,7 +364,7 @@ function DayColumn({
   }
 
   const inForceLabel = working
-    ? rulesInForceForDate(availabilityRules, day).map(summarize).filter(Boolean).join(" · ")
+    ? rulesInForceForDate(availabilityRules, day).map((rule) => summarize(rule, visit)).filter(Boolean).join(" · ")
     : ""
 
   return (

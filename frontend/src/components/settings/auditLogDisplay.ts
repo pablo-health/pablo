@@ -137,8 +137,11 @@ const ACTIVITY_PHRASES: Record<string, string> = {
   patient_activity_viewed: "viewed record activity",
   chart_closed: "closed the chart",
   chart_reopened: "reopened the chart",
+  // session-term-ok: audit log wording keeps "session" by spec
   session_viewed: "opened a session",
+  // session-term-ok: audit log wording keeps "session" by spec
   session_updated: "edited a session",
+  // session-term-ok: audit log wording keeps "session" by spec
   session_finalized: "finished a session",
   note_signed: "signed a note",
   note_addendum_added: "added an addendum",

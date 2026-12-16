@@ -11,7 +11,14 @@ import {
   type PeopleTermState,
 } from "@/lib/api/peopleTerm"
 import { queryKeys } from "@/lib/api/queryKeys"
-import { DEFAULT_PEOPLE_TERM, peopleWords, type PeopleTerm, type PeopleWords } from "@/lib/peopleTerm"
+import {
+  DEFAULT_PEOPLE_TERM,
+  peopleWords,
+  sessionWords,
+  type PeopleTerm,
+  type PeopleWords,
+  type SessionWords,
+} from "@/lib/peopleTerm"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
 
 export const PEOPLE_TERM_QUERY_KEY = ["user", "people-term"] as const
@@ -49,6 +56,12 @@ export function PeopleTermProvider({
  */
 export function usePeopleTerm(): PeopleWords {
   return useContext(PeopleTermContext)
+}
+
+/** The word for a visit, from the same term: "session(s)" for clients, "appointment(s)" for patients. */
+export function useSessionWords(): SessionWords {
+  const { term } = useContext(PeopleTermContext)
+  return useMemo(() => sessionWords(term), [term])
 }
 
 /** The word, what decided it, and who may change the practice default. */

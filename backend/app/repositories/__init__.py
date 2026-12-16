@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from ..diagnostics.definition_provider import DbDefinitionProvider
+    from ..practice_locations.repository import PracticeLocationRepository
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
     from ..scheduling_engine.repositories.availability_rule import AvailabilityRuleRepository
@@ -301,6 +302,13 @@ def get_appointment_type_repository() -> AppointmentTypeRepository:
     from .postgres.appointment_type import PostgresAppointmentTypeRepository
 
     return PostgresAppointmentTypeRepository(_get_pg_session())
+
+
+def get_practice_location_repository() -> PracticeLocationRepository:
+    """Get the practice's office repository."""
+    from ..practice_locations.postgres import PostgresPracticeLocationRepository
+
+    return PostgresPracticeLocationRepository(_get_pg_session())
 
 
 def get_google_calendar_token_repository() -> GoogleCalendarTokenRepository:
@@ -669,6 +677,7 @@ __all__ = [
     "get_patient_repository",
     "get_patient_source_mapping_repository",
     "get_payer_repository",
+    "get_practice_location_repository",
     "get_practice_note_type_repository",
     "get_refill_request_repository",
     "get_session_dictation_repository",
