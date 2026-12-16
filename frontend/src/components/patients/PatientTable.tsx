@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/table"
 import { usePatientList } from "@/hooks/usePatients"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import type { PatientResponse } from "@/types/patients"
 import { PatientForm } from "./PatientForm"
 
@@ -35,6 +35,7 @@ function useDebounce<T>(value: T, delay: number): T {
 export function PatientTable() {
   const router = useRouter()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { readOnly } = useReadOnlyMode()
   const [searchTerm, setSearchTerm] = useState("")
   const [formDialogOpen, setFormDialogOpen] = useState(false)
@@ -147,8 +148,8 @@ export function PatientTable() {
                     <TableHead>Email</TableHead>
                     <TableHead>Phone</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Sessions</TableHead>
-                    <TableHead>Next Session</TableHead>
+                    <TableHead>{visit.Many}</TableHead>
+                    <TableHead>Next {visit.One}</TableHead>
                     {!readOnly && (
                       <TableHead className="text-right">Actions</TableHead>
                     )}

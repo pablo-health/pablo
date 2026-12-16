@@ -14,8 +14,10 @@ import {
 } from "lucide-react"
 import { downloadPatientExport } from "@/lib/api/patients"
 import type { PatientExportFormat } from "@/lib/api/patients"
+import type { SessionWords } from "@/lib/peopleTerm"
 import { saveFile } from "@/lib/saveFile"
 import { Button } from "@/components/ui/button"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 interface PatientExportProps {
   patientId: string
@@ -49,14 +51,16 @@ export function exportSummary(
   patientName: string,
   includeTranscripts: boolean,
   includePsychotherapyNotes: boolean,
+  visit: SessionWords,
 ): string {
-  const contents = ["details", "sessions", "notes"]
-  if (includeTranscripts) contents.push("session transcripts")
+  const contents = ["details", visit.many, "notes"]
+  if (includeTranscripts) contents.push(`${visit.one} transcripts`)
   const yours = includePsychotherapyNotes ? ", plus your psychotherapy notes" : ""
   return `The ${FORMAT_LABEL[format]} will include ${patientName}'s ${joinList(contents)}${yours}.`
 }
 
 export function PatientExport({ patientId, patientName }: PatientExportProps) {
+  const visit = useSessionWords()
   const [isOpen, setIsOpen] = useState(false)
   const [step, setStep] = useState<DialogStep>("format")
   const [selectedFormat, setSelectedFormat] = useState<PatientExportFormat>("zip")
@@ -203,7 +207,7 @@ export function PatientExport({ patientId, patientName }: PatientExportProps) {
                         checked={includeTranscripts}
                         onChange={(e) => setIncludeTranscripts(e.target.checked)}
                       />
-                      <span>Include session transcripts</span>
+                      <span>Include {visit.one} transcripts</span>
                     </label>
                     <label
                       htmlFor="patient-export-include-psychotherapy-notes"
@@ -232,6 +236,7 @@ export function PatientExport({ patientId, patientName }: PatientExportProps) {
                       patientName,
                       includeTranscripts,
                       includePsychotherapyNotes,
+                      visit,
                     )}
                   </p>
                   {exportFailed && (

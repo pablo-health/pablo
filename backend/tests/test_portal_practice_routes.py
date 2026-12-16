@@ -249,11 +249,26 @@ def test_resolve_returns_the_slug_the_name_and_the_captcha_key_only(
         "captcha_site_key": None,
         # Off until the practice turns its "Book a session" link on.
         "booking_url": None,
+        # No practice default set, so the portal says sessions.
+        "people_term": "clients",
     }
     raw = response.text
     assert PRACTICE_ID not in raw
     assert "schema_name" not in raw
     assert f"practice_{PRACTICE_ID}" not in raw
+
+
+def test_resolve_carries_the_practice_default_word(
+    client: TestClient, fake_db: _FakeSession
+) -> None:
+    """A practice that says patients gets a portal that says appointments."""
+    fake_db.slugs["example-therapy"] = _slug_row("example-therapy")
+    fake_db.practices[PRACTICE_ID].people_term = "patients"
+
+    response = client.get(RESOLVE_URL.format(slug="example-therapy"))
+
+    assert response.status_code == 200
+    assert response.json()["people_term"] == "patients"
 
 
 def test_resolve_does_not_say_whether_a_practice_turned_the_portal_off(

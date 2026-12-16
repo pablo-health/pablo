@@ -42,8 +42,8 @@ vi.mock("@/lib/featureGates", () => ({
   useSettledFeature: (name: string | undefined) => (name ? features.credentialing : true),
 }))
 vi.mock("@/hooks/usePeopleTerm", async () => {
-  const { peopleWords } = await import("@/lib/peopleTerm")
-  return { usePeopleTerm: () => peopleWords("clients") }
+  const { peopleWords, sessionWords } = await import("@/lib/peopleTerm")
+  return { usePeopleTerm: () => peopleWords("clients"), useSessionWords: () => sessionWords("clients") }
 })
 
 const filesClaims = vi.hoisted(() => ({ value: true as boolean | undefined }))

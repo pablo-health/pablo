@@ -59,6 +59,7 @@ from .repositories import get_practice_note_type_repository
 from .routes import (
     admin,
     admin_pentest,
+    appointment_types,
     auth,
     away_periods,
     billing_export,
@@ -136,6 +137,7 @@ from .routes import (
     practice_domains,
     practice_hold,
     practice_invites,
+    practice_locations,
     practice_members,
     practice_overview,
     public_booking,
@@ -387,6 +389,7 @@ app.include_router(patient_preferences.router)
 app.include_router(patient_problems.router)
 app.include_router(patient_chart_history.router)
 app.include_router(practice_billing.router)
+app.include_router(practice_locations.router)
 app.include_router(practice_domains.router)
 app.include_router(practice_admins.router)
 app.include_router(practice_members.router)
@@ -424,6 +427,7 @@ app.include_router(practice_balances.router)
 app.include_router(billing_export.router)
 app.include_router(billing_report.router)
 app.include_router(scheduling.router)
+app.include_router(appointment_types.router)
 
 
 def portal_module_routers(modules: Iterable[str]) -> list[APIRouter]:

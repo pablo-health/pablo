@@ -26,12 +26,12 @@ Bug classes these cover:
 from __future__ import annotations
 
 import pytest
-from app.models.scheduling import (
+from app.models.appointment_types import (
     CreateAppointmentTypeRequest,
     UpdateAppointmentTypeRequest,
 )
 from app.repositories.postgres.appointment_type import _SCHEDULING_FIELDS
-from app.routes.scheduling import _ensure_default_appointment_types
+from app.routes._seed_appointment_types import ensure_default_appointment_types
 from app.scheduling_engine.models.appointment_type import SEED_APPOINTMENT_TYPES, AppointmentType
 from app.scheduling_engine.repositories.appointment_type import (
     InMemoryAppointmentTypeRepository,
@@ -70,7 +70,7 @@ class TestNothingChoosesACode:
     def test_a_brand_new_practice_gets_types_with_no_codes(self) -> None:
         repo = InMemoryAppointmentTypeRepository()
 
-        created, _ = _ensure_default_appointment_types(repo, "u1")
+        created, _ = ensure_default_appointment_types(repo, "u1")
 
         assert created
         assert all(t.cpt is None for t in created)

@@ -23,6 +23,7 @@ import {
 import { formatTime } from "@/lib/dates"
 import { cn } from "@/lib/utils"
 import type { AttendanceStatus } from "@/types/groups"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 const PILLS: { status: AttendanceStatus; label: string }[] = [
   { status: "present", label: "Present" },
@@ -40,12 +41,13 @@ interface Props {
 
 export function GroupSessionRun({ groupId, sessionId }: Props) {
   const { data: run, isLoading, isError } = useGroupSession(groupId, sessionId)
+  const visit = useSessionWords()
   const change = useChangeGroupSession(groupId, sessionId)
   const [asked, setAsked] = useState<Set<string>>(new Set())
 
-  if (isLoading) return <PabloSpinner label="Loading the session" />
+  if (isLoading) return <PabloSpinner label={`Loading the ${visit.one}`} />
   if (isError || !run) {
-    return <p className="text-sm text-neutral-700">This session could not be loaded.</p>
+    return <p className="text-sm text-neutral-700">This {visit.one} could not be loaded.</p>
   }
 
   const open = run.status === "scheduled" || run.status === "in_progress"
@@ -77,7 +79,7 @@ export function GroupSessionRun({ groupId, sessionId }: Props) {
 
       {waiting.length > 0 && (
         <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-neutral-900">
-          Mark {waiting.map((m) => m.name).join(", ")} to end the session.
+          Mark {waiting.map((m) => m.name).join(", ")} to end the {visit.one}.
         </p>
       )}
 
@@ -127,17 +129,18 @@ function PrimaryAction({
   onStart: () => void
   onEnd: () => void
 }) {
+  const visit = useSessionWords()
   if (run.status === "scheduled") {
     return (
       <Button className={TALL} disabled={busy} onClick={onStart}>
-        Start session
+        Start {visit.one}
       </Button>
     )
   }
   if (run.status === "in_progress") {
     return (
       <Button className={TALL} disabled={busy} onClick={onEnd}>
-        End session
+        End {visit.one}
       </Button>
     )
   }
@@ -148,7 +151,7 @@ function PrimaryAction({
       </Button>
     )
   }
-  return <p className="text-sm text-neutral-600">This session was cancelled.</p>
+  return <p className="text-sm text-neutral-600">This {visit.one} was cancelled.</p>
 }
 
 function MemberRow({

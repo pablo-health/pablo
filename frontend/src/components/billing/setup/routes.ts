@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-import type { PeopleWords } from "@/lib/peopleTerm"
+import { sessionWords, type PeopleWords, type SessionWords } from "@/lib/peopleTerm"
 
 /**
  * Every step this wizard can show.
@@ -118,11 +118,13 @@ const PLAN_STEP: SetupStep = {
  * need the same facts about who you are and what you charge. That shared spine
  * is why this is one wizard rather than two that happen to sit near each other.
  */
-const PRACTICE_STEPS: readonly SetupStep[] = [
-  { id: "identity", label: "Practice identity", caption: "Pablo keeps the paperwork straight." },
-  { id: "contact", label: "Billing contact", caption: "So billing messages reach the right place." },
-  { id: "rates", label: "Your rates", caption: "What a session is worth, in one place." },
-]
+function practiceSteps(visit: SessionWords): SetupStep[] {
+  return [
+    { id: "identity", label: "Practice identity", caption: "Pablo keeps the paperwork straight." },
+    { id: "contact", label: "Billing contact", caption: "So billing messages reach the right place." },
+    { id: "rates", label: "Your rates", caption: `What ${visit.aOne} is worth, in one place.` },
+  ]
+}
 
 //: Every branch ends somewhere it says what happens next, rather than stopping.
 const DONE_STEP: SetupStep = {
@@ -139,11 +141,11 @@ const DONE_STEP: SetupStep = {
  * the rates are in hand would be asking her to set up a till before she has
  * decided what anything costs.
  */
-function paymentsStep(people: PeopleWords): SetupStep {
+function paymentsStep(people: PeopleWords, visit: SessionWords): SetupStep {
   return {
     id: "payments",
     label: "Card payments",
-    caption: `Charge a ${people.one}'s card after the session.`,
+    caption: `Charge a ${people.one}'s card after the ${visit.one}.`,
   }
 }
 
@@ -214,12 +216,13 @@ export function stepsForState(
 ): readonly SetupStep[] {
   if (state === null) return [ROUTE_STEP]
 
-  const steps: SetupStep[] = [ROUTE_STEP, PLAN_STEP, LOOKUP_STEP, ...PRACTICE_STEPS]
+  const visit = sessionWords(people.term)
+  const steps: SetupStep[] = [ROUTE_STEP, PLAN_STEP, LOOKUP_STEP, ...practiceSteps(visit)]
 
   // Only when she asked, and only where a deployment can actually deliver it.
   // The caller resolves both — see `wantsCardPayments` in GetPaidWizard, which
   // is already false wherever `HAS_PAYMENTS_SETUP` is.
-  if (wantsCardPayments) steps.push(paymentsStep(people))
+  if (wantsCardPayments) steps.push(paymentsStep(people, visit))
   // Which payers she can bill is a question for someone who bills insurers
   // herself, or is about to. It is never asked because she is on a platform:
   // the platform's payers are the platform's business.

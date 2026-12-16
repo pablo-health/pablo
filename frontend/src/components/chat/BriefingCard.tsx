@@ -29,6 +29,8 @@ import type {
   SourceSelection,
 } from "@/lib/chat/types"
 import { formatDate } from "@/lib/dates"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
+import type { SessionWords } from "@/lib/peopleTerm"
 
 function formatLatestDate(iso: string | undefined | null): string | null {
   if (!iso || Number.isNaN(new Date(iso).getTime())) return null
@@ -53,6 +55,7 @@ function progressLimit(selection: SourceSelection): number | null {
 function phraseForSource(
   entry: ManifestIncludedEntry,
   selection: SourceSelection,
+  visit: SessionWords,
 ): string | null {
   if ((entry.row_count ?? 0) === 0 && entry.source_key !== "pasted_text") {
     // Spec §13.4: omit empty sources — never say "no safety plan."
@@ -84,7 +87,7 @@ function phraseForSource(
       return lastDate ? `${stem} (last from ${lastDate})` : stem
     }
     case "progress_notes_explicit":
-      return "the session notes you pinned"
+      return `the ${visit.one} notes you pinned`
     case "patient_documents": {
       const n = entry.row_count ?? 0
       if (n <= 0) return null
@@ -102,11 +105,12 @@ function phraseForSource(
 function buildPhrases(
   manifest: ContextManifest | undefined,
   selection: SourceSelection,
+  visit: SessionWords,
 ): string[] {
   if (!manifest) return []
   const phrases: string[] = []
   for (const entry of manifest.sources_included) {
-    const phrase = phraseForSource(entry, selection)
+    const phrase = phraseForSource(entry, selection, visit)
     if (phrase) phrases.push(phrase)
   }
   return phrases
@@ -144,6 +148,7 @@ export function BriefingCard({
   className,
 }: BriefingCardProps) {
   const patientQ = usePatient(patientId)
+  const visit = useSessionWords()
 
   // The selection dict is stable from the caller's POV but its JSON
   // form keys the query so a chip-rail toggle re-fetches the preview.
@@ -164,12 +169,12 @@ export function BriefingCard({
   const manifest = previewQ.data?.manifest
 
   const sentence = useMemo(() => {
-    const parts = buildPhrases(manifest, selection)
+    const parts = buildPhrases(manifest, selection, visit)
     if (parts.length === 0) {
       return `I'm ready to chat about ${firstName}.`
     }
     return `I'm reading ${firstName}'s ${joinWithOxfordAnd(parts)}.`
-  }, [firstName, manifest, selection])
+  }, [firstName, manifest, selection, visit])
 
   return (
     <div

@@ -9,7 +9,7 @@
  */
 
 import { formatCents } from "@/lib/money"
-import type { PeopleWords } from "@/lib/peopleTerm"
+import { sessionWords, type PeopleWords } from "@/lib/peopleTerm"
 import type {
   CardOnFileResponse,
   ChargeKind,
@@ -102,7 +102,7 @@ export function formatChargeDate(value: string): string {
  */
 function chargeKindLabels(people: PeopleWords): Record<ChargeKind, string> {
   return {
-    session: "Session charge",
+    session: `${sessionWords(people.term).One} charge`,
     copay: "Copay",
     payment: "Payment",
     patient_resp: `${people.One} responsibility`,

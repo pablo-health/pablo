@@ -15,9 +15,10 @@ import {
   armNoHandoffFallback,
   clickThroughAnchor,
   legacyLaunchUri,
-  OPEN_PROMPT_HINT,
+  openPromptHint,
   takeOpenPromptHint,
 } from "@/lib/companionLaunch"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 interface StartSessionButtonProps {
   appointmentId: string
@@ -81,6 +82,7 @@ export function StartSessionButton({
   patientId,
 }: StartSessionButtonProps) {
   // The prefetched intent, if any. `null` until the first hover/focus or click.
+  const visit = useSessionWords()
   const [intent, setIntent] = useState<ReadyIntent | null>(null)
   const [consent, setConsent] = useState<RecordingConsent | null>(null)
   // What the dialog is asking about; `null` while it is closed.
@@ -162,14 +164,14 @@ export function StartSessionButton({
     (intentId: string) => {
       clearFallback()
       setBusy(true)
-      if (takeOpenPromptHint()) showToast(OPEN_PROMPT_HINT, "info")
+      if (takeOpenPromptHint()) showToast(openPromptHint(visit), "info")
       cleanupRef.current = armNoHandoffFallback(() => {
         clickThroughAnchor(legacyLaunchUri(intentId))
         cleanupRef.current = null
         setBusy(false)
       })
     },
-    [clearFallback, showToast],
+    [clearFallback, showToast, visit],
   )
 
   const onClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -251,7 +253,7 @@ export function StartSessionButton({
           rel="noopener"
           onClick={onClick}
         >
-          Start session
+          Start {visit.one}
         </a>
       </Button>
       <RecordingConsentDialog

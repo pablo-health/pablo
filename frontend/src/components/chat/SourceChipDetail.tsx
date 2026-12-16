@@ -31,7 +31,7 @@ import type {
   SourceKey,
   SourceParams,
 } from "@/lib/chat/types"
-import { SOURCE_META, sourceDescription } from "@/lib/chat/sourceMeta"
+import { SOURCE_META, sourceDescription, sourceLabel } from "@/lib/chat/sourceMeta"
 
 import { SourceParamsEditor } from "./SourceParamsEditor"
 
@@ -91,7 +91,7 @@ export function SourceChipDetail({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <meta.icon className="size-4 text-neutral-600" />
-            {meta.label}
+            {sourceLabel(sourceKey, people)}
           </DialogTitle>
           <DialogDescription>{sourceDescription(sourceKey, people)}</DialogDescription>
         </DialogHeader>

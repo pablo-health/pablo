@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 import type { Group, GroupFields, GroupKind, GroupPlace } from "@/types/groups"
 import { KINDS, WEEKDAYS } from "./groupCopy"
 import { MemberPicker, type PickedMember } from "./MemberPicker"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 const GROUP_SERVICE_CODE = "90853"
 
@@ -78,6 +79,7 @@ export function GroupForm({
   onCancel?: () => void
 }) {
   const { data: types } = useAppointmentTypes()
+  const visit = useSessionWords()
   const [name, setName] = useState(group?.name ?? "")
   const [kind, setKind] = useState<GroupKind>(group?.kind ?? "therapy")
   const [weekday, setWeekday] = useState(group ? String(group.weekday) : "")
@@ -236,7 +238,7 @@ export function GroupForm({
           />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="group-fee">Fee per session</Label>
+          <Label htmlFor="group-fee">Fee per {visit.one}</Label>
           <Input
             id="group-fee"
             inputMode="decimal"

@@ -23,6 +23,7 @@ import { AttendanceShapes } from "./AttendanceShapes"
 import { GroupForm } from "./GroupForm"
 import { kindLabel, weeklyTime } from "./groupCopy"
 import { MemberPicker } from "./MemberPicker"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 /** Only the fields that changed, so an edit sends no more than it means. */
 export function changedFields(group: GroupDetail, fields: GroupFields): Partial<GroupFields> {
@@ -32,6 +33,7 @@ export function changedFields(group: GroupDetail, fields: GroupFields): Partial<
 }
 
 export function GroupHome({ group }: { group: GroupDetail }) {
+  const visit = useSessionWords()
   const [editing, setEditing] = useState(false)
   const update = useUpdateGroup(group.id)
   const end = useEndGroup(group.id)
@@ -83,7 +85,7 @@ export function GroupHome({ group }: { group: GroupDetail }) {
           <h1 className="text-3xl font-display font-semibold text-neutral-900">{group.name}</h1>
           <p className="mt-1 text-sm text-neutral-600">
             {kindLabel(group.kind)} · {weeklyTime(group)} · {group.duration_minutes} minutes ·{" "}
-            {place} · {formatCents(group.fee_cents)} a session
+            {place} · {formatCents(group.fee_cents)} {visit.aOne}
           </p>
           {leaders && <p className="text-sm text-neutral-600">Led by {leaders}</p>}
           {!active && <p className="mt-1 text-sm font-medium text-neutral-800">This group has ended.</p>}
@@ -97,7 +99,7 @@ export function GroupHome({ group }: { group: GroupDetail }) {
               variant="outline"
               disabled={end.isPending}
               onClick={() => {
-                if (window.confirm(`End ${group.name}? It will have no more sessions.`)) {
+                if (window.confirm(`End ${group.name}? It will have no more ${visit.many}.`)) {
                   void run(() => end.mutateAsync())
                 }
               }}
@@ -193,10 +195,10 @@ export function GroupHome({ group }: { group: GroupDetail }) {
 
       <section className="card space-y-3" aria-labelledby="group-past">
         <h2 id="group-past" className="text-lg font-semibold text-neutral-900">
-          Past sessions
+          Past {visit.many}
         </h2>
         {group.past_sessions.length === 0 ? (
-          <p className="text-sm text-neutral-600">No sessions yet.</p>
+          <p className="text-sm text-neutral-600">No {visit.many} yet.</p>
         ) : (
           <ul className="space-y-1 text-sm text-neutral-800">
             {group.past_sessions.map((s) => (

@@ -160,6 +160,19 @@ class TestTheMessage:
         # No portal, no portal line.
         assert "portal" not in message.text
 
+    def test_a_practice_that_says_patients_says_appointment(self) -> None:
+        message = compose(
+            _appointment(),
+            to=CLIENT_EMAIL,
+            link=DOXY_SENT,
+            practice=PracticeFacts(sends_link=True, name=PRACTICE_NAME, visit="appointment"),
+            tz=EASTERN,
+            changed=True,
+        )
+
+        assert message.subject == f"Your video appointment with {PRACTICE_NAME} has changed"
+        assert message.text.startswith(f"Your video appointment with {PRACTICE_NAME} is now on")
+
     def test_the_time_is_the_practice_s_own(self) -> None:
         start = datetime(2026, 7, 1, 13, 5, tzinfo=UTC)
 
@@ -585,3 +598,46 @@ class TestTheLateMeetRead:
         assert f"Join here: {MEET_LINK}" in message.text
         assert schemas == ["practice_late"]
         assert repo.get(appt.id, appt.user_id).client_link_notice is not None  # type: ignore[union-attr]
+
+
+class _PracticeOnlySession:
+    """A standalone session that knows one practice row and nothing else."""
+
+    def __init__(self, people_term: str | None) -> None:
+        self.people_term = people_term
+
+    def get(self, model: type, key: str) -> Any:
+        from app.db.platform_models import PracticeRow
+
+        assert model is PracticeRow
+        return PracticeRow(id=key, name=PRACTICE_NAME, people_term=self.people_term)
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("people_term", "visit"),
+    [("patients", "appointment"), ("clients", "session"), (None, "session")],
+)
+def test_the_practice_s_word_names_the_visit(
+    monkeypatch: pytest.MonkeyPatch, people_term: str | None, visit: str
+) -> None:
+    from app import db
+    from app.portal import client_sender, hosted
+    from app.portal.delivery import ClientSender
+    from app.services import client_video_link_notice, telehealth
+
+    monkeypatch.setattr(db, "create_standalone_session", lambda: _PracticeOnlySession(people_term))
+    monkeypatch.setattr(telehealth, "practice_sends_client_video_link", lambda _s, _p: True)
+    monkeypatch.setattr(hosted, "practice_slug", lambda _s, _p: None)
+    monkeypatch.setattr(
+        client_sender,
+        "resolve_client_sender",
+        lambda _p: ClientSender(from_name=PRACTICE_NAME, from_address=None, reply_to=None),
+    )
+
+    facts = client_video_link_notice.read_practice_facts("practice-1")
+
+    assert facts is not None
+    assert facts.visit == visit

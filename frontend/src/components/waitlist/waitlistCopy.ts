@@ -98,6 +98,7 @@ export const OPEN_LIST = "Open the waitlist"
 export const DAYS_LEGEND = "Days"
 export const TIMES_LEGEND = "Time of day"
 export const MODALITY_LEGEND = "Format"
+// session-term-ok: the therapy format (individual, couples, group); "Appointment type" is another setting
 export const SESSION_TYPE_LABEL = "Session type"
 export const ANY_SESSION_TYPE = "No preference"
 export const DAYS_REQUIRED = "Choose at least one day."

@@ -176,6 +176,7 @@ export async function syncAuthTick(
     try {
       await fetch("/api/logout")
     } catch (err) {
+      // session-term-ok: developer log, the sign-in session
       console.warn("Session cookie clear failed:", err)
     }
     return
@@ -188,6 +189,7 @@ export async function syncAuthTick(
     // The SDK restored a session but can't mint a token — the refresh token
     // is expired or revoked. Drop the stale record so the next sign-in
     // starts clean instead of wedging the boot.
+    // session-term-ok: developer log, the sign-in session
     console.warn("Firebase token refresh failed; clearing stale session:", err)
     setUser(null)
     await clearStaleSession(auth)
@@ -197,6 +199,7 @@ export async function syncAuthTick(
   // /api/login refuses a sync without the refresh token, so a restored
   // session that has none is treated as expired.
   if (!firebaseUser.refreshToken) {
+    // session-term-ok: developer log, the sign-in session
     console.warn("Restored session has no refresh token; clearing it")
     setUser(null)
     await clearStaleSession(auth)
@@ -215,6 +218,7 @@ export async function syncAuthTick(
       "/api/login",
     )
   } catch (err) {
+    // session-term-ok: developer log, the sign-in session
     console.warn("Session cookie sync failed; will retry on next token change:", err)
   }
   setUser(toAuthUser(firebaseUser))

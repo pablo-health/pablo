@@ -26,10 +26,13 @@ import { Loader2, AlertCircle, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useSession, useSessionProcessing } from "@/hooks/useSessions"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
+import { sayPeople } from "@/lib/peopleTerm"
 
 // ---------------------------------------------------------------------------
 // Rotating copy — warm, clinically literate, never cheesy.
 // Each line is a brief moment of reassurance while the note is being drafted.
+// Rendered through sayPeople, so {session} takes the practice's word.
 // ---------------------------------------------------------------------------
 const PROCESSING_LINES = [
   "Reading between the lines…",
@@ -37,10 +40,10 @@ const PROCESSING_LINES = [
   "Good notes are the difference between remembering and reconstructing.",
   "Listening for what matters most…",
   "Drafting something you'll only need to glance at.",
-  "Finding the signal in the session…",
+  "Finding the signal in the {session}…",
   "Clinical detail takes a moment to get right.",
   "Translating conversation into documentation…",
-  "Holding the whole session in mind at once.",
+  "Holding the whole {session} in mind at once.",
   "Almost there — careful work takes a little time.",
   "Turning your transcript into a note worth keeping.",
   "Picking up every thread before the draft begins.",
@@ -80,6 +83,8 @@ export function SessionGeneratingOverlay({
   className,
 }: SessionGeneratingOverlayProps) {
   const router = useRouter()
+  const people = usePeopleTerm()
+  const visit = useSessionWords()
   const [copyIndex, setCopyIndex] = useState(0)
 
   // Rotate the encouraging copy, respecting prefers-reduced-motion.
@@ -205,7 +210,7 @@ export function SessionGeneratingOverlay({
                   router.push(`/dashboard/sessions/${session.id}`)
                 }}
               >
-                View session
+                View {visit.one}
               </Button>
             )}
           </div>
@@ -221,7 +226,7 @@ export function SessionGeneratingOverlay({
               className="text-sm text-neutral-600 transition-opacity duration-500"
               aria-live="off"
             >
-              {PROCESSING_LINES[copyIndex]}
+              {sayPeople(PROCESSING_LINES[copyIndex], people)}
             </p>
           </div>
           <Loader2

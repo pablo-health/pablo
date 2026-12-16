@@ -3,7 +3,7 @@
 "use client"
 
 import { Checkbox } from "@/components/ui/checkbox"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { usePreferences } from "@/hooks/usePreferences"
 import { useSettingsPreferences, useSettingsUserStatus } from "./useSettingsPreferences"
 
@@ -29,10 +29,11 @@ export function useBooksSessionsNamedInTitle(): boolean | undefined {
  */
 export function NameBookingSetting() {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { preferences, save, isSaving } = useSettingsPreferences()
   const books = useBooksSessionsNamedInTitle()
   if (!preferences || books === undefined) return null
-  const label = `Add sessions that show a ${people.one}’s full name`
+  const label = `Add ${visit.many} that show a ${people.one}’s full name`
 
   return (
     <label className="flex cursor-pointer items-start gap-3">

@@ -10,6 +10,7 @@
  * `/launch/[intentId]` fallback fires. See docs/url-scheme.md and
  * docs/design/companion-thin-client.md.
  */
+import type { SessionWords } from "@/lib/peopleTerm"
 
 /**
  * Legacy custom-scheme launch URI carrying a launch intent. The companion
@@ -92,8 +93,9 @@ export function armNoHandoffFallback(
 
 const OPEN_PROMPT_HINT_KEY = "pablo.companion.openPromptHintSeen"
 
-export const OPEN_PROMPT_HINT =
-  "If your browser asks to open Pablo, choose Always allow so Start session goes straight to the app."
+export function openPromptHint(visit: SessionWords): string {
+  return `If your browser asks to open Pablo, choose Always allow so Start ${visit.one} goes straight to the app.`
+}
 
 /**
  * Chromium browsers on Windows ask "Open Pablo?" on every handoff until the
