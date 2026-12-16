@@ -63,6 +63,7 @@ from ..models.good_faith_estimate import (
 )
 from ..permissions.clinician_roles import ClinicianAction, for_client, only_rate_visible
 from ..portal.clinicians import primary_clinician_id
+from ..portal.portal_settings import portal_enabled_for_schema
 from ..repositories import (
     get_clinician_profile_repository,
     get_patient_repository,
@@ -348,7 +349,8 @@ def issue_estimate(
 ) -> Response:
     """Issue a draft: the PDF is rendered, stored on the client record and returned.
 
-    With the portal on, the client reads it there; otherwise the clinician hands it over.
+    Where the practice offers the portal, the client reads it there; otherwise the clinician
+    hands it over.
     """
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
     for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
@@ -386,7 +388,7 @@ def issue_estimate(
             provider=provider_snapshot(block),
             tax_id=tax_id,
             issued_by=user.id,
-            delivered_via="portal" if settings.enable_patient_portal else "clinician",
+            delivered_via="portal" if _portal_offered(settings, tenant) else "clinician",
             signature_id=None,
             store_pdf=store,
             now=now,
@@ -623,6 +625,13 @@ def provider_snapshot(block: ProviderBlock) -> dict[str, object]:
     snapshot["name"] = block.practice_name or block.clinician_name
     snapshot["npi"] = block.practice_npi or block.clinician_npi
     return snapshot
+
+
+def _portal_offered(settings: Settings, tenant: TenantContext) -> bool:
+    """The deployment serves the portal and this practice offers it to its clients."""
+    return settings.enable_patient_portal and portal_enabled_for_schema(
+        str(tenant.practice_schema or "")
+    )
 
 
 def _rendering_clinician(

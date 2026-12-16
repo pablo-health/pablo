@@ -45,10 +45,11 @@ def draft_for_clinician(schema: str, user_id: str, now: datetime) -> int:
     """One clinician's sweep in their own session; returns how many drafts it made."""
     with tenant_db_session(schema, user_id) as session:
         users = PostgresUserRepository(session)
-        created = draft_due_estimates(
+        # Re-issues first: one the sweep would also draft for a re-booking then holds it.
+        created = reconcile_all(session, now=now, tz=_practice_timezone(users, user_id))
+        created += draft_due_estimates(
             session, now=now, tz_for=lambda uid: _practice_timezone(users, uid)
         )
-        created += reconcile_all(session, now=now, tz=_practice_timezone(users, user_id))
         session.commit()
     return len(created)
 

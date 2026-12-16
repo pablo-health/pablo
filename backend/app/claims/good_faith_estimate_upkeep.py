@@ -12,8 +12,9 @@ nothing.
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -25,7 +26,7 @@ from ..repositories.postgres.appointment_type import PostgresAppointmentTypeRepo
 from ..repositories.postgres.patient_payment import PostgresPatientPaymentRepository
 from ..scheduling_engine.services.business_days import add_business_days, local_date
 from .good_faith_estimate import Quote, twelve_months_from
-from .good_faith_estimate_records import _booked_by_series, _quote
+from .good_faith_estimate_records import _booked_by_series, _quote, readable_here
 
 if TYPE_CHECKING:
     from datetime import tzinfo
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from ..models.payments import PatientCharge
+    from ..scheduling_engine.models.appointment import Appointment
 
 #: An issued estimate whose period ends this close, with visits after it, is renewed.
 RENEWAL_WINDOW = timedelta(days=30)
@@ -41,52 +43,99 @@ RENEWAL_WINDOW = timedelta(days=30)
 REISSUE_BUSINESS_DAYS = 3
 
 
+class _Series(NamedTuple):
+    key: str  # clinician and type: a series re-booked under them is still the same service
+    quote: Quote
+    rule: str | None
+    until: datetime  # its last booked visit
+
+
+def _key(user_id: str, type_id: str | None) -> str:
+    return f"{user_id}/{type_id or ''}"
+
+
+def _readable(types: PostgresAppointmentTypeRepository, key: str) -> bool:
+    user_id, type_id = key.split("/", 1)
+    return not type_id or types.get(type_id, user_id) is not None
+
+
+def _usual(booked: list[Appointment]) -> list[Appointment]:
+    """The series' visits of the type most carry, so one visit changed is not the series."""
+    counts = Counter(a.appointment_type_id for a in booked)
+    usual = max(reversed(list(counts)), key=counts.__getitem__)  # a tie goes to the later type
+    return [a for a in booked if a.appointment_type_id == usual]
+
+
 def _series(
     session: Session, patient_id: str, now: datetime, tz: tzinfo
-) -> list[tuple[Quote, str | None]]:
-    """Each booked series' quote (from its next visit, at today's fee) and its recurrence rule."""
+) -> tuple[list[_Series], bool]:
+    """Each booked series this session can price, and whether it could price them all.
+
+    Another clinician's type reads as missing here (:func:`readable_here`); that clinician's
+    own run sees their series.
+    """
     patient = session.get(PatientRow, patient_id)
     rate_cents = patient.rate_cents if patient is not None else None
     types = PostgresAppointmentTypeRepository(session)
-    found = []
+    found, every = [], True
     for booked in _booked_by_series(session, [patient_id], now).values():
-        quoted = _quote(types, booked, rate_cents, tz)
+        usual = _usual(booked)
+        if not readable_here(types, usual):
+            every = False
+            continue
+        quoted = _quote(types, usual, rate_cents, tz)
         if quoted is not None:
-            found.append((quoted, booked[0].recurrence_rule))
-    return found
+            key = _key(usual[0].user_id, usual[0].appointment_type_id)
+            found.append(_Series(key, quoted, usual[0].recurrence_rule, usual[-1].start_at))
+    return found, every
 
 
-def _basis(series: list[tuple[Quote, str | None]], through: date) -> dict[str, dict]:
+def _basis(series: list[_Series], through: date) -> dict[str, dict]:
+    """Per clinician and type, the code, fee and repeat rule of the series that runs latest.
+
+    The latest one is what the client goes on with; a visit left from a series ended early
+    is not.
+    """
+    latest: dict[str, _Series] = {}
+    for s in sorted(series, key=lambda s: (s.rule is not None, s.until)):
+        if s.quote.period_start <= through:
+            latest[s.key] = s
     return {
-        quoted.series_id: {
-            "type": quoted.appointment_type_id,
-            "code": quoted.line.service_code,
-            "cents": quoted.line.unit_cents,
-            "rule": rule,
-        }
-        for quoted, rule in series
-        if quoted.period_start <= through
+        k: {"code": s.quote.line.service_code, "cents": s.quote.line.unit_cents, "rule": s.rule}
+        for k, s in latest.items()
     }
 
 
 def _reason(old: dict[str, dict], new: dict[str, dict]) -> str | None:
-    """Why a series an estimate holds no longer matches it; ``None`` when none has moved."""
-    moved = [(old[sid], new[sid]) for sid in old.keys() & new.keys() if old[sid] != new[sid]]
-    for reason, keys in (
-        ("services_changed", ("type", "code")),
-        ("frequency_changed", ("rule",)),
-        ("fee_changed", ("cents",)),
-    ):
-        if any(was[k] != now[k] for was, now in moved for k in keys):
-            return reason
-    return None
+    """Why the services booked no longer match what an estimate holds; ``None`` if they do.
+
+    Each booked service is matched to the one held for the same clinician and type, else to
+    one with the same code; with no match it is a new service. One that ended is no change.
+    Nothing held here yet (issued in a session that could price none of it) is a first sight.
+    """
+    if not old:
+        return None
+    reasons = set()
+    for key, now in new.items():
+        was = old.get(key) or next((v for v in old.values() if v["code"] == now["code"]), None)
+        if was is None or was["code"] != now["code"]:
+            reasons.add("services_changed")
+        elif was["rule"] != now["rule"]:
+            reasons.add("frequency_changed")
+        elif was["cents"] != now["cents"]:
+            reasons.add("fee_changed")
+    return next((r for r in _PRECEDENCE if r in reasons), None)
 
 
-def prefill(series: list[tuple[Quote, str | None]], today: date) -> dict[str, object]:
+#: When several move at once, the re-issue names the first.
+_PRECEDENCE = ("services_changed", "frequency_changed", "fee_changed")
+
+
+def prefill(series: list[_Series], today: date) -> dict[str, object]:
     """A re-issue's period, lines and soonest booking: from today, every series at today's fee."""
     if not series:
         return {"period_start": today, "period_end": today, "line_items": []}
-    quotes = sorted((q for q, _ in series), key=lambda q: q.period_start)
+    quotes = sorted((s.quote for s in series), key=lambda q: q.period_start)
     return {
         "period_start": today,
         "period_end": max(min(max(q.period_end for q in quotes), twelve_months_from(today)), today),
@@ -101,7 +150,7 @@ def open_reissue(  # noqa: PLR0913 — who, why, by when, and what to pre-fill f
     patient_id: str,
     reason: str,
     due_by: date,
-    series: list[tuple[Quote, str | None]],
+    series: list[_Series],
     now: datetime,
     today: date,
 ) -> str | None:
@@ -146,16 +195,21 @@ def open_reissue(  # noqa: PLR0913 — who, why, by when, and what to pre-fill f
 def request_reissue(session: Session, patient_id: str, now: datetime, tz: tzinfo) -> str | None:
     """The client asked for a new estimate: due within 3 business days."""
     today = local_date(now, tz)
-    series = _series(session, patient_id, now, tz)
+    series, _ = _series(session, patient_id, now, tz)
     due_by = add_business_days(today, REISSUE_BUSINESS_DAYS)
     return open_reissue(session, patient_id, "client_request", due_by, series, now, today)
 
 
 def refresh_draft(session: Session, row: GoodFaithEstimateRow, now: datetime, tz: tzinfo) -> None:
-    """An unedited re-issue draft follows the client's current schedule and fee."""
+    """An unedited re-issue draft follows the client's current schedule and fee.
+
+    Only a session that can price every series refreshes it; another would drop lines.
+    """
     if row.trigger != "reissue" or row.status != "draft" or row.edited_at is not None:
         return
-    series = _series(session, row.patient_id, now, tz)
+    series, every = _series(session, row.patient_id, now, tz)
+    if not every:
+        return
     fields = prefill(series, local_date(now, tz))
     if any(getattr(row, k) != v for k, v in fields.items()):
         for k, v in fields.items():
@@ -165,7 +219,7 @@ def refresh_draft(session: Session, row: GoodFaithEstimateRow, now: datetime, tz
 
 def record_basis(session: Session, row: GoodFaithEstimateRow, now: datetime, tz: tzinfo) -> None:
     """Note what an estimate was issued against, so a later change is seen as one."""
-    series = _series(session, row.patient_id, now, tz)
+    series, _ = _series(session, row.patient_id, now, tz)
     row.schedule_basis = _basis(series, row.period_end)
 
 
@@ -183,14 +237,21 @@ def reconcile_patient(session: Session, patient_id: str, now: datetime, tz: tzin
     if not issued:
         return []
     today = local_date(now, tz)
-    series = _series(session, patient_id, now, tz)
+    series, _ = _series(session, patient_id, now, tz)
+    types = PostgresAppointmentTypeRepository(session)
     created: list[str | None] = []
     for row in issued:
         basis = _basis(series, row.period_end)
-        reason = _reason(row.schedule_basis, basis) if row.schedule_basis is not None else None
-        if reason is not None:
-            due_by = add_business_days(today, REISSUE_BUSINESS_DAYS)
-            created.append(open_reissue(session, patient_id, reason, due_by, series, now, today))
+        if row.schedule_basis is not None:
+            # Compare only what this session can price; keep the rest for its own clinician.
+            mine = {k: v for k, v in row.schedule_basis.items() if _readable(types, k)}
+            reason = _reason(mine, basis)
+            if reason is not None:
+                due_by = add_business_days(today, REISSUE_BUSINESS_DAYS)
+                created.append(
+                    open_reissue(session, patient_id, reason, due_by, series, now, today)
+                )
+            basis = {**{k: v for k, v in row.schedule_basis.items() if k not in mine}, **basis}
         row.schedule_basis = basis
         if (
             row.renewal_opened_at is None

@@ -17,12 +17,15 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from app.claims import good_faith_estimate_records as records
 from app.claims import good_faith_estimate_upkeep as upkeep
+from app.db import arm_current_user_id
 from app.db.good_faith_estimate_models import GoodFaithEstimateRow
-from app.db.models import AppointmentRow, PatientChargeRow, PatientRow
+from app.db.models import AppointmentRow, PatientChargeRow, PatientClinicianRow, PatientRow
 from app.inbox.registry import InboxContext
 from app.inbox.sources import good_faith_estimates as source_module
 from app.models.audit import AuditAction
+from app.repositories.postgres.appointment import PostgresAppointmentRepository
 from app.routes import good_faith_estimates as routes
+from app.scheduling_engine.services.scheduling import SchedulingService
 from app.settings import Settings, get_settings
 from sqlalchemy import Engine, select, text, update
 
@@ -34,6 +37,7 @@ from tests_integration.api.test_enrollment_task_routes import (  # noqa: F401 â€
 )
 from tests_integration.api.test_good_faith_estimates import (
     _BOOKED_ON,
+    _OTHER_ID,
     _TZ,
     _USER_ID,
     _book,
@@ -179,7 +183,7 @@ def test_a_change_opens_one_reissue_and_a_second_keeps_the_first_due_by(
     assert draft.due_by == date(2027, 3, 4)
     assert draft.reissue_reason != reason  # the second change names itself
 
-    now = upkeep.prefill(upkeep._series(session, patient, _BOOKED_ON, _TZ), date(2027, 3, 1))
+    now = upkeep.prefill(upkeep._series(session, patient, _BOOKED_ON, _TZ)[0], date(2027, 3, 1))
     assert draft.line_items != now["line_items"]  # drafted before the second change
     reissued = client.post(f"{base}/{draft.id}/issue")
     assert reissued.status_code == 200, reissued.text
@@ -202,6 +206,150 @@ def test_a_reissue_set_aside_is_not_reopened_by_the_same_change(session: Session
         .values(status="void")
     )
     assert _reconcile(session, _ny(date(2027, 3, 2), 9)) == []
+
+
+def _service(session: Session) -> SchedulingService:
+    return SchedulingService(PostgresAppointmentRepository(session))
+
+
+def _weekly_from_the_calendar(session: Session, patient: str, on: date, freq: str, n: int) -> str:
+    start = _ny(on, 14, 0)
+    made = _service(session).create_recurring(
+        _USER_ID,
+        data={
+            "patient_id": patient,
+            "title": "Session",
+            "start_at": start.isoformat(),
+            "end_at": (start + timedelta(minutes=53)).isoformat(),
+            "duration_minutes": 53,
+        },
+        recurrence={"frequency": freq, "timezone": "America/New_York", "count": n},
+    )
+    session.flush()
+    return made[0].id
+
+
+def test_a_series_rebooked_at_another_frequency_opens_one_reissue(session: Session) -> None:
+    patient = _patient(session, rate=15000)
+    first = _weekly_from_the_calendar(session, patient, date(2027, 3, 8), "weekly", 4)
+    _issued(session, patient, date(2027, 3, 8), date(2027, 12, 31))
+    assert _reconcile(session, _ny(date(2027, 3, 1), 9)) == []  # first sight
+    # The clinician ends the weekly series after its next visit and books every other week.
+    _service(session).cancel_future_occurrences(first, _USER_ID)
+    _weekly_from_the_calendar(session, patient, date(2027, 3, 22), "biweekly", 12)
+
+    assert len(_reconcile(session, _ny(date(2027, 3, 2), 9))) == 1
+    [draft] = _reissues(session, patient)
+    assert draft.reissue_reason == "frequency_changed"
+    assert (
+        records.draft_due_estimates(session, now=_ny(date(2027, 3, 2), 9), tz_for=lambda _u: _TZ)
+        == []
+    )
+    records.void(draft, _BOOKED_ON)
+    assert _reconcile(session, _ny(date(2027, 3, 9), 9)) == []  # the visit left has passed
+
+
+def _next_visit(session: Session, patient: str) -> str:
+    return session.execute(
+        select(AppointmentRow.id)
+        .where(AppointmentRow.patient_id == patient)
+        .order_by(AppointmentRow.start_at)
+        .limit(1)
+    ).scalar_one()
+
+
+def test_a_series_rebooked_under_another_service_opens_one_reissue(session: Session) -> None:
+    patient = _patient(session)
+    _book(session, patient, _type(session), date(2027, 3, 8), weeks=4)
+    _issued(session, patient, date(2027, 3, 8), date(2027, 12, 31))
+    assert _reconcile(session, _ny(date(2027, 3, 1), 9)) == []
+    _service(session).cancel_future_occurrences(_next_visit(session, patient), _USER_ID)
+    _book(
+        session, patient, _type(session, cpt="90834", name="Shorter"), date(2027, 3, 22), weeks=12
+    )
+
+    assert len(_reconcile(session, _ny(date(2027, 3, 2), 9))) == 1
+    [draft] = _reissues(session, patient)
+    assert draft.reissue_reason == "services_changed"
+    records.void(draft, _BOOKED_ON)
+    assert _reconcile(session, _ny(date(2027, 3, 9), 9)) == []
+
+
+def test_one_visit_of_a_series_under_another_type_is_not_a_change(session: Session) -> None:
+    patient = _patient(session)
+    _book(session, patient, _type(session), date(2027, 3, 8), weeks=4)
+    _issued(session, patient, date(2027, 3, 8), date(2027, 12, 31))
+    assert _reconcile(session, _ny(date(2027, 3, 1), 9)) == []
+    next_visit = _next_visit(session, patient)
+    other = _type(session, cpt="90834", name="Shorter")
+    session.execute(
+        update(AppointmentRow)
+        .where(AppointmentRow.id == next_visit)
+        .values(appointment_type_id=other)
+    )
+    assert _reconcile(session, _ny(date(2027, 3, 2), 9)) == []
+    assert _reconcile(session, _ny(date(2027, 3, 9), 9)) == []  # and once it has passed
+
+
+def _as(session: Session, user_id: str) -> None:
+    session.expunge_all()  # what one clinician loaded is not what the next can read
+    arm_current_user_id(session, user_id)
+
+
+def _supervised(session: Session, patient: str) -> None:
+    arm_current_user_id(session, _OTHER_ID)  # a clinician's own grant row is theirs to write
+    session.add(
+        PatientClinicianRow(
+            patient_id=patient, user_id=_OTHER_ID, granted_by=_OTHER_ID, role="supervisor"
+        )
+    )
+    session.flush()
+    arm_current_user_id(session, _USER_ID)
+
+
+def test_the_sweep_drafts_a_booking_in_its_own_clinicians_run(session: Session) -> None:
+    patient = _patient(session)
+    _book(session, patient, _type(session), date(2027, 3, 8))
+    _supervised(session, patient)
+    _as(session, _OTHER_ID)
+    assert (
+        records.draft_due_estimates(session, now=_ny(date(2027, 3, 2)), tz_for=lambda _u: _TZ) == []
+    )
+    _as(session, _USER_ID)
+    [made] = records.draft_due_estimates(session, now=_ny(date(2027, 3, 2)), tz_for=lambda _u: _TZ)
+    assert session.get(GoodFaithEstimateRow, made).line_items[0]["unit_cents"] == 15000  # type: ignore[union-attr]
+
+
+def test_a_supervisors_run_leaves_the_clinicians_series_to_the_clinician(session: Session) -> None:
+    patient = _patient(session)
+    type_id = _type(session)
+    _book(session, patient, type_id, date(2027, 3, 8), weeks=12)
+    estimate = _issued(session, patient, date(2027, 3, 8), date(2027, 12, 31))
+    _supervised(session, patient)
+    for day in (1, 2, 3, 4):
+        for who in (_USER_ID, _OTHER_ID):
+            _as(session, who)
+            assert _reconcile(session, _ny(date(2027, 3, day), 9)) == [], (day, who)
+    held = {f"{_USER_ID}/{type_id}": {"code": "90837", "cents": 15000, "rule": "FREQ=WEEKLY"}}
+    assert session.get(GoodFaithEstimateRow, estimate).schedule_basis == held  # type: ignore[union-attr]
+
+    # The clinician's fee changes: the supervisor's run does not see it, the clinician's does.
+    _as(session, _USER_ID)
+    _change(session, "fee_changed", patient)
+    _as(session, _OTHER_ID)
+    assert _reconcile(session, _ny(date(2027, 3, 5), 9)) == []
+    _as(session, _USER_ID)
+    [draft_id] = _reconcile(session, _ny(date(2027, 3, 5), 9))
+    lines = session.get(GoodFaithEstimateRow, draft_id).line_items  # type: ignore[union-attr]
+    assert [(ln["service_code"], ln["unit_cents"]) for ln in lines] == [("90837", 17500)]
+
+    # A supervisor opening the draft does not strip the lines it cannot price.
+    _as(session, _OTHER_ID)
+    draft = session.get(GoodFaithEstimateRow, draft_id)
+    assert draft is not None
+    upkeep.refresh_draft(session, draft, _ny(date(2027, 3, 5), 10), _TZ)
+    assert draft.line_items == lines
+    arm_current_user_id(session, _USER_ID)
 
 
 # ---------------------------------------------------------------------------
@@ -308,21 +456,30 @@ def portal_api(session: Session, api: dict[str, Any]) -> dict[str, Any]:
     return {**api, "session": session}
 
 
-@pytest.mark.parametrize(("enabled", "via"), [(True, "portal"), (False, "clinician")])
-def test_issue_goes_to_the_portal_when_it_is_on(
+@pytest.mark.parametrize(
+    ("deployment", "practice", "via"),
+    [(True, True, "portal"), (True, False, "clinician"), (False, True, "clinician")],
+)
+def test_issue_goes_to_the_portal_where_the_practice_offers_it(
     session: Session,
     portal_api: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
-    enabled: bool,
+    deployment: bool,
+    practice: bool,
     via: str,
 ) -> None:
-    _portal(portal_api, monkeypatch, enabled=enabled)
+    _portal(portal_api, monkeypatch, enabled=deployment)
+    asked: list[str] = []
+    monkeypatch.setattr(
+        routes, "portal_enabled_for_schema", lambda schema: asked.append(schema) or practice
+    )
     patient = _patient(session)
     _book(session, patient, _type(session), date(2027, 3, 8))
     base = f"/api/patients/{patient}/good-faith-estimates"
     estimate = portal_api["client"].post(base, json={}).json()["id"]
     assert portal_api["client"].post(f"{base}/{estimate}/issue").status_code == 200
     assert portal_api["client"].get(f"{base}/{estimate}").json()["delivered_via"] == via
+    assert asked == ([_SCHEMA] if deployment else [])
 
 
 def test_the_client_acknowledges_their_own_estimate_once(
@@ -342,7 +499,8 @@ def test_the_client_acknowledges_their_own_estimate_once(
     first = client.post(f"/api/patient/good-faith-estimates/{estimates[pat]}/acknowledge")
     assert first.status_code == 200, first.text
     again = client.post(f"/api/patient/good-faith-estimates/{estimates[pat]}/acknowledge")
-    assert again.json()["acknowledged_at"] == first.json()["acknowledged_at"] is not None
+    assert first.json()["acknowledged_at"] is not None
+    assert again.json()["acknowledged_at"] == first.json()["acknowledged_at"]
     refused = client.post(f"/api/patient/good-faith-estimates/{estimates[quinn]}/acknowledge")
     assert refused.status_code == 404
     session.expire_all()

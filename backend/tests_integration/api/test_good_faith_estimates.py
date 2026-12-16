@@ -136,7 +136,7 @@ def _type(
 def _book(
     session: Session,
     patient_id: str,
-    type_id: str,
+    type_id: str | None,
     on: date,
     *,
     weeks: int = 1,
@@ -337,6 +337,8 @@ def api(session: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     acting: dict[str, Any] = {"patient": None, "session": session}
     monkeypatch.setattr(routes, "get_db_session", lambda: acting["session"])
     monkeypatch.setattr(clinician_roles, "get_db_session", lambda: acting["session"])
+    # A practice that has not offered the portal; the portal's own tests replace this.
+    monkeypatch.setattr(routes, "portal_enabled_for_schema", lambda _schema: False)
     overrides: dict[Any, Any] = {
         require_baa_acceptance: lambda: _USER,
         get_patient_repository: lambda: PostgresPatientRepository(session),
@@ -404,7 +406,7 @@ def test_clinician_drafts_on_request_edits_issues_and_voids(
     assert row is not None
     assert row.tax_id_encrypted
     assert "84-4459714" not in row.tax_id_encrypted
-    assert (row.issued_by, row.delivered_via) == (_USER_ID, "portal")  # tests run portal-on
+    assert (row.issued_by, row.delivered_via) == (_USER_ID, "clinician")  # no portal offered
 
     assert client.post(f"{base}/{estimate}/void").json()["status"] == "void"
     actions = _actions(api["audit"])
@@ -427,7 +429,7 @@ def test_the_estimate_names_the_bookings_clinician_and_the_local_issue_date(
     session: Session, api: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     patient = _patient(session, rate=15000)
-    _book(session, patient, _type(session), date(2027, 3, 8), clinician=_OTHER_ID)
+    _book(session, patient, None, date(2027, 3, 8), clinician=_OTHER_ID)  # priced by the rate
     [draft_id] = _sweep(session, _ny(date(2027, 3, 2)))
     monkeypatch.setattr(
         routes, "utc_now", lambda: _ny(date(2027, 3, 2), 20)
