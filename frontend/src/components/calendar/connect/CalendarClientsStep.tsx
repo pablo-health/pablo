@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { SetupStepHead } from "@/components/setup"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { usePrefersReducedMotion } from "@/hooks/usePrefersReducedMotion"
 import type { BusyWindowsGranted, BusyWindowsNotGranted, ImportProposal } from "@/lib/api/scheduling"
 import type { FollowableCalendar } from "@/lib/api/outsideSessions"
@@ -94,6 +94,7 @@ export function CalendarClientsStep({
   booksNamedSessions = true,
 }: CalendarClientsStepProps) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const reducedMotion = usePrefersReducedMotion()
   const scanned = proposal !== null
 
@@ -121,7 +122,7 @@ export function CalendarClientsStep({
     <div className="space-y-4">
       <SetupStepHead
         eyebrow={`Step ${step} · Optional`}
-        title="Import recurring sessions"
+        title={`Import recurring ${visit.many}`}
         lede={
           followingMain
             ? // The import reads the main calendar. Following it already brings
@@ -207,7 +208,7 @@ export function CalendarClientsStep({
                 <b className="font-bold text-neutral-900" data-testid="qualifying-count">
                   {qualifyingCount}
                 </b>
-                {qualifyingCount === 1 ? "possible recurring session" : "possible recurring sessions"}
+                {`possible recurring ${qualifyingCount === 1 ? visit.one : visit.many}`}
               </span>
               <span className="inline-flex items-center gap-2">
                 <span className="h-3.5 w-3.5 rounded border border-dashed border-border" />
@@ -237,12 +238,12 @@ export function CalendarClientsStep({
             <label htmlFor="follow-calendar" className="cursor-pointer text-sm">
               {/* Not "recurring": following brings in one-off sessions too. */}
               <span className="block font-medium text-neutral-900">
-                Keep importing new sessions
+                Keep importing new {visit.many}
               </span>
               <span className="block text-xs text-muted-foreground">
                 {booksNamedSessions
-                  ? `Pablo adds sessions that show a ${people.one}\u2019s full name and asks about the rest.`
-                  : "Pablo asks who each new session is with and remembers your answer."}
+                  ? `Pablo adds ${visit.many} that show a ${people.one}\u2019s full name and asks about the rest.`
+                  : `Pablo asks who each new ${visit.one} is with and remembers your answer.`}
               </span>
             </label>
           </div>

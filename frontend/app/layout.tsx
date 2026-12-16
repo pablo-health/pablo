@@ -29,6 +29,7 @@ const fraunces = Fraunces({
 
 export const metadata: Metadata = {
   title: "Pablo",
+  // session-term-ok: site metadata, no signed-in clinician
   description: "HIPAA-compliant therapy session management platform",
 }
 

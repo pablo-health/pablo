@@ -8,12 +8,14 @@ from typing import TYPE_CHECKING
 from sqlalchemy import text
 
 from .practice_directory_definitions import (
+    _CALENDAR,
     _CLAIM_SOURCE,
     _DEFINERS,
     _DIRECTORY,
     _ENROLLMENT,
     _OUTSIDE_APPOINTMENT,
     _SCHEMA,
+    _SUMMARY,
     DIRECTORY_FUNCTION,
     DIRECTORY_ROLE,
     DIRECTORY_ROLE_DOC,
@@ -87,10 +89,21 @@ def create_enrollment_function(db: Session | Connection, schema: str) -> None:
     _create(db, schema, _ENROLLMENT)
 
 
+def create_practice_overview_functions(db: Session | Connection, schema: str) -> None:
+    """Create this schema's practice calendar and clinician summary; the same rules."""
+    _create(db, schema, _CALENDAR)
+    _create(db, schema, _SUMMARY)
+
+
 def _create(db: Session | Connection, schema: str, definer: _Definer) -> None:
     if directory_function_owner(db, schema, definer.name) == DIRECTORY_ROLE:
         return
+    # A revision mid-chain creates the head body, which may read a column a later
+    # revision adds (as ``_existing_columns`` allows for grants): defer the check to the call.
+    checks = db.execute(text("SELECT current_setting('check_function_bodies')")).scalar_one()
+    db.execute(text("SELECT set_config('check_function_bodies', 'off', true)"))
     db.execute(text(definer.sql.replace(_SCHEMA, schema)))
+    db.execute(text("SELECT set_config('check_function_bodies', :on, true)"), {"on": checks})
 
 
 def drop_directory_function(db: Session | Connection, schema: str) -> None:
@@ -111,6 +124,12 @@ def drop_claim_source_function(db: Session | Connection, schema: str) -> None:
 def drop_enrollment_function(db: Session | Connection, schema: str) -> None:
     """Drop this schema's enrollment lookup, as its owner when that is the role."""
     _drop(db, schema, _ENROLLMENT)
+
+
+def drop_practice_overview_functions(db: Session | Connection, schema: str) -> None:
+    """Drop this schema's practice calendar and clinician summary, as their owner."""
+    _drop(db, schema, _CALENDAR)
+    _drop(db, schema, _SUMMARY)
 
 
 def _drop(db: Session | Connection, schema: str, definer: _Definer) -> None:

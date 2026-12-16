@@ -40,6 +40,7 @@ export function SessionDefaults({ preferences, onSave, isSaving }: SessionDefaul
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div className="grid gap-2">
+        {/* session-term-ok: the therapy format (individual, couples, group); "Appointment type" is another setting */}
         <Label htmlFor="default-session-type">Session Type</Label>
         <Select
           value={preferences.default_session_type}

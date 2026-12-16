@@ -80,6 +80,8 @@ class PracticeFacts:
     portal_url: str | None = None
     from_address: str | None = None
     reply_to: str | None = None
+    #: What the practice calls a visit (``app.people_term.session_words``).
+    visit: str = "session"
 
 
 def read_practice_facts(practice_id: str | None) -> PracticeFacts | None:
@@ -91,6 +93,8 @@ def read_practice_facts(practice_id: str | None) -> PracticeFacts | None:
     if not practice_id:
         return None
     from ..db import create_standalone_session
+    from ..db.platform_models import PracticeRow
+    from ..people_term import DEFAULT_PEOPLE_TERM, as_people_term, session_words
     from ..portal.client_sender import resolve_client_sender
     from ..portal.delivery import DeliveryNotConfiguredError
     from ..portal.factory import build_portal_link
@@ -105,6 +109,8 @@ def read_practice_facts(practice_id: str | None) -> PracticeFacts | None:
             return PracticeFacts(sends_link=False, name="")
         slug = practice_slug(session, practice_id)
         portal_on = slug is not None and portal_enabled_in(session, practice_id)
+        practice = session.get(PracticeRow, practice_id)
+        term = as_people_term(practice.people_term if practice else None) or DEFAULT_PEOPLE_TERM
     finally:
         session.close()
     portal_url: str | None = None
@@ -123,6 +129,7 @@ def read_practice_facts(practice_id: str | None) -> PracticeFacts | None:
         portal_url=portal_url,
         from_address=sender.from_address,
         reply_to=sender.reply_to,
+        visit=session_words(term).one,
     )
 
 
@@ -170,11 +177,11 @@ def compose(
     """The message. Built from the practice, the time and the link only."""
     when = describe_when(appointment.start_at, tz)
     if changed:
-        subject = f"Your video session with {practice.name} has changed"
-        opening = f"Your video session with {practice.name} is now on {when}."
+        subject = f"Your video {practice.visit} with {practice.name} has changed"
+        opening = f"Your video {practice.visit} with {practice.name} is now on {when}."
     else:
-        subject = f"Your video session with {practice.name}"
-        opening = f"Your video session with {practice.name} is on {when}."
+        subject = f"Your video {practice.visit} with {practice.name}"
+        opening = f"Your video {practice.visit} with {practice.name} is on {when}."
     lines = [opening, "", f"Join here: {link}"]
     if practice.portal_url:
         lines += ["", f"You can also join from your portal when it's time: {practice.portal_url}"]

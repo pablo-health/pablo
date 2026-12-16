@@ -9,6 +9,7 @@ The dump, verify, drop and restore run against Postgres in
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -25,7 +26,8 @@ from app.db.practice_archive import (
 from sqlalchemy import create_engine
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Callable
+
 
 _TOOLS = PgClientTools(pg_dump="/x/pg_dump", pg_restore="/x/pg_restore")
 
@@ -65,6 +67,28 @@ class TestClientVersions:
         # 170000 is PostgreSQL 17.0; a 16 client is refused against it.
         with pytest.raises(PracticeArchiveError, match="server is PostgreSQL 17"):
             check_client_versions(_TOOLS, 170000, probe=lambda _path: "16.9")
+
+
+class TestMissingClient:
+    @pytest.fixture(autouse=True)
+    def _empty_path(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.setenv("PATH", str(tmp_path))
+
+    def test_discover_names_both_programs(self) -> None:
+        with pytest.raises(
+            PracticeArchiveError, match=r"^pg_dump and pg_restore not found on PATH\. Archiving"
+        ):
+            PgClientTools.discover()
+
+    @pytest.mark.parametrize("entry", [pa.archive_practice_schema, pa.restore_practice_schema])
+    def test_neither_entry_point_touches_the_database(self, entry: Callable[..., object]) -> None:
+        def never_connect() -> None:
+            pytest.fail("connected to the database before checking for the client")
+
+        engine = create_engine("postgresql+psycopg2://u:pw@db.invalid/x", creator=never_connect)
+        sink = LocalDirectoryArchive(Path("/nonexistent"))
+        with pytest.raises(PracticeArchiveError, match="not found on PATH"):
+            entry(engine, "p1", "practice_p1", sink)
 
 
 class TestSchemaNames:

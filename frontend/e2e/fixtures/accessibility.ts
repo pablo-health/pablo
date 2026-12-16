@@ -21,3 +21,20 @@ export async function expectNoAccessibilityViolations(page: Page): Promise<void>
 
   expect(summary).toEqual([])
 }
+
+/** Fail on any text below AA contrast, listing the elements that fall short; `within` narrows to one selector. */
+export async function expectReadableContrast(page: Page, within?: string): Promise<void> {
+  // Axe reads colours through opacity, so a dialog still fading in fails on correct colours.
+  // Infinite ones (spinners) never finish; a cancelled one rejects, which is also done.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  )
+  const builder = new AxeBuilder({ page }).withRules(["color-contrast"])
+  const { violations } = await (within === undefined ? builder : builder.include(within)).analyze()
+  expect(violations.flatMap(({ nodes }) => nodes.map(({ target }) => target))).toEqual([])
+}

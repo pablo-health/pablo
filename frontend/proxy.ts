@@ -51,7 +51,21 @@ const FIREBASE_HELPER_PREFIX = "/__/"
 // as when the matcher left them out. For the same reason Next's own
 // trailing-slash redirect is off (next.config.ts) and done here instead, on
 // every host but a website host, where `/folder/` is a folder.
-export default async function proxy(request: NextRequest) {
+export default async function proxy(request: NextRequest): Promise<Response> {
+  return withRedirectContentType(await route(request))
+}
+
+// Next writes the target address as a redirect's body, so a redirect without
+// a Content-Type is a body of unknown type; headers set here reach that answer.
+function withRedirectContentType(response: Response): Response {
+  const isRedirect = response.status >= 300 && response.status < 400 && response.headers.has("location")
+  if (isRedirect && !response.headers.has("content-type")) {
+    response.headers.set("Content-Type", "text/plain; charset=utf-8")
+  }
+  return response
+}
+
+async function route(request: NextRequest): Promise<Response> {
   const { pathname, search, protocol } = request.nextUrl
   if (pathname.startsWith(BUILD_ASSET_PREFIX)) {
     return BUILD_ASSET_METHODS.includes(request.method)

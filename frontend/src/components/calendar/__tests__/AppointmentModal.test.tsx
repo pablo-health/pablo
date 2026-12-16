@@ -5,6 +5,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { AppointmentModal } from "../AppointmentModal"
+import { SessionTypeField } from "../SessionTypeField"
 import type { UserPreferences } from "@/lib/api/users"
 import type { AppointmentResponse } from "@/types/scheduling"
 import type { PatientListParams } from "@/types/patients"
@@ -162,6 +163,13 @@ function providersAnswer(
 
 const MEET_DEFAULT = providersAnswer({ google_meet: true, zoom: true, manual: true }, "google_meet")
 const NOTHING_CONNECTED = providersAnswer({ google_meet: false, manual: true }, null)
+
+// The editor's own gates and save are tested in VisitCodesEditor.test.tsx.
+vi.mock("@/components/billing/VisitCodesEditor", () => ({
+  VisitCodesSection: ({ appointment }: { appointment: AppointmentResponse }) => (
+    <div data-testid="visit-codes-section">{appointment.id}</div>
+  ),
+}))
 
 vi.mock("@/lib/config", () => ({
   useConfig: () => ({ dataMode: "api" }),
@@ -339,18 +347,27 @@ describe("AppointmentModal", () => {
     )
   })
 
-  it("says to book each member separately only while Group is chosen", async () => {
+  it("sends a group to Groups instead of booking one client as a group", async () => {
     const user = userEvent.setup()
     render(<AppointmentModal open onClose={vi.fn()} />, { wrapper: createWrapper() })
-    const hint = "Book each member as their own appointment at this time."
-    const group = screen.getByRole("radiogroup", { name: /session type/i })
-    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+    const types = screen.getByRole("radiogroup", { name: /session type/i })
+    expect(within(types).queryByRole("radio", { name: "Group" })).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "set it up in Groups" })).toHaveAttribute(
+      "href",
+      "/dashboard/groups/new",
+    )
 
-    await user.click(within(group).getByRole("radio", { name: "Group" }))
-    expect(screen.getByText(hint)).toBeInTheDocument()
+    // Couples keeps its own line in that place.
+    await user.click(within(types).getByRole("radio", { name: "Couples" }))
+    expect(
+      screen.getByText("Book the second person as their own appointment at this time."),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "set it up in Groups" })).not.toBeInTheDocument()
+  })
 
-    await user.click(within(group).getByRole("radio", { name: "Individual" }))
-    expect(screen.queryByText(hint)).not.toBeInTheDocument()
+  it("keeps Group on an appointment booked that way before", () => {
+    render(<SessionTypeField sessionType="group" onChange={vi.fn()} />)
+    expect(screen.getByRole("radio", { name: "Group" })).toHaveAttribute("aria-checked", "true")
   })
 
   it("tucks note type and notes behind More options", async () => {
@@ -401,6 +418,15 @@ describe("AppointmentModal", () => {
       screen.getByRole("button", { name: /cancel appointment/i }),
     ).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument()
+  })
+
+  it("offers the visit's billing codes only on an appointment that exists", () => {
+    const { rerender } = render(<AppointmentModal open onClose={vi.fn()} />, {
+      wrapper: createWrapper(),
+    })
+    expect(screen.queryByTestId("visit-codes-section")).not.toBeInTheDocument()
+    rerender(<AppointmentModal open onClose={vi.fn()} appointment={baseAppointment} />)
+    expect(screen.getByTestId("visit-codes-section")).toHaveTextContent("a1")
   })
 
   it("calls onClose when the secondary footer button is clicked", async () => {

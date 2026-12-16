@@ -30,12 +30,14 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Annotated, Any, Literal, get_args
+from uuid import UUID
 
 from pydantic import (
     AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     TypeAdapter,
     ValidationError,
@@ -78,6 +80,17 @@ CalendarDate = Annotated[
 ]
 
 
+def _is_a_uuid(value: str) -> str:
+    """An office id, stored in the canonical lowercase form the table uses."""
+    try:
+        return str(UUID(value))
+    except ValueError as e:
+        raise ValueError("must be an office id") from e
+
+
+LocationId = Annotated[str, AfterValidator(_is_a_uuid)]
+
+
 class _RuleParams(BaseModel):
     """Base for every per-rule-type params model.
 
@@ -101,9 +114,30 @@ class _TimeRange(_RuleParams):
 
 
 class WorkingHoursParams(_TimeRange):
-    """When the therapist is available on one day of the week."""
+    """When the therapist is available on one day of the week, and where.
+
+    The place keys belong to practice-wide blocks only and are optional on
+    read: no ``place`` is an office, no ``location_id`` the practice's first
+    office, no ``video_from_office`` true, no ``week`` every week. ``week``
+    and ``week_a_start`` (a date in Week A) come together.
+    """
 
     day_of_week: DayOfWeek
+    place: Literal["office", "video"] | None = None
+    location_id: LocationId | None = None
+    video_from_office: StrictBool | None = None
+    week: Literal["a", "b"] | None = None
+    week_a_start: CalendarDate | None = None
+
+    @model_validator(mode="after")
+    def _place_keys_agree(self) -> WorkingHoursParams:
+        if self.place == "video" and (
+            self.location_id is not None or self.video_from_office is not None
+        ):
+            raise ValueError("a video block names no office and no video_from_office")
+        if (self.week is None) != (self.week_a_start is None):
+            raise ValueError("week and week_a_start come together")
+        return self
 
 
 class BlockDayOfWeekParams(_RuleParams):

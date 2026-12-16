@@ -218,7 +218,7 @@ The controls that actually mitigate this scenario, in priority order:
 |---|---|---|
 | Web idle-logout | Pablo (frontend) | Launch-blocker |
 | Companion has no PHI-browsing UI | Pablo (design) | Already true in thin-client v1 |
-| Self-serve `revoke device` button on the device list | Pablo (frontend + backend) | Not yet filed |
+| Self-serve `revoke device` on the device list | Pablo (frontend + backend) | Backend shipped (`DELETE /api/users/me/devices/{install_id}`); button not yet built |
 | Refresh-token TTL bounded to N hours | Pablo (Firebase config) | Audit task, not yet filed |
 | Server-side session timeout regardless of token validity | Pablo (backend) | Not yet enforced |
 | Full-disk encryption (FileVault / BitLocker) | OS-level / customer | Document in HIPAA self-hosting guide |
@@ -322,6 +322,27 @@ enforcement" below.
   key) on TPM-less machines
 - Per-request DPoP proof generation
 - Lives in `pablo-health/pablo-companion`, tracked there
+
+### Strict stage: refusing an unbound request — *not yet possible*
+
+Stage 2 is permissive: a request with no `X-Install-ID` passes as an
+ordinary bearer request, so a leaked token used without the header is
+not stopped by this layer. The obvious strict rule, "refuse a request
+without a proof from any user who has an enrolled device", would also
+refuse that user's browser. The web app sends the same Firebase id
+token: the native exchange hands the companion the browser's own id
+and refresh tokens, so the two carry identical claims and nothing in
+the request tells them apart that a script holding the token could
+not copy.
+
+A strict stage therefore needs the companion's tokens to be
+distinguishable first. One way: at the native exchange, mint the
+companion its own session (for example a custom token carrying the
+enrolled `install_id` as a claim); the middleware then refuses any
+token carrying that claim without a valid proof from that install,
+which is RFC 9449's `cnf` binding in all but name. Until then,
+per-device revocation and the companion's minimum supported version
+are the controls.
 
 ### Stage 4 (optional): App Attest / Play Integrity / Windows TPM AIK
 
@@ -431,9 +452,12 @@ new imports.
 Even with weakened-by-design `key_storage='software'` rows, the
 operational story is robust:
 
-- **Per-device revocation**: ops updates
-  `companion_devices.revoked_at`; middleware rejects within the next
-  request. Other devices for the same user keep working.
+- **Per-device revocation**: the user calls
+  `DELETE /api/users/me/devices/{install_id}` (audited as
+  `companion_device_revoked`), which sets `revoked_at`; the middleware
+  rejects that install from the next request, and signing in on it
+  again does not re-enroll it. Other devices for the same user keep
+  working.
 - **Device list UX**: `GET /me/devices` returns the
   user's enrolled devices with a short `jkt_fingerprint` so users
   can recognize "Mac Mini · a3f9c2e1" and self-serve revoke.

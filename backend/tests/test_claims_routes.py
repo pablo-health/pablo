@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -41,6 +41,7 @@ from app.repositories import (
     get_claim_repository,
     get_clinician_profile_repository,
     get_patient_coverage_repository,
+    get_patient_payment_repository,
     get_patient_repository,
     get_payer_repository,
     get_user_repository,
@@ -55,6 +56,7 @@ from app.repositories.clinician_profile import (
 from app.repositories.coverage import InMemoryPatientCoverageRepository, InMemoryPayerRepository
 from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.user import InMemoryUserRepository
+from app.routes import claim_access
 from app.routes import claims as claims_routes
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.models.appointment_type import AppointmentType
@@ -65,6 +67,9 @@ from app.scheduling_engine.repositories.appointment_type import (
 from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+from tests.claims_fixtures import recording_last_seen
+from tests.test_patient_payments import _FakePayments
 
 _USER_ID = "55555555-5555-4555-8555-555555555555"
 _PATIENT_ID = "11111111-1111-4111-8111-111111111111"
@@ -181,6 +186,7 @@ def harness() -> dict[str, Any]:
     audit_repo = InMemoryAuditRepository()
     billing_profile = dict(_BILLING_PROFILE)
     enrollment: dict[str, str | None] = {"status": None}
+    payments = _FakePayments()
 
     app = FastAPI()
     register_exception_handlers(app)
@@ -196,11 +202,17 @@ def harness() -> dict[str, Any]:
     app.dependency_overrides[get_user_repository] = InMemoryUserRepository
     app.dependency_overrides[get_claim_repository] = lambda: claims
     app.dependency_overrides[get_claim_receipt_repository] = lambda: receipts
+    app.dependency_overrides[get_patient_payment_repository] = lambda: payments
     app.dependency_overrides[claims_routes.get_billing_profile_loader] = lambda: billing_profile
     app.dependency_overrides[claims_routes.get_enrollment_lookup] = lambda: (
         lambda _claim: enrollment["status"]
     )
     app.dependency_overrides[get_audit_service] = lambda: AuditService(audit_repo)
+    # The billing read: ``None`` is a caller who may not bill the practice.
+    billing: dict[str, Any] = {"reader": None}
+    app.dependency_overrides[claim_access.get_claim_source_reader] = lambda: billing["reader"]
+    last_seen, answer_last_seen = recording_last_seen()
+    app.dependency_overrides[claim_access.get_last_seen_lookup] = lambda: answer_last_seen
     client = TestClient(app, raise_server_exceptions=False)
     return {
         "app": app,
@@ -212,6 +224,10 @@ def harness() -> dict[str, Any]:
         "audit": audit_repo,
         "billing_profile": billing_profile,
         "enrollment": enrollment,
+        "payments": payments,
+        "billing": billing,
+        "profiles": profiles,
+        "last_seen": last_seen,
     }
 
 
@@ -221,11 +237,30 @@ def _build(harness: dict[str, Any], **body: Any) -> dict[str, Any]:
     return resp.json()
 
 
+def _bill_as_new_patient(harness: dict[str, Any]) -> None:
+    appointment = harness["appointments"].get(_APPOINTMENT_ID, _USER_ID)
+    appointment.service_code = "99204"
+    harness["appointments"].update(appointment)
+
+
 def _validated(harness: dict[str, Any]) -> dict[str, Any]:
     built = _build(harness)
     resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
     assert resp.status_code == 200, resp.text
     return resp.json()["claim"]
+
+
+def _client_paid_the_visit(harness: dict[str, Any], status: str = "succeeded") -> None:
+    """A self-pay ``session`` row on the visit, as Record payment or a card charge writes it."""
+    row = harness["payments"].add_ledger_row(
+        patient_id=_PATIENT_ID,
+        kind="session",
+        appointment_id=_APPOINTMENT_ID,
+        amount_cents=15000,
+        currency="usd",
+        user_id=_USER_ID,
+    )
+    harness["payments"].charges[-1] = row.model_copy(update={"status": status})
 
 
 def _hand_the_session_to_a_departed_clinician(harness: dict[str, Any]) -> None:
@@ -272,6 +307,23 @@ class TestBuild:
         assert built["billing_snapshot"]["billing_provider"]["npi"] == "1999999984"
         assert 1 <= len(built["control_number"]) <= 17
 
+    def test_a_visit_the_client_paid_in_full_is_409(self, harness: dict[str, Any]) -> None:
+        """The remittance would bill the client's share on top of the full rate they paid."""
+        _client_paid_the_visit(harness)
+
+        resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
+
+        assert resp.status_code == 409, resp.text
+        assert "already paid" in resp.json()["detail"]
+        assert harness["claims"].latest_by_appointment([_APPOINTMENT_ID]) == {}
+
+    def test_a_declined_self_pay_attempt_does_not_block_a_claim(
+        self, harness: dict[str, Any]
+    ) -> None:
+        _client_paid_the_visit(harness, status="failed")
+
+        assert _build(harness)["state"] == "draft"
+
     def test_add_on_makes_a_second_line(self, harness: dict[str, Any]) -> None:
         built = _build(harness, add_on={"cpt": "90833", "charge_cents": 6000})
         assert [(line["line_number"], line["cpt"]) for line in built["lines"]] == [
@@ -288,6 +340,17 @@ class TestBuild:
         harness["app"].dependency_overrides[require_baa_acceptance] = lambda: _user("other")
         resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
         assert resp.status_code == 404
+
+    def test_a_paid_visit_of_an_ungranted_client_is_404_not_409(
+        self, harness: dict[str, Any]
+    ) -> None:
+        """A 409 would tell someone who cannot see the visit that it was paid."""
+        _client_paid_the_visit(harness)
+        harness["app"].dependency_overrides[require_baa_acceptance] = lambda: _user("other")
+
+        resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
+
+        assert resp.status_code == 404, resp.text
 
     def test_client_without_coverage_is_422(self, harness: dict[str, Any]) -> None:
         active = harness["coverage"].get_active(_PATIENT_ID)
@@ -392,6 +455,19 @@ class TestRead:
         harness["enrollment"]["status"] = "credentialed"
         body = harness["client"].get(f"/api/claims/{parent['id']}").json()
         assert "rendering_not_in_network" not in [f["code"] for f in body["findings"]]
+
+    def test_detail_warns_of_a_new_patient_code_for_a_client_seen_before(
+        self, harness: dict[str, Any]
+    ) -> None:
+        _bill_as_new_patient(harness)
+        built = _build(harness)
+        harness["last_seen"]["date"] = date(2025, 2, 3)
+        body = harness["client"].get(f"/api/claims/{built['id']}").json()
+        (finding,) = body["findings"]
+        assert (finding["severity"], finding["code"]) == ("warning", "new_patient_seen_before")
+        assert "seen in this practice on 02/03/2025" in finding["message"]
+        service_date = date.fromisoformat(built["lines"][0]["service_date"])
+        assert harness["last_seen"]["asked"] == [(_PATIENT_ID, service_date)]
 
     def test_detail_reports_the_current_findings_of_a_blocked_draft(
         self, harness: dict[str, Any]
@@ -529,6 +605,17 @@ class TestValidate:
         assert resp.status_code == 200, resp.text
         assert [f["code"] for f in resp.json()["findings"]] == ["rendering_not_in_network"]
 
+    def test_a_new_patient_code_for_a_client_seen_before_validates_with_a_warning(
+        self, harness: dict[str, Any]
+    ) -> None:
+        _bill_as_new_patient(harness)
+        built = _build(harness)
+        harness["last_seen"]["date"] = date(2025, 2, 3)
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 200, resp.text
+        assert [f["code"] for f in resp.json()["findings"]] == ["new_patient_seen_before"]
+        assert resp.json()["claim"]["state"] == "validated"
+
     def test_blocking_finding_is_422_and_the_claim_stays_a_draft(
         self, harness: dict[str, Any]
     ) -> None:
@@ -550,6 +637,29 @@ class TestValidate:
         assert all(f["severity"] == "blocking" for f in findings)
         assert harness["claims"].get(built["id"]).state == "draft"
         assert [row.action for row in _audit_rows(harness)] == ["claim_created"]
+
+    def test_a_draft_whose_visit_was_paid_since_is_409_and_stays_a_draft(
+        self, harness: dict[str, Any]
+    ) -> None:
+        """A draft does not stop self-pay on its visit, so the payment can land after it."""
+        built = _build(harness)
+        _client_paid_the_visit(harness)
+
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+
+        assert resp.status_code == 409, resp.text
+        assert harness["claims"].get(built["id"]).state == "draft"
+
+    def test_a_void_validates_on_a_visit_paid_self_pay(self, harness: dict[str, Any]) -> None:
+        """Voiding is how a visit leaves insurance for self-pay, so the payment must not stop it."""
+        parent = _validated(harness)
+        void = harness["client"].post(f"/api/claims/{parent['id']}/void").json()
+        _client_paid_the_visit(harness)
+
+        resp = harness["client"].post(f"/api/claims/{void['id']}/validate")
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["claim"]["state"] == "validated"
 
     def test_validating_twice_is_409(self, harness: dict[str, Any]) -> None:
         validated = _validated(harness)
@@ -661,3 +771,111 @@ def test_the_whole_flow_audits_identifiers_only(harness: dict[str, Any]) -> None
         "patient_claims_viewed",
     ]
     _assert_nothing_off_the_card(rows)
+
+
+# ---------------------------------------------------------------------------
+# A biller with no grant on the client: the practice's owner or an admin
+# ---------------------------------------------------------------------------
+
+_OWNER_ID = "99999999-9999-4999-8999-999999999999"
+
+
+def _as_owner_with_no_grant(
+    harness: dict[str, Any], *, may_bill: bool, visit_paid: bool | None = None
+) -> None:
+    """Sign in as someone with no grant on the client; ``may_bill`` hands them the billing read.
+
+    The fake payments repository shows every caller every charge, so a paid visit the
+    biller's own reads cannot see is ``visit_paid`` on the billing read, with no charge row.
+    """
+    from app.claims.assembly import claim_source_of
+
+    appointments, patients = harness["appointments"], harness["patients"]
+    appointment = appointments.get(_APPOINTMENT_ID, _USER_ID)
+    visit = claim_source_of(
+        appointment,
+        patients.get(_PATIENT_ID, _USER_ID),
+        harness["coverage"].get_active(_PATIENT_ID),
+        AppointmentType(id=_TYPE_ID, user_id=_USER_ID, name="Individual", default_fee_cents=15000),
+        harness["profiles"].get(_USER_ID),
+    )
+    visit = dataclasses.replace(visit, visit_paid=visit_paid)
+    users = InMemoryUserRepository()
+    users.update(_user())
+    harness["app"].dependency_overrides[get_user_repository] = lambda: users
+    harness["app"].dependency_overrides[require_baa_acceptance] = lambda: _user(_OWNER_ID)
+    harness["billing"]["reader"] = (
+        (lambda wanted: visit if wanted == _APPOINTMENT_ID else None) if may_bill else None
+    )
+
+
+class TestBillerWithNoGrant:
+    def test_builds_reads_and_lists_a_colleagues_claim(self, harness: dict[str, Any]) -> None:
+        _as_owner_with_no_grant(harness, may_bill=True)
+        built = _build(harness)
+        rendering = built["billing_snapshot"]["rendering_provider"]
+        assert (rendering["user_id"], rendering["npi"]) == (_USER_ID, "1999999984")
+
+        detail = harness["client"].get(f"/api/claims/{built['id']}")
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["patient_name"] == "John Anon"
+
+        listed = harness["client"].get("/api/claims")
+        assert [item["id"] for item in listed.json()["data"]] == [built["id"]]
+        assert listed.json()["data"][0]["patient_name"] == "John Anon"
+
+        owners_rows = [r for r in harness["audit"]._entries if r.user_id == _OWNER_ID]
+        assert [r.action for r in owners_rows] == ["claim_created", "claim_viewed", "claims_listed"]
+        assert [r.patient_id for r in owners_rows[:2]] == [_PATIENT_ID, _PATIENT_ID]
+
+    def test_corrects_and_voids_a_colleagues_claim(self, harness: dict[str, Any]) -> None:
+        validated = _validated(harness)
+        harness["claims"].update(
+            harness["claims"].get(validated["id"]).model_copy(update={"state": "submitted"})
+        )
+        _as_owner_with_no_grant(harness, may_bill=True)
+        corrected = harness["client"].post(f"/api/claims/{validated['id']}/correct")
+        assert corrected.status_code == 201, corrected.text
+        assert corrected.json()["frequency_code"] == "7"
+        voided = harness["client"].post(f"/api/claims/{validated['id']}/void")
+        assert voided.status_code == 201, voided.text
+
+    def test_a_visit_the_client_paid_is_409_at_build(self, harness: dict[str, Any]) -> None:
+        _as_owner_with_no_grant(harness, may_bill=True, visit_paid=True)
+        resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
+        assert resp.status_code == 409, resp.text
+        assert "already paid" in resp.json()["detail"]
+        assert harness["claims"].list_by_patient(_PATIENT_ID) == []
+
+    def test_a_visit_the_client_paid_since_is_409_at_validate(
+        self, harness: dict[str, Any]
+    ) -> None:
+        built = _build(harness)
+        _as_owner_with_no_grant(harness, may_bill=True, visit_paid=True)
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 409, resp.text
+        assert harness["claims"].get(built["id"]).state == "draft"
+
+    def test_a_visit_the_billing_read_misses_falls_back_to_the_charges(
+        self, harness: dict[str, Any]
+    ) -> None:
+        built = _build(harness)
+        _client_paid_the_visit(harness)
+        harness["billing"]["reader"] = lambda _wanted: None
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 409, resp.text
+
+    def test_an_unpaid_visit_validates(self, harness: dict[str, Any]) -> None:
+        built = _build(harness)
+        _as_owner_with_no_grant(harness, may_bill=True, visit_paid=False)
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 200, resp.text
+
+    def test_without_the_billing_read_it_stays_404(self, harness: dict[str, Any]) -> None:
+        built = _build(harness)
+        _as_owner_with_no_grant(harness, may_bill=False)
+        build = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
+        assert build.status_code == 404
+        assert harness["client"].get(f"/api/claims/{built['id']}").status_code == 404
+        assert harness["client"].post(f"/api/claims/{built['id']}/void").status_code == 404
+        assert harness["client"].get("/api/claims").json()["data"] == []

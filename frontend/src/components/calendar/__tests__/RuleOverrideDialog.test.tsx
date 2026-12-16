@@ -7,6 +7,7 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { RuleOverrideDialog, summarizeConflicts } from "../RuleOverrideDialog"
 import type { ConflictResponse, EnforcementLevel, RuleType } from "@/types/availability"
+import { sessionWords } from "@/lib/peopleTerm"
 
 function conflict(
   rule_type: RuleType,
@@ -15,6 +16,9 @@ function conflict(
 ): ConflictResponse {
   return { rule_type, enforcement, message }
 }
+
+const summarize = (conflicts: ConflictResponse[]) =>
+  summarizeConflicts(conflicts, sessionWords("clients"))
 
 const FIVE_CONFLICTS: ConflictResponse[] = [
   conflict("working_hours", "soft"),
@@ -26,38 +30,38 @@ const FIVE_CONFLICTS: ConflictResponse[] = [
 
 describe("summarizeConflicts", () => {
   it("states one rule as one sentence, in the therapist's own words", () => {
-    expect(summarizeConflicts([conflict("block_day_of_week")])).toBe(
+    expect(summarize([conflict("block_day_of_week")])).toBe(
       "You've blocked that day of the week.",
     )
   })
 
   it("frames a soft rule as a habit rather than a boundary", () => {
-    expect(summarizeConflicts([conflict("block_day_of_week", "soft")])).toBe(
+    expect(summarize([conflict("block_day_of_week", "soft")])).toBe(
       "You usually don't book that day of the week.",
     )
   })
 
   it("joins two rules into one sentence, hard before soft", () => {
     expect(
-      summarizeConflicts([conflict("max_per_day", "soft"), conflict("block_day_of_week")]),
+      summarize([conflict("max_per_day", "soft"), conflict("block_day_of_week")]),
     ).toBe(
       "You've blocked that day of the week and it's more than you usually book in a day.",
     )
   })
 
   it("leads with three and counts the rest when a window trips five rules", () => {
-    expect(summarizeConflicts(FIVE_CONFLICTS)).toBe(
+    expect(summarize(FIVE_CONFLICTS)).toBe(
       "You've blocked that day of the week, it's past your limit for one day, and it " +
         "doesn't leave the gap you keep after an appointment — and 2 more reasons.",
     )
   })
 
   it("counts a single leftover in the singular", () => {
-    expect(summarizeConflicts(FIVE_CONFLICTS.slice(0, 4))).toContain("and 1 more reason.")
+    expect(summarize(FIVE_CONFLICTS.slice(0, 4))).toContain("and 1 more reason.")
   })
 
   it("reads two rules of the same kind as one reason", () => {
-    const summary = summarizeConflicts([
+    const summary = summarize([
       conflict("block_specific_dates"),
       conflict("block_specific_dates"),
     ])
@@ -65,7 +69,7 @@ describe("summarizeConflicts", () => {
   })
 
   it("says nothing when there is nothing to say", () => {
-    expect(summarizeConflicts([])).toBe("")
+    expect(summarize([])).toBe("")
   })
 })
 
@@ -139,7 +143,7 @@ describe("RuleOverrideDialog", () => {
 
   it("puts a crossed rule ahead of busy time", () => {
     expect(
-      summarizeConflicts([
+      summarize([
         { rule_type: "calendar_busy", enforcement: "soft", message: "busy" },
         conflict("block_day_of_week"),
       ]),

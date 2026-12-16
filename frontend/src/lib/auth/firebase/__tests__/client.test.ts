@@ -220,9 +220,63 @@ describe("syncAuthTick", () => {
     expect(console.error).not.toHaveBeenCalled()
   })
 
+  it("sends the sync again when the first gets no answer, then surfaces the user", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ ok: true } as Response)
+    global.fetch = fetchMock
+    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/login",
+      expect.objectContaining({ method: "POST", headers: expect.objectContaining({ Authorization: "Bearer tok" }) }),
+    )
+    expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))
+    expect(setUser.mock.invocationCallOrder[0]).toBeGreaterThan(fetchMock.mock.invocationCallOrder[1])
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
+  it("does not resend a sync the server answered", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 } as Response)
+    global.fetch = fetchMock
+    await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it("holds the retry to the same deadline, so a hung second send cannot keep the splash up", async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockReturnValueOnce(new Promise<Response>(() => {}))
+      global.fetch = fetchMock
+      const tick = syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(setUser).not.toHaveBeenCalled()
+      // AUTH_SYNC_TIMEOUT_MS in client.ts.
+      await vi.advanceTimersByTimeAsync(10_000)
+      await tick
+      expect(console.warn).toHaveBeenCalledWith(
+        expect.stringContaining("Session cookie sync failed"),
+        expect.objectContaining({ message: expect.stringContaining("/api/login timed out") }),
+      )
+      expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("keeps the session when only the cookie sync fails (transient abort)", async () => {
     global.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"))
     await syncAuthTick(auth, fakeUser(() => Promise.resolve("tok"), "rt-1"), setUser)
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Session cookie sync failed"),
+      expect.any(TypeError),
+    )
     // The user is still surfaced and the session is NOT torn down — this is
     // the regression that signed users out and tripped the smoke guard.
     expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))

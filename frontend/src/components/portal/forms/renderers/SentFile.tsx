@@ -56,7 +56,7 @@ export function SentFile({
           <button
             type="button"
             data-testid={`${testId}-view`}
-            className="text-sm text-primary-700 underline print:hidden"
+            className="text-sm text-primary-800 underline print:hidden"
             onClick={() => void open(artifact.document_id)}
           >
             {UPLOAD_VIEW}

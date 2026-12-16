@@ -105,11 +105,6 @@ describe("settings registry merge", () => {
       "plan",
       "payments",
       "superbills",
-      "billing-profile",
-      "billing-contact",
-      "insurance",
-      "refresh-eligibility",
-      "credentialing",
       "credentialing-deprecated",
     ])
 

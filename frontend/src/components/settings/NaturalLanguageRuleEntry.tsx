@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { PabloSpinner } from "@/components/ui/PabloSpinner"
 import { Textarea } from "@/components/ui/textarea"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { useCreateAvailabilityRule, useParseAvailabilityRules } from "@/hooks/useAvailability"
 import { useAppointmentTypes } from "@/hooks/useAppointmentTypes"
 import { ApiError } from "@/lib/api/client"
@@ -20,7 +21,8 @@ import {
 } from "@/types/availability"
 import { MissingAppointmentTypeOffer } from "@/components/availability/MissingAppointmentTypeOffer"
 import { ReadingChoice } from "@/components/availability/ReadingChoice"
-import { RULE_TYPE_LABELS, RuleForm, summarize } from "./AvailabilitySettings"
+import { RULE_TYPE_LABELS, RuleForm } from "./AvailabilitySettings"
+import { summarize } from "./availabilitySummary"
 import { scopeLabel } from "./OtherAvailabilityRulesCard"
 
 function errorMessage(err: unknown): string {
@@ -50,6 +52,7 @@ interface ProposalCardProps {
 }
 
 function ProposalCard({ proposal, typeName }: ProposalCardProps) {
+  const visit = useSessionWords()
   const createMutation = useCreateAvailabilityRule()
   const [editing, setEditing] = useState(false)
   const [created, setCreated] = useState(false)
@@ -91,7 +94,7 @@ function ProposalCard({ proposal, typeName }: ProposalCardProps) {
           <p className="text-sm font-medium text-neutral-900">
             {RULE_TYPE_LABELS[proposal.rule_type]}
           </p>
-          <p className="text-sm text-neutral-600">{summarize(rule)}</p>
+          <p className="text-sm text-neutral-600">{summarize(rule, visit)}</p>
           {scopeLabel(rule, typeName) && (
             <p className="text-xs text-neutral-600" data-testid="proposal-type-scope">
               {scopeLabel(rule, typeName)}
@@ -138,6 +141,7 @@ function ProposalCard({ proposal, typeName }: ProposalCardProps) {
 }
 
 export function NaturalLanguageRuleEntry() {
+  const visit = useSessionWords()
   const [text, setText] = useState("")
   const parseMutation = useParseAvailabilityRules()
   const [result, setResult] = useState<ParseAvailabilityRulesResponse | null>(null)
@@ -247,7 +251,7 @@ export function NaturalLanguageRuleEntry() {
           </p>
           <ul className="mt-1 list-disc pl-5">
             {result.existing_conflicting_rules.map((rule) => (
-              <li key={rule.id}>{summarize(rule)}</li>
+              <li key={rule.id}>{summarize(rule, visit)}</li>
             ))}
           </ul>
           <p className="mt-1 text-xs">

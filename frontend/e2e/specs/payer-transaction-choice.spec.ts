@@ -16,7 +16,7 @@
 import type { Page } from "@playwright/test"
 import { expect, test } from "../fixtures/auth"
 
-const PAYERS = "/dashboard/settings/insurance"
+const PAYERS = "/dashboard/billing/setup/payers"
 
 async function openPayer(page: Page, name: string) {
   await page.goto(PAYERS)

@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import Any
 
 from ..utcnow import utc_now_iso
+from .audit_resource import ResourceType  # noqa: F401 — re-exported; callers import it from here
 
 
 class AuditAction(StrEnum):
@@ -199,8 +200,7 @@ class AuditAction(StrEnum):
     PRACTICE_RENAMED = "practice_renamed"
     BAA_RESIGNED = "baa_resigned"
 
-    # The practice owner making a clinician a practice admin, or taking that
-    # away. No PHI; ``changes`` carries the clinician's user id.
+    # The owner making a clinician a practice admin, or taking that away; the clinician's id only.
     PRACTICE_ADMIN_GRANTED = "practice_admin_granted"
     PRACTICE_ADMIN_REVOKED = "practice_admin_revoked"
     # Joining and leaving (app.services.practice_invites, app.routes.practice_members). Ids only.
@@ -209,6 +209,7 @@ class AuditAction(StrEnum):
     PRACTICE_INVITE_REDEEMED = "practice_invite_redeemed"
     PRACTICE_MEMBER_CLIENTS_VIEWED = "practice_member_clients_viewed"
     PRACTICE_MEMBER_REMOVED = "practice_member_removed"
+    PRACTICE_OVERVIEW_VIEWED = "practice_overview_viewed"  # app.routes.practice_overview
 
     # A practice admin asking the host to install the latest release. No PHI;
     # ``changes`` carries the running and the requested version.
@@ -240,10 +241,10 @@ class AuditAction(StrEnum):
     # answer in their own audit trail. The payload is the enrollment outcome
     # and platform only.
     COMPANION_SIGNED_IN = "companion_signed_in"
-    # That sign-in also bound a device key to the account (a new install, or
-    # an existing one re-enrolling). Carries the install id, platform and key
-    # storage — device facts, never anything about a client.
+    # That sign-in bound a device key to the account, or the clinician revoked
+    # one. Device facts only (install id, platform, key storage), never a client.
     COMPANION_DEVICE_ENROLLED = "companion_device_enrolled"
+    COMPANION_DEVICE_REVOKED = "companion_device_revoked"
     # One row per sign-in, whatever the method: written when the identity
     # provider's sign-in hook asks the backend whether the account may sign
     # in, which happens after every factor has been verified. The
@@ -645,6 +646,17 @@ class AuditAction(StrEnum):
     PATIENT_CLINICIAN_ADDED = "patient_clinician_added"
     PATIENT_CLINICIAN_REMOVED = "patient_clinician_removed"
     PATIENT_TRANSFERRED = "patient_transferred"
+    # Groups, ids only. MEMBER_*, ACCESS_* (a leader's grant), ATTENDANCE_*, NOTE_* are per client.
+    GROUP_VIEWED = "group_viewed"
+    GROUP_CREATED = "group_created"
+    GROUP_UPDATED = "group_updated"
+    GROUP_ENDED = "group_ended"
+    GROUP_MEMBER_ADDED = "group_member_added"
+    GROUP_MEMBER_REMOVED = "group_member_removed"
+    GROUP_ACCESS_GRANTED = "group_access_granted"
+    GROUP_ACCESS_ENDED = "group_access_ended"
+    GROUP_ATTENDANCE_MARKED = "group_attendance_marked"
+    GROUP_NOTE_SAVED = "group_note_saved"
 
     # Homework. VIEWED is a clinician opening a client's homework; ADDED is
     # one the clinician wrote by hand; WITHDRAWN is one taken back;
@@ -741,6 +753,10 @@ class AuditAction(StrEnum):
     # An eligibility check discloses the client to the payer; one row per check.
     PATIENT_COVERAGE_VERIFIED = "patient_coverage_verified"
     CLIENTS_COVERAGE_IMPORTED = "clients_coverage_imported"
+    # A kept coverage CSV: listed, its bytes read server side, or deleted.
+    CLIENTS_COVERAGE_UPLOADS_LISTED = "clients_coverage_uploads_listed"
+    CLIENTS_COVERAGE_UPLOAD_READ = "clients_coverage_upload_read"
+    CLIENTS_COVERAGE_UPLOAD_DELETED = "clients_coverage_upload_deleted"
 
     # Claims. A claim carries the client's diagnoses and the subscriber's
     # demographics, so building, reading or moving one is a patient-record
@@ -838,42 +854,6 @@ class AuditAction(StrEnum):
     BILLING_REPORT_VIEWED = "billing_report_viewed"
 
 
-class ResourceType(StrEnum):
-    """Resource types for audit logging."""
-
-    PATIENT = "patient"
-    SESSION = "session"
-    APPOINTMENT = "appointment"
-    EHR_ROUTE = "ehr_route"
-    SELF = "self"
-    TENANT_EXPORT = "tenant_export"
-    IMPORT_RUN = "import_run"
-    CHAT_CONVERSATION = "chat_conversation"
-    PATIENT_DOCUMENT = "patient_document"
-    PATIENT_INTAKE_SUBMISSION = "patient_intake_submission"
-    INTAKE_PACKET_VERSION = "intake_packet_version"
-    INTAKE_DOCUMENT = "intake_document"
-    INSTRUMENT_LICENSE_ATTESTATION = "instrument_license_attestation"
-    PATIENT_INTAKE_ASSIGNMENT = "patient_intake_assignment"
-    PATIENT_COVERAGE = "patient_coverage"
-    PATIENT_MESSAGE_THREAD = "patient_message_thread"
-    REFILL_REQUEST = "refill_request"
-    AWAY_PERIOD = "away_period"
-    HOMEWORK_ASSIGNMENT = "homework_assignment"
-    WAITLIST_ENTRY = "waitlist_entry"
-    INBOX_ITEM = "inbox_item"
-    INVITATION = "invitation"
-    PRACTICE_PORTAL = "practice_portal"
-    PRACTICE = "practice"
-    NOTE_TYPE = "note_type"
-    CLAIM = "claim"
-    CLAIM_EXPORT = "claim_export"
-    BILLING_PERIOD_EXPORT = "billing_period_export"
-    BILLING_REPORT = "billing_report"
-    CREDENTIAL_RECORD = "credential_record"
-    PAYER_PARTICIPATION = "payer_participation"
-
-
 # HIPAA § 164.316(b)(2)(i) — 6-year minimum retention. 7y = margin + matches
 # typical state medical-record retention laws.
 AUDIT_LOG_RETENTION_DAYS = 2555
@@ -902,28 +882,16 @@ PHI_FIELD_NAMES: frozenset[str] = frozenset(
 
 
 # What kind of principal performed an audited action.
-#
-# ``clinician`` is a signed-in practitioner acting in their own practice.
-# ``patient`` is a patient principal acting for themselves — consent decisions
-# above all, which is what makes the distinction legally load-bearing rather
-# than cosmetic.
-# ``anonymous`` is an unauthenticated principal acting through a public surface
-# (today: a booking link). For this kind, ``user_id`` names the SCOPE principal
-# — the clinician whose RLS context the write happened under — not the actor;
-# the actor is identified by ``ip_address`` plus the provenance in ``changes``.
-# ``system`` is automated work with no human in the loop: a cron, a queue
-# worker, a background agent. ``user_id`` again names the SCOPE principal (the
-# clinician whose data was touched), NOT an actor — nobody clicked anything.
-# ``actor_component`` says which part of the system acted, and rows of this
-# kind should always carry it.
-# ``platform_staff`` is an operator of this deployment reading or changing a
-# practice's data from outside that practice — support and break-glass access.
-# Here ``user_id`` IS the actor: the staff member is individually accountable.
-#
-# The last two exist because a reader years later has to be able to tell
-# "the therapist opened this chart" from "a background job read it to compose
-# an email" from "someone at the vendor looked". Folding all three into
-# ``clinician`` made the log claim a practitioner did things they never did.
+# ``clinician``: a signed-in practitioner in their own practice. ``patient``: a
+# patient acting for themselves (consent decisions above all, so the difference
+# is legal, not cosmetic). ``anonymous``: an unauthenticated caller on a public
+# surface such as a booking link. ``system``: a cron, queue worker or agent,
+# named by ``actor_component``. For those two ``user_id`` is the SCOPE principal
+# (the clinician whose data was touched), not the actor; an anonymous actor is
+# its ``ip_address`` and the provenance in ``changes``. ``platform_staff``: an
+# operator of this deployment reaching into a practice (support, break-glass);
+# here ``user_id`` IS the actor. A reader years later must tell the therapist
+# from a background job from the vendor, which folding all into ``clinician`` hid.
 ACTOR_TYPE_CLINICIAN = "clinician"
 ACTOR_TYPE_PATIENT = "patient"
 ACTOR_TYPE_ANONYMOUS = "anonymous"

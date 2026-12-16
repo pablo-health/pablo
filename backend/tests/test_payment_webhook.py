@@ -31,6 +31,7 @@ from typing import Any
 
 import pytest
 from app.payments import reconcile
+from app.payments.stripe import events as stripe_events
 from app.routes import payment_webhooks
 from app.services.payment_dispute_hooks import (
     PaymentDisputeEvent,
@@ -114,7 +115,7 @@ class TestSignature:
         """A replay of an old but correctly signed delivery is refused."""
         event = _event("payment_intent.succeeded", {"id": "pi_1"})
         body = json.dumps(event).encode()
-        old = int(time.time()) - (reconcile.SIGNATURE_TOLERANCE_SECONDS + 60)
+        old = int(time.time()) - (stripe_events.SIGNATURE_TOLERANCE_SECONDS + 60)
         response = post(harness, event, signature=sign(body, timestamp=old))
         assert response.status_code == 401
 

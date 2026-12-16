@@ -4,6 +4,7 @@
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import type { FollowableCalendar } from "@/lib/api/outsideSessions"
 import { calendarTitle } from "./calendarNames"
 
@@ -40,6 +41,7 @@ export function FollowCalendarPicker({
   /** A disabled first option, for a value no longer among `calendars`. */
   placeholder?: string
 }) {
+  const visit = useSessionWords()
   const [confirming, setConfirming] = useState<string | null>(null)
 
   const choose = (calendarId: string) => {
@@ -84,7 +86,7 @@ export function FollowCalendarPicker({
         >
           <p id={`${id}-confirm`} className="text-xs text-neutral-900">
             Pablo made this calendar for another Pablo setup. Importing from it brings in its
-            upcoming sessions, including any booked there from now on.
+            upcoming {visit.many}, including any booked there from now on.
           </p>
           <div className="flex gap-2">
             <Button

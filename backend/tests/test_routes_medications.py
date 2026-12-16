@@ -23,8 +23,11 @@ from app.main import app
 from app.medications.repository import InMemoryMedicationRepository
 from app.medications.router import get_medication_repository, get_medication_service
 from app.medications.service import MedicationService
+from app.repositories import InMemoryPatientRepository  # noqa: TC002 — runtime fixture type
 from app.utcnow import utc_now
 from fastapi.testclient import TestClient  # noqa: TC002 — runtime fixture type
+
+from tests.patient_seeds import seed_patient
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -49,8 +52,11 @@ def restricted_repo() -> InMemoryMedicationRepository:
 def client_with_repo(
     client: TestClient,
     medication_repo: InMemoryMedicationRepository,
+    mock_repo: InMemoryPatientRepository,
+    mock_user_id: str,
 ) -> TestClient:
-    """TestClient wired to the open-access medication repo."""
+    """TestClient wired to the open-access medication repo, the caller holding ``_PATIENT_ID``."""
+    seed_patient(mock_repo, mock_user_id, patient_id=_PATIENT_ID)
     app.dependency_overrides[get_medication_repository] = lambda: medication_repo
     app.dependency_overrides[get_medication_service] = lambda: MedicationService(medication_repo)
     return client
@@ -207,10 +213,14 @@ class TestListMedications:
         assert resp.status_code == 200
         assert resp.json()["total"] == 0
 
-    def test_list_empty_for_unknown_patient(self, client_with_repo: TestClient) -> None:
+    def test_list_404_for_unknown_patient(self, client_with_repo: TestClient) -> None:
         resp = client_with_repo.get(f"/api/patients/{uuid.uuid4()}/medications")
+        assert resp.status_code == 404
+
+    def test_list_empty_for_patient_with_no_medications(self, client_with_repo: TestClient) -> None:
+        resp = client_with_repo.get(f"/api/patients/{_PATIENT_ID}/medications")
         assert resp.status_code == 200
-        assert resp.json()["total"] == 0
+        assert resp.json() == {"data": [], "total": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -388,12 +398,13 @@ class TestSoftDelete:
 class TestPatientAccessEnforcement:
     """A user without access to a patient's medications should get 404 / empty list."""
 
-    def test_list_returns_empty_for_inaccessible_patient(
+    def test_list_404_for_inaccessible_patient(
         self,
         restricted_client: TestClient,
         restricted_repo: InMemoryMedicationRepository,
+        mock_repo: InMemoryPatientRepository,
     ) -> None:
-        other_patient = str(uuid.uuid4())
+        other_patient = seed_patient(mock_repo, "someone-else").id
         now = utc_now()
         # Seed a medication directly into the repo (bypassing access check)
         restricted_repo._rows["seed-med-1"] = {
@@ -410,10 +421,9 @@ class TestPatientAccessEnforcement:
             "updated_at": now,
             "deleted_at": None,
         }
-        # Current user has no grant for other_patient — should get empty list
         resp = restricted_client.get(f"/api/patients/{other_patient}/medications")
-        assert resp.status_code == 200
-        assert resp.json()["total"] == 0
+        assert resp.status_code == 404
+        assert "Hidden Med" not in resp.text
 
     def test_create_returns_404_for_inaccessible_patient(
         self, restricted_client: TestClient

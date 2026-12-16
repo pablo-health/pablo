@@ -26,12 +26,15 @@ from app.models.enums import ClinicianRole
 from app.models.note import Note
 from app.notes import NoteTypeAuthorizer, get_note_type_authorizer
 from app.permissions import clinician_roles
-from app.repositories import (  # noqa: TC002 — runtime fixture types
+from app.repositories import (
     InMemoryNotesRepository,
     InMemoryPatientRepository,
     InMemoryTherapySessionRepository,
+    get_appointment_repository,
 )
 from app.routes.sessions import _is_final_soap_attempt
+from app.scheduling_engine.models.appointment import Appointment
+from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.services import AuditService  # noqa: TC002 — runtime fixture type
 from app.utcnow import utc_now
 from fastapi import HTTPException, status
@@ -83,6 +86,41 @@ class TestSessionRouteAccessControl:
         resp = client.get(f"/api/sessions/{session.id}")
         assert resp.status_code == 200
         assert resp.json()["id"] == session.id
+
+    def test_get_names_the_visit_the_session_was_recorded_for(
+        self,
+        client: TestClient,
+        mock_session_repo: InMemoryTherapySessionRepository,
+        mock_user_id: str,
+    ) -> None:
+        """The session screen charges the card against this visit, so its rules apply."""
+        session = _seed_session(mock_session_repo, owner=mock_user_id)
+        unlinked = _seed_session(mock_session_repo, owner=mock_user_id)
+        appointments = InMemoryAppointmentRepository()
+        appointments.grant_access(session.patient_id, mock_user_id)
+        appointments.create(
+            Appointment(
+                id="visit-1",
+                user_id=mock_user_id,
+                patient_id=session.patient_id,
+                title="Session",
+                start_at=session.session_date,
+                end_at=session.session_date + timedelta(hours=1),
+                duration_minutes=60,
+                status="completed",
+                session_type="individual",
+                session_id=session.id,
+            )
+        )
+        app.dependency_overrides[get_appointment_repository] = lambda: appointments
+        try:
+            linked = client.get(f"/api/sessions/{session.id}").json()
+            loose = client.get(f"/api/sessions/{unlinked.id}").json()
+        finally:
+            app.dependency_overrides.pop(get_appointment_repository, None)
+
+        assert linked["appointment_id"] == "visit-1"
+        assert loose["appointment_id"] is None
 
     def test_get_returns_404_for_another_users_imported_session(
         self,

@@ -58,6 +58,7 @@ if TYPE_CHECKING:
 
     from ..models.coverage import Payer
     from ..models.payments import PatientCharge
+    from ..repositories.patient_payment import PatientPaymentRepository
 
 
 def outcome_is_known(payer: Payer | None) -> bool:
@@ -88,8 +89,14 @@ OWED_KINDS = frozenset({"session", "patient_resp"})
 #: The kind that is a visit's bill and its own payment attempt at once.
 SESSION_KIND = "session"
 
+#: The charge kinds that mean a visit has been paid for. Only the full-rate
+#: session charge does: a copay is a part payment on a visit the payer has yet
+#: to be billed for, and the remaining kinds are money facts about a visit that
+#: was already claimed.
+SETTLING_CHARGE_KINDS = frozenset({SESSION_KIND})
+
 #: Kinds that represent money the client actually handed over.
-_COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
+COLLECTED_KINDS = frozenset({"session", "copay", "payment"})
 
 #: Statuses in which money is in the practice's hands. ``disputed`` is here
 #: deliberately: the funds are held pending the cardholder's bank, and the
@@ -148,6 +155,12 @@ class _Bucket:
     credited: int = 0
 
 
+def visit_is_paid(payments: PatientPaymentRepository, appointment_id: str) -> bool:
+    """A session charge holds money for the visit, part refunded or disputed included."""
+    kinds = payments.paid_charge_kinds([appointment_id]).get(appointment_id, set())
+    return bool(kinds & SETTLING_CHARGE_KINDS)
+
+
 def visit_bills(charges: Iterable[PatientCharge]) -> dict[tuple[str, str], PatientCharge]:
     """The ``session`` row that bills each visit, keyed by ``(patient_id, appointment_id)``.
 
@@ -177,7 +190,7 @@ def is_owed(charge: PatientCharge, bills: dict[tuple[str, str], PatientCharge]) 
 
 def collected_cents(charge: PatientCharge) -> int:
     """What this row put in the practice's hands and it still holds."""
-    if charge.kind not in _COLLECTED_KINDS or charge.status not in MONEY_ARRIVED:
+    if charge.kind not in COLLECTED_KINDS or charge.status not in MONEY_ARRIVED:
         return 0
     return charge.amount_cents - charge.refunded_cents
 

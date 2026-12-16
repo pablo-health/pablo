@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Answering what a payer wants, from Settings.
+ * Answering what a payer wants, from Billing setup.
  *
  * An enrollment stops the moment the payer asks for something — here a
  * Medicaid id and a signed agreement — and nothing moves until somebody
@@ -85,7 +85,7 @@ test.describe("answering a payer's enrollment task", () => {
   }) => {
     const name = await givePayerWaitingOnUs(api, "Stedi Answering")
 
-    await page.goto("/dashboard/settings/insurance")
+    await page.goto("/dashboard/billing/setup/payers")
     await page.getByRole("button", { name: new RegExp(name) }).click()
 
     // What the payer is waiting for, as a form rather than a paragraph.
@@ -149,7 +149,7 @@ test.describe("answering a payer's enrollment task", () => {
   test("the uploaded agreement can be read back", async ({ api, signedInPage: page, request }) => {
     const name = await givePayerWaitingOnUs(api, "Stedi Reading Back")
 
-    await page.goto("/dashboard/settings/insurance")
+    await page.goto("/dashboard/billing/setup/payers")
     await page.getByRole("button", { name: new RegExp(name) }).click()
     await page.getByLabel("Medicaid Provider Identifier").fill(MEDICAID_ID)
     await page.getByLabel("Signed Provider Agreement").setInputFiles({
@@ -184,7 +184,7 @@ test.describe("answering a payer's enrollment task", () => {
   }) => {
     const name = await givePayerWaitingOnUs(api, "Stedi Template Link")
 
-    await page.goto("/dashboard/settings/insurance")
+    await page.goto("/dashboard/billing/setup/payers")
     await page.getByRole("button", { name: new RegExp(name) }).click()
 
     const [answer] = await Promise.all([

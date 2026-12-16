@@ -12,8 +12,14 @@
  */
 
 import { expect } from "@playwright/test"
-import type { Page } from "@playwright/test"
+import type { APIRequestContext, Page } from "@playwright/test"
 import type { ApiClient } from "./api"
+import { fixtureFile, sendToUploadTarget, type UploadTarget } from "./upload"
+
+interface InitBlankForm {
+  form_id: string
+  upload: UploadTarget
+}
 
 interface IntakeVersion {
   id: string
@@ -100,4 +106,18 @@ export async function fillTheFormIn(page: Page, reason: string): Promise<void> {
   await page.getByTestId("forms-submit").click()
   await expect(page.getByTestId("forms-receipt-code")).toBeVisible()
   await page.getByTestId("forms-receipt-close").click()
+}
+
+/** One of the practice's own blank forms, uploaded and finalized so a question can offer it. */
+export async function giveBlankForm(api: ApiClient, request: APIRequestContext): Promise<string> {
+  const file = fixtureFile("records.pdf", "application/pdf")
+  const init = await api.post<InitBlankForm>("/api/intake/blank-forms/init", {
+    title: "Release of records",
+    filename: file.name,
+    mime_type: file.mimeType,
+    size_bytes: file.body.length,
+  })
+  expect(await sendToUploadTarget(request, init.upload, file)).toBeLessThan(300)
+  await api.post(`/api/intake/blank-forms/${init.form_id}/finalize`)
+  return init.form_id
 }

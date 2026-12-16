@@ -17,10 +17,12 @@ import { ApiError } from "@/lib/api/client"
 import {
   isRunOpen,
   type RefreshReport,
+  type RefreshReportPayer,
   type RefreshReportGroup,
   type RefreshRun,
 } from "@/lib/api/eligibilityRefresh"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { sayPeople } from "@/lib/peopleTerm"
 import { SettingsCard } from "../ui"
 import { PracticeAdminAccessNote, usePracticeAdminAccess } from "../practiceAdminAccess"
 import {
@@ -29,6 +31,7 @@ import {
   actionText,
   alsoText,
   answeredByText,
+  payerFacts,
 } from "../eligibilityRefresh/reportCopy"
 import {
   refreshKeys,
@@ -58,6 +61,22 @@ function Progress({ run }: { run: RefreshRun }) {
         ))}
       </ul>
     </div>
+  )
+}
+
+function PayerPanel({ payer }: { payer: RefreshReportPayer }) {
+  if (!payer.profile) return null
+  return (
+    <section data-testid="payer-profile" className="rounded-md border border-border p-3">
+      <h4 className="text-sm font-semibold text-foreground">
+        What we know about this payer: {payer.name}
+      </h4>
+      <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+        {payerFacts(payer.profile).map((fact) => (
+          <li key={fact}>{fact}</li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -92,7 +111,7 @@ function Report({ report, stopped }: { report: RefreshReport; stopped: boolean }
                   >
                     {row.first_name} {row.last_name}
                   </Link>
-                  <p className="text-foreground">{actionText(row)}</p>
+                  <p className="text-foreground">{sayPeople(actionText(row), people)}</p>
                   {[answeredByText(row), alsoText(row)].filter(Boolean).map((line) => (
                     <p key={line} className="text-xs text-muted-foreground">
                       {line}
@@ -104,6 +123,9 @@ function Report({ report, stopped }: { report: RefreshReport; stopped: boolean }
           </section>
         )
       })}
+      {report.payers.map((payer) => (
+        <PayerPanel key={payer.payer_id} payer={payer} />
+      ))}
     </div>
   )
 }

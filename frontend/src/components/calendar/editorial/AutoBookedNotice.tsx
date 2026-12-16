@@ -4,7 +4,7 @@
 
 import { useState } from "react"
 import { format } from "date-fns"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import {
   useAutoBooked,
   useAcknowledgeAutoBooked,
@@ -25,6 +25,7 @@ import { NoticeButton } from "./GoogleChangeNotice"
  */
 export function AutoBookedNotice() {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { data } = useAutoBooked()
   const undo = useUndoAutoBooked()
   const acknowledge = useAcknowledgeAutoBooked()
@@ -55,8 +56,8 @@ export function AutoBookedNotice() {
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto font-medium">
           {sessions.length === 1
-            ? `Pablo added a session from ${from}`
-            : `Pablo added ${sessions.length} sessions from ${from}`}
+            ? `Pablo added ${visit.aOne} from ${from}`
+            : `Pablo added ${sessions.length} ${visit.many} from ${from}`}
         </p>
         <NoticeButton disabled={pending} onClick={() => setOpen((o) => !o)}>
           {open ? "Hide" : "Show"}
@@ -73,7 +74,7 @@ export function AutoBookedNotice() {
           <p className="text-xs" style={{ color: "var(--ed-ink-muted)" }}>
             Each one showed a {people.one}&rsquo;s full name.
           </p>
-          <ul aria-label="Sessions Pablo added" className="flex flex-col gap-1.5">
+          <ul aria-label={`${visit.Many} Pablo added`} className="flex flex-col gap-1.5">
             {sessions.map((session) => (
               <li
                 key={session.appointment_id}

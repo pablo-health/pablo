@@ -4,11 +4,43 @@
 
 ``report_header`` is written by code after the model call. Nothing in it may
 be parsed for severity: names and labels are text a user controls.
+
+A deployment may add labels to the practice's title line (its plan, say) by
+calling ``set_practice_label_source`` before the job runs. Labels are business
+facts about the practice, never PHI, and never reach the model.
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from typing import Any, NamedTuple
+
+logger = logging.getLogger("hipaa_log_review")
+
+# (session, practice_schema) -> labels for that practice's title line.
+PracticeLabelSource = Callable[[Any, str], list[str]]
+
+_label_source: PracticeLabelSource | None = None
+
+
+def set_practice_label_source(source: PracticeLabelSource | None) -> None:
+    global _label_source  # noqa: PLW0603
+    _label_source = source
+
+
+def practice_labels(session: Any, practice_schema: str) -> list[str]:
+    """The deployment's labels for ``practice_schema``; a source that raises
+    costs the labels, not the review."""
+    if _label_source is None:
+        return []
+    try:
+        return [str(label) for label in _label_source(session, practice_schema)]
+    except Exception as exc:
+        logger.warning(
+            "practice_labels_failed schema=%s error=%s", practice_schema, type(exc).__name__
+        )
+        return []
 
 
 class Roster(NamedTuple):
@@ -90,6 +122,7 @@ def report_header(payload: dict[str, Any]) -> str:
         facts.append("test practice")
     if practice.get("deleted"):
         facts.append("deleted")
+    facts += [line for line in map(_one_line, payload.get("practice_labels") or []) if line]
     lines = [f"# HIPAA Log Review — {name}" + (f" ({', '.join(facts)})" if facts else "")]
     if window:
         lines.append(f"Window: {window['hours']} hours, {window['span']}")

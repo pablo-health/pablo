@@ -87,7 +87,7 @@ function AssignmentRow({
       <p data-testid="forms-list-title" className="text-sm font-medium text-neutral-900">
         {title}
       </p>
-      <p data-testid="forms-list-state" className="mt-1 text-xs text-neutral-500">
+      <p data-testid="forms-list-state" className="mt-1 text-xs text-neutral-600">
         {stateLine(assignment)}
       </p>
       {open && (

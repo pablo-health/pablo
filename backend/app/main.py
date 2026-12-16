@@ -72,6 +72,7 @@ from .routes import (
     claims,
     claims_export,
     client_ai_consent,
+    companion_devices,
     compliance,
     coverage,
     coverage_import,
@@ -82,6 +83,8 @@ from .routes import (
     ehr_routes,
     eligibility_refresh,
     good_faith_estimates,
+    group_notes,
+    groups,
     homework,
     ical_sync,
     inbox,
@@ -133,6 +136,7 @@ from .routes import (
     practice_domains,
     practice_invites,
     practice_members,
+    practice_overview,
     public_booking,
     refill_requests,
     scheduling,
@@ -350,9 +354,9 @@ app.add_middleware(
     allow_credentials=settings.cors_allow_credentials,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=CORS_ALLOW_HEADERS,
-    # A download saves under the name the route sends; a cross-origin page
-    # cannot read that header unless it is listed here.
-    expose_headers=["Content-Disposition"],
+    # A download saves under the name the route sends, and a superbill carries
+    # its warnings beside it; a cross-origin page reads neither unless listed here.
+    expose_headers=["Content-Disposition", "X-Superbill-Warnings"],
 )
 
 # Request-context middleware — added last so it wraps every other layer
@@ -367,6 +371,7 @@ app.include_router(passkey.router)
 app.include_router(admin.router)
 app.include_router(admin_pentest.router)
 app.include_router(users.router)
+app.include_router(companion_devices.router)
 app.include_router(practice_agreement.router)
 app.include_router(people_term.router)
 app.include_router(practice_ai_notes_consent.router)
@@ -383,7 +388,10 @@ app.include_router(practice_billing.router)
 app.include_router(practice_domains.router)
 app.include_router(practice_admins.router)
 app.include_router(practice_members.router)
+app.include_router(practice_overview.router)
 app.include_router(patient_clinicians.router)
+app.include_router(groups.router)
+app.include_router(group_notes.router)
 app.include_router(practice_invites.router)
 app.include_router(practice_invites.invitee_router)
 # The single-VM install's update notice; answers 404 unless SELF_UPDATE_ENABLED.
@@ -397,6 +405,7 @@ app.include_router(coverage.router)
 app.include_router(coverage.jobs_router)
 app.include_router(eligibility_refresh.router)
 app.include_router(eligibility_refresh.jobs_router)
+app.include_router(eligibility_refresh.profiles_router)
 # The export router mounts ``/api/claims/export.csv`` and must come before
 # the claims router, whose ``/api/claims/{claim_id}`` would otherwise match it.
 app.include_router(claims_export.router)

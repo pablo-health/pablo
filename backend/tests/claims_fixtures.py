@@ -12,7 +12,7 @@ it expects.
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.models.claims import (
     BillingProviderSnapshot,
@@ -23,6 +23,9 @@ from app.models.claims import (
     RenderingProviderSnapshot,
     SubscriberSnapshot,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 CLAIM_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 PATIENT_ID = "11111111-1111-4111-8111-111111111111"
@@ -138,3 +141,17 @@ def claim(**overrides: Any) -> Claim:
     }
     fields.update(overrides)
     return Claim(**fields)
+
+
+def recording_last_seen() -> tuple[dict[str, Any], Callable[[str, date], date | None]]:
+    """A stand-in for the routes' last-seen read.
+
+    It answers ``state["date"]`` and appends each question to ``state["asked"]``.
+    """
+    state: dict[str, Any] = {"date": None, "asked": []}
+
+    def last_seen(patient_id: str, service_date: date) -> date | None:
+        state["asked"].append((patient_id, service_date))
+        return state["date"]
+
+    return state, last_seen

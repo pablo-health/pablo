@@ -418,37 +418,54 @@ class TestAtomicity:
         assert audit_count == 0
 
 
-# ─── 5. Recently-deleted listing + restore (THERAPY-yg2) ─────────────────
+# ─── 5. Archived listing + restore ───────────────────────────────────────
 
 
-class TestRecentlyDeletedListing:
-    def test_lists_only_in_window_soft_deleted(self, pg_session: Session) -> None:
-        """``list_recently_deleted`` returns soft-deletes inside the 30-day
-        window and excludes both live patients and past-window tombstones."""
+class TestArchivedListing:
+    def test_lists_every_archived_patient_however_old(self, pg_session: Session) -> None:
+        """``list_archived`` returns every soft-deleted patient, a 90-day-old
+        one included, and no live ones."""
         live = _seed_patient(pg_session, "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
         recent = _seed_patient(pg_session, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
         old = _seed_patient(pg_session, "ffffffff-ffff-4fff-8fff-ffffffffffff")
         pg_session.commit()
 
         repo = PostgresPatientRepository(pg_session)
-        # Live: untouched. Recent: soft-deleted now. Old: stamp backdated.
         repo.delete(recent.id, _USER_ID)
         repo.delete(old.id, _USER_ID)
         pg_session.commit()
 
         old_row = pg_session.get(PatientRow, old.id)
         assert old_row is not None
-        old_row.deleted_at = datetime.now(UTC) - timedelta(days=31)
+        old_row.deleted_at = datetime.now(UTC) - timedelta(days=90)
         pg_session.commit()
 
-        results = repo.list_recently_deleted(_USER_ID, window_days=30)
-        ids = [p.id for p, _stamp in results]
-        assert ids == [recent.id]
-        # And the stamp is propagated for the UI countdown.
-        assert results[0][1] is not None
-        # Sanity: live patients are not affected by the recently-deleted slice.
+        results, total = repo.list_archived(_USER_ID)
+        assert total == 2
+        assert {p.id for p, _stamp in results} == {recent.id, old.id}
+        assert all(stamp is not None for _p, stamp in results)
         live_listed, _ = repo.list_by_user(_USER_ID)
         assert [p.id for p in live_listed] == [live.id]
+
+    def test_pages_through_archived_patients(self, pg_session: Session) -> None:
+        ids = [
+            "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+            "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        ]
+        for patient_id in ids:
+            _seed_patient(pg_session, patient_id)
+        pg_session.commit()
+        repo = PostgresPatientRepository(pg_session)
+        for patient_id in ids:
+            repo.delete(patient_id, _USER_ID)
+        pg_session.commit()
+
+        first, total = repo.list_archived(_USER_ID, page=1, page_size=2)
+        second, total_again = repo.list_archived(_USER_ID, page=2, page_size=2)
+        assert (total, total_again) == (3, 3)
+        assert [len(first), len(second)] == [2, 1]
+        assert {p.id for p, _ in first + second} == set(ids)
 
 
 class TestPatientRestore:
@@ -464,7 +481,7 @@ class TestPatientRestore:
         assert repo.delete(patient.id, _USER_ID) is True
         pg_session.commit()
 
-        restored = repo.restore(patient.id, _USER_ID, window_days=30)
+        restored = repo.restore(patient.id, _USER_ID)
         assert restored is not None
         assert restored.id == patient.id
         pg_session.commit()
@@ -496,29 +513,42 @@ class TestPatientRestore:
         repo = PostgresPatientRepository(pg_session)
         repo.delete("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", _USER_ID)
         pg_session.commit()
-        repo.restore("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", _USER_ID, window_days=30)
+        repo.restore("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", _USER_ID)
         pg_session.commit()
 
         row = pg_session.get(TherapySessionRow, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
         assert row is not None
         assert row.session_number == original_number
 
-    def test_restore_past_window_returns_none(self, pg_session: Session) -> None:
-        """Past-window soft-deletes cannot be restored (awaiting hard-purge)."""
+    def test_restore_reactivates_a_patient_archived_90_days_ago(self, pg_session: Session) -> None:
+        patient = _seed_patient(pg_session)
+        pg_session.commit()
+        repo = PostgresPatientRepository(pg_session)
+        repo.delete(patient.id, _USER_ID)
+        pg_session.commit()
+        row = pg_session.get(PatientRow, patient.id)
+        assert row is not None
+        row.deleted_at = datetime.now(UTC) - timedelta(days=90)
+        pg_session.commit()
+
+        assert repo.restore(patient.id, _USER_ID) is not None
+        pg_session.commit()
+        assert repo.get(patient.id, _USER_ID) is not None
+
+    def test_restore_with_a_window_refuses_past_it(self, pg_session: Session) -> None:
+        """A caller that passes ``window_days`` (the lapsed booking hold) keeps its window."""
         patient = _seed_patient(pg_session)
         pg_session.commit()
         repo = PostgresPatientRepository(pg_session)
         repo.delete(patient.id, _USER_ID)
         pg_session.commit()
 
-        # Backdate the stamp past the window.
         row = pg_session.get(PatientRow, patient.id)
         assert row is not None
         row.deleted_at = datetime.now(UTC) - timedelta(days=31)
         pg_session.commit()
 
         assert repo.restore(patient.id, _USER_ID, window_days=30) is None
-        # Stamp is unchanged — restore did not touch the row.
         row = pg_session.get(PatientRow, patient.id)
         assert row is not None
         assert row.deleted_at is not None
@@ -528,7 +558,7 @@ class TestPatientRestore:
         patient = _seed_patient(pg_session)
         pg_session.commit()
         repo = PostgresPatientRepository(pg_session)
-        assert repo.restore(patient.id, _USER_ID, window_days=30) is None
+        assert repo.restore(patient.id, _USER_ID) is None
 
     def test_restore_only_undoes_matching_cascade_stamp(self, pg_session: Session) -> None:
         """Independently soft-deleted sessions stay tombstoned after restore.
@@ -558,7 +588,7 @@ class TestPatientRestore:
         p_repo.delete("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", _USER_ID)
         pg_session.commit()
 
-        p_repo.restore("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", _USER_ID, window_days=30)
+        p_repo.restore("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", _USER_ID)
         pg_session.commit()
 
         # session-2 was cascaded with the patient's stamp — now restored.

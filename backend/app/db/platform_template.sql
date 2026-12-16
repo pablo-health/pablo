@@ -331,6 +331,12 @@ CREATE TABLE platform.diagnostic_definitions (
     created_at timestamp with time zone NOT NULL
 );
 
+CREATE TABLE platform.eligibility_payer_profiles (
+    payer_id character varying(80) NOT NULL,
+    profile jsonb NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+
 CREATE TABLE platform.email_tenant_mappings (
     email character varying(255) NOT NULL,
     tenant_id character varying(128) NOT NULL,
@@ -371,7 +377,9 @@ CREATE TABLE platform.panel_applications (
     notes text,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    filed_by character varying(16) DEFAULT 'operator'::character varying NOT NULL,
     CONSTRAINT ck_panel_applications_action_owner CHECK (((action_owner)::text = ANY (ARRAY[('pablo'::character varying)::text, ('therapist'::character varying)::text]))),
+    CONSTRAINT ck_panel_applications_filed_by CHECK (((filed_by)::text = ANY ((ARRAY['clinician'::character varying, 'operator'::character varying])::text[]))),
     CONSTRAINT ck_panel_applications_status CHECK (((status)::text = ANY (ARRAY[('researching'::character varying)::text, ('caqh_ready'::character varying)::text, ('submitted'::character varying)::text, ('in_review'::character varying)::text, ('info_requested'::character varying)::text, ('contract_received'::character varying)::text, ('effective'::character varying)::text, ('closed_panel_appeal'::character varying)::text, ('denied'::character varying)::text, ('recredentialing'::character varying)::text])))
 );
 
@@ -776,6 +784,9 @@ ALTER TABLE ONLY platform.credential_training
 
 ALTER TABLE ONLY platform.diagnostic_definitions
     ADD CONSTRAINT diagnostic_definitions_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY platform.eligibility_payer_profiles
+    ADD CONSTRAINT eligibility_payer_profiles_pkey PRIMARY KEY (payer_id);
 
 ALTER TABLE ONLY platform.email_tenant_mappings
     ADD CONSTRAINT email_tenant_mappings_pkey PRIMARY KEY (email);

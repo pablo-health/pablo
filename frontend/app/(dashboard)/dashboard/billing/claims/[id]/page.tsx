@@ -16,11 +16,11 @@ export default function ClaimPage({ params }: ClaimPageProps) {
   return (
     <div className="space-y-6">
       <Link
-        href="/dashboard/billing"
+        href="/dashboard/billing/claims"
         className="flex items-center gap-2 text-neutral-600 hover:text-neutral-900 transition-colors"
       >
         <ArrowLeft className="w-5 h-5" />
-        <span>Back to Billing</span>
+        <span>All claims</span>
       </Link>
       <ClaimDetail claimId={id} />
     </div>

@@ -27,6 +27,9 @@ global middleware is exercised across prefixes, not a single endpoint.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import time
 import uuid
@@ -44,6 +47,7 @@ from app.middleware.dpop import (
 )
 from app.models.companion_device import CompanionDevice
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from jwt.algorithms import ECAlgorithm
@@ -339,6 +343,56 @@ def test_future_iat_is_rejected(keypair) -> None:
         headers={"Authorization": "Bearer t", INSTALL_ID_HEADER: INSTALL_ID, DPOP_HEADER: proof},
     )
     _assert_invalid_proof(resp)
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _proof_claims(htu: str) -> dict[str, object]:
+    return {"htm": "POST", "htu": htu, "iat": int(time.time()), "jti": str(uuid.uuid4())}
+
+
+def test_alg_none_proof_is_rejected(keypair) -> None:
+    public_jwk, _ = keypair
+    client, touched = _build_app(enable=True, devices=[_make_device(public_jwk)])
+    header = {"alg": "none", "typ": "dpop+jwt"}
+    claims = _proof_claims("http://testserver/api/sessions/s1")
+    proof = f"{_b64url(json.dumps(header).encode())}.{_b64url(json.dumps(claims).encode())}."
+    resp = client.post(
+        "/api/sessions/s1",
+        headers={"Authorization": "Bearer t", INSTALL_ID_HEADER: INSTALL_ID, DPOP_HEADER: proof},
+    )
+    _assert_invalid_proof(resp)
+    assert touched == []
+
+
+def test_hs256_proof_keyed_with_the_public_key_is_rejected(keypair) -> None:
+    """Alg confusion: an HMAC proof whose secret is the device's public key,
+    which anyone holding the enrolled JWK could forge."""
+    public_jwk, _ = keypair
+    client, touched = _build_app(enable=True, devices=[_make_device(public_jwk)])
+    public_pem = jwt.PyJWK.from_dict(public_jwk).key.public_bytes(
+        Encoding.PEM, PublicFormat.SubjectPublicKeyInfo
+    )
+    for secret in (public_pem, json.dumps(public_jwk).encode()):
+        header = {"alg": "HS256", "typ": "dpop+jwt"}
+        signing_input = (
+            f"{_b64url(json.dumps(header).encode())}."
+            f"{_b64url(json.dumps(_proof_claims('http://testserver/api/sessions/s1')).encode())}"
+        )
+        signature = hmac.new(secret, signing_input.encode(), hashlib.sha256).digest()
+        proof = f"{signing_input}.{_b64url(signature)}"
+        resp = client.post(
+            "/api/sessions/s1",
+            headers={
+                "Authorization": "Bearer t",
+                INSTALL_ID_HEADER: INSTALL_ID,
+                DPOP_HEADER: proof,
+            },
+        )
+        _assert_invalid_proof(resp)
+    assert touched == []
 
 
 def test_replayed_jti_is_rejected(keypair) -> None:

@@ -66,6 +66,7 @@ from sqlalchemy import text
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from app.payments.processor import PaymentEventKind
     from sqlalchemy.engine import Connection, Engine
 
 _db_url = os.environ.get("DATABASE_URL", "")
@@ -688,14 +689,29 @@ class TestPartialRefunds:
     def _refund(
         self, engine: Engine, schema: str, pi: str, refunded_cents: int, *, full: bool
     ) -> str:
+        from app.payments.processor import PaymentEventKind
+
+        new_status = "refunded" if full else "part_refunded"
+        return self._event(schema, pi, PaymentEventKind.REFUNDED, new_status, None, refunded_cents)
+
+    def _event(
+        self,
+        schema: str,
+        pi: str,
+        kind: PaymentEventKind,
+        new_status: str,
+        detail: str | None,
+        refunded_cents: int | None = None,
+    ) -> str:
         from app.payments import reconcile
 
         applied = reconcile.apply_charge_outcome(
             schema_name=schema,
-            event_type="charge.refunded",
+            kind=kind,
+            processor_kind="stripe",
             payment_intent_id=pi,
-            new_status="refunded" if full else "part_refunded",
-            status_detail=None,
+            new_status=new_status,
+            status_detail=detail,
             acting_user_id=_CLINICIAN_A,
             refunded_cents=refunded_cents,
         )
@@ -984,6 +1000,7 @@ def seeded_ledger(engine: Engine, tenant_schema: str, patient_a: str) -> Iterato
             amount_cents=amounts["session_unpaid"],
             currency="usd",
             user_id=_CLINICIAN_A,
+            processor_kind="stripe",
         )
         paid = repo.stage_charge(
             patient_id=patient_a,
@@ -991,9 +1008,11 @@ def seeded_ledger(engine: Engine, tenant_schema: str, patient_a: str) -> Iterato
             amount_cents=amounts["session_paid"],
             currency="usd",
             user_id=_CLINICIAN_A,
+            processor_kind="other",
         )
         repo.commit()
-        repo.close_charge(paid.id, status="succeeded", status_detail=None)
+        closed = repo.close_charge(paid.id, status="succeeded", status_detail=None)
+        assert closed.processor_kind == "other"
 
         # A copay is taken at the door, so it names how — and the two
         # collecting rows in this fixture deliberately use different methods,

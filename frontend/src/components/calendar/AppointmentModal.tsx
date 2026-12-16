@@ -16,7 +16,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { usePatientList } from "@/hooks/usePatients"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import {
   useCreateAppointment,
   useCreateRecurringAppointment,
@@ -44,6 +44,7 @@ import {
   type VisitPlace,
 } from "./VisitPlaceField"
 import { AvailabilitySlotPicker } from "./AvailabilitySlotPicker"
+import { VisitCodesSection } from "@/components/billing/VisitCodesEditor"
 import { RuleOverrideDialog } from "./RuleOverrideDialog"
 import { CancelAppointmentDialog } from "./CancelAppointmentDialog"
 import { SESSION_TYPE_LABELS, SessionTypeField } from "./SessionTypeField"
@@ -51,6 +52,7 @@ import type { ConflictResponse } from "@/types/availability"
 import type { AppointmentResponse, RecurrenceFrequency } from "@/types/scheduling"
 import type { PatientResponse } from "@/types/patients"
 import type { UserPreferences } from "@/lib/api/users"
+import type { SessionWords } from "@/lib/peopleTerm"
 import { DEFAULT_NOTE_TYPE } from "@/types/noteTypes"
 import { NoteInputFields } from "@/components/notes/NoteInputFields"
 import { ApiError } from "@/lib/api/client"
@@ -72,10 +74,12 @@ const REPEAT_OPTIONS: { value: RepeatOption; label: string }[] = [
 type SeriesEndMode = "count" | "date"
 
 type SeriesScope = "this" | "series"
-const SCOPE_OPTIONS: { value: SeriesScope; label: string }[] = [
-  { value: "this", label: "Just this session" },
-  { value: "series", label: "This and future sessions" },
-]
+function scopeOptions(visit: SessionWords): { value: SeriesScope; label: string }[] {
+  return [
+    { value: "this", label: `Just this ${visit.one}` },
+    { value: "series", label: `This and future ${visit.many}` },
+  ]
+}
 
 function buildTitle(patientName: string | undefined, sessionType: string): string {
   if (!patientName) return ""
@@ -314,6 +318,7 @@ function AppointmentForm({
   preferences?: UserPreferences
 }) {
   const people = usePeopleTerm()
+  const visitWords = useSessionWords()
   const [patientQuery, setPatientQuery] = useState(appointment?.patient_name ?? "")
   const [debouncedPatientQuery, setDebouncedPatientQuery] = useState(patientQuery)
   useEffect(() => {
@@ -1006,6 +1011,7 @@ function AppointmentForm({
 
         {/* Session type — segmented control */}
         <div>
+          {/* session-term-ok: the therapy format (individual, couples, group); "Appointment type" is another setting */}
           <FieldLabel>Session type</FieldLabel>
           <SessionTypeField sessionType={sessionType} onChange={setSessionType} />
         </div>
@@ -1023,7 +1029,7 @@ function AppointmentForm({
                 backgroundColor: "var(--ed-field-bg)",
               }}
             >
-              {SCOPE_OPTIONS.map((s) => {
+              {scopeOptions(visitWords).map((s) => {
                 const active = scope === s.value
                 return (
                   <button
@@ -1045,6 +1051,8 @@ function AppointmentForm({
             </div>
           </div>
         )}
+
+        {isEditing && <VisitCodesSection appointment={appointment} />}
 
         {/* Repeats — create mode only */}
         {!isEditing && (
@@ -1093,7 +1101,7 @@ function AppointmentForm({
                 >
                   {(
                     [
-                      { value: "count", label: "For N sessions" },
+                      { value: "count", label: `For N ${visitWords.many}` },
                       { value: "date", label: "Until date" },
                     ] as const
                   ).map((o) => {
@@ -1123,7 +1131,7 @@ function AppointmentForm({
                     max={104}
                     value={seriesCount}
                     onChange={(e) => setSeriesCount(e.target.value)}
-                    aria-label="Number of sessions"
+                    aria-label={`Number of ${visitWords.many}`}
                     placeholder="Default: ~6 months"
                     className={FIELD_CLASS}
                     style={fieldStyle()}
@@ -1166,7 +1174,7 @@ function AppointmentForm({
           {moreOpen && (
             <div className="ed-fade-in mt-4 flex flex-col gap-[18px]">
               <div>
-                <FieldLabel hint="Used when you start the session">Note type</FieldLabel>
+                <FieldLabel hint={`Used when you start the ${visitWords.one}`}>Note type</FieldLabel>
                 <Select value={noteType} onValueChange={changeNoteType}>
                   <SelectTrigger id="note-type" aria-label="Note type" className="w-full">
                     <SelectValue />
@@ -1203,7 +1211,7 @@ function AppointmentForm({
               )}
               {bookingSeries && declaredInputs.length > 0 && (
                 <p className="-mt-2 text-[12.5px]" style={{ color: "var(--ed-ink-soft)" }}>
-                  You can add note details to each session once the series is booked.
+                  You can add note details to each {visitWords.one} once the series is booked.
                 </p>
               )}
               {noteInputsRejected && (

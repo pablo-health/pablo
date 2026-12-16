@@ -55,6 +55,7 @@ def _to_card(row: PatientPaymentMethodRow) -> CardOnFile:
     return CardOnFile(
         id=row.id,
         patient_id=row.patient_id,
+        processor_kind=row.processor_kind,
         stripe_customer_id=row.stripe_customer_id,
         stripe_payment_method_id=row.stripe_payment_method_id,
         card_brand=row.card_brand,
@@ -81,6 +82,7 @@ def _to_charge(row: PatientChargeRow) -> PatientCharge:
         currency=row.currency,
         status=row.status,
         status_detail=row.status_detail,
+        processor_kind=row.processor_kind,
         stripe_payment_intent_id=row.stripe_payment_intent_id,
         created_by_user_id=row.created_by_user_id,
         created_at=row.created_at,
@@ -110,11 +112,12 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
         return _to_card(row) if row is not None else None
 
     def start_card_setup(
-        self, *, patient_id: str, stripe_customer_id: str, user_id: str
+        self, *, patient_id: str, stripe_customer_id: str, user_id: str, processor_kind: str
     ) -> CardOnFile:
         row = PatientPaymentMethodRow(
             id=uuid.uuid4().hex,
             patient_id=patient_id,
+            processor_kind=processor_kind,
             stripe_customer_id=stripe_customer_id,
             created_by_user_id=user_id,
             created_at=utc_now(),
@@ -168,6 +171,7 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
         amount_cents: int,
         currency: str,
         user_id: str,
+        processor_kind: str,
         kind: str = "session",
         claim_id: str | None = None,
     ) -> PatientCharge:
@@ -180,6 +184,7 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
             amount_cents=amount_cents,
             currency=currency,
             status="pending",
+            processor_kind=processor_kind,
             # This path exists to call the processor, so the method is known
             # before the outcome is. It is not conditional on success: a
             # declined card is still how the practice tried to be paid, and a

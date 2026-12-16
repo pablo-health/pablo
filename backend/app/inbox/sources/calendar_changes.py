@@ -41,10 +41,10 @@ NEEDS_CLINICIAN = (
     GoogleSyncStatus.MISSING_IN_GOOGLE,
 )
 
-# The same words the calendar's own notices use for each case.
+# The calendar notices' words, without naming the visit, so they suit every practice.
 _TITLES: dict[str, str] = {
     GoogleSyncStatus.EXTERNAL_CHANGE: (
-        "Google Calendar has a different time for this session, and it couldn't move there."
+        "Google Calendar has a different time, and it couldn't move there."
     ),
     GoogleSyncStatus.REMOVED_IN_GOOGLE: "Removed from Google Calendar, so cancelled here.",
     GoogleSyncStatus.MISSING_IN_GOOGLE: (

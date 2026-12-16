@@ -50,7 +50,7 @@ from ..db import get_db_session
 from ..db.models import DEFAULT_CHARGE_CURRENCY, PAYMENT_METHODS, WRITE_OFF_REASONS
 from ..models.audit import AuditAction, ResourceType
 from ..models.payments import ChargeResponse, CreateWriteOffRequest, RecordPaymentRequest
-from ..payments.balance import outcome_is_known, patient_balance
+from ..payments.balance import outcome_is_known, patient_balance, visit_is_paid
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -64,7 +64,6 @@ from ..repositories.patient_payment import WriteOffExceedsBalanceError
 from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
-from .billing_queue import visit_is_paid
 from .patient_payments import _effective_rate_cents, _to_charge_response, open_claim_on_visit
 
 if TYPE_CHECKING:

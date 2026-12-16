@@ -30,8 +30,8 @@ from ..repositories import (
     get_diagnostic_assessment_repository,
     get_diagnostic_definition_provider,
 )
-from ..routes._deps import require_linked_visit
-from ..routes.patients import get_therapy_session_repository
+from ..routes._deps import patient_not_found, require_linked_visit, visible_patient
+from ..routes.patients import get_patient_repository, get_therapy_session_repository
 from ..routes.scheduling import get_appointment_repository
 from .schemas import (
     CreateDiagnosticAssessmentRequest,
@@ -51,6 +51,7 @@ from .service import (
 if TYPE_CHECKING:
     from ..models import User
     from ..repositories.diagnostic_assessment import DiagnosticAssessmentRepository
+    from ..repositories.patient import PatientRepository
     from ..repositories.session import TherapySessionRepository
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from .definition_provider import DefinitionProvider
@@ -192,7 +193,12 @@ def list_assessments(
     instrument: str | None = Query(default=None, description="Filter by definition code"),
     user: User = Depends(require_baa_acceptance),
     service: DiagnosticService = Depends(get_diagnostic_service),
+    patient_repo: PatientRepository = Depends(get_patient_repository),
 ) -> DiagnosticAssessmentListResponse:
-    """List a patient's diagnostic assessments, ordered by assessed_at ascending."""
+    """List a patient's diagnostic assessments, ordered by assessed_at ascending.
+
+    404 when the caller cannot see the patient.
+    """
+    visible_patient(patient_repo, patient_id, user.id, patient_not_found)
     rows = service.list_for_patient(patient_id, user.id, instrument=instrument)
     return DiagnosticAssessmentListResponse(data=rows, total=len(rows))

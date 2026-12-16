@@ -19,6 +19,7 @@ from app.diagnostics.definition_provider import BaselineDefinitionProvider
 from app.diagnostics.router import get_diagnostic_service
 from app.diagnostics.service import DiagnosticService
 from app.main import app
+from app.repositories import InMemoryPatientRepository  # noqa: TC002 — runtime fixture type
 from app.repositories.diagnostic_assessment import InMemoryDiagnosticAssessmentRepository
 from fastapi.testclient import TestClient  # noqa: TC002 — runtime fixture type
 
@@ -29,6 +30,7 @@ from .diagnostics_fixtures import (
     SYNTHETIC_DEFINITIONS,
     SYNTHETIC_MET_CRITERIA,
 )
+from .patient_seeds import seed_patient
 
 _PATIENT_ID = str(uuid.uuid4())
 _NOW = datetime.now(UTC).isoformat()
@@ -50,7 +52,10 @@ def restricted_repo() -> InMemoryDiagnosticAssessmentRepository:
 def client_with_repo(
     client: TestClient,
     diag_repo: InMemoryDiagnosticAssessmentRepository,
+    mock_repo: InMemoryPatientRepository,
+    mock_user_id: str,
 ) -> TestClient:
+    seed_patient(mock_repo, mock_user_id, patient_id=_PATIENT_ID)
     app.dependency_overrides[get_diagnostic_service] = lambda: DiagnosticService(
         diag_repo, BaselineDefinitionProvider(SYNTHETIC_DEFINITIONS)
     )
@@ -189,6 +194,15 @@ class TestListGetDelete:
         resp = client_with_repo.get(f"/api/patients/{_PATIENT_ID}/diagnostic-assessments")
         assert resp.json()["total"] == 0
 
+    def test_list_404_for_unknown_patient(self, client_with_repo: TestClient) -> None:
+        resp = client_with_repo.get(f"/api/patients/{uuid.uuid4()}/diagnostic-assessments")
+        assert resp.status_code == 404
+
+    def test_list_empty_for_patient_with_no_assessments(self, client_with_repo: TestClient) -> None:
+        resp = client_with_repo.get(f"/api/patients/{_PATIENT_ID}/diagnostic-assessments")
+        assert resp.status_code == 200
+        assert resp.json() == {"data": [], "total": 0}
+
     def test_get_returns_and_404s(self, client_with_repo: TestClient) -> None:
         created = self._create(client_with_repo)
         assert (
@@ -260,7 +274,9 @@ class TestPatientAccessEnforcement:
         )
         assert resp.status_code == 404
 
-    def test_list_empty_for_inaccessible_patient(self, restricted_client: TestClient) -> None:
-        resp = restricted_client.get(f"/api/patients/{uuid.uuid4()}/diagnostic-assessments")
-        assert resp.status_code == 200
-        assert resp.json()["total"] == 0
+    def test_list_404_for_inaccessible_patient(
+        self, restricted_client: TestClient, mock_repo: InMemoryPatientRepository
+    ) -> None:
+        other_patient = seed_patient(mock_repo, "someone-else").id
+        resp = restricted_client.get(f"/api/patients/{other_patient}/diagnostic-assessments")
+        assert resp.status_code == 404

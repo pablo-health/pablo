@@ -11,9 +11,11 @@
  * the form in at the end. It also walks the two things that used to make a
  * part's count wrong: a block of instructions, which leads into the next
  * question rather than taking a screen of its own, and a follow-up a rule
- * opens, which must not grow the part's total under the patient.
+ * opens, which must not grow the part's total under the patient. At a
+ * phone's width, the text on each screen meets AA contrast.
  */
 
+import { expectReadableContrast } from "../fixtures/accessibility"
 import { expect, test } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
 import { givePortalInvitation, openPortalSection, signInToPortal } from "../fixtures/portal"
@@ -94,6 +96,7 @@ test("a form's sections are walked as named parts", async ({ api, page }) => {
     version_id: await publishSectionedForm(api),
   })
 
+  await page.setViewportSize({ width: 390, height: 844 })
   await signInToPortal(page, await givePortalInvitation(api, patient.id, email, phone))
   await openPortalSection(page, "forms")
   const row = page.getByTestId(`forms-list-row-${assignment.id}`)
@@ -102,6 +105,7 @@ test("a form's sections are walked as named parts", async ({ api, page }) => {
     await expect(row.getByTestId("forms-list-state")).toHaveText("2 parts")
     await expect(row.getByTestId("forms-list-title")).toContainText("Forms from")
     await expect(row).not.toContainText("Health and habits")
+    await expectReadableContrast(page)
   })
 
   await row.getByTestId("forms-list-open").click()
@@ -114,6 +118,7 @@ test("a form's sections are walked as named parts", async ({ api, page }) => {
     await expect(page.getByTestId("forms-part-verb")).toHaveText("Answer:")
     await expect(page.getByTestId("forms-part-title")).toHaveText(MEDICAL)
     await expect(page.getByTestId("forms-progress")).toHaveText("1 of 2")
+    await expectReadableContrast(page)
 
     await page.getByTestId("forms-free-text").fill("Asthma.")
     await page.getByTestId("forms-continue").click()
@@ -164,8 +169,10 @@ test("a form's sections are walked as named parts", async ({ api, page }) => {
     await expect(parts.nth(1)).toContainText(SMOKE)
     await expect(review).not.toContainText(NOTE)
     await expect(parts.nth(1)).not.toContainText(CONDITIONS)
+    await expectReadableContrast(page)
 
     await page.getByTestId("forms-submit").click()
     await expect(page.getByTestId("forms-receipt-code")).toHaveText(/^[2-9A-HJ-NP-TV-Z]{8}$/)
+    await expectReadableContrast(page)
   })
 })

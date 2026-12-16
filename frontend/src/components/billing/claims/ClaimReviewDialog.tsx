@@ -8,7 +8,9 @@
  * Filing runs the scrub for real: a clean claim becomes `validated` and
  * reads "Queued to send"; a blocking finding comes back as a refusal, is
  * listed here, and the button stays disabled until the visit or the
- * coverage is fixed and the claim rebuilt. Nothing here sends anything —
+ * coverage is fixed and the claim rebuilt. A blocking finding about the
+ * visit's codes opens the visit-codes editor here; saving it rebuilds the
+ * claim. Nothing here sends anything —
  * a validated claim is picked up by the outbox.
  *
  * The body is mounted only while the dialog is open, so every open starts
@@ -20,6 +22,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useBuildClaim, useClaim, useValidateClaim } from "@/hooks/useClaims"
+import { useAppointment } from "@/hooks/useAppointments"
 import { blockingFindingsFrom } from "@/lib/api/claims"
 import { formatCents } from "@/lib/money"
 import { BILLING_PROFILE_SETTINGS_PATH } from "@/components/settings/paths"
@@ -34,9 +37,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
+import { VisitCodesSection } from "../VisitCodesEditor"
 import { ClaimStateBadge } from "./ClaimBadges"
 import { ClaimFindings } from "./ClaimFindings"
 import { formatIsoDate } from "./claimPresentation"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 interface ClaimReviewDialogProps {
   open: boolean
@@ -75,16 +80,41 @@ function namesProfileField(finding: ClaimFinding): boolean {
   return field.startsWith("billing_provider.") || field.startsWith("rendering_provider.")
 }
 
+const VISIT_CODE_FIELD = /^(diagnosis_codes(\[\d+\])?|lines\[\d+\]\.(cpt|units|modifiers|dx_pointers))$/
+
+/** A blocking finding the clinician fixes in the visit's own codes. */
+function namesVisitCode(finding: ClaimFinding): boolean {
+  return finding.severity === "blocking" && VISIT_CODE_FIELD.test(finding.field ?? "")
+}
+
+/** The visit's codes, editable where the scrub stopped on them. */
+function VisitCodesFix({ appointmentId, onSaved }: { appointmentId: string; onSaved: () => void }) {
+  const { data: appointment } = useAppointment(appointmentId)
+  if (!appointment) return null
+  return (
+    <div className="rounded-md border border-neutral-200 p-3">
+      <VisitCodesSection appointment={appointment} onSaved={onSaved} />
+    </div>
+  )
+}
+
 interface ReviewBodyProps {
   appointmentId: string
   claimId?: string
   onClose: () => void
 }
 
+// Stands in for the build failure's message until render, where the visit word is known.
+const BUILD_FAILED = "build-failed"
+
 function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: ReviewBodyProps) {
   const build = useBuildClaim()
   const validate = useValidateClaim()
-  const [claimId, setClaimId] = useState<string | undefined>(existingClaimId)
+  // Read once, at open: the queue's refetch hands the row the draft this
+  // dialog is building, and re-running the build on that would cancel it.
+  const [openedOn] = useState(existingClaimId)
+  const [claimId, setClaimId] = useState<string | undefined>(openedOn)
+  const visit = useSessionWords()
   const [failure, setFailure] = useState<string | null>(null)
   const [blocked, setBlocked] = useState<ClaimFinding[] | null>(null)
   const [filed, setFiled] = useState(false)
@@ -92,8 +122,19 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
 
   const { mutateAsync: buildClaim } = build
 
+  // The old claim's refusal stays up until the rebuilt claim replaces it, so
+  // File never validates the claim that was just found wanting.
+  function rebuild() {
+    buildClaim({ appointmentId })
+      .then((built) => {
+        setClaimId(built.id)
+        setBlocked(null)
+      })
+      .catch(() => setFailure("The claim could not be rebuilt. Try again in a moment."))
+  }
+
   useEffect(() => {
-    if (existingClaimId) return
+    if (openedOn) return
     let cancelled = false
     buildClaim({ appointmentId })
       .then((built) => {
@@ -104,13 +145,13 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
         setFailure(
           error instanceof Error && error.message
             ? error.message
-            : "The claim could not be built from this session.",
+            : BUILD_FAILED,
         )
       })
     return () => {
       cancelled = true
     }
-  }, [existingClaimId, appointmentId, buildClaim])
+  }, [openedOn, appointmentId, buildClaim])
 
   async function handleFile() {
     if (!claimId) return
@@ -132,6 +173,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
   const findings = blocked ?? detail?.findings ?? []
   const hasBlocking = findings.some((f) => f.severity === "blocking")
   const needsProfile = findings.some(namesProfileField)
+  const needsCodes = findings.some(namesVisitCode)
   const isDraft = detail?.state === "draft"
   const loading = build.isPending || (claimId !== undefined && claim.isLoading)
 
@@ -139,7 +181,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
     <>
       {failure && (
         <p role="alert" className="text-sm text-red-700">
-          {failure}
+          {failure === BUILD_FAILED ? `The claim could not be built from this ${visit.one}.` : failure}
         </p>
       )}
 
@@ -206,6 +248,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
                   . Fill it in there, then rebuild the claim.
                 </p>
               )}
+              {needsCodes && <VisitCodesFix appointmentId={appointmentId} onSaved={rebuild} />}
             </>
           )}
         </div>

@@ -146,6 +146,20 @@ export function sessionSyncHeaders(idToken: string, refreshToken: string | undef
 }
 
 /**
+ * POST the ``/api/login`` cookie sync, sent a second time when the first got
+ * no answer at all: a dropped connection is what a fresh request fixes.
+ */
+export async function postSessionSync(idToken: string, refreshToken: string | undefined): Promise<Response> {
+  const send = () =>
+    fetch("/api/login", { method: "POST", headers: sessionSyncHeaders(idToken, refreshToken) })
+  try {
+    return await send()
+  } catch {
+    return send()
+  }
+}
+
+/**
  * Reconcile a single ``onIdTokenChanged`` tick into the provider-neutral
  * user and the SSR session cookie. Extracted from the hook so the
  * credential-vs-cookie failure handling below can be unit tested without
@@ -162,6 +176,7 @@ export async function syncAuthTick(
     try {
       await fetch("/api/logout")
     } catch (err) {
+      // session-term-ok: developer log, the sign-in session
       console.warn("Session cookie clear failed:", err)
     }
     return
@@ -174,6 +189,7 @@ export async function syncAuthTick(
     // The SDK restored a session but can't mint a token — the refresh token
     // is expired or revoked. Drop the stale record so the next sign-in
     // starts clean instead of wedging the boot.
+    // session-term-ok: developer log, the sign-in session
     console.warn("Firebase token refresh failed; clearing stale session:", err)
     setUser(null)
     await clearStaleSession(auth)
@@ -183,6 +199,7 @@ export async function syncAuthTick(
   // /api/login refuses a sync without the refresh token, so a restored
   // session that has none is treated as expired.
   if (!firebaseUser.refreshToken) {
+    // session-term-ok: developer log, the sign-in session
     console.warn("Restored session has no refresh token; clearing it")
     setUser(null)
     await clearStaleSession(auth)
@@ -194,18 +211,14 @@ export async function syncAuthTick(
   // by navigation — is non-fatal: the SDK session is still valid and the next
   // token tick re-syncs, so keep the user rather than signing them out.
   try {
+    // The deadline covers the retry too, so the splash bound is unchanged.
     await withTimeout(
-      fetch("/api/login", {
-        method: "POST",
-        // The refresh token as well, as the login screen and passkey step-up
-        // send it: the server starts the session from it. This sync fires
-        // first, so without it the user reaches /dashboard with no cookie.
-        headers: sessionSyncHeaders(idToken, firebaseUser.refreshToken),
-      }),
+      postSessionSync(idToken, firebaseUser.refreshToken),
       AUTH_SYNC_TIMEOUT_MS,
       "/api/login",
     )
   } catch (err) {
+    // session-term-ok: developer log, the sign-in session
     console.warn("Session cookie sync failed; will retry on next token change:", err)
   }
   setUser(toAuthUser(firebaseUser))

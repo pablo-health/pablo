@@ -180,6 +180,7 @@ const baseQueryKeys = {
   user: {
     all: ["user"] as const,
     preferences: () => [...baseQueryKeys.user.all, "preferences"] as const,
+    profile: () => [...baseQueryKeys.user.all, "profile"] as const,
     // Enrolled companion installs for the current user (desktop handoff).
     devices: () => [...baseQueryKeys.user.all, "devices"] as const,
     // The user's own access trail. One key for the whole paged history —
@@ -383,6 +384,19 @@ const baseQueryKeys = {
     all: ["clientVideoLink"] as const,
   },
 
+  // The owner's and admins' per-clinician summary of the whole practice
+  practiceSummary: {
+    all: ["practiceSummary"] as const,
+    window: (start: string, end: string, noteDays: number) =>
+      ["practiceSummary", start, end, noteDays] as const,
+  },
+
+  // Every clinician's visits and group meetings, for the owner and admins
+  practiceCalendar: {
+    all: ["practiceCalendar"] as const,
+    window: (start: string, end: string) => ["practiceCalendar", start, end] as const,
+  },
+
   // Who besides the owner may change practice-wide settings
   practiceAdmins: {
     all: ["practiceAdmins"] as const,
@@ -507,6 +521,16 @@ const baseQueryKeys = {
       [...baseQueryKeys.away.all, "coverageActivity", periodId] as const,
   },
 
+  // Groups the clinician leads (or every group, for an admin), and one group's home
+  groups: {
+    all: ["groups"] as const,
+    list: () => [...baseQueryKeys.groups.all, "list"] as const,
+    detail: (groupId: string) => [...baseQueryKeys.groups.all, "detail", groupId] as const,
+    allSessions: () => [...baseQueryKeys.groups.all, "sessions"] as const,
+    sessions: (params: { start: string; end: string }) =>
+      [...baseQueryKeys.groups.allSessions(), params] as const,
+  },
+
   // Away dates a colleague asked the clinician to cover
   covering: {
     all: ["covering"] as const,
@@ -519,6 +543,10 @@ const baseQueryKeys = {
     byPatient: (patientId: string) =>
       [...baseQueryKeys.waitlist.all, "byPatient", patientId] as const,
   },
+
+  // One group meeting being run: its state and each member's mark
+  groupSession: (groupId: string, sessionId: string) =>
+    ["groups", groupId, "sessions", sessionId] as const,
 
   // Refill requests (the prescriber's queue) query keys
   refills: {

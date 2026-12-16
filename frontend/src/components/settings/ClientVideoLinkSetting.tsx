@@ -22,12 +22,13 @@
 
 import { SavedIndicator, Toggle, useSavedFlash } from "@/components/settings/ui"
 import { useClientVideoLinkSetting, useUpdateClientVideoLinkSetting } from "@/hooks/useClientVideoLink"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 
 export function ClientVideoLinkSetting() {
   const { data: setting } = useClientVideoLinkSetting()
   const update = useUpdateClientVideoLinkSetting()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { saved, flashSaved } = useSavedFlash()
 
   if (!setting?.available) return null
@@ -41,7 +42,7 @@ export function ClientVideoLinkSetting() {
           <div className="text-sm font-semibold text-foreground">{label}</div>
           <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
             {setting.can_change
-              ? `Messages to your ${people.many} about a video session include the link to join.`
+              ? `Messages to your ${people.many} about a video ${visit.one} include the link to join.`
               : "Only the practice owner can change this."}
           </div>
         </div>

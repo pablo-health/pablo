@@ -41,7 +41,7 @@ function FreeTextItem({ item, value, onChange, readOnly }: ItemRendererProps) {
             maxLength={max}
             onChange={(e) => onChange?.({ text: e.target.value })}
           />
-          <p data-testid="forms-free-text-counter" className="text-right text-xs text-neutral-500">
+          <p data-testid="forms-free-text-counter" className="text-right text-xs text-neutral-600">
             {text.length} / {max}
           </p>
         </div>

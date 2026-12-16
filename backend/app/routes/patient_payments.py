@@ -2,17 +2,19 @@
 
 """Self-pay card payments: keep a client's card on file and charge it.
 
-A practice charges its own clients with its own Stripe account. No card
-number reaches this process: the browser posts the card straight to Stripe
-against the SetupIntent this module returns, and what comes back is an opaque
-payment-method id plus brand, last four and expiry.
+A practice charges its own clients through its own processor account, reached
+only through :class:`app.payments.processor.PaymentProcessor` (Stripe unless
+the deployment configures another). No card number reaches this process: the
+browser posts the card straight to the processor against the setup this module
+returns, and what comes back is an opaque payment-method id plus brand, last
+four and expiry.
 
 Routes
 ------
 
-* ``POST .../payment-method/setup`` — mint or reuse the Stripe customer,
-  return a SetupIntent client secret for Stripe.js.
-* ``POST .../payment-method`` — read the confirmed SetupIntent back and store
+* ``POST .../payment-method/setup`` — mint or reuse the processor customer,
+  return the client secret the browser collects the card with.
+* ``POST .../payment-method`` — read the confirmed setup back and store
   what actually got attached.
 * ``GET  .../payment-method`` — what is on file.
 * ``GET  .../charge-amount`` — what a charge would come to, so the clinician
@@ -29,14 +31,14 @@ Write-before-money ordering (load-bearing)
 
 Two commits before a cent moves:
 
-1. The ledger row is written ``pending`` and committed BEFORE Stripe is
-   called, so an attempt that dies mid-flight still leaves a row saying "we
-   tried". Calling Stripe first would lose exactly the cases somebody needs
-   to look at.
-2. The PaymentIntent is created **unconfirmed**, its id stamped on that row
-   and committed, and only then confirmed. The extra round trip buys one
-   guarantee: every PaymentIntent that could have moved money is already
-   written down. Confirming inside create would let a timeout leave Stripe
+1. The ledger row is written ``pending`` and committed BEFORE the processor
+   is called, so an attempt that dies mid-flight still leaves a row saying "we
+   tried". Calling the processor first would lose exactly the cases somebody
+   needs to look at.
+2. The payment is created **unconfirmed**, its id stamped on that row and
+   committed, and only then confirmed. The extra round trip buys one
+   guarantee: every payment that could have moved money is already written
+   down. Confirming inside create would let a timeout leave the processor
    holding a completed payment whose id was never learned.
 
 A decline is terminal — the row stays ``failed`` with the decline code in
@@ -49,8 +51,8 @@ The client must be one the caller can see, decided by reading them through
 the request's tenant-scoped repository. Either way the answer is **404, never
 403** — a 403 would confirm the id exists.
 
-What crosses to Stripe is an amount and opaque ids. The customer carries the
-client id so a human can match it to a chart; the PaymentIntent carries the
+What crosses to the processor is an amount and opaque ids. The customer
+carries the client id so a human can match it to a chart; the payment carries the
 ledger row id, clinician and practice, which is what lets the webhook tell
 our charges from the ones the practice raises in its own dashboard. No
 clinical content, and no names in the logs.
@@ -80,11 +82,16 @@ from ..models.payments import (
     PatientCharge,
     VisitBalanceResponse,
 )
-from ..payments.balance import BalanceSummary, outcome_is_known, patient_balance
+from ..payments.balance import (
+    BalanceSummary,
+    outcome_is_known,
+    patient_balance,
+    visit_is_paid,
+)
 from ..payments.charge import take_the_money
 from ..payments.copay import copay_cents
 from ..payments.provider import PaymentCredentials, get_payment_credential_provider
-from ..payments.stripe_api import stripe_request
+from ..payments.registry import get_payment_processor
 from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..repositories import (
     get_appointment_repository,
@@ -99,11 +106,11 @@ from ..repositories.patient_payment import PaymentAlreadyInFlightError
 from ..scheduling_engine.services.rate_resolver import resolve_rate_cents
 from ..services import AuditService, get_audit_service
 from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
-from .billing_queue import visit_is_paid
 
 if TYPE_CHECKING:
     from ..models import Patient, User
     from ..models.claims import Claim
+    from ..payments.processor import PaymentProcessor
     from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
     from ..repositories.patient import PatientRepository
@@ -201,7 +208,7 @@ def _to_card_response(card: CardOnFile) -> CardOnFileResponse:
 
 
 def _require_credentials(practice_id: str | None) -> PaymentCredentials:
-    """The Stripe credentials this practice charges with, or 503.
+    """The credentials this practice charges with, or 503.
 
     503 rather than 403: nothing is forbidden, the deployment simply has no
     card processing configured for this practice yet.
@@ -213,6 +220,18 @@ def _require_credentials(practice_id: str | None) -> PaymentCredentials:
             detail="Card payments are not configured.",
         )
     return credentials
+
+
+def _require_processor(credentials: PaymentCredentials) -> PaymentProcessor:
+    """The processor the credentials name, or 503 when none is registered under it."""
+    processor = get_payment_processor(credentials.processor)
+    if processor is None:
+        logger.error("payment_processor_unregistered kind=%s", credentials.processor)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Card payments are not configured.",
+        )
+    return processor
 
 
 def _effective_rate_cents(
@@ -325,19 +344,20 @@ def start_card_setup(
     patients: PatientsRepo,
     audit: AuditService = Depends(get_audit_service),
 ) -> CardSetupResponse:
-    """Mint the client's Stripe customer (once) and a SetupIntent to collect a card.
+    """Mint the client's processor customer (once) and a setup to collect a card.
 
-    Returns the client secret for Stripe.js, together with the publishable key
+    Returns the client secret for the browser, together with the publishable key
     and account it must be initialised with. Nothing chargeable exists yet —
     the payment-method id only arrives once the browser confirms, which is what
     ``POST .../payment-method`` records.
 
     503 when no publishable key is configured, before anything is created: the
     browser could not collect a card with what we would hand it, and minting a
-    Stripe customer and a SetupIntent for a flow that cannot finish leaves
-    litter in the practice's Stripe account for nothing.
+    customer and a setup for a flow that cannot finish leaves litter in the
+    practice's processor account for nothing.
     """
     credentials = _require_credentials(tenant.practice_id)
+    processor = _require_processor(credentials)
     if not credentials.publishable_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -347,57 +367,21 @@ def start_card_setup(
 
     card = payments.get_card_on_file(patient_id)
     if card is None:
-        customer = stripe_request(
-            "POST",
-            "/v1/customers",
-            secret_key=credentials.secret_key,
-            account_id=credentials.account_id,
-            data={"metadata[pablo_patient_id]": patient_id},
+        customer_id = processor.create_customer(
+            credentials,
+            metadata={"pablo_patient_id": patient_id},
             # Keyed on the client, not random: a double-click must not mint two
-            # Stripe customers for the same person.
+            # customers for the same person.
             idempotency_key=f"patient-customer-create:{patient_id}",
         )
         card = payments.start_card_setup(
             patient_id=patient_id,
-            stripe_customer_id=str(customer["id"]),
+            stripe_customer_id=customer_id,
             user_id=user.id,
+            processor_kind=processor.kind,
         )
 
-    intent = stripe_request(
-        "POST",
-        "/v1/setup_intents",
-        secret_key=credentials.secret_key,
-        account_id=credentials.account_id,
-        data={
-            "customer": card.stripe_customer_id,
-            # off_session, because the saved card is charged later with nobody
-            # at the keyboard — that is what card-on-file means.
-            "usage": "off_session",
-            # Cards only, stated explicitly rather than left to the account's
-            # payment-method configuration.
-            #
-            # Omitting this does not mean "card". It means "whatever this
-            # connected account has enabled", which in practice was nine
-            # methods including iDEAL, Klarna, Bancontact and Cash App. Several
-            # of those redirect the payer off-page, so Stripe refuses to
-            # confirm the SetupIntent at all without a return_url — a hard 400
-            # that made saving a card impossible.
-            #
-            # Restricting the type is the right fix rather than supplying a
-            # return_url, because `usage=off_session` above is a promise we
-            # have to keep: this card is charged later with nobody present.
-            # Redirect-based methods cannot honour that. Accepting one here
-            # would save something that looks like a card on file and then
-            # fail at the moment of charging, which is the worst possible time
-            # to discover it.
-            "payment_method_types[0]": "card",
-            # No metadata: a SetupIntent is single-use scaffolding and its
-            # customer already carries the client id. Repeating it would hand
-            # Stripe the same identifier twice for nothing.
-        },
-        # Deliberately not idempotency-keyed: SetupIntents are single-use, so
-        # every "add a card" click should get a fresh one.
-    )
+    client_secret = processor.start_card_setup(credentials, customer_id=card.stripe_customer_id)
 
     audit.log(
         AuditAction.PATIENT_PAYMENT_SETUP_STARTED,
@@ -410,7 +394,7 @@ def start_card_setup(
     # identifier belongs.
     logger.info("patient_payment_setup_started")
     return CardSetupResponse(
-        client_secret=str(intent["client_secret"]),
+        client_secret=client_secret,
         publishable_key=credentials.publishable_key,
         stripe_account_id=credentials.account_id,
     )
@@ -427,16 +411,17 @@ def complete_card_setup(
     patients: PatientsRepo,
     audit: AuditService = Depends(get_audit_service),
 ) -> CardOnFileResponse:
-    """Record the card the browser just confirmed, as Stripe reports it.
+    """Record the card the browser just confirmed, as the processor reports it.
 
-    The browser sends only the SetupIntent id; the payment-method id, brand,
-    last four and expiry are read back from Stripe. Trusting the browser for
+    The browser sends only the setup id; the payment-method id, brand, last
+    four and expiry are read back from the processor. Trusting the browser for
     those would let a caller write display fields that do not match the card
     that will actually be charged.
 
-    409 when the SetupIntent has not succeeded — there is nothing to store yet.
+    409 when the setup has not succeeded — there is nothing to store yet.
     """
     credentials = _require_credentials(tenant.practice_id)
+    processor = _require_processor(credentials)
     visible_patient(patients, patient_id, user.id, client_not_found)
 
     card = payments.get_card_on_file(patient_id)
@@ -446,38 +431,26 @@ def complete_card_setup(
             detail="Card setup was not started for this client.",
         )
 
-    intent = stripe_request(
-        "GET",
-        f"/v1/setup_intents/{payload.setup_intent_id}",
-        secret_key=credentials.secret_key,
-        account_id=credentials.account_id,
-    )
-    # The SetupIntent must belong to THIS client's customer. Without this a
-    # caller could hand over a SetupIntent id from someone else's setup and
-    # attach that card to this client's row.
-    if intent.get("customer") != card.stripe_customer_id:
+    setup = processor.read_card_setup(credentials, payload.setup_intent_id)
+    # The setup must belong to THIS client's customer. Without this a caller
+    # could hand over a setup id from someone else's setup and attach that
+    # card to this client's row.
+    if setup.customer_id != card.stripe_customer_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setup intent not found.")
-    payment_method_id = intent.get("payment_method")
-    if intent.get("status") != "succeeded" or not payment_method_id:
+    if setup.payment_method_id is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Card setup is not complete."
         )
 
-    method = stripe_request(
-        "GET",
-        f"/v1/payment_methods/{payment_method_id}",
-        secret_key=credentials.secret_key,
-        account_id=credentials.account_id,
-    )
-    stored_card = method.get("card") or {}
+    stored_card = processor.read_card(credentials, setup.payment_method_id)
 
     updated = payments.complete_card_setup(
         patient_id=patient_id,
-        stripe_payment_method_id=str(payment_method_id),
-        brand=stored_card.get("brand"),
-        last4=stored_card.get("last4"),
-        exp_month=stored_card.get("exp_month"),
-        exp_year=stored_card.get("exp_year"),
+        stripe_payment_method_id=setup.payment_method_id,
+        brand=stored_card.brand,
+        last4=stored_card.last4,
+        exp_month=stored_card.exp_month,
+        exp_year=stored_card.exp_year,
         user_id=user.id,
     )
     if updated is None:
@@ -599,7 +572,7 @@ def create_charge(
 ) -> ChargeResponse:
     """Charge the card on file — one click, one charge, no automatic retry.
 
-    Ledger row first (``pending``, committed), then Stripe, then the row is
+    Ledger row first (``pending``, committed), then the processor, then the row is
     updated from the outcome. See the module docstring for why that ordering is
     load-bearing.
 
@@ -614,6 +587,7 @@ def create_charge(
     ``session`` charge on a visit with an open claim (:func:`open_claim_on_visit`).
     """
     credentials = _require_credentials(tenant.practice_id)
+    processor = _require_processor(credentials)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
     if payload.appointment_id is not None:
         visit_on_client(appointments, payload.appointment_id, patient.id, user.id, visit_not_found)
@@ -625,8 +599,7 @@ def create_charge(
         if payload.kind == "session" and open_claim_on_visit(claims, payload.appointment_id):
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                detail="This visit has an insurance claim open. Charge the copay, "
-                "or charge without picking a visit.",
+                detail="This visit has an insurance claim open. Charge the copay instead.",
             )
         # A visit's bill is its newest session attempt (balance.visit_bills), so a
         # part-amount on the visit would replace the bill rather than pay toward it.
@@ -650,19 +623,20 @@ def create_charge(
         payload, patient, user.id, appointments, appointment_types, coverage
     )
 
-    # Audited HERE, not after Stripe answers. The § 164.312(b) event is "this
+    # Audited HERE, not after the processor answers. The § 164.312(b) event is "this
     # clinician initiated a charge against this client", and that is true the
     # moment the ledger row exists. Recording it only on a successful outcome
     # would lose the audit trail for exactly the attempts someone later asks
     # about — a decline, or a call that never came back. The OUTCOME lives on
     # the ledger row this event names. Both are committed together, before
-    # Stripe is called at all, so a failure below can roll neither away.
+    # the processor is called at all, so a failure below can roll neither away.
     charge = payments.stage_charge(
         patient_id=patient_id,
         appointment_id=payload.appointment_id,
         amount_cents=amount_cents,
         currency=DEFAULT_CHARGE_CURRENCY,
         user_id=user.id,
+        processor_kind=processor.kind,
         kind=payload.kind,
         claim_id=_claim_on_visit(payload, claims),
     )
@@ -679,6 +653,7 @@ def create_charge(
         take_the_money(
             charge=charge,
             card=card,
+            processor=processor,
             credentials=credentials,
             practice_id=tenant.practice_id,
             user_id=user.id,
@@ -730,6 +705,7 @@ def charge_balance(
     either way, and the figure can only be short.
     """
     credentials = _require_credentials(tenant.practice_id)
+    processor = _require_processor(credentials)
     visible_patient(patients, patient_id, user.id, client_not_found)
 
     card = payments.get_card_on_file(patient_id)
@@ -767,6 +743,7 @@ def charge_balance(
             amount_cents=amount_cents,
             currency=DEFAULT_CHARGE_CURRENCY,
             user_id=user.id,
+            processor_kind=processor.kind,
             kind="payment",
         )
     except PaymentAlreadyInFlightError as exc:
@@ -790,6 +767,7 @@ def charge_balance(
     settled = take_the_money(
         charge=charge,
         card=card,
+        processor=processor,
         credentials=credentials,
         practice_id=tenant.practice_id,
         user_id=user.id,

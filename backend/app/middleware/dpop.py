@@ -42,8 +42,8 @@ true                          present          valid        pass + touch
 
 This is the permissive stage-2 layer: presence of ``X-Install-ID``
 triggers enforcement; absence is allowed so existing clients keep
-working. Tightening "every companion request MUST carry a proof" is a
-later flip and out of scope here.
+working. Why a strict stage needs companion tokens the web's cannot
+pass for: the design doc's "Strict stage" section.
 """
 
 from __future__ import annotations

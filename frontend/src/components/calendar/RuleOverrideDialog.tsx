@@ -11,6 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
+import type { SessionWords } from "@/lib/peopleTerm"
 import {
   CALENDAR_BUSY,
   type ConflictKind,
@@ -26,7 +28,7 @@ import {
  * Enforcement changes the framing, not the mechanics: a hard rule is a
  * boundary the therapist drew, a soft one is a habit they keep.
  */
-const HARD_REASONS: Record<RuleType, string> = {
+const HARD_REASONS: Record<Exclude<RuleType, "session_defaults">, string> = {
   block_specific_dates: "you've blocked that date",
   block_date_range: "you've blocked that stretch of dates",
   block_day_of_week: "you've blocked that day of the week",
@@ -36,11 +38,10 @@ const HARD_REASONS: Record<RuleType, string> = {
   max_per_week: "it's past your limit for one week",
   buffer_before: "it doesn't leave the gap you keep before an appointment",
   buffer_after: "it doesn't leave the gap you keep after an appointment",
-  session_defaults: "it doesn't match your session defaults",
   floating_block: "it leaves no room for time you keep free",
 }
 
-const SOFT_REASONS: Record<RuleType, string> = {
+const SOFT_REASONS: Record<Exclude<RuleType, "session_defaults">, string> = {
   block_specific_dates: "you usually don't book that date",
   block_date_range: "you usually don't book that stretch of dates",
   block_day_of_week: "you usually don't book that day of the week",
@@ -50,7 +51,6 @@ const SOFT_REASONS: Record<RuleType, string> = {
   max_per_week: "it's more than you usually book in a week",
   buffer_before: "it leaves less than your usual gap before it",
   buffer_after: "it leaves less than your usual gap after it",
-  session_defaults: "it doesn't match your session defaults",
   floating_block: "it leaves no room for time you usually keep free",
 }
 
@@ -78,8 +78,9 @@ const SPECIFICITY: ConflictKind[] = [
 // counted instead. Every rule is still listed in full under the details.
 const MAX_REASONS_IN_SENTENCE = 3
 
-function reasonFor(conflict: ConflictResponse): string {
+function reasonFor(conflict: ConflictResponse, visit: SessionWords): string {
   if (conflict.rule_type === CALENDAR_BUSY) return BUSY_REASON
+  if (conflict.rule_type === "session_defaults") return `it doesn't match your ${visit.one} defaults`
   const table = conflict.enforcement === "hard" ? HARD_REASONS : SOFT_REASONS
   const reason: string | undefined = table[conflict.rule_type]
   if (reason) return reason
@@ -102,13 +103,13 @@ function joinReasons(reasons: string[]): string {
  * reads like an export of the settings page, so the strongest and most
  * specific ones lead and the rest are counted.
  */
-export function summarizeConflicts(conflicts: ConflictResponse[]): string {
+export function summarizeConflicts(conflicts: ConflictResponse[], visit: SessionWords): string {
   const ordered = [...conflicts].sort((a, b) => {
     if (a.enforcement !== b.enforcement) return a.enforcement === "hard" ? -1 : 1
     return SPECIFICITY.indexOf(a.rule_type) - SPECIFICITY.indexOf(b.rule_type)
   })
   // Two rules of the same kind read as one reason, not as a repetition.
-  const reasons = [...new Set(ordered.map(reasonFor))]
+  const reasons = [...new Set(ordered.map((conflict) => reasonFor(conflict, visit)))]
   if (reasons.length === 0) return ""
 
   const leading = reasons.slice(0, MAX_REASONS_IN_SENTENCE)
@@ -146,6 +147,7 @@ export function RuleOverrideDialog({
   onOverride,
   onCancel,
 }: RuleOverrideDialogProps) {
+  const visit = useSessionWords()
   const subject = recurring ? "series" : "event"
   // Busy time on the calendar is not a rule, so the copy that talks about
   // rules is kept for when one is actually crossed.
@@ -167,8 +169,8 @@ export function RuleOverrideDialog({
           <DialogTitle className="font-display">Book this {subject} anyway?</DialogTitle>
           <DialogDescription className="text-center">
             {recurring && rules.length > 0
-              ? `This series runs into your availability rules. ${summarizeConflicts(conflicts)}`
-              : summarizeConflicts(conflicts)}
+              ? `This series runs into your availability rules. ${summarizeConflicts(conflicts, visit)}`
+              : summarizeConflicts(conflicts, visit)}
           </DialogDescription>
         </DialogHeader>
         <p className="text-sm text-neutral-600">

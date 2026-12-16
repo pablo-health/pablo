@@ -96,6 +96,12 @@ class HTTPSEnforcementMiddleware(BaseHTTPMiddleware):
         return False
 
 
+DEFAULT_CSP = (
+    "default-src 'self'; object-src 'none'; base-uri 'self'; "
+    "form-action 'self'; frame-ancestors 'none'"
+)
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """
     Add security headers to all responses.
@@ -132,8 +138,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # The only routes that do serve a practice's website files, with a
         # sandbox policy stricter than this one where it matters (see
         # app.sites.serving).
+        # frame-ancestors, form-action and base-uri do not fall back to
+        # default-src, so each is named.
         if "content-security-policy" not in response.headers:
-            response.headers["Content-Security-Policy"] = "default-src 'self'"
+            response.headers["Content-Security-Policy"] = DEFAULT_CSP
 
         # Referrer-Policy - Control referrer information
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"

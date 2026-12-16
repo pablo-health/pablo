@@ -75,6 +75,7 @@ os.environ.setdefault("ENVIRONMENT", "development")
 _TENANT_EMAIL = "e2e-cross-clinician-body@example.com"
 _AVERY = "a7e1c0de-0000-4000-8000-0000000000a3"
 _BLAKE = "b1a4e0de-0000-4000-8000-0000000000b4"
+_ELSEWHERE = "e15e0de0-0000-4000-8000-0000000000e5"  # a clinician of another practice
 _NOW = datetime(2026, 6, 1, 15, 0, tzinfo=UTC)
 # Each seeded appointment gets its own hour: a clinician's live bookings may
 # not overlap, and the practice outlives a single test.
@@ -572,8 +573,15 @@ def world(
 
     stripe = _FakeStripe()
     monkeypatch.setattr("app.routes.patient_payments.get_payment_credential_provider", _Credentials)
-    monkeypatch.setattr("app.routes.patient_payments.stripe_request", stripe.stripe_request)
-    monkeypatch.setattr("app.payments.charge.payment_intent_request", stripe.payment_intent_request)
+    monkeypatch.setattr("app.payments.stripe.processor.stripe_request", stripe.stripe_request)
+    monkeypatch.setattr(
+        "app.payments.stripe.processor.payment_intent_request", stripe.payment_intent_request
+    )
+
+    # Both sign in with the practice's one address, which membership is read by.
+    monkeypatch.setattr(
+        "app.groups.service.practice_clinicians", lambda _session, _schema: [_AVERY, _BLAKE]
+    )
 
     fastapi_app.dependency_overrides[get_current_user_id] = lambda: caller.user.id
     fastapi_app.dependency_overrides[get_current_user] = _user_now
@@ -1060,6 +1068,83 @@ def _linked_record(
     return build
 
 
+def _group(w: _World, who: str, *members: str) -> str:
+    gid = w.via_api(
+        who, "POST", "/api/groups", {"name": "Group", "weekday": 2, "start_time": "06:00"}
+    )
+    for patient in members:
+        added = w.client.post(f"/api/groups/{gid}/members", json={"patient_id": patient})
+        assert added.status_code == 200, added.text
+    return gid
+
+
+def _group_member(w: _World) -> _Built:
+    avery_group, blake_group = _group(w, _AVERY), _group(w, _BLAKE)
+    ctl = _Request(
+        "POST", f"/api/groups/{avery_group}/members", {"patient_id": w.seed.avery.patient}
+    )
+    return (
+        ctl,
+        lambda foreign: _Request(
+            "POST", f"/api/groups/{blake_group}/members", {"patient_id": foreign}
+        ),
+        w.seed.avery.patient,
+        [],
+    )
+
+
+def _group_leaders(w: _World) -> _Built:
+    # Avery's group has no member, so the control gives Blake no access to Xavier.
+    avery_group = _group(w, _AVERY)
+    blake_group = _group(w, _BLAKE, w.seed.blake.patient)
+    ctl = _Request("PATCH", f"/api/groups/{avery_group}", {"leader_ids": [_AVERY, _BLAKE]})
+    return (
+        ctl,
+        lambda foreign: _Request(
+            "PATCH", f"/api/groups/{blake_group}", {"leader_ids": [_BLAKE, foreign]}
+        ),
+        _ELSEWHERE,
+        [blake_group],
+    )
+
+
+def _ended_meeting(w: _World, who: str, patient: str) -> str:
+    """A group *who* leads with *patient*, met and ended, summary written; its notes path."""
+    gid = _group(w, who, patient)
+    now = datetime.now(UTC)
+    window = {"start": now.isoformat(), "end": (now + timedelta(days=15)).isoformat()}
+    listed = w.client.get("/api/groups/sessions", params=window).json()["sessions"]
+    sid = next(s["id"] for s in listed if s["group_id"] == gid)
+    path = f"/api/groups/{gid}/sessions/{sid}"
+    steps = (
+        ("POST", f"{path}/start", None),
+        ("PUT", f"{path}/attendance/{patient}", {"status": "present"}),
+        ("POST", f"{path}/end", None),
+        ("PUT", f"{path}/notes/summary", {"topics": "Sleep", "exercises": "", "plan": ""}),
+        ("PUT", f"{path}/notes/members/{patient}", {"participation": "Took part"}),
+    )
+    for method, step, body in steps:
+        done = w.client.request(method, step, json=body)
+        assert done.status_code == 200, done.text
+    return f"{path}/notes"
+
+
+def _group_sign(w: _World) -> _Built:
+    # Xavier is not at Blake's meeting: signing him there is NOT_ATTENDING and writes nothing.
+    avery_notes = _ended_meeting(w, _AVERY, w.seed.avery.patient)
+    blake_notes = _ended_meeting(w, _BLAKE, w.seed.blake.patient)
+    signer = {"signer_name": "Blake", "signer_credentials": None}
+    ctl = _Request("POST", f"{avery_notes}/sign", {"patient_ids": [w.seed.avery.patient], **signer})
+    return (
+        ctl,
+        lambda foreign: _Request(
+            "POST", f"{blake_notes}/sign", {"patient_ids": [foreign], **signer}
+        ),
+        w.seed.avery.patient,
+        [],
+    )
+
+
 def _intake_correction(w: _World) -> _Built:
     a, b = w.seed.avery, w.seed.blake
     control_form, control_item = w.intake_form(_AVERY)
@@ -1174,6 +1259,14 @@ _CASES = (
         "diagnostic_assessment_appointment",
         "POST /api/patients/{patient_id}/diagnostic-assessments",
         _linked_record("diagnostic-assessments", _assessment_body, "appointment_id"),
+    ),
+    _Case("group_member_patient", "POST /api/groups/{group_id}/members", _group_member),
+    # A leader from outside the practice, which Blake cannot reach either.
+    _Case("group_leader_ids", "PATCH /api/groups/{group_id}", _group_leaders),
+    _Case(
+        "group_notes_sign",
+        "POST /api/groups/{group_id}/sessions/{session_id}/notes/sign",
+        _group_sign,
     ),
     _Case(
         "intake_correction",

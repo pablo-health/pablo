@@ -16,6 +16,7 @@ import {
   createAppointment,
   createRecurringAppointment,
   editAppointmentSeries,
+  getAppointment,
   listAppointments,
   updateAppointment,
 } from "@/lib/api/scheduling"
@@ -42,6 +43,14 @@ export function useAppointmentList(start: string, end: string, token?: string) {
       enabled: !!start && !!end,
     }),
   )
+}
+
+export function useAppointment(appointmentId: string | undefined) {
+  return useAuthQuery<AppointmentResponse>({
+    queryKey: queryKeys.appointments.detail(appointmentId ?? ""),
+    queryFn: () => getAppointment(appointmentId!),
+    enabled: !!appointmentId,
+  })
 }
 
 /** Range params a list query was created with, read back off its query key. */

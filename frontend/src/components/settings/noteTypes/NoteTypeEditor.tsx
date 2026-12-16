@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useSavePracticeNoteType } from "@/hooks/useNoteTypes"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import type { DeriveNoteTypeResponse, DeriveSuggestion, NoteTypeSchema } from "@/types/noteTypes"
 import { SettingsCard } from "../ui"
 import { DerivedFindings } from "./DerivedFindings"
@@ -52,7 +53,13 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
   /** The field just added for an unplaced passage, so its name box takes focus. */
   const [focusUid, setFocusUid] = useState<string | undefined>()
   const save = useSavePracticeNoteType()
+  const visit = useSessionWords()
   const spec = specFromDraft(draft)
+  // Errors describe the draft that was checked; once it changes they may be stale.
+  const editDraft = (next: NoteTypeDraft) => {
+    setDraft(next)
+    setErrors({})
+  }
 
   const handleSave = () => {
     setErrors({})
@@ -72,7 +79,7 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
   const addField = () => {
     const field = blankField()
     const last = draft.sections.length - 1
-    setDraft({
+    editDraft({
       ...draft,
       sections: draft.sections.map((s, i) => (i === last ? { ...s, fields: [...s.fields, field] } : s)),
     })
@@ -81,7 +88,7 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
   }
   const addSection = ({ label, description }: DeriveSuggestion) => {
     const section = blankSection()
-    setDraft({
+    editDraft({
       ...draft,
       sections: [...draft.sections, { ...section, label, fields: [{ ...section.fields[0], label, ai_hint: description }] }],
     })
@@ -96,7 +103,7 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
       <SettingsCard title={draft.slug ? `Edit ${initial.label}` : "New note type"}>
         <div className="space-y-3">
           <Labelled label="Note type name" messages={errorsAt(errors, "label")}>
-            {(props) => <Input {...props} value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} />}
+            {(props) => <Input {...props} value={draft.label} onChange={(e) => editDraft({ ...draft, label: e.target.value })} />}
           </Labelled>
           <Labelled label="Description" hint="optional" messages={errorsAt(errors, "description")}>
             {(props) => (
@@ -105,7 +112,7 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
                 rows={2}
                 className="min-h-[56px]"
                 value={draft.description}
-                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                onChange={(e) => editDraft({ ...draft, description: e.target.value })}
               />
             )}
           </Labelled>
@@ -119,12 +126,12 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
           sections={draft.sections}
           errors={errors}
           focusUid={focusUid}
-          onChange={(sections) => setDraft({ ...draft, sections })}
+          onChange={(sections) => editDraft({ ...draft, sections })}
         />
       </SettingsCard>
 
-      <SettingsCard title="Appointment details" description="Filled in when you schedule a session with this note type.">
-        <InputsEditor inputs={draft.inputs} errors={errors} onChange={(inputs) => setDraft({ ...draft, inputs })} />
+      <SettingsCard title="Appointment details" description={`Filled in when you schedule ${visit.aOne} with this note type.`}>
+        <InputsEditor inputs={draft.inputs} errors={errors} onChange={(inputs) => editDraft({ ...draft, inputs })} />
       </SettingsCard>
 
       <SettingsCard title="Try it" description="See a draft with the note type as it stands, before you save it.">

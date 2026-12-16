@@ -258,6 +258,8 @@ class SessionResponse(BaseModel):
     source_document_id: str | None = None
     # Embedded note (None when this session has no generated note yet).
     note: NoteResponse | None = None
+    # The visit this session was recorded for. Set on the single-session read only.
+    appointment_id: str | None = None
     # Populated only on the recently-deleted listing
     # (``GET /api/sessions?include_deleted=recent``, PABLO-ocvu); live reads
     # leave both None. Mirrors ``PatientResponse``.

@@ -57,6 +57,7 @@ import type { RedraftEdits, RedraftNoteRequest } from "@/types/notes"
 import type { NoteContent } from "@/types/sessions"
 import { noteContentToJson } from "@/types/sessions"
 import { MdmReviewPanel } from "@/components/sessions/MdmReviewPanel"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 const HIGHLIGHT_DURATION_MS = 4000
 
@@ -66,6 +67,7 @@ interface PageProps {
 
 export default function SessionDetailPage({ params }: PageProps) {
   const { id } = use(params)
+  const visit = useSessionWords()
   // Poll while the note is being generated (or drafted again) so the page
   // updates itself without a manual refresh.
   const { data: session, isLoading, error } = useSession(id, undefined, undefined, (query) => {
@@ -205,7 +207,7 @@ export default function SessionDetailPage({ params }: PageProps) {
         <div className="text-center space-y-4">
           <AlertCircle className="h-12 w-12 text-red-500 mx-auto" />
           <h2 className="text-xl font-semibold text-neutral-900">
-            Failed to load session
+            Failed to load {visit.one}
           </h2>
           <p className="text-neutral-600">
             {error instanceof Error ? error.message : "An error occurred"}
@@ -221,9 +223,9 @@ export default function SessionDetailPage({ params }: PageProps) {
       <div className="flex items-center justify-center min-h-[400px]">
         <div className="text-center space-y-4">
           <AlertCircle className="h-12 w-12 text-neutral-400 mx-auto" />
-          <h2 className="text-xl font-semibold text-neutral-900">Session not found</h2>
+          <h2 className="text-xl font-semibold text-neutral-900">{visit.One} not found</h2>
           <p className="text-neutral-600">
-            The session you&apos;re looking for doesn&apos;t exist or has been deleted.
+            The {visit.one} you&apos;re looking for doesn&apos;t exist or has been deleted.
           </p>
         </div>
       </div>
@@ -470,7 +472,10 @@ export default function SessionDetailPage({ params }: PageProps) {
 
           {noteIsSigned && (
             <div className="border-t border-neutral-200 pt-6">
-              <ChargeCardSection patientId={session.patient_id} />
+              <ChargeCardSection
+                patientId={session.patient_id}
+                appointmentId={session.appointment_id}
+              />
             </div>
           )}
         </section>

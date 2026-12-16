@@ -41,11 +41,13 @@ export type FreshPracticeName =
   | "coverage"
   | "transfer"
   | "self-booking"
+  | "overview"
   | "membership-one"
   | "membership-two"
   | "membership-gone"
   | "invites"
   | "refresh"
+  | "panels"
 
 const PASSWORD = "E2e-fresh-practice-password-long-enough"
 

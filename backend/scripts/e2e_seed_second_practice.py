@@ -236,6 +236,18 @@ FRESH_SELF_BOOKING = SeededPractice(
     name="Fresh Practice Self Booking",
     colleagues=("e2e-fresh-self-booking-colleague@example.com",),
 )
+# A practice with two clinicians, for the spec about the practice calendar:
+# the owner sees the colleague's visit without the client's name, and the
+# colleague, neither owner nor admin, is refused. Its own, because the admins
+# spec makes its colleague an admin.
+FRESH_OVERVIEW = SeededPractice(
+    id="e2e-fresh-overview",
+    schema="practice_e2e_fresh_overview",
+    email="e2e-fresh-overview@example.com",
+    name="Fresh Practice Overview",
+    emptied=("practice_admins",),
+    colleagues=("e2e-fresh-overview-colleague@example.com",),
+)
 # Three practices for the membership specs (frontend/e2e/specs/membership.spec.ts):
 # an account is granted into one, re-granted to another, and moved between
 # them, and the third is deactivated and brought back. Their own, because a
@@ -279,6 +291,16 @@ FRESH_REFRESH = SeededPractice(
     email="e2e-fresh-refresh@example.com",
     name="Fresh Practice Refresh",
 )
+# A practice for the panel applications spec
+# (frontend/e2e/specs/panel-applications-self-filed.spec.ts): its owner adds
+# and updates applications. Its own, because the credentialing screen of the
+# shared clinician renders differently once any application exists.
+FRESH_PANELS = SeededPractice(
+    id="e2e-fresh-panels",
+    schema="practice_e2e_fresh_panels",
+    email="e2e-fresh-panels@example.com",
+    name="Fresh Practice Panels",
+)
 SEEDED = (
     SECOND_PRACTICE,
     FRESH_YES,
@@ -295,11 +317,13 @@ SEEDED = (
     FRESH_COVERAGE,
     FRESH_TRANSFER,
     FRESH_SELF_BOOKING,
+    FRESH_OVERVIEW,
     FRESH_MEMBERSHIP_ONE,
     FRESH_MEMBERSHIP_TWO,
     FRESH_MEMBERSHIP_GONE,
     FRESH_INVITES,
     FRESH_REFRESH,
+    FRESH_PANELS,
 )
 
 # Kept for anything that still reads the second practice by its old names.

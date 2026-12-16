@@ -6,13 +6,12 @@
  * Recently Deleted Sessions (PABLO-ocvu)
  *
  * A section under the chart's notes: sessions deleted on their own and
- * still inside the 30-day undo window, each with a Restore action. Mirrors
- * RecentlyDeletedPatients, scoped to one chart. Renders nothing when there
- * is nothing to undo, so a chart with no deletions never carries an empty
- * "Recently deleted" box.
+ * still inside the 30-day undo window, each with a Restore action. Renders
+ * nothing when there is nothing to undo, so a chart with no deletions never
+ * carries an empty "Recently deleted" box.
  *
- * Sessions that went with a deleted client are not listed here: they come
- * back with the client, from the Recently deleted tab on the clients page.
+ * Sessions that went with an archived client are not listed here: they come
+ * back when the client is reactivated from the Archived tab.
  * The backend refuses them with PATIENT_DELETED, which the toast explains.
  *
  * Same wording rules as the patients view (THERAPY-nyb): "deleted" inside
@@ -24,7 +23,7 @@ import { Undo2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useToast } from "@/components/ui/Toast"
 import { useRecentlyDeletedSessions, useRestoreSession } from "@/hooks/useSessions"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { ApiError } from "@/lib/api/client"
 import type { SessionResponse } from "@/types/sessions"
@@ -56,6 +55,7 @@ interface RecentlyDeletedSessionsProps {
 
 export function RecentlyDeletedSessions({ patientId }: RecentlyDeletedSessionsProps) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { showToast } = useToast()
   const { readOnly } = useReadOnlyMode()
   const { data } = useRecentlyDeletedSessions(patientId)
@@ -67,13 +67,13 @@ export function RecentlyDeletedSessions({ patientId }: RecentlyDeletedSessionsPr
   const handleRestore = async (session: SessionResponse) => {
     try {
       await restore.mutateAsync(session.id)
-      showToast(`Restored session ${session.session_number}.`, "success")
+      showToast(`Restored ${visit.one} ${session.session_number}.`, "success")
     } catch (err) {
       // The session went with its client; it comes back with the client.
       const message =
         err instanceof ApiError && err.code === "PATIENT_DELETED"
-          ? `Restore the ${people.one} first; this session comes back with them.`
-          : "Could not restore the session. Please try again."
+          ? `Reactivate the ${people.one} first; this ${visit.one} comes back with them.`
+          : `Could not restore the ${visit.one}. Please try again.`
       showToast(message, "error")
     }
   }
@@ -99,7 +99,7 @@ export function RecentlyDeletedSessions({ patientId }: RecentlyDeletedSessionsPr
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span className="text-sm font-medium text-neutral-900">
-                  Session {session.session_number}
+                  {visit.One} {session.session_number}
                 </span>
                 <span className="text-xs text-neutral-500">
                   {formatSessionDate(session.session_date)}
@@ -113,7 +113,7 @@ export function RecentlyDeletedSessions({ patientId }: RecentlyDeletedSessionsPr
                   <Button
                     variant="ghost"
                     size="sm"
-                    aria-label={`Restore session ${session.session_number}`}
+                    aria-label={`Restore ${visit.one} ${session.session_number}`}
                     disabled={restore.isPending}
                     onClick={() => handleRestore(session)}
                   >

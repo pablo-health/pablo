@@ -4,7 +4,7 @@
 
 import { SetupStepHead } from "@/components/setup"
 import { Button } from "@/components/ui/button"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { PaymentsSetup } from "./setupSlots.extensions"
 
 /**
@@ -34,12 +34,13 @@ export function PaymentsStep({
   onBack: () => void
 }) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   return (
     <div className="space-y-5">
       <SetupStepHead
         eyebrow="Card payments"
         title={`Let ${people.many} pay by card`}
-        lede={`Connect a payment processor to keep a card on file for each ${people.one} and charge it after a session.`}
+        lede={`Connect a payment processor to keep a card on file for each ${people.one} and charge it after ${visit.aOne}.`}
       />
 
       <PaymentsSetup />

@@ -26,13 +26,11 @@ from app.claims.eligibility_refresh import (
     RefreshRunOpenError,
     collect,
     fail_run,
-    latest_run_id,
     next_collect,
     recheck,
-    run_view,
     start_run,
 )
-from app.claims.eligibility_refresh_report import report_view
+from app.claims.eligibility_refresh_report import latest_run_id, report_view, run_view
 from app.db import arm_current_user_id, set_tenant_schema
 from app.db.eligibility_refresh_models import (
     EligibilityRefreshCheckRow,
@@ -143,21 +141,33 @@ _ANSWERS: dict[tuple[str, str], dict[str, Any] | None] = {
 
 
 class _Batches:
-    """Our batch Protocol, in memory: two polls to finish each batch."""
+    """Our batch Protocol, in memory: two polls to finish each batch.
+
+    Every call fails if the run's session holds a transaction open across it.
+    """
 
     def __init__(self) -> None:
         self.batches: dict[str, list[BatchCheck]] = {}
         self.names: list[str] = []
         self.polls: dict[str, int] = {}
         self.searched: list[str] = []
+        self.session: Session | None = None
+        self.calls = 0
+
+    def _assert_released(self) -> None:
+        assert self.session is not None, "attach the run's session through _deps"
+        assert not self.session.in_transaction(), "a transaction is open across a vendor call"
+        self.calls += 1
 
     def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        self._assert_released()
         batch_id = f"batch-{len(self.batches) + 1}"
         self.batches[batch_id] = list(checks)
         self.names.append(name)
         return batch_id
 
     def poll_eligibility_batch(self, batch_id: str) -> BatchPoll:
+        self._assert_released()
         self.polls[batch_id] = self.polls.get(batch_id, 0) + 1
         checks = self.batches[batch_id]
         shown = checks if self.polls[batch_id] >= 2 else checks[: len(checks) // 2]
@@ -175,6 +185,7 @@ class _Batches:
         return BatchPoll(results=results, finished=self.polls[batch_id] >= 2)
 
     def search_payers(self, query: str) -> list[Payer]:
+        self._assert_released()
         self.searched.append(query)
         return [
             Payer(
@@ -210,6 +221,8 @@ def session(engine: Engine) -> Iterator[Session]:  # noqa: F811 — the imported
     with engine.connect() as conn:
         conn.execute(text(f"TRUNCATE {', '.join(f'{_SCHEMA}.{t}' for t in _TABLES)} CASCADE"))
         conn.execute(text(f"DELETE FROM {_SCHEMA}.payers"))  # noqa: S608 — module-owned schema
+        # A collect commits mid-step, so what it learned about payers outlives the rollback.
+        conn.execute(text("DELETE FROM platform.eligibility_payer_profiles"))
         conn.commit()
 
 
@@ -275,6 +288,8 @@ def _seed(session: Session, *members: str, dob: date | None = date(1980, 1, 1)) 
 
 
 def _deps(session: Session, client: _Batches) -> EligibilityDeps:
+    if isinstance(client, _Batches):
+        client.session = session
     return EligibilityDeps(
         client=client,  # type: ignore[arg-type]  # the batch half of the Protocol
         identity=BillingIdentity(npi="1999999984", organization_name="Test Practice"),
@@ -349,6 +364,8 @@ def test_a_run_moves_through_its_passes_to_complete(session: Session) -> None:
     # The carve-out went to the administrator found by name, with its member id.
     assert ("BH-777", "MH", "BHADM") in client.sent()
     assert client.searched == ["EXAMPLE BEHAVIORAL HEALTH"]
+    # Each submit, poll and search ran with no transaction open on the session.
+    assert client.calls == len(client.names) + sum(client.polls.values()) + 1
 
     items = _items(session, run.id)
     assert items[cov["BADID"]].status == "failed"
@@ -415,6 +432,7 @@ def test_the_next_collect_task_is_named_for_the_poll_it_is_for(session: Session)
 
 class _NeverFinished(_Batches):
     def poll_eligibility_batch(self, batch_id: str) -> BatchPoll:
+        self._assert_released()
         return BatchPoll(results=[], finished=False)
 
 
@@ -426,10 +444,9 @@ def test_a_poll_whose_commit_rolled_back_does_not_end_the_chain(session: Session
     due = _START + timedelta(seconds=120)
 
     # A polls and queues its successor S, then its commit fails.
-    rolled_back = session.begin_nested()
     collect(session, deps, _USER, run.id, due, delivered_as=task_a)
     task_s, s_delay = next_collect(session, run.id, due)
-    rolled_back.rollback()
+    session.rollback()
 
     # The queue retries A later; its successor has S's name, so the queue refuses it.
     retry = due + timedelta(seconds=10)
@@ -452,10 +469,9 @@ def test_a_successor_that_polls_from_the_state_before_its_name_queues_a_new_name
     due = _START + timedelta(seconds=120)
 
     # A polls and queues its successor S, then its commit fails, and so do its retries.
-    rolled_back = session.begin_nested()
     collect(session, deps, _USER, run.id, due, delivered_as=task_a)
     task_s, s_delay = next_collect(session, run.id, due, delivered_as=task_a)
-    rolled_back.rollback()
+    session.rollback()
 
     # S arrives while the state is still A's: its poll is due, so it polls.
     arrives = due + timedelta(seconds=s_delay)

@@ -107,6 +107,17 @@ class CompanionDeviceService:
         """Return the user's active (non-revoked) enrolled devices."""
         return self._repo.list_for_user(user_id)
 
+    def revoke(self, user_id: str, install_id: str) -> bool:
+        """Revoke the user's own active enrollment of ``install_id``.
+
+        False when the user has no active enrollment of it. Revocation is
+        sticky: a later sign-in on that install does not re-enroll it.
+        """
+        revoked = self._repo.revoke(user_id, install_id)
+        if revoked:
+            logger.info("companion_device_revoked user_id=%s install_id=%s", user_id, install_id)
+        return revoked
+
     def enroll(self, user_id: str, payload: CompanionEnrollment) -> CompanionDevice:
         """Validate + persist a device enrollment. Returns the stored row.
 
