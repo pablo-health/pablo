@@ -25,7 +25,7 @@ the PR's added lines, tests-to-product ratio, and added non-test source lines,
 with a warning past LARGE_DIFF. Needs --base; skipped without it.
 
 The baseline (scripts/code_ratchet_baseline.json) only ever needs to shrink,
-and a stale entry is never an error. Raising it is a CODEOWNERS review.
+and a stale entry is never an error. Raising it is a reviewed change.
 """
 
 from __future__ import annotations
