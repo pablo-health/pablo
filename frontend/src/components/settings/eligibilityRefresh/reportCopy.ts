@@ -111,7 +111,7 @@ export function actionText(row: RefreshReportRow): string {
       return `${handled} ${found || "Check by phone."}`
     }
     case "authorization":
-      return "Get an authorization before the next session."
+      return "Get an authorization before the next {session}."
     case "active":
       return [`Plan active as of ${checkedOn(row)}.`, amountsText(row)].filter(Boolean).join(" ")
   }

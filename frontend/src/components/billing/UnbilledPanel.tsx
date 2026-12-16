@@ -10,6 +10,7 @@ import { ClaimReminders } from "./claims/ClaimReminders"
 import { RemittanceHolds } from "./claims/RemittanceHolds"
 import { UnbilledQueue } from "./UnbilledQueue"
 import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 /**
  * Unbilled visits, which Billing opens on. The prompts that need an answer sit
@@ -17,6 +18,7 @@ import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
  */
 export function UnbilledPanel() {
   const filesClaims = useFilesClaims() === true
+  const visit = useSessionWords()
   // Holds and reminders stay on filesClaims: they show only when a payer
   // already wants an answer, whatever setup said.
   const showsClaims = useShowsClaimsWork() === true
@@ -25,8 +27,8 @@ export function UnbilledPanel() {
       section="unbilled"
       desc={
         filesClaims
-          ? "Sessions that happened and haven’t been paid yet."
-          : "Sessions that happened and haven’t been charged yet."
+          ? `${visit.Many} that happened and haven’t been paid yet.`
+          : `${visit.Many} that happened and haven’t been charged yet.`
       }
     >
       {filesClaims && <RemittanceHolds />}

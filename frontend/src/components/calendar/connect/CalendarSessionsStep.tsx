@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { InfoPopover } from "@/components/ui/InfoPopover"
 import { SetupStepHead } from "@/components/setup"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
+import type { SessionWords } from "@/lib/peopleTerm"
 import type {
   CalendarWriteTarget,
   EventTitling,
@@ -21,15 +23,19 @@ import type {
  * reaches, so this copy cannot promise a limit that isn't real. The guarantee
  * sits behind "About this permission": it is how far the access reaches, not a
  * condition of choosing it. */
-const WRITE_TARGET_COPY: Record<CalendarWriteTarget, { label: string; does: string }> = {
-  app_calendar: {
-    label: "A separate Pablo calendar",
-    does: "Keeps Pablo sessions separate from your main calendar.",
-  },
-  primary: {
-    label: "My main calendar",
-    does: "Adds Pablo sessions to the calendar you already use.",
-  },
+function writeTargetCopy(
+  visit: SessionWords,
+): Record<CalendarWriteTarget, { label: string; does: string }> {
+  return {
+    app_calendar: {
+      label: "A separate Pablo calendar",
+      does: `Keeps Pablo ${visit.many} separate from your main calendar.`,
+    },
+    primary: {
+      label: "My main calendar",
+      does: `Adds Pablo ${visit.many} to the calendar you already use.`,
+    },
+  }
 }
 
 /** What the busy grant does, and nothing more: busy time is left out of every
@@ -51,8 +57,10 @@ const TITLING_COPY: Record<
   { label: string; does: string; preview: string; recommended?: boolean }
 > = {
   generic: {
+    // session-term-ok: the event title the backend writes to Google
     label: "Therapy Session",
     does: "Shows no identifying details.",
+    // session-term-ok: the event title the backend writes to Google
     preview: "Therapy Session",
   },
   initials: {
@@ -105,6 +113,8 @@ export function CalendarSessionsStep({
   attested,
   onAttestedChange,
 }: CalendarSessionsStepProps) {
+  const visit = useSessionWords()
+  const writeTargets = writeTargetCopy(visit)
   const promiseFor = (id: string) =>
     options?.write_targets.find((option) => option.id === id)?.promise
 
@@ -125,13 +135,13 @@ export function CalendarSessionsStep({
       <SetupStepHead
         eyebrow={`Step ${step}`}
         title="Choose a calendar"
-        lede="Choose where sessions booked in Pablo should appear."
+        lede={`Choose where ${visit.many} booked in Pablo should appear.`}
       />
 
       <fieldset className="space-y-3">
-        <legend className="sr-only">Where sessions booked in Pablo appear</legend>
-        {(Object.keys(WRITE_TARGET_COPY) as CalendarWriteTarget[]).map((target) => {
-          const copy = WRITE_TARGET_COPY[target]
+        <legend className="sr-only">Where {visit.many} booked in Pablo appear</legend>
+        {(Object.keys(writeTargets) as CalendarWriteTarget[]).map((target) => {
+          const copy = writeTargets[target]
           const promise = promiseFor(target)
           return (
             // The info button sits beside the label, not in it, so opening
@@ -187,9 +197,9 @@ export function CalendarSessionsStep({
       </div>
 
       <fieldset className="space-y-3">
-        <legend className="text-sm font-medium text-neutral-900">How should sessions appear?</legend>
+        <legend className="text-sm font-medium text-neutral-900">How should {visit.many} appear?</legend>
         <p className="text-sm text-muted-foreground">
-          This is how each session appears in Google Calendar, including in notifications and on
+          This is how each {visit.one} appears in Google Calendar, including in notifications and on
           calendars you share.
         </p>
         {TITLING_ORDER.map((style) => {
@@ -226,7 +236,7 @@ export function CalendarSessionsStep({
 
         {status?.titling_needs_attestation ? (
           <p className="rounded-lg border border-amber-300 bg-amber-50/60 p-3 text-sm text-neutral-900">
-            You chose full names for a different Google account. Sessions show as initials until
+            You chose full names for a different Google account. {visit.Many} show as initials until
             you confirm this account is covered too.
           </p>
         ) : null}
@@ -271,7 +281,7 @@ export function CalendarSessionsStep({
       ) : titlingChanged ? (
         <Button onClick={onSaveTitling} disabled={connecting}>
           {connecting ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
-          Save how sessions appear
+          Save how {visit.many} appear
         </Button>
       ) : null}
 

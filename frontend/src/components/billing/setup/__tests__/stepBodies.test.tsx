@@ -24,12 +24,15 @@
 import { render, screen } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { type PeopleTerm, peopleWords } from "@/lib/peopleTerm"
+import { type PeopleTerm, peopleWords, sessionWords } from "@/lib/peopleTerm"
 import { type CurrentStateId, stepsForState } from "../routes"
 import { STEP_BODIES } from "../stepBodies"
 
 const peopleTerm = vi.hoisted(() => ({ term: "clients" as PeopleTerm }))
-vi.mock("@/hooks/usePeopleTerm", () => ({ usePeopleTerm: () => peopleWords(peopleTerm.term) }))
+vi.mock("@/hooks/usePeopleTerm", () => ({
+  usePeopleTerm: () => peopleWords(peopleTerm.term),
+  useSessionWords: () => sessionWords(peopleTerm.term),
+}))
 
 // The deployment offers credentialing unless a test says otherwise.
 const useFeature = vi.hoisted(() => vi.fn((_name: string | undefined) => true))
@@ -363,11 +366,11 @@ describe("the plan screen", () => {
 
 describe("card payments describe a card on file, not invoices", () => {
   it.each([
-    ["clients", "client"],
-    ["patients", "patient"],
-  ] as const)("plan row and payments step use the word %s", (term, one) => {
+    ["clients", "client", "a session"],
+    ["patients", "patient", "an appointment"],
+  ] as const)("plan row and payments step use the word %s", (term, one, aVisit) => {
     peopleTerm.term = term
-    const sentence = `Connect a payment processor to keep a card on file for each ${one} and charge it after a session.`
+    const sentence = `Connect a payment processor to keep a card on file for each ${one} and charge it after ${aVisit}.`
 
     const Plan = STEP_BODIES.plan
     const plan = render(<Plan {...props(["self_pay"], false, true)} />)

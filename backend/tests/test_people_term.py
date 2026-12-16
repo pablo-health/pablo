@@ -12,6 +12,7 @@ from app.people_term import (
     Suggestion,
     people_words,
     resolve_people_term,
+    session_words,
     suggest_people_term,
 )
 from app.repositories import (
@@ -208,3 +209,11 @@ class TestRoutes:
         assert practice.people_term is None
         get_body = self._call(client, "get", "/api/users/me/people-term", practice).json()
         assert get_body["can_set_practice_default"] is False
+
+
+def test_session_words_follow_the_people_word() -> None:
+    assert (session_words("clients").one, session_words("clients").Many) == ("session", "Sessions")
+    assert (session_words("patients").one, session_words("patients").Many) == (
+        "appointment",
+        "Appointments",
+    )

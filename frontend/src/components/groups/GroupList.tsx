@@ -8,12 +8,14 @@ import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { useGroups } from "@/hooks/useGroups"
 import type { Group } from "@/types/groups"
+import type { SessionWords } from "@/lib/peopleTerm"
 import { kindLabel, nextMeeting, weeklyTime } from "./groupCopy"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
-function nextLine(group: Group, now: Date): string {
+function nextLine(group: Group, now: Date, visit: SessionWords): string {
   if (group.status === "ended") return "Ended"
   const next = nextMeeting(group, now)
-  if (!next) return "No more sessions"
+  if (!next) return `No more ${visit.many}`
   return next.toLocaleString(undefined, {
     timeZone: group.time_zone,
     weekday: "short",
@@ -26,6 +28,7 @@ function nextLine(group: Group, now: Date): string {
 
 export function GroupList() {
   const { data, isLoading, error } = useGroups()
+  const visit = useSessionWords()
   const now = new Date()
 
   return (
@@ -58,7 +61,7 @@ export function GroupList() {
                 <span className="text-sm text-neutral-600">
                   {kindLabel(g.kind)} · {weeklyTime(g)}
                 </span>
-                <span className="text-sm text-neutral-700">Next: {nextLine(g, now)}</span>
+                <span className="text-sm text-neutral-700">Next: {nextLine(g, now, visit)}</span>
                 <span className="text-sm text-neutral-700">
                   {g.active_count} of {g.capacity} members
                   {g.waitlist_count > 0 && `, ${g.waitlist_count} waiting`}

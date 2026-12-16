@@ -5,6 +5,8 @@
  *
  * `GET /api/practice/summary` — counts and sums per clinician over a window,
  * with no client names or ids.
+ * `GET /api/practice/calendar` — every clinician's visits and group meetings
+ * over a window, naming a client only where the caller holds a grant on them.
  */
 
 import { get } from "./client"
@@ -41,4 +43,36 @@ export async function getPracticeSummary(
 ): Promise<PracticeSummary> {
   const params = new URLSearchParams({ start, end, note_days: String(noteDays) })
   return get<PracticeSummary>(`/api/practice/summary?${params}`, token)
+}
+
+export interface CalendarBlock {
+  id: string
+  kind: "appointment" | "group"
+  clinician_ids: string[]
+  start_at: string
+  end_at: string
+  status: string
+  /** Set only for a client the caller holds a grant on. */
+  patient_id: string | null
+  first_name: string | null
+  last_name: string | null
+  group_name: string | null
+}
+
+export interface PracticeCalendar {
+  blocks: CalendarBlock[]
+}
+
+/** ISO instants with a UTC offset; the window is `[start, end)`, at most 62 days. */
+export interface PracticeCalendarWindow {
+  start: string
+  end: string
+}
+
+export async function getPracticeCalendar(
+  { start, end }: PracticeCalendarWindow,
+  token?: string,
+): Promise<PracticeCalendar> {
+  const params = new URLSearchParams({ start, end })
+  return get<PracticeCalendar>(`/api/practice/calendar?${params}`, token)
 }

@@ -28,6 +28,8 @@ import { cn } from "@/lib/utils"
 import { saveMessageAsNote } from "@/lib/chat/api"
 import type { ChatMessage, ManifestIncludedEntry, SourceKey } from "@/lib/chat/types"
 import { SOURCE_META } from "@/lib/chat/sourceMeta"
+import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { sayPeople, type PeopleWords } from "@/lib/peopleTerm"
 
 import { TypingDots } from "./TypingDots"
 
@@ -186,12 +188,13 @@ interface ManifestDisclosureProps {
 
 function ManifestDisclosure({ message, onOpenNote }: ManifestDisclosureProps) {
   const [open, setOpen] = useState(false)
+  const people = usePeopleTerm()
   const manifest = message.context_manifest
   if (!manifest || manifest.sources_included.length === 0) {
     return null
   }
 
-  const summary = summarizeManifest(manifest.sources_included, manifest.total_tokens_est)
+  const summary = summarizeManifest(manifest.sources_included, manifest.total_tokens_est, people)
 
   return (
     <div data-slot="chat-manifest" className="text-xs text-neutral-600">
@@ -226,9 +229,10 @@ function ManifestEntryRow({
   entry: ManifestIncludedEntry
   onOpenNote?: (noteId: string) => void
 }) {
+  const people = usePeopleTerm()
   const meta = SOURCE_META[entry.source_key as SourceKey]
   const Icon = meta?.icon
-  const label = meta?.label ?? entry.source_key
+  const label = meta ? sayPeople(meta.label, people) : entry.source_key
 
   return (
     <li className="flex items-start gap-2">
@@ -302,11 +306,12 @@ function NoteLink({
 function summarizeManifest(
   entries: ManifestIncludedEntry[],
   totalTokens: number,
+  people: PeopleWords,
 ): string {
   const labels = entries
     .map((entry) => {
       const meta = SOURCE_META[entry.source_key as SourceKey]
-      const baseLabel = meta?.label.toLowerCase() ?? entry.source_key
+      const baseLabel = meta ? sayPeople(meta.label, people).toLowerCase() : entry.source_key
       if (typeof entry.row_count === "number" && entry.row_count > 1) {
         return `${entry.row_count} ${baseLabel}`
       }

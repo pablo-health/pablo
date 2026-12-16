@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAiConsent, useRecordAiConsent } from "@/hooks/useAiConsent"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { useUserTimeZone } from "@/hooks/usePreferences"
 import type { PeopleWords } from "@/lib/peopleTerm"
 import { formatCivilDate, MEDIUM_DATE, todayCivilDate } from "@/lib/dates"
@@ -125,6 +125,7 @@ export function AiConsentDialog({
   const [error, setError] = useState<string | null>(null)
   const record = useRecordAiConsent()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
 
   function handleOpenChange(next: boolean) {
     if (!next) {
@@ -166,8 +167,8 @@ export function AiConsentDialog({
         <DialogHeader>
           <DialogTitle>AI notes</DialogTitle>
           <DialogDescription>
-            Whether the {people.one} agreed to sessions being recorded and drafted into notes. The
-            answer applies to every session until you change it.
+            Whether the {people.one} agreed to {visit.many} being recorded and drafted into notes. The
+            answer applies to every {visit.one} until you change it.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">

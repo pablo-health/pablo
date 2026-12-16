@@ -11,7 +11,7 @@ import { PracticeIdentityCard } from "@/components/settings/PracticeIdentityCard
 import { SetupStepHead } from "@/components/setup"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useBillingProfile } from "@/hooks/useBillingProfile"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 
 /**
  * The step bodies that are shared by every route.
@@ -81,12 +81,13 @@ export function BillingContactStep({ selfPayOnly }: { selfPayOnly: boolean }) {
 
 export function RatesStep() {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   return (
     <div className="space-y-5">
       <SetupStepHead
         eyebrow="Step 3"
         title="What you charge"
-        lede={`Your session types and their fees. These set what a ${people.one} owes and what appears on a superbill.`}
+        lede={`Your ${visit.one} types and their fees. These set what a ${people.one} owes and what appears on a superbill.`}
       />
       <AppointmentTypesCard purpose="billing" />
     </div>

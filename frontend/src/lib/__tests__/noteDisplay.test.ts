@@ -11,6 +11,7 @@ import {
 } from "../noteDisplay"
 import { createMockNote } from "@/test/factories"
 import type { NoteSource } from "@/types/notes"
+import { sessionWords } from "@/lib/peopleTerm"
 
 const fromSimplePractice: NoteSource = {
   system: "simplepractice",
@@ -53,19 +54,22 @@ describe("noteHeading", () => {
 })
 
 describe("noteOrigin", () => {
+  const visit = sessionWords("clients")
+
   it("names the system an archive import brought the note from", () => {
-    expect(noteOrigin(createMockNote({ source: fromSimplePractice, imported: true }))).toBe(
+    expect(noteOrigin(createMockNote({ source: fromSimplePractice, imported: true }), visit)).toBe(
       "Imported from SimplePractice",
     )
   })
 
   it("says Imported for a note read from a single document, with no system named", () => {
-    expect(noteOrigin(createMockNote({ imported: true, session_id: "s1" }))).toBe("Imported")
+    expect(noteOrigin(createMockNote({ imported: true, session_id: "s1" }), visit)).toBe("Imported")
   })
 
   it("says whether any other note hangs off a session", () => {
-    expect(noteOrigin(createMockNote({ session_id: "s1" }))).toBe("Session")
-    expect(noteOrigin(createMockNote({ session_id: null }))).toBe("Standalone")
+    expect(noteOrigin(createMockNote({ session_id: "s1" }), visit)).toBe("Session")
+    expect(noteOrigin(createMockNote({ session_id: null }), visit)).toBe("Standalone")
+    expect(noteOrigin(createMockNote({ session_id: "s1" }), sessionWords("patients"))).toBe("Appointment")
   })
 })
 

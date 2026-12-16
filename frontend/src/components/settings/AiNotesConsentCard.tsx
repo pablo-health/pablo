@@ -16,12 +16,13 @@
 
 import { SavedIndicator, SettingsCard, SettingsRow, Toggle, useSavedFlash } from "@/components/settings/ui"
 import { useAiNotesConsentSetting, useUpdateAiNotesConsentSetting } from "@/hooks/useAiConsent"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 
 export function AiNotesConsentCard() {
   const { data: setting } = useAiNotesConsentSetting()
   const update = useUpdateAiNotesConsentSetting()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { saved, flashSaved } = useSavedFlash()
   const label = `Ask ${people.many} to agree to AI-assisted notes`
 
@@ -32,7 +33,7 @@ export function AiNotesConsentCard() {
         description={
           setting && !setting.can_change
             ? "Only the practice owner can change this."
-            : `Adds a script to read before recording, and the ${people.one}'s answer on each session note.`
+            : `Adds a script to read before recording, and the ${people.one}'s answer on each ${visit.one} note.`
         }
       >
         <SavedIndicator saved={saved} />

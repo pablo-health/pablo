@@ -19,6 +19,7 @@ import Link from "next/link"
 import { AlertCircle, CheckCircle2, X } from "lucide-react"
 import { useDraftNotices } from "@/hooks/useDraftNotices"
 import type { DraftNotice } from "@/lib/draftNotices"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 export function DraftNotices() {
   const { notices, dismiss } = useDraftNotices()
@@ -48,6 +49,7 @@ function DraftNoticeCard({
   notice: DraftNotice
   onDismiss: () => void
 }) {
+  const visit = useSessionWords()
   const ready = notice.outcome === "ready"
   const href = `/dashboard/sessions/${notice.sessionId}`
 
@@ -73,7 +75,7 @@ function DraftNoticeCard({
           onClick={onDismiss}
           className="font-medium text-primary-700 underline-offset-2 hover:underline"
         >
-          {ready ? "Review draft" : "Open session"}
+          {ready ? "Review draft" : `Open ${visit.one}`}
         </Link>
       </div>
       <button

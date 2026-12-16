@@ -20,29 +20,16 @@ import {
   useUpdateAvailabilityRule,
   useDeleteAvailabilityRule,
 } from "@/hooks/useAvailability"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { ApiError } from "@/lib/api/client"
-import { formatClockTime } from "@/lib/workingHours"
 import { RULE_TYPES, ENFORCEMENT_LEVELS, isPracticeWide } from "@/types/availability"
 import type {
   AvailabilityRule,
   EnforcementLevel,
   RuleType,
 } from "@/types/availability"
+import { DAY_OPTIONS, WEEKDAYS, summarize } from "./availabilitySummary"
 import { SegmentedControl } from "./ui"
-
-const DAY_OPTIONS = [
-  { value: 0, label: "Monday" },
-  { value: 1, label: "Tuesday" },
-  { value: 2, label: "Wednesday" },
-  { value: 3, label: "Thursday" },
-  { value: 4, label: "Friday" },
-  { value: 5, label: "Saturday" },
-  { value: 6, label: "Sunday" },
-]
-
-function dayLabel(day: unknown): string {
-  return DAY_OPTIONS.find((d) => d.value === Number(day))?.label ?? "Unknown day"
-}
 
 export const RULE_TYPE_LABELS: Record<RuleType, string> = {
   working_hours: "Working hours",
@@ -72,8 +59,6 @@ const BLOCKED_RULE_TYPES: RuleType[] = [
 ]
 
 export type ParamFields = Record<string, string>
-
-const WEEKDAYS = "0,1,2,3,4"
 
 /** "0,2,4" → [0, 2, 4]: how the form keeps a set of days in one field. */
 function dayList(value: string | undefined): number[] {
@@ -272,58 +257,6 @@ export function validate(ruleType: RuleType, fields: ParamFields, dates: string[
   }
 }
 
-/** "9:00 AM – 5:00 PM", the way the hours grid shows a range. */
-function timeRange(start: unknown, end: unknown): string {
-  return `${formatClockTime(String(start))} – ${formatClockTime(String(end))}`
-}
-
-export function summarize(rule: AvailabilityRule): string {
-  const p = rule.params
-  switch (rule.rule_type) {
-    case "working_hours":
-      return `${dayLabel(p.day_of_week)} · ${timeRange(p.start, p.end)}`
-    case "block_day_of_week":
-      return `${dayLabel(p.day_of_week)} blocked`
-    case "block_time_range":
-      return `${timeRange(p.start, p.end)} blocked every day`
-    case "max_per_day": {
-      const max = Number(p.max)
-      return `Max ${max} appointment${max === 1 ? "" : "s"} per day`
-    }
-    case "max_per_week": {
-      const max = Number(p.max)
-      return `Max ${max} appointment${max === 1 ? "" : "s"} per week`
-    }
-    case "buffer_before":
-      return `${p.minutes} min buffer before every appointment`
-    case "buffer_after":
-      return `${p.minutes} min buffer after every appointment`
-    case "block_date_range":
-      return `${p.start_date} to ${p.end_date} blocked`
-    case "block_specific_dates":
-      return `${(Array.isArray(p.dates) ? p.dates : []).join(", ")} blocked`
-    case "session_defaults": {
-      const parts: string[] = []
-      if (p.duration_minutes != null) parts.push(`${p.duration_minutes} min sessions`)
-      if (p.alignment === "hour") parts.push("on the hour")
-      if (p.alignment === "half_hour") parts.push("on the half hour")
-      return parts.length > 0 ? parts.join(", ") : "No scheduling defaults set"
-    }
-    case "floating_block": {
-      const days = Array.isArray(p.days_of_week) ? p.days_of_week.map(Number) : []
-      const when =
-        days.join(",") === WEEKDAYS
-          ? "weekdays"
-          : days.length === 7
-            ? "every day"
-            : days.map((d) => dayLabel(d)).join(", ")
-      return `${p.label}: ${p.duration_minutes} min free between ${timeRange(p.window_start, p.window_end)}, ${when}`
-    }
-    default:
-      return ""
-  }
-}
-
 /** "Always enforced" for hard rules, "Warns, still bookable" for soft ones. */
 function enforcementLabel(enforcement: EnforcementLevel): string {
   return enforcement === "hard" ? "Always enforced" : "Warns, still bookable"
@@ -390,6 +323,7 @@ export function LimitsAndBuffersCard() {
   const updateMutation = useUpdateAvailabilityRule()
   const deleteMutation = useDeleteAvailabilityRule()
   const [error, setError] = useState<string | null>(null)
+  const visit = useSessionWords()
 
   // The practice's general limits only; a limit for one appointment type is
   // listed with the other type rules and must not be edited from here.
@@ -456,7 +390,7 @@ export function LimitsAndBuffersCard() {
     <>
       <div className="flex items-center justify-between gap-5 px-[22px] py-3.5">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-foreground">Sessions per day</div>
+          <div className="text-sm font-semibold text-foreground">{visit.Many} per day</div>
           <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
             Pablo warns before you go over.
           </div>
@@ -469,13 +403,13 @@ export function LimitsAndBuffersCard() {
           onChange={(e) => setMaxPerDay(e.target.value)}
           onBlur={(e) => saveMaxPerDay(e.target.value)}
           disabled={isSaving}
-          aria-label="Sessions per day"
+          aria-label={`${visit.Many} per day`}
         />
       </div>
 
       <div className="flex items-center justify-between gap-5 border-t border-border px-[22px] py-3.5">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-foreground">Break after each session</div>
+          <div className="text-sm font-semibold text-foreground">Break after each {visit.one}</div>
           <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
             Kept free between back-to-back appointments.
           </div>
@@ -490,7 +424,7 @@ export function LimitsAndBuffersCard() {
             onChange={(e) => setBreakMinutes(e.target.value)}
             onBlur={(e) => saveBreakMinutes(e.target.value)}
             disabled={isSaving}
-            aria-label="Break after each session"
+            aria-label={`Break after each ${visit.one}`}
           />
           <span className="text-sm text-muted-foreground">min</span>
         </div>
@@ -498,7 +432,7 @@ export function LimitsAndBuffersCard() {
 
       <div className="flex items-center justify-between gap-5 border-t border-border px-[22px] py-3.5">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-foreground">Default session length</div>
+          <div className="text-sm font-semibold text-foreground">Default {visit.one} length</div>
         </div>
         <div className="flex items-center gap-2">
           <Input
@@ -510,7 +444,7 @@ export function LimitsAndBuffersCard() {
             onChange={(e) => setDurationMinutes(e.target.value)}
             onBlur={(e) => saveSessionDefaults(e.target.value, alignment)}
             disabled={isSaving}
-            aria-label="Default session length"
+            aria-label={`Default ${visit.one} length`}
           />
           <span className="text-sm text-muted-foreground">min</span>
         </div>
@@ -987,6 +921,7 @@ export function RuleForm({ initialRule, onCancel, onSubmit, isSaving, submitErro
 }
 
 export function BlockedTimeCard() {
+  const visit = useSessionWords()
   const { data, isLoading, error } = useAvailabilityRules()
   const createMutation = useCreateAvailabilityRule()
   const updateMutation = useUpdateAvailabilityRule()
@@ -1045,7 +980,7 @@ export function BlockedTimeCard() {
   }
 
   function handleDelete(rule: AvailabilityRule) {
-    if (!window.confirm(`Remove this? ${summarize(rule)}`)) return
+    if (!window.confirm(`Remove this? ${summarize(rule, visit)}`)) return
     setListError(null)
     deleteMutation.mutate(rule.id, {
       onError: (err) => setListError(errorMessage(err)),
@@ -1079,7 +1014,7 @@ export function BlockedTimeCard() {
               <div>
                 <p className="text-sm font-semibold text-foreground">{RULE_TYPE_LABELS[rule.rule_type]}</p>
                 <p className="text-[12.5px] text-muted-foreground">
-                  {summarize(rule)} · {enforcementLabel(rule.enforcement)}
+                  {summarize(rule, visit)} · {enforcementLabel(rule.enforcement)}
                 </p>
               </div>
               <div className="flex shrink-0 gap-2">

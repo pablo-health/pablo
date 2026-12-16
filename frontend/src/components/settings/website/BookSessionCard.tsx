@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useBookingButton, useSetBookingButton } from "@/hooks/useBookingButton"
 import { useBookingLinks } from "@/hooks/useBookingLinks"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { ApiError } from "@/lib/api/client"
 import type { BookingButton } from "@/lib/api/bookingButton"
 import type { BookingLink } from "@/types/bookingLinks"
@@ -65,6 +65,7 @@ interface BookSessionFormProps extends BookSessionCardProps {
 
 function BookSessionForm({ saved, links, save, flash, canManage, showWebsite }: BookSessionFormProps) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const portalLabel = `In your ${people.one} portal`
   const [target, setTarget] = useState(saved.outside_url !== null ? OUTSIDE : (saved.booking_link_id ?? ""))
   const [outsideUrl, setOutsideUrl] = useState(saved.outside_url ?? "")
@@ -88,7 +89,7 @@ function BookSessionForm({ saved, links, save, flash, canManage, showWebsite }: 
     )
 
   return (
-    <SettingsCard title="Book a session" description={`A button ${people.many} can use to book a time with you.`} flush>
+    <SettingsCard title={`Book ${visit.aOne}`} description={`A button ${people.many} can use to book a time with you.`} flush>
       <SettingsRow label="Where it goes">
         <Select value={target || undefined} onValueChange={setTarget} disabled={disabled}>
           <SelectTrigger aria-label="Where it goes" className="w-64">

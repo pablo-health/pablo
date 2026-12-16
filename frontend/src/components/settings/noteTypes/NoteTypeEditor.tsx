@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useSavePracticeNoteType } from "@/hooks/useNoteTypes"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import type { DeriveNoteTypeResponse, DeriveSuggestion, NoteTypeSchema } from "@/types/noteTypes"
 import { SettingsCard } from "../ui"
 import { DerivedFindings } from "./DerivedFindings"
@@ -52,6 +53,7 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
   /** The field just added for an unplaced passage, so its name box takes focus. */
   const [focusUid, setFocusUid] = useState<string | undefined>()
   const save = useSavePracticeNoteType()
+  const visit = useSessionWords()
   const spec = specFromDraft(draft)
   // Errors describe the draft that was checked; once it changes they may be stale.
   const editDraft = (next: NoteTypeDraft) => {
@@ -128,7 +130,7 @@ export function NoteTypeEditor({ initial, samples, takenKeys, onSaved, onCancel,
         />
       </SettingsCard>
 
-      <SettingsCard title="Appointment details" description="Filled in when you schedule a session with this note type.">
+      <SettingsCard title="Appointment details" description={`Filled in when you schedule ${visit.aOne} with this note type.`}>
         <InputsEditor inputs={draft.inputs} errors={errors} onChange={(inputs) => editDraft({ ...draft, inputs })} />
       </SettingsCard>
 

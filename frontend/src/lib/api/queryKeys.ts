@@ -391,6 +391,12 @@ const baseQueryKeys = {
       ["practiceSummary", start, end, noteDays] as const,
   },
 
+  // Every clinician's visits and group meetings, for the owner and admins
+  practiceCalendar: {
+    all: ["practiceCalendar"] as const,
+    window: (start: string, end: string) => ["practiceCalendar", start, end] as const,
+  },
+
   // Who besides the owner may change practice-wide settings
   practiceAdmins: {
     all: ["practiceAdmins"] as const,

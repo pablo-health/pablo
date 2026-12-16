@@ -23,7 +23,8 @@ import {
   newClientNameFields,
   type NewClientName,
 } from "@/components/calendar/connect/NewClientNameFields"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
+import type { SessionWords } from "@/lib/peopleTerm"
 import type {
   NotAddedSession,
   OutsideAnswer,
@@ -47,9 +48,9 @@ interface OutsideSessionsReviewProps {
   onStartNote?: (answers: OutsideAnswer[]) => Promise<OutsideAnswerResult | void>
 }
 
-function notAddedLine(session: NotAddedSession): string {
+function notAddedLine(session: NotAddedSession, visit: SessionWords): string {
   const day = format(new Date(session.start_at), "EEE MMM d")
-  return `${session.client_name}'s session on ${day} overlaps another appointment, so it wasn't added.`
+  return `${session.client_name}'s ${visit.one} on ${day} overlaps another appointment, so it wasn't added.`
 }
 
 function detailFor(question: OutsideQuestion): string {
@@ -86,6 +87,7 @@ export function OutsideSessionsReview({
   onStartNote,
 }: OutsideSessionsReviewProps) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   // A certain match, or a name-only suggestion, starts on that chart and
   // checked: one confirm settles it. A name is shown as a preselected choice
   // beside "New client", never as settled.
@@ -176,7 +178,7 @@ export function OutsideSessionsReview({
         {notAdded.length > 0 ? (
           <div data-testid="outside-not-added" className="space-y-1 text-sm text-amber-700">
             {notAdded.map((session) => (
-              <p key={session.outside_session_id}>{notAddedLine(session)}</p>
+              <p key={session.outside_session_id}>{notAddedLine(session, visit)}</p>
             ))}
           </div>
         ) : (
