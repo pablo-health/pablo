@@ -7,13 +7,22 @@ import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { signOutAndClear } from "@/lib/auth/signOutAndClear"
+import type { HoldVerificationField } from "@/lib/api/practiceHold"
 import { messageParts } from "@/lib/practiceHold"
+import { HoldVerificationForm } from "./HoldVerificationForm"
 
 /**
  * What a member of a practice on hold sees instead of the app: the operator's
- * message, with any email address in it as a link, and a way to sign out.
+ * message, with any email address in it as a link, the hold's self-service
+ * form when it has one, and a way to sign out.
  */
-export function PracticeHoldNotice({ message }: { message: string }) {
+export function PracticeHoldNotice({
+  message,
+  verification = null,
+}: {
+  message: string
+  verification?: HoldVerificationField[] | null
+}) {
   const router = useRouter()
   const queryClient = useQueryClient()
 
@@ -34,6 +43,7 @@ export function PracticeHoldNotice({ message }: { message: string }) {
           ),
         )}
       </p>
+      {verification && <HoldVerificationForm fields={verification} />}
       <button
         type="button"
         onClick={() => void signOutAndClear(queryClient, router, "/login")}

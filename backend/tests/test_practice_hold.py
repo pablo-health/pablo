@@ -15,16 +15,18 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from app.db import _current_tenant_schema, _request_session
 from app.db.middleware import DatabaseSessionMiddleware, _practice_hold_refusal
 from app.practice_hold import (
     HOLD_STATUS_PATH,
+    HOLD_VERIFY_PATH,
     PRACTICE_HOLD_STATE,
     PRACTICE_ON_HOLD,
     PracticeHold,
     reachable_while_held,
 )
 from app.settings import Settings
+
+from .test_db_middleware_offload import _reset_context_vars  # noqa: F401 — the fixture
 
 FIRST = "Someone will be in touch."
 LATER = "Write to us to keep using your account."
@@ -115,6 +117,7 @@ class TestReachableWhileHeld:
         "path",
         [
             HOLD_STATUS_PATH,
+            HOLD_VERIFY_PATH,
             "/api/admin/practices/p1/hold",
             "/api/admin/practices/p1/hold/release",
         ],
@@ -137,17 +140,20 @@ class TestReachableWhileHeld:
         assert not reachable_while_held(path)
 
 
-def _request(path: str, message: str | None) -> MagicMock:
+def _request(path: str, hold: PracticeHold | None) -> MagicMock:
     request = MagicMock()
     request.state = type("State", (), {})()
     request.url.path = path
-    setattr(request.state, PRACTICE_HOLD_STATE, message)
+    setattr(request.state, PRACTICE_HOLD_STATE, hold)
     return request
+
+
+HELD = _hold(_utc(2026, 12, 11, 20), days=None)
 
 
 class TestRefusal:
     def test_a_held_member_gets_403_with_the_message(self) -> None:
-        response = _practice_hold_refusal(_request("/api/patients", FIRST))
+        response = _practice_hold_refusal(_request("/api/patients", HELD))
         assert response is not None
         assert response.status_code == 403
         assert json.loads(bytes(response.body)) == {
@@ -155,22 +161,13 @@ class TestRefusal:
         }
 
     def test_the_notice_read_is_not_refused(self) -> None:
-        assert _practice_hold_refusal(_request(HOLD_STATUS_PATH, FIRST)) is None
+        assert _practice_hold_refusal(_request(HOLD_STATUS_PATH, HELD)) is None
 
     def test_a_practice_not_on_hold_is_not_refused(self) -> None:
         assert _practice_hold_refusal(_request("/api/patients", None)) is None
 
 
-@pytest.fixture
-def _clean_context_vars() -> Any:
-    session_token = _request_session.set(None)
-    schema_token = _current_tenant_schema.set(None)
-    yield
-    _request_session.reset(session_token)
-    _current_tenant_schema.reset(schema_token)
-
-
-@pytest.mark.usefixtures("_clean_context_vars")
+@pytest.mark.usefixtures("_reset_context_vars")
 class TestDispatch:
     """The prelude finds the hold; ``dispatch`` answers before the route runs."""
 

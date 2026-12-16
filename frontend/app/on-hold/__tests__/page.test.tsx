@@ -41,6 +41,13 @@ describe("PracticeHoldPage", () => {
     expect(JSON.stringify(page)).toContain("Paused.")
   })
 
+  it("passes the hold's self-service fields to the notice", async () => {
+    const verification = [{ name: "number", label: "Registry number", options: null, max_length: 20 }]
+    fetchPracticeHold.mockResolvedValue({ on_hold: true, message: "Paused.", verification })
+    const page = await PracticeHoldPage()
+    expect(JSON.stringify(page)).toContain(JSON.stringify(verification))
+  })
+
   it("sends a practice that is not on hold back to the dashboard", async () => {
     fetchPracticeHold.mockResolvedValue({ on_hold: false, message: null })
     await expect(PracticeHoldPage()).rejects.toThrow("NEXT_REDIRECT /dashboard")

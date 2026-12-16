@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import uuid
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -43,6 +44,12 @@ from app.practice_hold import (
     place_hold,
     release_hold,
 )
+from app.practice_hold_verification import (
+    CHECK_FAILED_MESSAGE,
+    HoldVerificationField,
+    HoldVerificationResult,
+    register_hold_verifier,
+)
 from app.repositories.postgres.booking_link import PostgresBookingLinkRepository
 from app.repositories.postgres.platform_audit import PostgresPlatformAuditRepository
 from app.routes import practice_hold as practice_hold_routes
@@ -54,7 +61,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from sqlalchemy.orm import Session
 
@@ -154,7 +161,11 @@ class TestPlaceAndRelease:
             ("practice_hold_placed", OPERATOR),
             ("practice_hold_released", OPERATOR),
         ]
-        assert actions[0][2] == {"hold_id": row.id, "reason": "checking details"}
+        assert actions[0][2] == {
+            "hold_id": row.id,
+            "reason": "checking details",
+            "self_service": False,
+        }
         assert actions[1][2] == {"hold_id": row.id, "reason": "all clear"}
 
     def test_a_held_practice_cannot_be_held_again_but_a_released_one_can(self) -> None:
@@ -379,11 +390,13 @@ class TestGate:
         assert gated.get("/api/practice/hold", headers=ours).json() == {
             "on_hold": True,
             "message": "Paused for now.",
+            "verification": None,
         }
         assert gated.get("/api/probe", headers=theirs).status_code == 200
         assert gated.get("/api/practice/hold", headers=theirs).json() == {
             "on_hold": False,
             "message": None,
+            "verification": None,
         }
         assert gated.get(f"/api/admin/practices/{practice}/hold").status_code == 200
 
@@ -422,6 +435,159 @@ class TestGate:
             gated.post(f"/api/admin/practices/{practice}/hold", json={"reason": "r"}).status_code
             == 409
         )
+
+
+GOOD_ID = "1234567893"
+
+
+@dataclass
+class _Verifier:
+    """Says yes to GOOD_ID in NY; raises on "boom". Records what it was asked."""
+
+    name = "registry-check"
+    fields = (
+        HoldVerificationField(name="number", label="registry number"),
+        HoldVerificationField(name="state", label="state", options=("NY", "NJ")),
+    )
+    calls: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
+
+    def verify(
+        self, practice_id: str, user_id: str, values: Mapping[str, str]
+    ) -> HoldVerificationResult:
+        self.calls.append((practice_id, user_id, dict(values)))
+        if values["number"] == "boom":
+            raise RuntimeError("registry down")
+        if (values["number"], values["state"]) == (GOOD_ID, "NY"):
+            return HoldVerificationResult(released=True, message="Thanks.", reason="matched")
+        return HoldVerificationResult(released=False, message="That number did not match.")
+
+
+@pytest.fixture
+def verifier() -> Iterator[_Verifier]:
+    fake = _Verifier()
+    register_hold_verifier(fake)
+    yield fake
+    register_hold_verifier(None)
+
+
+def _form(number: str, state: str = "NY") -> dict[str, Any]:
+    return {"values": {"number": number, "state": state}}
+
+
+def _held_self_service(gated: TestClient, *, self_service: bool = True) -> dict[str, str]:
+    practice = _practice()
+    placed = gated.post(
+        f"/api/admin/practices/{practice}/hold",
+        json={"reason": "checking details", "self_service": self_service},
+    )
+    assert placed.status_code == 201, placed.text
+    assert placed.json()["self_service"] is self_service
+    return {"x-practice": practice}
+
+
+class TestSelfService:
+    def test_the_notice_carries_the_form(self, gated: TestClient, verifier: _Verifier) -> None:
+        ours = _held_self_service(gated)
+        assert gated.get("/api/practice/hold", headers=ours).json()["verification"] == [
+            {"name": "number", "label": "registry number", "options": None, "max_length": 200},
+            {"name": "state", "label": "state", "options": ["NY", "NJ"], "max_length": 200},
+        ]
+        assert verifier.calls == []
+
+    def test_a_yes_releases_at_once_audited_with_the_verifier(
+        self, gated: TestClient, verifier: _Verifier
+    ) -> None:
+        ours = _held_self_service(gated)
+        answer = gated.post("/api/practice/hold/verify", json=_form(f" {GOOD_ID} "), headers=ours)
+        assert answer.status_code == 200, answer.text
+        assert answer.json() == {"released": True, "message": "Thanks."}
+        practice = ours["x-practice"]
+        assert verifier.calls[0][0] == practice
+        assert verifier.calls[0][2] == {"number": GOOD_ID, "state": "NY"}
+        assert gated.get("/api/probe", headers=ours).status_code == 200
+        released = _audit_actions(practice)[-1]
+        assert released[0] == "practice_hold_released"
+        assert released[1] == verifier.calls[0][1]
+        assert released[2]["verifier"] == "registry-check"
+        assert released[2]["reason"] == "matched"
+        with create_standalone_session() as session:
+            row = session.execute(
+                select(PracticeHoldRow).where(PracticeHoldRow.practice_id == practice)
+            ).scalar_one()
+        assert (row.released_by, row.release_reason) == (verifier.calls[0][1], "matched")
+
+    def test_a_no_leaves_it_held_with_the_verifiers_message(
+        self, gated: TestClient, verifier: _Verifier
+    ) -> None:
+        ours = _held_self_service(gated)
+        answer = gated.post("/api/practice/hold/verify", json=_form("0000000000"), headers=ours)
+        assert answer.json() == {"released": False, "message": "That number did not match."}
+        assert gated.get("/api/probe", headers=ours).status_code == 403
+        assert len(verifier.calls) == 1
+
+    def test_a_failed_check_leaves_it_held(self, gated: TestClient, verifier: _Verifier) -> None:
+        ours = _held_self_service(gated)
+        answer = gated.post("/api/practice/hold/verify", json=_form("boom"), headers=ours)
+        assert answer.json() == {"released": False, "message": CHECK_FAILED_MESSAGE}
+        assert gated.get("/api/probe", headers=ours).status_code == 403
+        assert len(verifier.calls) == 1
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            {"number": GOOD_ID},
+            {"number": GOOD_ID, "state": "NY", "extra": "x"},
+            {"number": "  ", "state": "NY"},
+            {"number": "9" * 201, "state": "NY"},
+            {"number": GOOD_ID, "state": "CA"},
+        ],
+    )
+    def test_a_submission_off_the_form_is_refused_before_the_verifier(
+        self, gated: TestClient, verifier: _Verifier, values: dict[str, str]
+    ) -> None:
+        ours = _held_self_service(gated)
+        answer = gated.post("/api/practice/hold/verify", json={"values": values}, headers=ours)
+        assert answer.status_code == 400, answer.text
+        assert verifier.calls == []
+
+    def test_a_hold_without_self_service_has_no_form(
+        self, gated: TestClient, verifier: _Verifier
+    ) -> None:
+        ours = _held_self_service(gated, self_service=False)
+        assert gated.get("/api/practice/hold", headers=ours).json()["verification"] is None
+        answer = gated.post("/api/practice/hold/verify", json=_form(GOOD_ID), headers=ours)
+        assert answer.status_code == 400
+        assert verifier.calls == []
+        assert gated.get("/api/probe", headers=ours).status_code == 403
+
+    def test_without_a_registered_verifier_there_is_no_form(self, gated: TestClient) -> None:
+        ours = _held_self_service(gated)
+        assert gated.get("/api/practice/hold", headers=ours).json()["verification"] is None
+        answer = gated.post("/api/practice/hold/verify", json=_form(GOOD_ID), headers=ours)
+        assert answer.status_code == 400
+        assert gated.get("/api/probe", headers=ours).status_code == 403
+
+    def test_a_practice_not_on_hold_gets_409(self, gated: TestClient, verifier: _Verifier) -> None:
+        ours = {"x-practice": _practice()}
+        assert (
+            gated.post("/api/practice/hold/verify", json=_form(GOOD_ID), headers=ours).status_code
+            == 409
+        )
+        assert verifier.calls == []
+
+    def test_tries_are_limited_per_practice(self, gated: TestClient, verifier: _Verifier) -> None:
+        ours = _held_self_service(gated)
+        for _ in range(5):
+            assert (
+                gated.post("/api/practice/hold/verify", json=_form("0"), headers=ours).json()[
+                    "released"
+                ]
+                is False
+            )
+        sixth = gated.post("/api/practice/hold/verify", json=_form(GOOD_ID), headers=ours)
+        assert sixth.status_code == 429
+        assert len(verifier.calls) == 5
+        assert gated.get("/api/probe", headers=ours).status_code == 403
 
 
 def _cli() -> Any:
@@ -466,3 +632,16 @@ class TestCli:
             ("practice_hold_placed", "ops@example.test"),
             ("practice_hold_released", "ops@example.test"),
         ]
+
+    def test_hold_with_self_service(self) -> None:
+        cli = _cli()
+        practice, plain = _practice(), _practice()
+        by = ["--by", "ops@example.test", "--reason", "check"]
+        assert cli.main(["hold", practice, *by, "--self-service"]) == 0
+        assert cli.main(["hold", plain, *by]) == 0
+        with create_standalone_session() as session:
+            held, plain_hold = active_hold(session, practice), active_hold(session, plain)
+        assert held is not None
+        assert held.self_service is True
+        assert plain_hold is not None
+        assert plain_hold.self_service is False

@@ -4,6 +4,7 @@
 
     practice_hold.py hold <practice_id> --by <operator> --reason <why>
         [--message <text>] [--later-message <text> --later-after-business-days <n>]
+        [--self-service]
     practice_hold.py release <practice_id> --by <operator> --reason <why>
     practice_hold.py show <practice_id>
 
@@ -31,6 +32,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     hold.add_argument("--later-message", help="what they see once the business days have passed")
     hold.add_argument("--later-after-business-days", type=int)
+    hold.add_argument(
+        "--self-service",
+        action="store_true",
+        help="its members may release it through the deployment's verifier",
+    )
     release = commands.add_parser("release", help="release a practice's hold")
     release.add_argument("practice_id")
     release.add_argument("--by", required=True, help="who is releasing it")
@@ -71,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
                     message=args.message,
                     later_message=args.later_message,
                     later_after_business_days=args.later_after_business_days,
+                    self_service=args.self_service,
                 )
             elif args.command == "release":
                 hold = release_hold(

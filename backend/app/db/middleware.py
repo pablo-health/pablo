@@ -268,23 +268,23 @@ def _resolve_schema_from_request(request: Request) -> tuple[str | None, str]:
 
 
 def _note_practice_hold(request: Request, session: Session) -> None:
-    """Put the resolved practice's current hold message on the request, ``None`` when not held."""
+    """Put the resolved practice's active hold on the request, ``None`` when not held."""
     from ..practice_hold import PRACTICE_HOLD_STATE, active_hold
 
     practice_id = getattr(request.state, "resolved_practice_id", None)
     hold = None if practice_id is None else active_hold(session, practice_id)
-    setattr(request.state, PRACTICE_HOLD_STATE, None if hold is None else hold.current_message())
+    setattr(request.state, PRACTICE_HOLD_STATE, hold)
 
 
 def _practice_hold_refusal(request: Request) -> JSONResponse | None:
     """The 403 for a held practice's member, except on the paths a held member still needs."""
     from ..practice_hold import PRACTICE_HOLD_STATE, PRACTICE_ON_HOLD, reachable_while_held
 
-    message = getattr(request.state, PRACTICE_HOLD_STATE, None)
-    if message is None or reachable_while_held(request.url.path):
+    hold = getattr(request.state, PRACTICE_HOLD_STATE, None)
+    if hold is None or reachable_while_held(request.url.path):
         return None
     return JSONResponse(
-        {"error": {"code": PRACTICE_ON_HOLD, "message": message, "details": {}}},
+        {"error": {"code": PRACTICE_ON_HOLD, "message": hold.current_message(), "details": {}}},
         status_code=403,
     )
 

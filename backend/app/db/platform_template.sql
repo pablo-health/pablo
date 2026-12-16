@@ -560,6 +560,7 @@ CREATE TABLE platform.practice_holds (
     later_after_business_days smallint,
     held_at timestamp with time zone NOT NULL,
     held_by character varying(255) NOT NULL,
+    self_service boolean DEFAULT false NOT NULL,
     released_at timestamp with time zone,
     released_by character varying(255),
     release_reason text,

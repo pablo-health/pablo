@@ -45,7 +45,7 @@ export default async function PracticeHoldPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-primary-50 via-neutral-50 to-secondary-50 p-6">
       <div className="mx-auto max-w-md pt-16">
-        <PracticeHoldNotice message={message} />
+        <PracticeHoldNotice message={message} verification={hold.verification} />
       </div>
     </div>
   )

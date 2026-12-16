@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime  # noqa: TC003 — SQLAlchemy reads Mapped[...] at runtime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -50,6 +51,10 @@ class PracticeHoldRow(PlatformBase):
     later_after_business_days: Mapped[int | None] = mapped_column(SmallInteger)
     held_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     held_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: Its members may release it through the deployment's verifier.
+    self_service: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     released_by: Mapped[str | None] = mapped_column(String(255))
     release_reason: Mapped[str | None] = mapped_column(Text)

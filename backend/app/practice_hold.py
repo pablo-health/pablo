@@ -36,17 +36,22 @@ if TYPE_CHECKING:
 #: The ``error.code`` of the 403 a held practice's members get.
 PRACTICE_ON_HOLD = "PRACTICE_ON_HOLD"
 #: ``request.state`` attribute the request middleware sets: the resolved
-#: practice's current hold message, or ``None`` when it is not held.
-PRACTICE_HOLD_STATE = "practice_hold_message"
+#: practice's active :class:`PracticeHold`, or ``None`` when it is not held.
+PRACTICE_HOLD_STATE = "practice_hold"
 #: The member's own hold-status read, which the notice page shows.
 HOLD_STATUS_PATH = "/api/practice/hold"
+#: The member's self-service step (``app.practice_hold_verification``).
+HOLD_VERIFY_PATH = "/api/practice/hold/verify"
 # An operator who is also a member of the held practice can still release it.
 _OPERATOR_HOLD_PATH = re.compile(r"/api/admin/practices/[^/]+/hold(?:/release)?")
 
 
 def reachable_while_held(path: str) -> bool:
     """Whether a held practice's member may still reach ``path``."""
-    return path == HOLD_STATUS_PATH or _OPERATOR_HOLD_PATH.fullmatch(path) is not None
+    return (
+        path in (HOLD_STATUS_PATH, HOLD_VERIFY_PATH)
+        or _OPERATOR_HOLD_PATH.fullmatch(path) is not None
+    )
 
 
 class PracticeHoldError(ValueError):
@@ -71,6 +76,8 @@ class PracticeHold:
     later_after_business_days: int | None
     held_at: datetime
     held_by: str
+    #: Its members may release it through the deployment's verifier.
+    self_service: bool = False
 
     def current_message(self, now: datetime | None = None) -> str:
         """``later_message`` once its business days have passed, else ``message``."""
@@ -92,6 +99,7 @@ def _from_row(row: PracticeHoldRow) -> PracticeHold:
         later_after_business_days=row.later_after_business_days,
         held_at=row.held_at,
         held_by=row.held_by,
+        self_service=row.self_service,
     )
 
 
@@ -143,12 +151,14 @@ def place_hold(  # noqa: PLR0913 — every field of the hold is the caller's to 
     message: str | None = None,
     later_message: str | None = None,
     later_after_business_days: int | None = None,
+    self_service: bool = False,
     request: Request | None = None,
 ) -> PracticeHold:
     """Hold the practice. Messages left out take the deployment's defaults.
 
     A later message and its business days come together: from the caller, or
-    both from the deployment.
+    both from the deployment. ``self_service`` lets its members release it
+    through the deployment's verifier, when one is registered.
     """
     reason = _required(reason, "reason")
     practice = _practice(session, practice_id)
@@ -171,6 +181,7 @@ def place_hold(  # noqa: PLR0913 — every field of the hold is the caller's to 
         later_after_business_days=later_after_business_days,
         held_at=utc_now(),
         held_by=by,
+        self_service=self_service,
     )
     session.add(row)
     session.flush()
@@ -180,7 +191,7 @@ def place_hold(  # noqa: PLR0913 — every field of the hold is the caller's to 
         tenant_schema=practice.schema_name,
         tenant_id=practice_id,
         request=request,
-        details={"hold_id": row.id, "reason": reason},
+        details={"hold_id": row.id, "reason": reason, "self_service": self_service},
     )
     return _from_row(row)
 
@@ -192,9 +203,13 @@ def release_hold(  # noqa: PLR0913 — FastAPI-free, so every input is a keyword
     reason: str,
     by: str,
     audit: PlatformAuditService,
+    verifier: str | None = None,
     request: Request | None = None,
 ) -> PracticeHold:
-    """Release the practice's active hold; its members have the app back on their next request."""
+    """Release the practice's active hold; its members have the app back on their next request.
+
+    ``verifier`` names the deployment's verifier when it granted the release.
+    """
     reason = _required(reason, "reason")
     practice = _practice(session, practice_id)
     row = _active_row(session, practice_id, lock=True)
@@ -210,6 +225,7 @@ def release_hold(  # noqa: PLR0913 — FastAPI-free, so every input is a keyword
         tenant_schema=practice.schema_name,
         tenant_id=practice_id,
         request=request,
-        details={"hold_id": row.id, "reason": reason},
+        details={"hold_id": row.id, "reason": reason}
+        | ({} if verifier is None else {"verifier": verifier}),
     )
     return _from_row(row)

@@ -4,7 +4,8 @@
 
 While a practice has an active hold (``released_at IS NULL``, at most one per
 practice) its members see the hold's message instead of the app. A released
-hold stays as the record of it.
+hold stays as the record of it. A ``self_service`` hold can be released by its
+members through a verifier the deployment registers.
 
 No PHI: operator-written text and account ids.
 
@@ -41,6 +42,7 @@ def upgrade() -> None:
             later_after_business_days  SMALLINT,
             held_at                    TIMESTAMP WITH TIME ZONE NOT NULL,
             held_by                    VARCHAR(255) NOT NULL,
+            self_service               BOOLEAN      NOT NULL DEFAULT false,
             released_at                TIMESTAMP WITH TIME ZONE,
             released_by                VARCHAR(255),
             release_reason             TEXT,
