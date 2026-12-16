@@ -11,7 +11,7 @@
 
 import jsPDF from "jspdf"
 import { formatDate, LONG_DATE } from "@/lib/dates"
-import type { PeopleWords } from "@/lib/peopleTerm"
+import { sessionWords, type PeopleWords } from "@/lib/peopleTerm"
 import type { SOAPNoteModel } from "@/types/sessions"
 import { headsNextBlock, parseNarrativeBlocks } from "./narrativeParser"
 
@@ -181,7 +181,7 @@ export function exportNoteToPDF(meta: PDFExportMetadata, note: PDFNote, people: 
   doc.text(`${people.One}: ${meta.patient_name}`, LEFT_MARGIN, yPosition)
   yPosition += 7
   if (meta.session_number !== undefined) {
-    doc.text(`Session #${meta.session_number}`, LEFT_MARGIN, yPosition)
+    doc.text(`${sessionWords(people.term).One} #${meta.session_number}`, LEFT_MARGIN, yPosition)
     yPosition += 7
   }
   doc.text(`Date: ${formatDate(meta.session_date, LONG_DATE, "en-US")}`, LEFT_MARGIN, yPosition)

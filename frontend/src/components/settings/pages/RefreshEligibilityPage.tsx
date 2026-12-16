@@ -22,6 +22,7 @@ import {
   type RefreshRun,
 } from "@/lib/api/eligibilityRefresh"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { sayPeople } from "@/lib/peopleTerm"
 import { SettingsCard } from "../ui"
 import { PracticeAdminAccessNote, usePracticeAdminAccess } from "../practiceAdminAccess"
 import {
@@ -110,7 +111,7 @@ function Report({ report, stopped }: { report: RefreshReport; stopped: boolean }
                   >
                     {row.first_name} {row.last_name}
                   </Link>
-                  <p className="text-foreground">{actionText(row)}</p>
+                  <p className="text-foreground">{sayPeople(actionText(row), people)}</p>
                   {[answeredByText(row), alsoText(row)].filter(Boolean).map((line) => (
                     <p key={line} className="text-xs text-muted-foreground">
                       {line}

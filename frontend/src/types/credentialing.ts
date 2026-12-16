@@ -171,23 +171,42 @@ export type PanelApplicationStatus =
 /**
  * Where one panel application stands, and whose move it is.
  *
- * `action_owner` is the field the screen is built around: Pablo runs the
- * applications, so `"pablo"` is the ordinary case and `"therapist"` means a
- * payer genuinely needs something only she can give.
+ * `filed_by` says who may change it: `"clinician"` rows are hers to edit,
+ * `"operator"` rows were filed for her and are read-only.
  */
 export interface PanelApplication {
   id: string
-  payer_name: string
+  /** Null when the payer has since been removed from her practice. */
+  payer_name: string | null
   status: PanelApplicationStatus
   action_owner: "pablo" | "therapist"
+  filed_by: "clinician" | "operator"
+  /** Whether this row counts toward `needs_you`. Decided by the API. */
+  needs_you: boolean
   /** What it is waiting for, written for her. Shown verbatim. */
   awaiting: string | null
+  /** On her own rows, the follow-up date she set. */
   due_at: string | null
   reference: string | null
   submitted_at: string | null
   effective_at: string | null
+  notes: string | null
   /** Days since it went in; null while it is still unfiled. */
   days_since_submitted: number | null
+}
+
+/** What she may set on an application she filed. Dates are ISO instants. */
+export interface PanelApplicationChanges {
+  status?: PanelApplicationStatus
+  reference?: string | null
+  submitted_at?: string | null
+  effective_at?: string | null
+  due_at?: string | null
+  notes?: string | null
+}
+
+export interface NewPanelApplication extends PanelApplicationChanges {
+  payer_id: string
 }
 
 export interface PanelApplications {

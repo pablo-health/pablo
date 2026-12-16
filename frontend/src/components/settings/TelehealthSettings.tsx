@@ -21,6 +21,8 @@ import { AlertCircle, Check } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
+import type { SessionWords } from "@/lib/peopleTerm"
 import {
   disconnectZoom,
   getZoomAuthUrl,
@@ -46,7 +48,8 @@ const ROOM_URL_HELP = "Paste the address of your waiting room."
 const ROOM_URL_INVALID = "That doesn't look like a web address. It should start with https://."
 const ROOM_URL_FAILED = "That didn't save. Try again."
 const ZOOM_ROOM_LABEL = "Your Zoom room"
-const ZOOM_ROOM_HELP = "Paste the link to the Zoom room you hold sessions in."
+const zoomRoomHelp = (visit: SessionWords) =>
+  `Paste the link to the Zoom room you hold ${visit.many} in.`
 const ZOOM_ROOM_INVALID = "That isn't a Zoom link. It should start with https:// and be on zoom.us."
 const ZOOM_CONNECT_FAILED = "Couldn't start the Zoom connection. Try again."
 const ZOOM_DISCONNECT_FAILED = "Couldn't disconnect. Try again."
@@ -59,6 +62,7 @@ function isWebAddress(value: string): boolean {
 
 export function TelehealthSettings() {
   const queryClient = useQueryClient()
+  const visit = useSessionWords()
   const [error, setError] = useState<string | null>(null)
 
   const { data } = useQuery({
@@ -163,7 +167,7 @@ export function TelehealthSettings() {
         <PastedRoomField
           id="telehealth-zoom-room-url"
           label={ZOOM_ROOM_LABEL}
-          help={ZOOM_ROOM_HELP}
+          help={zoomRoomHelp(visit)}
           placeholder="https://zoom.us/j/1234567890"
           saved={data?.zoom_room_url ?? null}
           isValid={isZoomRoomUrl}

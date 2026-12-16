@@ -7,6 +7,7 @@ import {
   type AppointmentResponse,
   type GoogleChangeResolution,
 } from "@/types/scheduling"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 export type ResolveGoogleChange = (
   appointment: AppointmentResponse,
@@ -38,11 +39,12 @@ export function GoogleChangeNotice({
   onResolve,
   pending = false,
 }: GoogleChangeNoticeProps) {
+  const visit = useSessionWords()
   const status = appointment.google_sync_status
   if (status === GOOGLE_SYNC_STATUS.externalChange) {
     return (
       <NoticeBox testId="google-change-moved">
-        <p>Google Calendar has a different time for this session, and it couldn&apos;t move there.</p>
+        <p>Google Calendar has a different time for this {visit.one}, and it couldn&apos;t move there.</p>
         <div className="mt-2 flex flex-wrap gap-2">
           <NoticeButton
             disabled={pending}

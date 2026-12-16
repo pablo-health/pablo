@@ -377,7 +377,9 @@ CREATE TABLE platform.panel_applications (
     notes text,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    filed_by character varying(16) DEFAULT 'operator'::character varying NOT NULL,
     CONSTRAINT ck_panel_applications_action_owner CHECK (((action_owner)::text = ANY (ARRAY[('pablo'::character varying)::text, ('therapist'::character varying)::text]))),
+    CONSTRAINT ck_panel_applications_filed_by CHECK (((filed_by)::text = ANY ((ARRAY['clinician'::character varying, 'operator'::character varying])::text[]))),
     CONSTRAINT ck_panel_applications_status CHECK (((status)::text = ANY (ARRAY[('researching'::character varying)::text, ('caqh_ready'::character varying)::text, ('submitted'::character varying)::text, ('in_review'::character varying)::text, ('info_requested'::character varying)::text, ('contract_received'::character varying)::text, ('effective'::character varying)::text, ('closed_panel_appeal'::character varying)::text, ('denied'::character varying)::text, ('recredentialing'::character varying)::text])))
 );
 

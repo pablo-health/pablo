@@ -40,8 +40,8 @@ import { ApiError } from "@/lib/api/client"
 import { usePatientList } from "@/hooks/usePatients"
 import { useUploadSession } from "@/hooks/useSessions"
 import { useNoteTypes } from "@/hooks/useNoteTypes"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
-import type { PeopleWords } from "@/lib/peopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
+import { sessionWords, type PeopleWords } from "@/lib/peopleTerm"
 import { parseTranscriptFile } from "@/lib/utils/transcriptParser"
 import {
   validateTranscriptFile,
@@ -81,18 +81,21 @@ export interface UploadTranscriptDialogProps {
 // therapist who just clicked Upload. Set both the type-level message and
 // the min(1) message so the user sees the same friendly text whether the
 // field is missing entirely or just empty.
-const uploadSchema = (people: PeopleWords) => z.object({
-  patient_id: z
-    .string({ error: `${people.One} is required` })
-    .min(1, `${people.One} is required`),
-  session_date: z
-    .string({ error: "Session date is required" })
-    .min(1, "Session date is required"),
-  transcript_file: z.custom<File>(
-    (val) => val instanceof File,
-    "File is required",
-  ),
-})
+const uploadSchema = (people: PeopleWords) => {
+  const visit = sessionWords(people.term)
+  return z.object({
+    patient_id: z
+      .string({ error: `${people.One} is required` })
+      .min(1, `${people.One} is required`),
+    session_date: z
+      .string({ error: `${visit.One} date is required` })
+      .min(1, `${visit.One} date is required`),
+    transcript_file: z.custom<File>(
+      (val) => val instanceof File,
+      "File is required",
+    ),
+  })
+}
 
 type UploadFormData = z.infer<ReturnType<typeof uploadSchema>>
 
@@ -106,6 +109,7 @@ export function UploadTranscriptDialog({
 }: UploadTranscriptDialogProps) {
   const router = useRouter()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const isControlled = controlledOpen !== undefined
   const [internalOpen, setInternalOpen] = useState(false)
   const open = controlledOpen ?? internalOpen
@@ -251,7 +255,7 @@ export function UploadTranscriptDialog({
           return
         }
         const message =
-          error instanceof Error ? error.message : "Failed to upload session"
+          error instanceof Error ? error.message : `Failed to upload ${visit.one}`
         setUploadError(message)
       }
       return
@@ -284,7 +288,7 @@ export function UploadTranscriptDialog({
             return
           }
           const message =
-            error instanceof Error ? error.message : "Failed to upload session"
+            error instanceof Error ? error.message : `Failed to upload ${visit.one}`
           setUploadError(message)
           setOpen(true)
         },
@@ -334,7 +338,7 @@ export function UploadTranscriptDialog({
           <DialogTrigger asChild>
             <Button>
               <Upload className="w-4 h-4 mr-2" />
-              Upload Session
+              Upload {visit.One}
             </Button>
           </DialogTrigger>
         )
@@ -342,7 +346,7 @@ export function UploadTranscriptDialog({
 
       <DialogContent className={cn("sm:max-w-[600px]", className)}>
         <DialogHeader>
-          <DialogTitle>Upload Session Transcript</DialogTitle>
+          <DialogTitle>Upload {visit.One} Transcript</DialogTitle>
           <DialogDescription>
             Upload a transcript to draft a note. Accepted formats: VTT, JSON, TXT
           </DialogDescription>
@@ -388,7 +392,7 @@ export function UploadTranscriptDialog({
           {/* Session Date */}
           <div className="space-y-2">
             <Label htmlFor="session_date">
-              Session Date & Time <span className="text-destructive">*</span>
+              {visit.One} Date & Time <span className="text-destructive">*</span>
             </Label>
             <Input
               id="session_date"

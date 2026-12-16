@@ -15,6 +15,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { Video } from "lucide-react"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { listTelehealthProviders } from "@/lib/api/telehealth"
 
 export const TELEHEALTH_PROVIDERS_QUERY_KEY = ["telehealth", "providers"]
@@ -32,10 +33,11 @@ export function useMeetIsDefault(enabled: boolean): boolean {
 }
 
 export function VideoDefaultLine() {
+  const visit = useSessionWords()
   return (
     <p data-testid="video-default-line" className="mb-4 flex items-center gap-2 text-sm text-neutral-700">
       <Video className="h-4 w-4" aria-hidden="true" />
-      <span>Video sessions get a Google Meet link.</span>
+      <span>Video {visit.many} get a Google Meet link.</span>
     </p>
   )
 }

@@ -8,17 +8,19 @@ import { NameBookingSetting } from "../NameBookingSetting"
 import { SettingsCard } from "../ui"
 import { isEnabled } from "@/lib/featureFlags"
 import { useConfig } from "@/lib/config"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 /** Practice > Calendars. */
 export function CalendarsPage() {
   const { googleCalendarEnabled } = useConfig()
+  const visit = useSessionWords()
 
   return (
     <>
       {googleCalendarEnabled && (
         <SettingsCard
           title="Google Calendar"
-          description="Sessions you book in Pablo appear on your Google Calendar. With conflict checks on, Pablo won't offer times your calendar shows as busy."
+          description={`${visit.Many} you book in Pablo appear on your Google Calendar. With conflict checks on, Pablo won't offer times your calendar shows as busy.`}
         >
           <GoogleCalendarSettings />
         </SettingsCard>
@@ -36,7 +38,7 @@ export function CalendarsPage() {
       {/* One choice for both: sessions from a followed Google Calendar and
           from a calendar feed book the same way. */}
       {(googleCalendarEnabled || isEnabled("calendar_integrations")) && (
-        <SettingsCard title="Sessions from your calendars">
+        <SettingsCard title={`${visit.Many} from your calendars`}>
           <NameBookingSetting />
         </SettingsCard>
       )}

@@ -264,10 +264,8 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("patch", "/api/intake/templates/{template_id}"),  # renames or archives a form
         ("post", "/api/intake/templates/{template_id}/versions"),  # starts a draft version
         ("get", "/api/intake/templates/{template_id}/versions/{version_id}"),  # draft questions
-        (
-            "put",
-            "/api/intake/templates/{template_id}/versions/{version_id}/items",
-        ),  # saves the question list on an unpublished draft
+        # saves the question list on an unpublished draft
+        ("put", "/api/intake/templates/{template_id}/versions/{version_id}/items"),
         # intake_documents.py — the practice writing the documents it asks
         # people to sign. Same shape as the form builder above: the text is
         # the practice's own, no patient id reaches these routes, and no row
@@ -409,14 +407,8 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("put", "/api/compliance/{item_id}"),  # updates therapist compliance task
         ("delete", "/api/compliance/{item_id}"),  # deletes therapist compliance task
         # compliance.py — evidence documents attached to compliance items (own credentials, no PHI)
-        (
-            "post",
-            "/api/compliance/{item_id}/documents",
-        ),  # uploads evidence doc for therapist's own item
-        (
-            "get",
-            "/api/compliance/{item_id}/documents",
-        ),  # lists evidence docs for therapist's own item
+        ("post", "/api/compliance/{item_id}/documents"),  # uploads evidence doc for own item
+        ("get", "/api/compliance/{item_id}/documents"),  # lists evidence docs for own item
         ("get", "/api/compliance/documents/{document_id}/file"),  # streams evidence doc bytes
         ("delete", "/api/compliance/documents/{document_id}"),  # removes evidence doc
         # tasks.py — the clinician's own tasks; compliance items are one category of them.
@@ -461,6 +453,12 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # last 4 digits, so there is nothing here to disclose either.
         ("get", "/api/practice/billing-profile"),  # practice billing identity; no patient data
         ("patch", "/api/practice/billing-profile"),  # practice billing identity; no patient data
+        # practice_locations.py — the practice's offices (name, address, colour); no patient data.
+        ("get", "/api/practice/locations"),  # practice offices; no patient data
+        ("post", "/api/practice/locations"),  # practice offices; no patient data
+        ("patch", "/api/practice/locations/{location_id}"),  # practice offices; no patient data
+        ("post", "/api/practice/locations/{location_id}/archive"),  # practice offices
+        ("post", "/api/practice/locations/{location_id}/unarchive"),  # practice offices
         # practice_domains.py — the hosts the practice serves its portal and
         # website from; public hostnames. The writes are audited anyway, as a
         # record of who changed where clients are sent.
@@ -592,16 +590,16 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # reason despite appearing on this list for its unencrypted fields.
         ("get", "/api/credentialing/checklist"),  # her own question set and progress
         ("get", "/api/credentialing/checklist/confirmations"),  # her own Tier-0 answers
-        (
-            "put",
-            "/api/credentialing/checklist/confirmations/{field_key}",
-        ),  # records one confirmation
+        ("put", "/api/credentialing/checklist/confirmations/{field_key}"),
         ("patch", "/api/credentialing/checklist/answers"),  # saves her own scalar answers
         ("get", "/api/credentialing/checklist/sources"),  # static provenance vocabulary
         ("get", "/api/credentialing/nppes/{npi}"),  # public registry, her own record, no PHI
         ("get", "/api/credentialing/nppes"),  # same registry, searched by name
         # Her own panel applications: a clinician and an insurer, no patient.
         ("get", "/api/credentialing/panel-applications"),
+        ("post", "/api/credentialing/panel-applications"),
+        ("patch", "/api/credentialing/panel-applications/{application_id}"),
+        ("delete", "/api/credentialing/panel-applications/{application_id}"),
         # Whether Pablo may act for her with payers. Her own status, no patient.
         # The POST and DELETE that CHANGE it are audited; reading is not.
         ("get", "/api/credentialing/payer-authorization"),

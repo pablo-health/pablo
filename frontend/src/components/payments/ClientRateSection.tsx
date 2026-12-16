@@ -21,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { useAppointmentTypes } from "@/hooks/useAppointmentTypes"
 import { allows, usePatient, useUpdatePatient } from "@/hooks/usePatients"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { queryKeys } from "@/lib/api/queryKeys"
 import { centsToDollars, dollarsToCents, formatCents } from "@/lib/money"
 import type { PatientResponse } from "@/types/patients"
@@ -59,6 +59,7 @@ function DefaultFees() {
 
 function RateForm({ patient }: { patient: PatientResponse }) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const queryClient = useQueryClient()
   const updatePatient = useUpdatePatient()
   const savedRate = patient.rate_cents ?? null
@@ -100,7 +101,7 @@ function RateForm({ patient }: { patient: PatientResponse }) {
       <DefaultFees />
     ) : (
       <p className="text-sm text-neutral-600">
-        This {people.one}&rsquo;s own rate applies: {formatCents(savedRate)} per session.
+        This {people.one}&rsquo;s own rate applies: {formatCents(savedRate)} per {visit.one}.
       </p>
     )
 
@@ -131,7 +132,7 @@ function RateForm({ patient }: { patient: PatientResponse }) {
             placeholder="Default"
             className="max-w-32"
           />
-          <span className="text-sm text-muted-foreground">per session</span>
+          <span className="text-sm text-muted-foreground">per {visit.one}</span>
         </div>
         <p className="text-xs text-neutral-500">Leave blank to use the appointment type&rsquo;s fee.</p>
       </div>

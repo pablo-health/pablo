@@ -19,7 +19,7 @@ import {
 } from "@/lib/api/outsideSessions"
 import { importNeedsConsent, scanCalendarForImport } from "@/lib/api/scheduling"
 import { browserTimeZone } from "@/lib/dates"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 
 /** What following "the main calendar" is stored as until a read resolves it. */
 const MAIN_CALENDAR = "primary"
@@ -45,6 +45,7 @@ export function FollowCalendarSetting({
   onChanged: () => void
 }) {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [calendars, setCalendars] = useState<FollowableCalendar[] | null>(null)
@@ -127,7 +128,7 @@ export function FollowCalendarSetting({
           onCheckedChange={(value) => follow(value === true ? MAIN_CALENDAR : null)}
         />
         <label htmlFor="settings-follow-calendar" className="text-sm text-neutral-900">
-          Keep importing new sessions
+          Keep importing new {visit.many}
         </label>
       </div>
       {following && calendars === null && !error ? (
@@ -138,7 +139,7 @@ export function FollowCalendarSetting({
         <div className="pl-6">
           <FollowCalendarPicker
             id="settings-follow-calendar-choice"
-            label="Import sessions from"
+            label={`Import ${visit.many} from`}
             calendars={listed}
             value={selected}
             disabled={saving}
@@ -160,11 +161,11 @@ export function FollowCalendarSetting({
           Pablo reads <strong className="font-medium">{calendarInSentence(followed)}</strong>
           {booksNamedSessions ? (
             <>
-              . It adds sessions that show a {people.one}&rsquo;s full name and asks about
-              anything else that looks like a session.
+              . It adds {visit.many} that show a {people.one}&rsquo;s full name and asks about
+              anything else that looks like {visit.aOne}.
             </>
           ) : (
-            <> and asks about anything that looks like a session.</>
+            <> and asks about anything that looks like {visit.aOne}.</>
           )}
         </p>
       ) : null}

@@ -15,6 +15,9 @@ import type {
   NppesLookup,
   NppesSearchQuery,
   NppesSearchResult,
+  NewPanelApplication,
+  PanelApplication,
+  PanelApplicationChanges,
   PanelApplications,
   PayerAuthorizationStatus,
   SignPayerAuthorization,
@@ -113,6 +116,32 @@ export async function listPanelApplications(
   token?: string,
 ): Promise<PanelApplications> {
   return get<PanelApplications>("/api/credentialing/panel-applications", token)
+}
+
+/** Add an application she filed herself. */
+export async function createPanelApplication(
+  application: NewPanelApplication,
+  token?: string,
+): Promise<PanelApplication> {
+  return post<PanelApplication>("/api/credentialing/panel-applications", application, token)
+}
+
+/** Change an application she filed. Only the fields named are changed. */
+export async function updatePanelApplication(
+  id: string,
+  changes: PanelApplicationChanges,
+  token?: string,
+): Promise<PanelApplication> {
+  return patch<PanelApplication>(
+    `/api/credentialing/panel-applications/${encodeURIComponent(id)}`,
+    changes,
+    token,
+  )
+}
+
+/** Remove an application she filed. */
+export async function deletePanelApplication(id: string, token?: string): Promise<void> {
+  return del<void>(`/api/credentialing/panel-applications/${encodeURIComponent(id)}`, token)
 }
 
 /** Whether Pablo may apply to panels for her, and under which version. */

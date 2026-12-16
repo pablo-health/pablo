@@ -391,6 +391,12 @@ const baseQueryKeys = {
       ["practiceSummary", start, end, noteDays] as const,
   },
 
+  // Every clinician's visits and group meetings, for the owner and admins
+  practiceCalendar: {
+    all: ["practiceCalendar"] as const,
+    window: (start: string, end: string) => ["practiceCalendar", start, end] as const,
+  },
+
   // Who besides the owner may change practice-wide settings
   practiceAdmins: {
     all: ["practiceAdmins"] as const,
@@ -543,6 +549,8 @@ const baseQueryKeys = {
   // One group meeting being run: its state and each member's mark
   groupSession: (groupId: string, sessionId: string) =>
     ["groups", groupId, "sessions", sessionId] as const,
+  groupNotes: (groupId: string, sessionId: string) =>
+    ["groups", groupId, "sessions", sessionId, "notes"] as const,
 
   // Refill requests (the prescriber's queue) query keys
   refills: {

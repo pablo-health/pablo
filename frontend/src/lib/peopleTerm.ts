@@ -10,7 +10,12 @@
  * clinician reads takes the word from `usePeopleTerm()` rather than spelling
  * it out. `peopleTermGuard.test.ts` fails on a new hard-coded one.
  *
- * Only the words change. URLs, API paths and identifiers stay "patient".
+ * The same term picks the word for a visit: clients have sessions, patients
+ * have appointments (`sessionWords`, `useSessionWords()`), and
+ * `sessionTermGuard.test.ts` fails on a hard-coded "session".
+ *
+ * Only the words change. URLs, API paths and identifiers stay "patient" and
+ * "session".
  */
 
 export type PeopleTerm = "clients" | "patients"
@@ -34,19 +39,51 @@ export function peopleWords(term: PeopleTerm): PeopleWords {
   return { term, one, many, One: capitalise(one), Many: capitalise(many) }
 }
 
+/** The word for a visit, in each form a sentence needs. `aOne` carries its article. */
+export interface SessionWords {
+  one: string
+  many: string
+  One: string
+  Many: string
+  aOne: string
+}
+
+/** `sessionWords("patients").aOne === "an appointment"`; clients keep "session". */
+export function sessionWords(term: PeopleTerm): SessionWords {
+  const one = term === "patients" ? "appointment" : "session"
+  return {
+    one,
+    many: `${one}s`,
+    One: capitalise(one),
+    Many: capitalise(`${one}s`),
+    // session-term-ok: the helper itself
+    aOne: term === "patients" ? "an appointment" : "a session",
+  }
+}
+
 /**
- * Fill `{person}`, `{Person}`, `{people}` and `{People}` in a string.
+ * Fill `{person}`, `{Person}`, `{people}`, `{People}` and the visit's
+ * `{session}`, `{Session}`, `{sessions}`, `{Sessions}`, `{aSession}` in a string.
  *
  * For copy kept as data rather than JSX, like the settings registry and the
  * sidebar, where a downstream build may also supply plain strings. Text with
  * no placeholder comes back unchanged.
  */
 export function sayPeople(text: string, people: PeopleWords): string {
+  const visit = sessionWords(people.term)
   const forms: Record<string, string> = {
     person: people.one,
     Person: people.One,
     people: people.many,
     People: people.Many,
+    session: visit.one,
+    Session: visit.One,
+    sessions: visit.many,
+    Sessions: visit.Many,
+    aSession: visit.aOne,
   }
-  return text.replace(/\{(person|Person|people|People)\}/g, (_, key: string) => forms[key])
+  return text.replace(
+    /\{(person|Person|people|People|session|Session|sessions|Sessions|aSession)\}/g,
+    (_, key: string) => forms[key],
+  )
 }

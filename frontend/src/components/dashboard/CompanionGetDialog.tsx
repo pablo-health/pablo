@@ -17,6 +17,7 @@ import {
   companionPlatform,
 } from "@/lib/companion"
 import { useCompanionDownloadUrl } from "@/lib/companion.extensions"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 interface CompanionGetDialogProps {
   open: boolean
@@ -27,6 +28,7 @@ export function CompanionGetDialog({
   open,
   onOpenChange,
 }: CompanionGetDialogProps) {
+  const visit = useSessionWords()
   const platform = companionPlatform()
   const mac = platform === "macos"
   const windows = platform === "windows"
@@ -61,7 +63,7 @@ export function CompanionGetDialog({
           </DialogTitle>
           <DialogDescription className="text-center">
             {mac || windows
-              ? "Recording and transcription happen in the Pablo desktop app. Download it once and it works alongside every session."
+              ? `Recording and transcription happen in the Pablo desktop app. Download it once and it works alongside every ${visit.one}.`
               : "Recording and transcription happen in the Pablo desktop app, available for macOS and Windows."}
           </DialogDescription>
         </DialogHeader>

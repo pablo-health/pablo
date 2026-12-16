@@ -8,6 +8,7 @@
 
 import type { AttendanceMark, AttendanceStatus } from "@/types/groups"
 import { MARK_WORDS, attendanceLabel } from "./groupCopy"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 function Shape({ status }: { status: AttendanceStatus }) {
   switch (status) {
@@ -28,9 +29,10 @@ function Shape({ status }: { status: AttendanceStatus }) {
 }
 
 export function AttendanceShapes({ recent }: { recent: AttendanceMark[] }) {
+  const visit = useSessionWords()
   return (
     <div className="flex items-center gap-3">
-      <ol className="flex items-center gap-1" aria-label="Last sessions, oldest first">
+      <ol className="flex items-center gap-1" aria-label={`Last ${visit.many}, oldest first`}>
         {recent.map((mark) => {
           const when = new Date(mark.start_at).toLocaleDateString(undefined, {
             month: "short",
@@ -47,7 +49,7 @@ export function AttendanceShapes({ recent }: { recent: AttendanceMark[] }) {
         })}
       </ol>
       <span className="text-sm text-neutral-700" data-testid="attendance-label">
-        {attendanceLabel(recent)}
+        {attendanceLabel(recent, visit)}
       </span>
     </div>
   )

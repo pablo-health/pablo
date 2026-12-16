@@ -25,7 +25,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/components/ui/Toast"
 import { useDeletePatient } from "@/hooks/usePatients"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import type { PatientResponse } from "@/types/patients"
 
 interface ArchivePatientDialogProps {
@@ -37,6 +37,7 @@ interface ArchivePatientDialogProps {
 export function ArchivePatientDialog({ patient, open, onOpenChange }: ArchivePatientDialogProps) {
   const router = useRouter()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { showToast } = useToast()
   const archive = useDeletePatient()
   const [acknowledged, setAcknowledged] = useState(false)
@@ -87,7 +88,7 @@ export function ArchivePatientDialog({ patient, open, onOpenChange }: ArchivePat
         <DialogHeader>
           <DialogTitle>Archive {people.One}</DialogTitle>
           <DialogDescription>
-            Archive <strong>{fullName}</strong>? Their chart, sessions and notes are kept, and you
+            Archive <strong>{fullName}</strong>? Their chart, {visit.many} and notes are kept, and you
             can reactivate them from Archived at any time.
           </DialogDescription>
         </DialogHeader>

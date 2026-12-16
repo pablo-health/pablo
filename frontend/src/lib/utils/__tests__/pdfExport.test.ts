@@ -142,10 +142,10 @@ describe("exportSOAPToPDF", () => {
     )
   })
 
-  it("includes session number", () => {
+  it("includes session number, in the practice's word for a visit", () => {
     exportSOAPToPDF(mockSession, mockSOAPNote, peopleWords("patients"))
     expect(mockText).toHaveBeenCalledWith(
-      "Session #1",
+      "Appointment #1",
       20,
       expect.any(Number)
     )

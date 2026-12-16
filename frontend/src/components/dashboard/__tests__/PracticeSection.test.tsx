@@ -91,6 +91,14 @@ describe("PracticeSection", () => {
     expect(screen.getAllByRole("row")).toHaveLength(3)
   })
 
+  it("links to the practice calendar", async () => {
+    getPracticeSummary.mockResolvedValue(TWO)
+    renderSection()
+
+    const link = await screen.findByRole("link", { name: "See the practice calendar" })
+    expect(link).toHaveAttribute("href", "/dashboard/practice/calendar")
+  })
+
   it("asks for the month in the clinician's zone", async () => {
     // 22:00 on 31 March in New York is already April in UTC.
     vi.useFakeTimers({ toFake: ["Date"] })
