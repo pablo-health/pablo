@@ -3,8 +3,9 @@
 /**
  * Review and sign a group meeting's notes, read top to bottom: the shared
  * summary once, then each member's three lines in full. A ticked note is
- * signed; unticking holds it back to sign later. A name the server's check
- * found is highlighted with its two answers, and signing waits for them.
+ * signed; unticking holds it back until that signing is done. A name the
+ * server's check found is highlighted with its two answers, and signing
+ * waits for them.
  */
 
 "use client"
@@ -94,7 +95,12 @@ function Review({ groupId, sessionId, notes, groupName }: Props & { notes: Group
     const fields = toSigner(signer.name, signer.credentials)
     change.mutate(
       { kind: "sign", patientIds: ticked.map((m) => m.patient_id), signer: fields },
-      { onSuccess: () => signer.remember(fields) },
+      {
+        onSuccess: () => {
+          signer.remember(fields)
+          setHeldBack(new Set())
+        },
+      },
     )
   }
 
@@ -265,7 +271,8 @@ function MemberRow({
             {member.name}
           </label>
         )}
-        {member.note_id && (
+        {/* Signed only: a draft's own page saves edits this flow never reads. */}
+        {member.signed && member.note_id && (
           <Button asChild variant="outline" className={TALL}>
             <Link href={`/dashboard/patients/${member.patient_id}/notes/${member.note_id}`}>Open note</Link>
           </Button>

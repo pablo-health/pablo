@@ -67,7 +67,10 @@ const chip = () => screen.getByRole("status", { name: /No member is named/ })
 const signButton = () => screen.getByRole("button", { name: /^Sign and lock/ })
 
 describe("GroupNotesReview", () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockMutate.mockReset()
+  })
 
   it("signs all six notes in one click, the count on the button equal to the ticked notes", async () => {
     given()
@@ -77,10 +80,8 @@ describe("GroupNotesReview", () => {
     for (const m of SIX) {
       expect(row(m.name).getByRole("checkbox", { name: `Sign ${m.name}'s note` })).toBeChecked()
       expect(row(m.name).getByText(`Goes to ${m.name}'s chart.`)).toBeInTheDocument()
-      expect(row(m.name).getByRole("link", { name: "Open note" })).toHaveAttribute(
-        "href",
-        `/dashboard/patients/${m.patient_id}/notes/n-${m.patient_id}`,
-      )
+      // A draft is edited here, never on its own page, whose edits this flow would drop.
+      expect(row(m.name).queryByRole("link", { name: "Open note" })).toBeNull()
     }
     expect(signButton()).toHaveTextContent("Sign and lock 6 notes")
     expect(signButton()).toHaveClass("min-h-11")
@@ -96,21 +97,25 @@ describe("GroupNotesReview", () => {
 
   it("holds back an unticked note and offers it again once the others are signed", async () => {
     given()
-    const { unmount } = renderScreen()
+    mockMutate.mockImplementation((_change, options) => options?.onSuccess?.())
+    const { rerender } = renderScreen()
 
     await userEvent.click(row("Sam Okafor").getByRole("checkbox"))
     expect(signButton()).toHaveTextContent("Sign and lock 5 notes")
     await userEvent.click(signButton())
     expect(mockMutate.mock.calls[0][0].patientIds).toEqual(["p1", "p3", "p4", "p5", "p6"])
-    unmount()
 
     given({
       summary: { topics: "Coping.", exercises: "", plan: "", status: "signed", names_found: [] },
       members: SIX.map((m) => (m.patient_id === "p2" ? m : { ...m, signed: true })),
     })
-    renderScreen()
+    rerender(<GroupNotesReview groupId="g1" sessionId="s1" />)
     expect(screen.getByText("5 of 6 notes signed and locked.")).toBeInTheDocument()
     expect(row("Alex Rivera").queryByRole("checkbox")).toBeNull()
+    expect(row("Alex Rivera").getByRole("link", { name: "Open note" })).toHaveAttribute(
+      "href",
+      "/dashboard/patients/p1/notes/n-p1",
+    )
     expect(row("Sam Okafor").getByRole("checkbox")).toBeChecked()
     expect(signButton()).toHaveTextContent("Sign and lock 1 note")
     expect(signButton()).toBeEnabled()

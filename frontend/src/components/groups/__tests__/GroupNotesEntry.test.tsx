@@ -3,7 +3,7 @@
 /** Entering the notes: the summary and each member's three lines, saved before review. */
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 import { GroupNotesEntry } from "../GroupNotesEntry"
@@ -12,10 +12,11 @@ import type { GroupNotes, MemberNote } from "@/lib/api/groups"
 const mockNotes = vi.fn()
 const mockMutateAsync = vi.fn()
 const mockPush = vi.fn()
+let mockPending = false
 
 vi.mock("@/hooks/useGroupNotes", () => ({
   useGroupNotes: () => ({ data: mockNotes(), isLoading: false, isError: false }),
-  useChangeGroupNotes: () => ({ mutateAsync: mockMutateAsync, isPending: false }),
+  useChangeGroupNotes: () => ({ mutateAsync: mockMutateAsync, isPending: mockPending }),
 }))
 vi.mock("@/hooks/useGroupSession", () => ({
   useGroupSession: () => ({ data: { group_name: "Tuesday group" } }),
@@ -53,6 +54,7 @@ const block = (name: string) => within(screen.getByRole("region", { name }))
 describe("GroupNotesEntry", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockPending = false
     mockMutateAsync.mockResolvedValue({})
   })
 
@@ -109,6 +111,35 @@ describe("GroupNotesEntry", () => {
       patientId: "p2",
       lines: { participation: "", response: "", plan: "Next week" },
     })
+  })
+
+  it("opens the review on the first click while the last block's blur save is still going", async () => {
+    given()
+    let finish = () => {}
+    mockMutateAsync.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          mockPending = true
+          finish = () => {
+            mockPending = false
+            resolve({})
+          }
+        }),
+    )
+    const { rerender } = renderScreen()
+
+    const field = block("Alex Rivera").getByRole("textbox", { name: "Plan, Alex Rivera" })
+    await userEvent.type(field, "Next week")
+    fireEvent.blur(field, { relatedTarget: document.body })
+    rerender(<GroupNotesEntry groupId="g1" sessionId="s1" />)
+    const button = screen.getByRole("button", { name: "Review and sign" })
+    expect(button).toBeEnabled()
+
+    await userEvent.click(button)
+    finish()
+    await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(1))
+    // The blur save and Review shared one PUT.
+    expect(mockMutateAsync).toHaveBeenCalledTimes(1)
   })
 
   it("stays on the screen when a save is refused", async () => {

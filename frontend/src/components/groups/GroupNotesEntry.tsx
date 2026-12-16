@@ -66,13 +66,19 @@ function Entry({ groupId, sessionId, notes, groupName }: Props & { notes: GroupN
   const optional = notes.note_shape === "summary_and_attendance"
   const summaryLocked = notes.summary.status === "signed"
 
-  // What each block last saved (or loaded with): a block is sent only when it differs.
-  const saved = useRef<Record<string, string>>({})
-  const save = async (block: string, now: object, loaded: object, send: () => Promise<unknown>) => {
+  // Per block, what was last sent and its save: a blur save and Review share one PUT,
+  // a block is sent only when it differs, and a block's saves go out in order.
+  const sent = useRef<Record<string, { text: string; done: Promise<unknown> }>>({})
+  const save = (block: string, now: object, loaded: object, send: () => Promise<unknown>) => {
     const text = JSON.stringify(now)
-    if (text === (saved.current[block] ?? JSON.stringify(loaded))) return
-    await send()
-    saved.current[block] = text
+    const last = sent.current[block]
+    if (text === (last?.text ?? JSON.stringify(loaded))) return last?.done ?? Promise.resolve()
+    const done = last ? last.done.catch(() => {}).then(send) : send()
+    sent.current[block] = { text, done }
+    done.catch(() => {
+      if (sent.current[block]?.done === done) sent.current[block] = last
+    })
+    return done
   }
   const saveSummary = async () => {
     if (summaryLocked) return
@@ -88,10 +94,17 @@ function Entry({ groupId, sessionId, notes, groupName }: Props & { notes: GroupN
     )
   }
 
+  // Not disabled while a save is pending: the blur save starts on mousedown and would eat the click.
+  const [reviewing, setReviewing] = useState(false)
   const review = async () => {
-    await saveSummary()
-    for (const member of notes.members) await saveMember(member)
-    router.push(`${notesPath(groupId, sessionId)}/review`)
+    setReviewing(true)
+    try {
+      await saveSummary()
+      for (const member of notes.members) await saveMember(member)
+      router.push(`${notesPath(groupId, sessionId)}/review`)
+    } catch {
+      setReviewing(false)
+    }
   }
 
   return (
@@ -101,7 +114,7 @@ function Entry({ groupId, sessionId, notes, groupName }: Props & { notes: GroupN
           <h1 className="text-3xl font-display font-semibold text-neutral-900">Notes</h1>
           {groupName && <p className="text-sm text-neutral-600 mt-1">{groupName}</p>}
         </div>
-        <Button className={TALL} disabled={change.isPending} onClick={() => void review().catch(() => {})}>
+        <Button className={TALL} disabled={reviewing} onClick={() => void review()}>
           Review and sign
         </Button>
       </div>
