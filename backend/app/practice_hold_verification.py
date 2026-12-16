@@ -13,12 +13,11 @@ Register once at startup with :func:`register_hold_verifier`.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from .practice_hold import HoldConflictError, PracticeHold, release_hold
+from .practice_hold import HoldConflictError, PracticeHold, active_hold, release_hold
 from .rate_limit import RateLimiter, _create_windowed_limiter
 
 if TYPE_CHECKING:
@@ -146,8 +145,7 @@ def verify_and_release(  # noqa: PLR0913 — FastAPI-free, so every input is a k
         return HoldVerificationResult(released=False, message=CHECK_FAILED_MESSAGE)
     if not result.released:
         return result
-    # Released by someone else in the meantime: the member's answer is the same.
-    with contextlib.suppress(HoldConflictError):
+    try:
         release_hold(
             session,
             hold.practice_id,
@@ -155,6 +153,12 @@ def verify_and_release(  # noqa: PLR0913 — FastAPI-free, so every input is a k
             by=user_id,
             audit=audit,
             verifier=verifier.name,
+            hold_id=hold.id,
             request=request,
         )
+    except HoldConflictError:
+        # The verifier answered about this hold only; a newer one stays.
+        current = active_hold(session, hold.practice_id)
+        if current is not None:
+            return HoldVerificationResult(released=False, message=current.current_message())
     return result

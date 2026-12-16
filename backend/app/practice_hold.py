@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import exists, select
 
+from .db.middleware import SESSION_LIVENESS_PATHS
 from .db.platform_models import PracticeRow
 from .db.practice_hold_models import PracticeHoldRow
 from .models.platform_audit import PlatformAuditAction
@@ -47,9 +48,14 @@ _OPERATOR_HOLD_PATH = re.compile(r"/api/admin/practices/[^/]+/hold(?:/release)?"
 
 
 def reachable_while_held(path: str) -> bool:
-    """Whether a held practice's member may still reach ``path``."""
+    """Whether a held practice's member may still reach ``path``.
+
+    Liveness polls stay open: they carry no practice data, and a refused one
+    reads to a client as a lost session.
+    """
     return (
         path in (HOLD_STATUS_PATH, HOLD_VERIFY_PATH)
+        or path in SESSION_LIVENESS_PATHS
         or _OPERATOR_HOLD_PATH.fullmatch(path) is not None
     )
 
@@ -204,17 +210,21 @@ def release_hold(  # noqa: PLR0913 — FastAPI-free, so every input is a keyword
     by: str,
     audit: PlatformAuditService,
     verifier: str | None = None,
+    hold_id: str | None = None,
     request: Request | None = None,
 ) -> PracticeHold:
     """Release the practice's active hold; its members have the app back on their next request.
 
     ``verifier`` names the deployment's verifier when it granted the release.
+    ``hold_id``, when given, must be the active hold's, or nothing is released.
     """
     reason = _required(reason, "reason")
     practice = _practice(session, practice_id)
     row = _active_row(session, practice_id, lock=True)
     if row is None:
         raise HoldConflictError(f"Practice {practice_id} is not on hold.")
+    if hold_id is not None and row.id != hold_id:
+        raise HoldConflictError(f"Practice {practice_id} is on a different hold now.")
     row.released_at = utc_now()
     row.released_by = by
     row.release_reason = reason

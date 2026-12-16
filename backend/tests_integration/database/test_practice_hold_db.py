@@ -61,7 +61,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
     from sqlalchemy.orm import Session
 
@@ -450,11 +450,15 @@ class _Verifier:
         HoldVerificationField(name="state", label="state", options=("NY", "NJ")),
     )
     calls: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
+    #: Runs while the check is out, as an operator acting meanwhile would.
+    meanwhile: Callable[[str], None] | None = None
 
     def verify(
         self, practice_id: str, user_id: str, values: Mapping[str, str]
     ) -> HoldVerificationResult:
         self.calls.append((practice_id, user_id, dict(values)))
+        if self.meanwhile is not None:
+            self.meanwhile(practice_id)
         if values["number"] == "boom":
             raise RuntimeError("registry down")
         if (values["number"], values["state"]) == (GOOD_ID, "NY"):
@@ -515,6 +519,31 @@ class TestSelfService:
                 select(PracticeHoldRow).where(PracticeHoldRow.practice_id == practice)
             ).scalar_one()
         assert (row.released_by, row.release_reason) == (verifier.calls[0][1], "matched")
+
+    def test_a_yes_does_not_lift_a_hold_placed_during_the_check(
+        self, gated: TestClient, verifier: _Verifier
+    ) -> None:
+        def swap(practice_id: str) -> None:
+            _release(practice_id)
+            _hold(practice_id, message="Operator hold, not self-service")
+
+        verifier.meanwhile = swap
+        ours = _held_self_service(gated)
+        answer = gated.post("/api/practice/hold/verify", json=_form(GOOD_ID), headers=ours)
+        assert answer.status_code == 200, answer.text
+        assert answer.json() == {"released": False, "message": "Operator hold, not self-service"}
+        assert gated.get("/api/probe", headers=ours).status_code == 403
+        assert [a[1] for a in _audit_actions(ours["x-practice"])][-2:] == [OPERATOR, OPERATOR]
+
+    def test_a_yes_after_an_operator_released_it_reports_released(
+        self, gated: TestClient, verifier: _Verifier
+    ) -> None:
+        verifier.meanwhile = _release
+        ours = _held_self_service(gated)
+        answer = gated.post("/api/practice/hold/verify", json=_form(GOOD_ID), headers=ours)
+        assert answer.json() == {"released": True, "message": "Thanks."}
+        assert gated.get("/api/probe", headers=ours).status_code == 200
+        assert _audit_actions(ours["x-practice"])[-1][1] == OPERATOR
 
     def test_a_no_leaves_it_held_with_the_verifiers_message(
         self, gated: TestClient, verifier: _Verifier

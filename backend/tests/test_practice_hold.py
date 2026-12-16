@@ -120,6 +120,8 @@ class TestReachableWhileHeld:
             HOLD_VERIFY_PATH,
             "/api/admin/practices/p1/hold",
             "/api/admin/practices/p1/hold/release",
+            "/api/auth/session",
+            "/api/auth/session/touch",
         ],
     )
     def test_the_notice_and_the_operator_routes_stay_open(self, path: str) -> None:
