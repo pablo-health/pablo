@@ -20,7 +20,7 @@ Idempotent, like every revision in this chain: it is fanned out once per
 practice schema.
 
 Revision ID: 3571de93633b
-Revises: 6be93918b6b8
+Revises: a4aa8864ef29
 Create Date: 2026-12-14
 """
 
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "3571de93633b"
-down_revision: str | Sequence[str] | None = "6be93918b6b8"
+down_revision: str | Sequence[str] | None = "a4aa8864ef29"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
