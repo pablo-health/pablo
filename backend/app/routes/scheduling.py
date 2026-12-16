@@ -100,6 +100,7 @@ from ..models.scheduling import (
 from ..notes import NoteTypeAuthorizer, get_default_registry, get_note_type_authorizer
 from ..notes.practice_types import validate_note_inputs
 from ..permissions.clinician_roles import BILLING_CODE_FIELDS, require_visit_coding
+from ..practice_locations.block_write import check_block_write
 from ..problems.dependencies import get_problem_service
 from ..rate_limit import get_availability_parse_limiter
 from ..repositories import (
@@ -207,6 +208,7 @@ from ..utcnow import utc_now
 from ._appointment_type import apply_appointment_type, own_appointment_type
 from ._deps import patient_not_found, visible_patient
 from ._seed_appointment_types import ensure_default_appointment_types
+from .practice_locations import get_practice_location_repository
 from .users import require_practice_admin
 
 #: Where an authorization code may be delivered. Shared with every other
@@ -215,6 +217,7 @@ _is_valid_gcal_redirect_uri = is_allowed_oauth_redirect_uri
 
 
 if TYPE_CHECKING:
+    from ..practice_locations.repository import PracticeLocationRepository
     from ..problems.service import ProblemService
     from ..repositories.external_calendar_event import ExternalCalendarEventRepository
     from ..scheduling_engine.models.appointment import Appointment
@@ -1988,6 +1991,7 @@ def create_availability_rule(
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
     type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
     engine: AvailabilityEngine = Depends(get_availability_engine),
+    offices: PracticeLocationRepository = Depends(get_practice_location_repository),
 ) -> AvailabilityRuleResponse:
     """Create a new availability rule.
 
@@ -2013,6 +2017,7 @@ def create_availability_rule(
         created_at=now,
         updated_at=now,
     )
+    rule.params = check_block_write(rule, rules=rule_repo, offices=offices)
     created = rule_repo.create(rule)
     return _rule_to_response(created, engine.exclusivity_warnings(created))
 
@@ -2028,6 +2033,7 @@ def update_availability_rule(
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
     type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
     engine: AvailabilityEngine = Depends(get_availability_engine),
+    offices: PracticeLocationRepository = Depends(get_practice_location_repository),
 ) -> AvailabilityRuleResponse:
     """Update an existing availability rule.
 
@@ -2042,6 +2048,7 @@ def update_availability_rule(
     rule = rule_repo.get(rule_id, ctx.user_id)
     if not rule:
         raise NotFoundError(f"Rule not found: {rule_id}")
+    kept_location_id = rule.params.get("location_id")
 
     if request.rule_type is not None or request.params is not None:
         rule_type = request.rule_type or RuleType(rule.rule_type)
@@ -2066,6 +2073,10 @@ def update_availability_rule(
     if request.allow_other_types is not None:
         rule.allow_other_types = request.allow_other_types
 
+    if {"rule_type", "params", "appointment_type_id"} & request.model_fields_set:
+        rule.params = check_block_write(
+            rule, rules=rule_repo, offices=offices, kept_location_id=kept_location_id
+        )
     rule.updated_at = utc_now()
     updated = rule_repo.update(rule)
     return _rule_to_response(updated, engine.exclusivity_warnings(updated))

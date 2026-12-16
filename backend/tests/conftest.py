@@ -84,6 +84,7 @@ from app.models.audit import AuditLogEntry  # noqa: E402
 from app.portal import module_gate as portal_module_gate  # noqa: E402
 from app.portal import practice_hosts as portal_practice_hosts  # noqa: E402
 from app.portal.portal_settings import NOT_OFFERED  # noqa: E402
+from app.practice_locations.repository import InMemoryPracticeLocationRepository  # noqa: E402
 from app.problems.dependencies import get_problem_repository  # noqa: E402
 from app.repositories import (  # noqa: E402
     InMemoryAllowlistRepository,
@@ -229,6 +230,17 @@ def practice_admins(monkeypatch: pytest.MonkeyPatch) -> InMemoryPracticeAdminRep
     """
     repo = InMemoryPracticeAdminRepository()
     monkeypatch.setattr(app_repositories, "get_practice_admin_repository", lambda: repo)
+    return repo
+
+
+@pytest.fixture(autouse=True)
+def practice_locations(monkeypatch: pytest.MonkeyPatch) -> InMemoryPracticeLocationRepository:
+    """The practice's offices, in memory: the suite's session is a mock.
+
+    Proven against Postgres in ``tests_integration/database/test_practice_locations_db.py``.
+    """
+    repo = InMemoryPracticeLocationRepository()
+    monkeypatch.setattr(app_repositories, "get_practice_location_repository", lambda: repo)
     return repo
 
 
