@@ -819,9 +819,15 @@ CREATE TABLE __TENANT_SCHEMA__.good_faith_estimates (
     created_by uuid,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    reissue_reason character varying(30),
+    edited_at timestamp with time zone,
+    acknowledged_at timestamp with time zone,
+    schedule_basis jsonb,
+    renewal_opened_at timestamp with time zone,
     content_digest character varying(64),
-    CONSTRAINT ck_good_faith_estimates_delivered_via CHECK (((delivered_via IS NULL) OR ((delivered_via)::text = ANY ((ARRAY['packet_signature'::character varying, 'clinician'::character varying])::text[])))),
+    CONSTRAINT ck_good_faith_estimates_delivered_via CHECK (((delivered_via IS NULL) OR ((delivered_via)::text = ANY ((ARRAY['packet_signature'::character varying, 'clinician'::character varying, 'portal'::character varying])::text[])))),
     CONSTRAINT ck_good_faith_estimates_period CHECK (((period_end >= period_start) AND (period_end < (period_start + 366)))),
+    CONSTRAINT ck_good_faith_estimates_reissue_reason CHECK (((reissue_reason IS NULL) OR ((reissue_reason)::text = ANY ((ARRAY['services_changed'::character varying, 'frequency_changed'::character varying, 'fee_changed'::character varying, 'period_ending'::character varying, 'client_request'::character varying])::text[])))),
     CONSTRAINT ck_good_faith_estimates_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'issued'::character varying, 'superseded'::character varying, 'void'::character varying])::text[]))),
     CONSTRAINT ck_good_faith_estimates_trigger CHECK (((trigger)::text = ANY ((ARRAY['packet'::character varying, 'scheduled'::character varying, 'requested'::character varying, 'reissue'::character varying])::text[])))
 );
@@ -3499,6 +3505,10 @@ CREATE UNIQUE INDEX uq_appointments_user_start_active ON __TENANT_SCHEMA__.appoi
 
 
 CREATE UNIQUE INDEX uq_good_faith_estimates_draft_key ON __TENANT_SCHEMA__.good_faith_estimates USING btree (draft_key) WHERE (draft_key IS NOT NULL);
+
+
+
+CREATE UNIQUE INDEX uq_good_faith_estimates_pending_reissue ON __TENANT_SCHEMA__.good_faith_estimates USING btree (patient_id) WHERE (((trigger)::text = 'reissue'::text) AND ((status)::text = 'draft'::text));
 
 
 

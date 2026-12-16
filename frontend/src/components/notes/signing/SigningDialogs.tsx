@@ -42,7 +42,7 @@ const errorText = (err: unknown) =>
   err instanceof Error ? err.message : "That didn't work. Try again."
 
 /** Name + credentials inputs and the live preview of the block they make. */
-function SignatureFields({
+export function SignatureFields({
   idPrefix,
   name,
   credentials,
@@ -92,7 +92,7 @@ function SignatureFields({
  * Signer fields that reset to the profile each time a dialog opens, and
  * `remember`, which keeps a stored signature's fields on the profile.
  */
-function useSignerState() {
+export function useSignerState() {
   const defaults = useSignerDefaults()
   const rememberSigner = useRememberSigner()
   const [edited, setEdited] = useState<{ name?: string; credentials?: string }>({})
@@ -107,7 +107,7 @@ function useSignerState() {
   }
 }
 
-const toSigner = (name: string, credentials: string): NoteSignerFields => ({
+export const toSigner = (name: string, credentials: string): NoteSignerFields => ({
   signer_name: name.trim(),
   signer_credentials: credentials.trim() || null,
 })

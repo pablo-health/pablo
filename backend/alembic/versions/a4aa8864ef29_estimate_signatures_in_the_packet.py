@@ -9,7 +9,7 @@ An estimate keeps the digest of what was shown, and one signature delivers at
 most one estimate. Two item kinds join the intake item CHECK.
 
 Revision ID: a4aa8864ef29
-Revises: 6be93918b6b8
+Revises: c4e1a7d93b20
 Create Date: 2026-12-16
 """
 
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "a4aa8864ef29"
-down_revision: str | Sequence[str] | None = "6be93918b6b8"
+down_revision: str | Sequence[str] | None = "c4e1a7d93b20"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from ..db import create_standalone_session
 from ..db.platform_models import PracticePortalSettingsRow, PracticeRow
+from ..practice_hold import is_held
 from ..utcnow import utc_now
 
 if TYPE_CHECKING:
@@ -236,8 +237,13 @@ def get_portal_settings_store() -> PortalSettingsStore:
 
 
 def portal_enabled_in(session: Session, practice_id: str) -> bool:
-    """Whether *practice_id* offers the portal, on a session the caller holds."""
-    return _from_row(session.get(PracticePortalSettingsRow, practice_id)).enabled
+    """Whether *practice_id* offers the portal, on a session the caller holds.
+
+    Off while the practice is on hold (``app.practice_hold``), whatever it chose.
+    """
+    if not _from_row(session.get(PracticePortalSettingsRow, practice_id)).enabled:
+        return False
+    return not session.scalar(select(is_held(practice_id)))
 
 
 def portal_enabled_for_practice(practice_id: str) -> bool:
@@ -253,14 +259,14 @@ def portal_enabled_for_schema(schema: str) -> bool:
     """Whether the practice whose clients live in *schema* offers the portal.
 
     For the doors that know a schema — from a signed token — and not a
-    practice id. An unknown schema is off.
+    practice id. An unknown schema is off, and so is a practice on hold.
     """
     session = create_standalone_session()
     try:
         enabled = session.execute(
             select(PracticePortalSettingsRow.enabled)
             .join(PracticeRow, PracticeRow.id == PracticePortalSettingsRow.practice_id)
-            .where(PracticeRow.schema_name == schema)
+            .where(PracticeRow.schema_name == schema, ~is_held(PracticeRow.id))
         ).scalar_one_or_none()
         return bool(enabled)
     finally:

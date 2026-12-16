@@ -116,6 +116,11 @@ class _FakeSession:
             return None
         raise AssertionError(f"unexpected model {model!r}")
 
+    def scalar(self, _stmt: Any) -> bool:
+        # The practice-hold check (``app.practice_hold.is_held``): no practice
+        # here is on hold.
+        return False
+
     def execute(self, stmt: Any) -> _FakeResult:
         # The only statement these routes issue: select(PortalPracticeSlugRow)
         # .where(PortalPracticeSlugRow.practice_id == <bound value>).

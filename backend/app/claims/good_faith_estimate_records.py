@@ -160,7 +160,7 @@ def update_draft(  # noqa: PLR0913 — every editable field, keyword-only
     if end < start or end > twelve_months_from(start):
         raise ValueError("A period of care runs at most 12 months.")
     row.period_start, row.period_end = start, end
-    row.updated_at = now
+    row.updated_at = row.edited_at = now
 
 
 def issue(  # noqa: PLR0913 — the row, who issued it and how, what was printed and where it went
@@ -325,6 +325,17 @@ def next_booking(session: Session, patient_id: str, now: datetime) -> list[Appoi
     return next(iter(upcoming_bookings(session, patient_id, now)), None)
 
 
+def readable_here(types: PostgresAppointmentTypeRepository, booked: list[Appointment]) -> bool:
+    """Whether this session can read the series' type, so its code and fee are real.
+
+    Types are each clinician's own under row security; another clinician's reads as missing.
+    """
+    first = booked[0]
+    return first.appointment_type_id is None or (
+        types.get(first.appointment_type_id, first.user_id) is not None
+    )
+
+
 def next_booking_quote(
     session: Session, patient_id: str, rate_cents: int | None, now: datetime, tz: tzinfo
 ) -> Quote | None:
@@ -358,6 +369,8 @@ def draft_due_estimates(
     by_patient: dict[str, list[tuple[Appointment, Quote]]] = {}
     for booked in _booked_by_series(session, patient_ids, now).values():
         first = booked[0]
+        if not readable_here(types, booked):
+            continue  # the clinician who owns the type drafts it in their own run
         quoted = quote_booking(types, booked, rates[first.patient_id], tz_for(first.user_id))
         if quoted is not None:
             by_patient.setdefault(first.patient_id, []).append((first, quoted))

@@ -301,6 +301,16 @@ FRESH_PANELS = SeededPractice(
     email="e2e-fresh-panels@example.com",
     name="Fresh Practice Panels",
 )
+# A practice for the practice hold spec (frontend/e2e/specs/practice-hold.spec.ts):
+# the spec holds it, so every request its owner makes is refused until the
+# spec releases it. Its own, because a hold on a shared practice would refuse
+# every other spec signed into it.
+FRESH_HOLD = SeededPractice(
+    id="e2e-fresh-hold",
+    schema="practice_e2e_fresh_hold",
+    email="e2e-fresh-hold@example.com",
+    name="Fresh Practice Hold",
+)
 SEEDED = (
     SECOND_PRACTICE,
     FRESH_YES,
@@ -324,6 +334,7 @@ SEEDED = (
     FRESH_INVITES,
     FRESH_REFRESH,
     FRESH_PANELS,
+    FRESH_HOLD,
 )
 
 # Kept for anything that still reads the second practice by its old names.

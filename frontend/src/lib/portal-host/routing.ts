@@ -84,6 +84,7 @@ export const CLINICIAN_ROUTE_SEGMENTS: ReadonlySet<string> = new Set([
   "mfa-enrollment",
   "mfa-step-up",
   "native-auth",
+  "on-hold",
   "onboarding",
   "verify-email",
 ])

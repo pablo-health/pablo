@@ -59,6 +59,7 @@ from .repositories import get_practice_note_type_repository
 from .routes import (
     admin,
     admin_pentest,
+    appointment_types,
     auth,
     away_periods,
     billing_export,
@@ -135,7 +136,9 @@ from .routes import (
     practice_billing,
     practice_client_video_link,
     practice_domains,
+    practice_hold,
     practice_invites,
+    practice_locations,
     practice_members,
     practice_overview,
     public_booking,
@@ -377,6 +380,7 @@ app.include_router(practice_agreement.router)
 app.include_router(people_term.router)
 app.include_router(practice_ai_notes_consent.router)
 app.include_router(practice_client_video_link.router)
+app.include_router(practice_hold.router)
 # Before the patients router, whose /{patient_id} paths would otherwise match it.
 app.include_router(coverage_import.router)
 app.include_router(patients.router)
@@ -386,6 +390,7 @@ app.include_router(patient_preferences.router)
 app.include_router(patient_problems.router)
 app.include_router(patient_chart_history.router)
 app.include_router(practice_billing.router)
+app.include_router(practice_locations.router)
 app.include_router(practice_domains.router)
 app.include_router(practice_admins.router)
 app.include_router(practice_members.router)
@@ -423,6 +428,7 @@ app.include_router(practice_balances.router)
 app.include_router(billing_export.router)
 app.include_router(billing_report.router)
 app.include_router(scheduling.router)
+app.include_router(appointment_types.router)
 
 
 def portal_module_routers(modules: Iterable[str]) -> list[APIRouter]:
