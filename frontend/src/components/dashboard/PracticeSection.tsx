@@ -2,6 +2,7 @@
 
 "use client"
 
+import Link from "next/link"
 import { usePracticeSummary } from "@/hooks/usePracticeSummary"
 import type { ClinicianSummary } from "@/lib/api/practiceOverview"
 
@@ -38,6 +39,9 @@ export function PracticeSection() {
           ))}
         </tbody>
       </table>
+      <Link href="/dashboard/practice/calendar" className="inline-block mt-4 text-sm text-primary-700 underline">
+        See the practice calendar
+      </Link>
     </section>
   )
 }
