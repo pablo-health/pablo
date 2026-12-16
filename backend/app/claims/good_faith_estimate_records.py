@@ -29,6 +29,7 @@ from .good_faith_estimate import (
     Quote,
     covers,
     due_by_at_scheduling,
+    lines_total,
     quote,
     twelve_months_from,
 )
@@ -159,7 +160,7 @@ def update_draft(  # noqa: PLR0913 — every editable field, keyword-only
     if end < start or end > twelve_months_from(start):
         raise ValueError("A period of care runs at most 12 months.")
     row.period_start, row.period_end = start, end
-    row.updated_at = now
+    row.updated_at = row.edited_at = now
 
 
 def issue(  # noqa: PLR0913 — the row, who issued it and how, what was printed and where it went
@@ -210,7 +211,7 @@ def issue(  # noqa: PLR0913 — the row, who issued it and how, what was printed
         )
     row.provider = dict(provider)
     row.tax_id_encrypted = encrypt_tokens({"tax_id": tax_id}) if tax_id else None
-    row.total_cents = sum(line.total_cents or 0 for line in lines)
+    row.total_cents = lines_total(lines)
     row.status = "issued"
     row.issued_at = now
     row.issued_by = issued_by
@@ -301,7 +302,7 @@ def _carried(live: list[GoodFaithEstimateRow], quoted: Quote, others: list[Quote
     ]
 
 
-def _quote(
+def quote_booking(
     types: PostgresAppointmentTypeRepository,
     booked: list[Appointment],
     rate_cents: int | None,
@@ -314,16 +315,35 @@ def _quote(
     return quote(booked, kind, resolve_rate_cents(rate_cents, kind), tz)
 
 
+def upcoming_bookings(session: Session, patient_id: str, now: datetime) -> list[list[Appointment]]:
+    """The client's bookings and series still to happen, soonest first, from every calendar."""
+    return list(_booked_by_series(session, [patient_id], now).values())
+
+
+def next_booking(session: Session, patient_id: str, now: datetime) -> list[Appointment] | None:
+    """The client's soonest booking or series still to happen, from any clinician's calendar."""
+    return next(iter(upcoming_bookings(session, patient_id, now)), None)
+
+
+def readable_here(types: PostgresAppointmentTypeRepository, booked: list[Appointment]) -> bool:
+    """Whether this session can read the series' type, so its code and fee are real.
+
+    Types are each clinician's own under row security; another clinician's reads as missing.
+    """
+    first = booked[0]
+    return first.appointment_type_id is None or (
+        types.get(first.appointment_type_id, first.user_id) is not None
+    )
+
+
 def next_booking_quote(
     session: Session, patient_id: str, rate_cents: int | None, now: datetime, tz: tzinfo
 ) -> Quote | None:
-    """The quote for the client's soonest booking or series, from any clinician's calendar."""
-    series = _booked_by_series(session, [patient_id], now)
-    if not series:
+    """The quote for the client's soonest booking or series."""
+    booked = next_booking(session, patient_id, now)
+    if booked is None:
         return None
-    return _quote(
-        PostgresAppointmentTypeRepository(session), next(iter(series.values())), rate_cents, tz
-    )
+    return quote_booking(PostgresAppointmentTypeRepository(session), booked, rate_cents, tz)
 
 
 def draft_due_estimates(
@@ -349,7 +369,9 @@ def draft_due_estimates(
     by_patient: dict[str, list[tuple[Appointment, Quote]]] = {}
     for booked in _booked_by_series(session, patient_ids, now).values():
         first = booked[0]
-        quoted = _quote(types, booked, rates[first.patient_id], tz_for(first.user_id))
+        if not readable_here(types, booked):
+            continue  # the clinician who owns the type drafts it in their own run
+        quoted = quote_booking(types, booked, rates[first.patient_id], tz_for(first.user_id))
         if quoted is not None:
             by_patient.setdefault(first.patient_id, []).append((first, quoted))
     created: list[str] = []

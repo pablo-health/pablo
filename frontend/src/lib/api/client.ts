@@ -8,6 +8,7 @@
  */
 
 import { getClientAuthProvider } from "@/lib/auth/provider"
+import { PRACTICE_HOLD_PATH, PRACTICE_ON_HOLD } from "@/lib/practiceHold"
 import { BACKGROUND_REQUEST_HEADER, isBackgroundRequest } from "./backgroundRequests"
 import { apiErrorInterceptors } from "./client.extensions"
 import { forwardedClientHeaders } from "./clientForwarding"
@@ -118,6 +119,21 @@ function handleDashboardStepUp() {
   dashboardStepUpInFlight = true
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a plain module with no router, going to a server-gated page
   window.location.assign("/mfa-step-up")
+}
+
+let practiceHoldInFlight = false
+
+/**
+ * Send a member of a practice an operator has just put on hold to the notice.
+ *
+ * The dashboard layout catches a hold already in place; this catches one placed
+ * while a page is open, on any request. Re-entry guarded like the step-up.
+ */
+function handlePracticeHold() {
+  if (typeof window === "undefined" || practiceHoldInFlight) return
+  if ((window.location?.pathname ?? "") === PRACTICE_HOLD_PATH) return
+  practiceHoldInFlight = true
+  window.location.assign(PRACTICE_HOLD_PATH)
 }
 
 /**
@@ -573,6 +589,10 @@ export async function apiClient<T>(
       (fetchOptions.method ?? "GET").toUpperCase() === "GET"
     ) {
       handleDashboardStepUp()
+    }
+
+    if (errorCode === PRACTICE_ON_HOLD && !token) {
+      handlePracticeHold()
     }
 
     const apiError = new ApiError(errorCode, errorMessage, errorDetails, response.status)

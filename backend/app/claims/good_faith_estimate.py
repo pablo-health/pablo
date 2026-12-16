@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
@@ -33,6 +33,7 @@ from .service_codes import describe_service_code
 from .superbill import ProviderBlock, money, pairs_table, patient_rows, provider_rows, us_date
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from datetime import tzinfo
 
     from ..models.claims import PersonSnapshot
@@ -134,6 +135,26 @@ class Quote:
     @property
     def priced(self) -> bool:
         return self.line.unit_cents is not None
+
+
+def lines_total(lines: Iterable[EstimateLine]) -> int:
+    return sum(line.total_cents or 0 for line in lines)
+
+
+def provider_snapshot(block: ProviderBlock) -> dict[str, object]:
+    """The provider as stored on the estimate: everything but the TIN, plus a name and NPI."""
+    snapshot: dict[str, object] = {k: v for k, v in asdict(block).items() if k != "tax_id"}
+    snapshot["name"] = block.practice_name or block.clinician_name
+    snapshot["npi"] = block.practice_npi or block.clinician_npi
+    return snapshot
+
+
+#: The dispute line is $400 over; the warning comes at $300 so there is time to re-issue.
+OVER_BY_CENTS = 30_000
+
+
+def over_by_300(billed_cents: int, total_cents: int | None) -> bool:
+    return total_cents is not None and billed_cents >= total_cents + OVER_BY_CENTS
 
 
 def twelve_months_from(start: date) -> date:
@@ -242,7 +263,7 @@ class EstimateDocument:
 
     @property
     def total_cents(self) -> int:
-        return sum(line.total_cents or 0 for line in self.lines)
+        return lines_total(self.lines)
 
 
 def render_estimate_pdf(document: EstimateDocument) -> bytes:

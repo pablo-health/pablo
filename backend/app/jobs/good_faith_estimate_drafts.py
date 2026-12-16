@@ -4,9 +4,11 @@
 
 Once a day, for every active practice and each of its clinicians in their own tenant
 session: a self-pay client's booking with no estimate covering it gets a draft on the start
-of its due-by day (or at once when the practice has no fee for the service), which the
-clinician's Inbox then lists. Safe to run twice; see
-:func:`app.claims.good_faith_estimate_records.draft_due_estimates`.
+of its due-by day (or at once when the practice has no fee for the service), and an issued
+estimate the schedule or fee has moved away from, or whose period is ending, gets a
+re-issue draft. The clinician's Inbox lists both. Safe to run twice; see
+:func:`app.claims.good_faith_estimate_records.draft_due_estimates` and
+:func:`app.claims.good_faith_estimate_upkeep.reconcile_all`.
 
 Invoked from repo ``backend/``::
 
@@ -22,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from ..claims.fanout import practice_user_ids
 from ..claims.good_faith_estimate_records import draft_due_estimates
+from ..claims.good_faith_estimate_upkeep import reconcile_all
 from ..db import get_engine
 from ..db.migrate_tenants import list_active_practice_registry
 from ..db.tenant_session import tenant_db_session
@@ -42,7 +45,9 @@ def draft_for_clinician(schema: str, user_id: str, now: datetime) -> int:
     """One clinician's sweep in their own session; returns how many drafts it made."""
     with tenant_db_session(schema, user_id) as session:
         users = PostgresUserRepository(session)
-        created = draft_due_estimates(
+        # Re-issues first: one the sweep would also draft for a re-booking then holds it.
+        created = reconcile_all(session, now=now, tz=_practice_timezone(users, user_id))
+        created += draft_due_estimates(
             session, now=now, tz_for=lambda uid: _practice_timezone(users, uid)
         )
         session.commit()

@@ -43,7 +43,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from ..intake.items import (
-    DISPLAY_ONLY_ITEM_TYPES,
+    NEVER_REQUIRED_ITEM_TYPES,
     ConsentDocumentConfig,
     ItemConfigError,
     ItemDraft,
@@ -256,7 +256,7 @@ class IntakePacketService:
                 # has nothing to be true about. Normalised here rather than
                 # refused, because the editor does not offer the toggle and
                 # a stored true would only ever be an artifact.
-                "required": item.required and item.item_type not in DISPLAY_ONLY_ITEM_TYPES,
+                "required": item.required and item.item_type not in NEVER_REQUIRED_ITEM_TYPES,
                 # An empty box and an unwritten question are the same thing,
                 # so both store NULL. Otherwise a label the practice cleared
                 # would read as wording of zero characters at publish.

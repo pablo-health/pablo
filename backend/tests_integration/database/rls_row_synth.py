@@ -86,6 +86,8 @@ CHECK_OVERRIDES: dict[str, dict[str, object]] = {
     "llm_usage": {"period_yyyymm": "202611"},
     # ck_patient_charges_method_kind: a session charge carries a method
     "patient_charges": {"kind": "session", "method": "card"},
+    # ck_patient_intake_signatures_subject: an estimate signature names no document version
+    "patient_intake_signatures": {"subject_kind": "estimate"},
     # ck_patient_preferences_has_content
     "patient_preferences": {"text": "rls proof"},
     # ck_remittance_holds_line_reason: a line_balance hold names its line

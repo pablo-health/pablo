@@ -44,6 +44,11 @@ describe("DashboardLayout when the API refuses the session", () => {
     )
   })
 
+  it("sends a practice on hold to the notice", async () => {
+    refusedWith("PRACTICE_ON_HOLD", 403)
+    await expect(DashboardLayout({ children: null })).rejects.toThrow("NEXT_REDIRECT /on-hold")
+  })
+
   it("still sends any other refusal to sign in", async () => {
     refusedWith("FORBIDDEN", 403)
     await expect(DashboardLayout({ children: null })).rejects.toThrow("NEXT_REDIRECT /login")
