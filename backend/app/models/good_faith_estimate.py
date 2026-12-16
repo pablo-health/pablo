@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..claims.good_faith_estimate import EstimateLine, over_by_300
 
@@ -111,3 +111,33 @@ class UpdateGoodFaithEstimateRequest(BaseModel):
 class EstimateIncompleteResponse(BaseModel):
     message: str
     missing: list[str]
+
+
+class PacketEstimateResponse(BaseModel):
+    """The estimate page in the intake packet: what the client reads, and the digest they sign."""
+
+    item_id: str
+    client_name: str
+    client_date_of_birth: date | None
+    period_start: date
+    period_end: date
+    line_items: list[EstimateLineModel]
+    total_cents: int
+    provider: dict[str, str | None]
+    content_digest: str
+
+
+class SignPacketEstimateRequest(BaseModel):
+    """``content_digest`` is the one the page was shown with; a changed estimate is refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    signer_role: str = Field("patient", max_length=16)
+    typed_name: str = Field(max_length=160)
+    affirm: bool = False
+    content_digest: str = Field(min_length=64, max_length=64)
+
+
+class PacketEstimateSignedResponse(BaseModel):
+    signature_id: str
+    estimate: GoodFaithEstimateResponse

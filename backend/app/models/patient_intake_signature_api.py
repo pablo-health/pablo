@@ -53,7 +53,8 @@ class IntakeSignatureResponse(BaseModel):
     id: str
     assignment_id: str
     item_id: str
-    document_version_id: str
+    document_version_id: str | None
+    subject_kind: str = "document"
     document_digest: str
     signer_role: str
     signer_typed_name: str

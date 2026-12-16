@@ -226,11 +226,12 @@ class IntakeExportService:
         can be archived, and a signature still says what it was taken
         against.
         """
-        version_id = str(row["document_version_id"])
-        document = self._documents.get(version_id)
+        version_id = _optional_str(row.get("document_version_id"))
+        document = self._documents.get(version_id) if version_id else None
         statement_version = str(row["consent_statement_version"])
+        title = "Good Faith Estimate" if row.get("subject_kind") == "estimate" else None
         return ExportSignature(
-            document_title=None if document is None else str(document["title"]),
+            document_title=title if document is None else str(document["title"]),
             document_version=None if document is None else int(document["version"]),
             document_version_id=version_id,
             document_digest=str(row["document_digest"]),

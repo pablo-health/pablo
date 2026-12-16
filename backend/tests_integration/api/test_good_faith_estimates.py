@@ -144,7 +144,7 @@ def _book(
     clinician: str = _USER_ID,
 ) -> None:
     series = str(uuid.uuid4()) if weeks > 1 else None
-    slot = next(_MINUTES)
+    slot = next(_MINUTES) % 14  # hours 8 to 21; other modules book through this too
     arm_current_user_id(session, clinician)  # RLS lets a clinician write only their own bookings
     for i in range(weeks):
         start = _ny(on + timedelta(weeks=i), 8 + slot, 0)

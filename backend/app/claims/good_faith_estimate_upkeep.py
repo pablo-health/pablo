@@ -26,7 +26,7 @@ from ..repositories.postgres.appointment_type import PostgresAppointmentTypeRepo
 from ..repositories.postgres.patient_payment import PostgresPatientPaymentRepository
 from ..scheduling_engine.services.business_days import add_business_days, local_date
 from .good_faith_estimate import Quote, twelve_months_from
-from .good_faith_estimate_records import _booked_by_series, _quote, readable_here
+from .good_faith_estimate_records import _booked_by_series, quote_booking, readable_here
 
 if TYPE_CHECKING:
     from datetime import tzinfo
@@ -83,7 +83,7 @@ def _series(
         if not readable_here(types, usual):
             every = False
             continue
-        quoted = _quote(types, usual, rate_cents, tz)
+        quoted = quote_booking(types, usual, rate_cents, tz)
         if quoted is not None:
             key = _key(usual[0].user_id, usual[0].appointment_type_id)
             found.append(_Series(key, quoted, usual[0].recurrence_rule, usual[-1].start_at))

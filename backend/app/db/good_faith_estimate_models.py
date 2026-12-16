@@ -20,6 +20,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     text,
 )
@@ -63,6 +64,8 @@ class GoodFaithEstimateRow(Base):
             "period_end >= period_start AND period_end < period_start + 366",
             name="ck_good_faith_estimates_period",
         ),
+        # One signature delivers at most one estimate: a retried packet signing makes no second.
+        UniqueConstraint("signature_id", name="uq_good_faith_estimates_signature_id"),
         Index(
             "uq_good_faith_estimates_draft_key",
             "draft_key",
@@ -108,6 +111,8 @@ class GoodFaithEstimateRow(Base):
     provider: Mapped[dict | None] = mapped_column(JSONB)
     tax_id_encrypted: Mapped[str | None] = mapped_column(Text)
     total_cents: Mapped[int | None] = mapped_column(Integer)
+    # sha256 of what a packet signer was shown; equals the signature's ``document_digest``.
+    content_digest: Mapped[str | None] = mapped_column(String(64))
     issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     issued_by: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
     pdf_key: Mapped[str | None] = mapped_column(Text)
