@@ -47,10 +47,10 @@ def pg_session(engine: Engine) -> Iterator[Session]:
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     session = factory()
     # booking_links, practice_booking_buttons, practice_holds, practice_invites and
-    # practice_members reference practices, so practices can no longer be truncated alone. Each table is named
-    # explicitly rather than using CASCADE: this stays an exact list of what the fixture resets, and
-    # a future FK to practices fails loudly here instead of silently widening
-    # the wipe. (Same multi-table form as the suite conftest.)
+    # practice_members reference practices, so practices can no longer be truncated alone.
+    # Each table is named explicitly rather than using CASCADE: this stays an exact list of
+    # what the fixture resets, and a future FK to practices fails loudly here instead of
+    # silently widening the wipe. (Same multi-table form as the suite conftest.)
     session.execute(
         text(
             "TRUNCATE TABLE platform.practice_booking_buttons, platform.booking_links,"
