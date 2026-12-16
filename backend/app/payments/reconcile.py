@@ -241,6 +241,9 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
         unrefunds = prior_status == "refunded" and new_status == "part_refunded"
         if prior_status not in allowed or reopens or unrefunds:
             return ChargeApply(ChargeOutcome.STALE)
+        if prior_status == "disputed" and new_status == "part_refunded":
+            # The dispute is still open and its close moves only from ``disputed``.
+            new_status, status_detail = prior_status, prior_detail
 
         updated = conn.execute(
             text(

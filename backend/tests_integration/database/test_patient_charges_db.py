@@ -768,6 +768,33 @@ class TestPartialRefunds:
         assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "stale"
         assert self._row(engine, tenant_schema, pi) == ("refunded", 15000)
 
+    def test_a_part_refund_mid_dispute_leaves_the_dispute_open(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        refunded_client: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A refund delivered after the dispute it predates; the lost close still lands."""
+        from app.payments import reconcile
+        from app.payments.processor import PaymentEventKind
+
+        monkeypatch.setattr(reconcile, "get_engine", lambda: engine)
+        pi = self._paid_charge(engine, tenant_schema, refunded_client)
+
+        opened = self._event(
+            tenant_schema, pi, PaymentEventKind.DISPUTE_OPENED, "disputed", "fraudulent"
+        )
+        assert opened == "applied"
+        assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "applied"
+        assert self._row(engine, tenant_schema, pi) == ("disputed", 3000)
+
+        closed = self._event(
+            tenant_schema, pi, PaymentEventKind.DISPUTE_CLOSED, "dispute_lost", "lost"
+        )
+        assert closed == "applied"
+        assert self._row(engine, tenant_schema, pi) == ("dispute_lost", 3000)
+
     def test_a_late_smaller_part_does_not_shrink_the_refund(
         self,
         engine: Engine,
