@@ -36,10 +36,9 @@ def upgrade() -> None:
     op.add_column(_TABLE, sa.Column("acknowledged_at", _TS), if_not_exists=True)
     op.add_column(_TABLE, sa.Column("schedule_basis", JSONB()), if_not_exists=True)
     op.add_column(_TABLE, sa.Column("renewal_opened_at", _TS), if_not_exists=True)
-    op.execute(
-        "ALTER TABLE good_faith_estimates DROP CONSTRAINT IF EXISTS "
-        "ck_good_faith_estimates_delivered_via"
-    )
+    # Drop-then-add: a schema built from the template already has both CHECKs.
+    for name in ("ck_good_faith_estimates_delivered_via", "ck_good_faith_estimates_reissue_reason"):
+        op.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT IF EXISTS {name}")
     op.create_check_constraint(
         "ck_good_faith_estimates_delivered_via",
         _TABLE,
