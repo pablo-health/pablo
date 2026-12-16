@@ -301,7 +301,7 @@ def _carried(live: list[GoodFaithEstimateRow], quoted: Quote, others: list[Quote
     ]
 
 
-def _quote(
+def quote_booking(
     types: PostgresAppointmentTypeRepository,
     booked: list[Appointment],
     rate_cents: int | None,
@@ -314,16 +314,19 @@ def _quote(
     return quote(booked, kind, resolve_rate_cents(rate_cents, kind), tz)
 
 
+def next_booking(session: Session, patient_id: str, now: datetime) -> list[Appointment] | None:
+    """The client's soonest booking or series still to happen, from any clinician's calendar."""
+    return next(iter(_booked_by_series(session, [patient_id], now).values()), None)
+
+
 def next_booking_quote(
     session: Session, patient_id: str, rate_cents: int | None, now: datetime, tz: tzinfo
 ) -> Quote | None:
-    """The quote for the client's soonest booking or series, from any clinician's calendar."""
-    series = _booked_by_series(session, [patient_id], now)
-    if not series:
+    """The quote for the client's soonest booking or series."""
+    booked = next_booking(session, patient_id, now)
+    if booked is None:
         return None
-    return _quote(
-        PostgresAppointmentTypeRepository(session), next(iter(series.values())), rate_cents, tz
-    )
+    return quote_booking(PostgresAppointmentTypeRepository(session), booked, rate_cents, tz)
 
 
 def draft_due_estimates(
@@ -349,7 +352,7 @@ def draft_due_estimates(
     by_patient: dict[str, list[tuple[Appointment, Quote]]] = {}
     for booked in _booked_by_series(session, patient_ids, now).values():
         first = booked[0]
-        quoted = _quote(types, booked, rates[first.patient_id], tz_for(first.user_id))
+        quoted = quote_booking(types, booked, rates[first.patient_id], tz_for(first.user_id))
         if quoted is not None:
             by_patient.setdefault(first.patient_id, []).append((first, quoted))
     created: list[str] = []

@@ -80,6 +80,8 @@ from ..claims.eligibility import (
     IntakeEligibilityCheck,
     get_intake_eligibility_check,
 )
+from ..claims.good_faith_estimate_packet import record_payment_answer
+from ..db import get_db_session
 from ..intake.answers import AnswerError
 from ..intake.consent_statement import consent_statement
 from ..intake.export import item_heading
@@ -147,17 +149,11 @@ from ..services.patient_intake_assignment_service import (
     event_item_ids,
 )
 from ..services.patient_intake_signature_service import (
-    AlreadySignedError,
     IntakeSignatureService,
-    NotAffirmedError,
-    NotASignableItemError,
-    SignerRoleNotAskedError,
     SigningRequest,
-    StaleDocumentVersionError,
-    TypedNameError,
-    UnsignableDocumentError,
 )
 from ..utcnow import utc_now
+from .intake_signing_errors import SIGNING_REFUSALS, signing_refused
 from .patient_intake import get_intake_outcome_measure_service
 
 if TYPE_CHECKING:
@@ -473,6 +469,9 @@ def save_my_answer(
         # the answer — safe to hand back to whoever is reading the form.
         raise UnprocessableEntityError(str(exc), {"item_id": item_id}) from exc
 
+    if _item_type(service, assignment, item_id) == "payment_method":
+        record_payment_answer(get_db_session(), patient.patient_id, body.value)
+
     if worth_auditing:
         # Which question was answered, and not a word of the answer. One
         # row per visit rather than per save: see the service for the
@@ -583,39 +582,8 @@ def sign_my_consent_document(
                 user_agent=user_agent,
             )
         )
-    except NotASignableItemError as exc:
-        raise NotFoundError("Document not found", {"item_id": body.item_id}) from exc
-    except NotAffirmedError as exc:
-        raise UnprocessableEntityError(
-            "Tick the box to confirm this is your signature.", {"item_id": body.item_id}
-        ) from exc
-    except TypedNameError as exc:
-        raise UnprocessableEntityError(
-            "Type your name to sign this.", {"item_id": body.item_id}
-        ) from exc
-    except SignerRoleNotAskedError as exc:
-        raise UnprocessableEntityError(
-            "This document does not ask for that signature.", {"item_id": body.item_id}
-        ) from exc
-    except AlreadySignedError as exc:
-        raise ConflictError("This has already been signed.", {"item_id": body.item_id}) from exc
-    except StaleDocumentVersionError as exc:
-        raise ConflictError(
-            "There is a newer version of this document to read and sign.",
-            {"item_id": body.item_id},
-        ) from exc
-    except UnsignableDocumentError as exc:
-        # A form published pointing at a draft, a missing version, or text
-        # whose digest no longer matches. Nothing the patient did, and
-        # nothing they can fix — so it says who can.
-        raise ConflictError(
-            "This document isn't ready to sign. Your practice can sort this out.",
-            {"item_id": body.item_id},
-        ) from exc
-    except AssignmentClosedError as exc:
-        raise ConflictError(
-            "This form is no longer open for changes.", {"assignment_id": assignment_id}
-        ) from exc
+    except SIGNING_REFUSALS as exc:
+        raise signing_refused(exc, assignment_id, body.item_id) from exc
 
     # Which text was signed and in what role. Never the name that was typed.
     audit.log_patient_principal_action(
@@ -644,7 +612,8 @@ def _signature_response(signature: Row) -> IntakeSignatureResponse:
         id=str(signature["id"]),
         assignment_id=str(signature["assignment_id"]),
         item_id=str(signature["item_id"]),
-        document_version_id=str(signature["document_version_id"]),
+        document_version_id=_optional_str(signature.get("document_version_id")),
+        subject_kind=str(signature.get("subject_kind") or "document"),
         document_digest=str(signature["document_digest"]),
         signer_role=str(signature["signer_role"]),
         signer_typed_name=str(signature["signer_typed_name"]),
@@ -767,6 +736,17 @@ def _correction_response(
         note=_optional_str(correction.get("note_to_patient")),
         item_ids=event_item_ids(correction),
         outstanding=service.outstanding_corrections(assignment, patient_id, correction),
+    )
+
+
+def _item_type(service: IntakeAssignmentService, assignment: Row, item_id: str) -> str | None:
+    return next(
+        (
+            str(row["item_type"])
+            for row in service.items(str(assignment["version_id"]))
+            if str(row["id"]) == item_id
+        ),
+        None,
     )
 
 

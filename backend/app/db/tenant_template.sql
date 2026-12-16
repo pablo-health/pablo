@@ -819,6 +819,7 @@ CREATE TABLE __TENANT_SCHEMA__.good_faith_estimates (
     created_by uuid,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
+    content_digest character varying(64),
     CONSTRAINT ck_good_faith_estimates_delivered_via CHECK (((delivered_via IS NULL) OR ((delivered_via)::text = ANY ((ARRAY['packet_signature'::character varying, 'clinician'::character varying])::text[])))),
     CONSTRAINT ck_good_faith_estimates_period CHECK (((period_end >= period_start) AND (period_end < (period_start + 366)))),
     CONSTRAINT ck_good_faith_estimates_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'issued'::character varying, 'superseded'::character varying, 'void'::character varying])::text[]))),
@@ -1104,7 +1105,7 @@ CREATE TABLE __TENANT_SCHEMA__.intake_item_definitions (
     resign_on_new_version boolean DEFAULT false NOT NULL,
     label character varying(300),
     help_text text,
-    CONSTRAINT ck_intake_item_definitions_type CHECK (((item_type)::text = ANY ((ARRAY['section'::character varying, 'instructions'::character varying, 'demographics'::character varying, 'reason'::character varying, 'free_text'::character varying, 'single_choice'::character varying, 'multi_choice'::character varying, 'yes_no'::character varying, 'scale'::character varying, 'number'::character varying, 'date'::character varying, 'instrument'::character varying, 'emergency_contact'::character varying, 'guardian'::character varying, 'consent_document'::character varying, 'insurance_card'::character varying, 'document_request'::character varying])::text[])))
+    CONSTRAINT ck_intake_item_definitions_type CHECK (((item_type)::text = ANY ((ARRAY['section'::character varying, 'instructions'::character varying, 'demographics'::character varying, 'reason'::character varying, 'free_text'::character varying, 'single_choice'::character varying, 'multi_choice'::character varying, 'yes_no'::character varying, 'scale'::character varying, 'number'::character varying, 'date'::character varying, 'instrument'::character varying, 'emergency_contact'::character varying, 'guardian'::character varying, 'consent_document'::character varying, 'insurance_card'::character varying, 'document_request'::character varying, 'payment_method'::character varying, 'good_faith_estimate'::character varying])::text[])))
 );
 
 
@@ -1448,7 +1449,7 @@ CREATE TABLE __TENANT_SCHEMA__.patient_intake_signatures (
     assignment_id uuid NOT NULL,
     patient_id uuid NOT NULL,
     item_id uuid NOT NULL,
-    document_version_id uuid NOT NULL,
+    document_version_id uuid,
     document_digest character varying(64) NOT NULL,
     signer_role character varying(16) NOT NULL,
     signer_typed_name character varying(160) NOT NULL,
@@ -1461,7 +1462,10 @@ CREATE TABLE __TENANT_SCHEMA__.patient_intake_signatures (
     evidence_digest character varying(64) NOT NULL,
     superseded_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL,
-    CONSTRAINT ck_patient_intake_signatures_role CHECK (((signer_role)::text = ANY ((ARRAY['patient'::character varying, 'guardian'::character varying])::text[])))
+    subject_kind character varying(16) DEFAULT 'document'::character varying NOT NULL,
+    CONSTRAINT ck_patient_intake_signatures_role CHECK (((signer_role)::text = ANY ((ARRAY['patient'::character varying, 'guardian'::character varying])::text[]))),
+    CONSTRAINT ck_patient_intake_signatures_subject CHECK ((((subject_kind)::text = 'document'::text) = (document_version_id IS NOT NULL))),
+    CONSTRAINT ck_patient_intake_signatures_subject_kind CHECK (((subject_kind)::text = ANY ((ARRAY['document'::character varying, 'estimate'::character varying])::text[])))
 );
 
 
@@ -2752,6 +2756,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.eligibility_refresh_passes
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.external_calendar_events
     ADD CONSTRAINT uq_external_calendar_events_event UNIQUE (user_id, source, source_event_id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.good_faith_estimates
+    ADD CONSTRAINT uq_good_faith_estimates_signature_id UNIQUE (signature_id);
 
 
 

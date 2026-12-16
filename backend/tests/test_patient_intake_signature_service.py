@@ -567,3 +567,109 @@ class TestSigningAnswersTheQuestion:
 
         live = service.live_for_assignment(str(assignment["id"]), _PATIENT)
         assert [row["signer_role"] for row in live] == ["patient", "guardian"]
+
+
+# ---------------------------------------------------------------------------
+# The estimate page
+# ---------------------------------------------------------------------------
+
+_ESTIMATE_DIGEST = "e" * 64
+
+
+def _form_with_estimate(packet_service: IntakePacketService) -> str:
+    template = packet_service.create_template("Self-pay", _CLINICIAN)
+    version_id = str(packet_service.list_versions(str(template["id"]))[0]["id"])
+    packet_service.replace_items(
+        version_id,
+        [
+            ItemDraft(key="pay", item_type="payment_method"),
+            ItemDraft(key="estimate", item_type="good_faith_estimate", required=True),
+        ],
+    )
+    packet_service.publish(version_id, _CLINICIAN)
+    return version_id
+
+
+def _item(assignment_service: IntakeAssignmentService, version_id: str, item_type: str) -> str:
+    return next(
+        str(row["id"])
+        for row in assignment_service.items(version_id)
+        if row["item_type"] == item_type
+    )
+
+
+class TestTheEstimatePage:
+    def test_publishing_never_requires_the_estimate_page(
+        self, packet_service: IntakePacketService, assignment_service: IntakeAssignmentService
+    ) -> None:
+        """It is shown only when an estimate applies, so it cannot hold a form up."""
+        version_id = _form_with_estimate(packet_service)
+        required = {row["key"]: row["required"] for row in assignment_service.items(version_id)}
+        assert required == {"pay": True, "estimate": False}
+
+    def test_signing_records_the_estimate_digest_and_answers_the_item(
+        self,
+        service: IntakeSignatureService,
+        packet_service: IntakePacketService,
+        assignment_service: IntakeAssignmentService,
+    ) -> None:
+        version_id = _form_with_estimate(packet_service)
+        assignment = _assigned(assignment_service, version_id)
+        item_id = _item(assignment_service, version_id, "good_faith_estimate")
+
+        signature = service.sign_estimate(_request(assignment, item_id), _ESTIMATE_DIGEST)
+
+        assert signature["document_version_id"] is None
+        assert signature["subject_kind"] == "estimate"
+        assert signature["document_digest"] == _ESTIMATE_DIGEST
+        assert signature["evidence_digest"] == evidence_digest(signature)
+        answer = assignment_service.answers(str(assignment["id"]), _PATIENT)[item_id]
+        assert answer == {"signed": True, "signature_id": signature["id"]}
+        assert service.live_for_item(assignment, _PATIENT, item_id) == signature
+
+    def test_one_signature_settles_the_page_whoever_gives_it(
+        self,
+        service: IntakeSignatureService,
+        packet_service: IntakePacketService,
+        assignment_service: IntakeAssignmentService,
+    ) -> None:
+        version_id = _form_with_estimate(packet_service)
+        assignment = _assigned(assignment_service, version_id)
+        item_id = _item(assignment_service, version_id, "good_faith_estimate")
+        service.sign_estimate(_request(assignment, item_id), _ESTIMATE_DIGEST)
+        with pytest.raises(AlreadySignedError):
+            service.sign_estimate(
+                _request(assignment, item_id, signer_role="guardian"), _ESTIMATE_DIGEST
+            )
+
+    def test_only_an_estimate_item_takes_an_estimate_signature(
+        self,
+        service: IntakeSignatureService,
+        packet_service: IntakePacketService,
+        assignment_service: IntakeAssignmentService,
+    ) -> None:
+        version_id = _form_with_estimate(packet_service)
+        assignment = _assigned(assignment_service, version_id)
+        other = _item(assignment_service, version_id, "payment_method")
+        with pytest.raises(NotASignableItemError):
+            service.sign_estimate(_request(assignment, other), _ESTIMATE_DIGEST)
+        with pytest.raises(NotASignableItemError):
+            service.sign_estimate(_request(assignment, "not-on-this-form"), _ESTIMATE_DIGEST)
+
+    def test_the_signer_rules_apply_to_the_estimate_too(
+        self,
+        service: IntakeSignatureService,
+        packet_service: IntakePacketService,
+        assignment_service: IntakeAssignmentService,
+    ) -> None:
+        version_id = _form_with_estimate(packet_service)
+        assignment = _assigned(assignment_service, version_id)
+        item_id = _item(assignment_service, version_id, "good_faith_estimate")
+        with pytest.raises(NotAffirmedError):
+            service.sign_estimate(_request(assignment, item_id, affirmed=False), _ESTIMATE_DIGEST)
+        with pytest.raises(TypedNameError):
+            service.sign_estimate(_request(assignment, item_id, typed_name="  "), _ESTIMATE_DIGEST)
+        closed = {**assignment, "status": "submitted"}
+        with pytest.raises(AssignmentClosedError):
+            service.sign_estimate(_request(closed, item_id), _ESTIMATE_DIGEST)
+        assert service.live_for_item(assignment, _PATIENT, item_id) is None

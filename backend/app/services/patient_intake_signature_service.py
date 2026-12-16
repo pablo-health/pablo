@@ -169,21 +169,7 @@ class IntakeSignatureService:
         Raises the errors above; the route turns each into a status code.
         """
         assignment_id = str(request.assignment["id"])
-        if str(request.assignment["status"]) not in WRITABLE_STATUSES:
-            raise AssignmentClosedError(assignment_id)
-
-        if not request.affirmed:
-            raise NotAffirmedError(request.item_id)
-
-        typed_name = request.typed_name.strip()
-        if not typed_name:
-            raise TypedNameError(request.item_id)
-        if len(typed_name) > TYPED_NAME_MAX_LEN:
-            raise TypedNameError(request.item_id)
-
-        if request.signer_role not in SIGNER_ROLES:
-            raise SignerRoleNotAskedError(request.signer_role)
-
+        typed_name = _checked_signer(request)
         item = self._consent_item(request.assignment, request.item_id)
         document = self._pinned_document(item.config)
 
@@ -203,45 +189,68 @@ class IntakeSignatureService:
             raise AlreadySignedError(request.signer_role)
 
         now = utc_now()
-        row: dict[str, object] = {
-            "id": str(uuid.uuid4()),
-            "assignment_id": assignment_id,
-            "patient_id": request.patient_id,
-            "item_id": request.item_id,
-            "document_version_id": str(document["id"]),
-            "document_digest": str(document["digest"]),
-            "signer_role": request.signer_role,
-            "signer_typed_name": typed_name,
-            "consent_statement_version": CURRENT_CONSENT_STATEMENT_VERSION,
-            "signed_at": now,
-            "auth_strength": request.auth_strength,
-            "session_id": request.session_id,
-            "ip": request.ip,
-            "user_agent": request.user_agent,
-            "created_at": now,
-            "superseded_at": None,
-        }
-        # Taken over the row as it will be stored, so the value written here
-        # and the value an audit recomputes from the stored columns are the
-        # same computation over the same fields.
-        row["evidence_digest"] = evidence_digest(row)
-
-        try:
-            stored = self._signatures.add(row)
-        except SignatureExistsError as exc:
-            # Lost a race with another request for the same item. The caller
-            # cannot tell this from the check above, which is correct: both
-            # mean somebody already signed.
-            raise AlreadySignedError(request.signer_role) from exc
-
+        stored = self._add(
+            _signature_row(request, typed_name, str(document["id"]), str(document["digest"]), now)
+        )
         self._answer_item(request, roles, str(stored["id"]), now)
         return stored
+
+    def sign_estimate(self, request: SigningRequest, content_digest: str) -> dict[str, object]:
+        """Record a signature on the packet's estimate page and answer the item.
+
+        ``content_digest`` names the estimate shown; the caller has checked it against the one
+        it regenerated. Any one signer settles the page: an estimate is delivered once.
+        """
+        typed_name = _checked_signer(request)
+        if self.live_for_item(request.assignment, request.patient_id, request.item_id):
+            raise AlreadySignedError(request.signer_role)
+        item = self._item_row(request.assignment, request.item_id)
+        if item is None or item["item_type"] != "good_faith_estimate":
+            raise NotASignableItemError(request.item_id)
+        now = utc_now()
+        stored = self._add(_signature_row(request, typed_name, None, content_digest, now))
+        self._answer_item(request, [request.signer_role], str(stored["id"]), now)
+        return stored
+
+    def live_for_item(
+        self, assignment: dict[str, object], patient_id: str, item_id: str
+    ) -> dict[str, object] | None:
+        """The first live signature on one item of the patient's own form, if any."""
+        return next(
+            (
+                row
+                for row in self._signatures.list_live_for_assignment(
+                    str(assignment["id"]), patient_id
+                )
+                if str(row["item_id"]) == item_id
+            ),
+            None,
+        )
+
+    def _add(self, row: dict[str, object]) -> dict[str, object]:
+        try:
+            return self._signatures.add(row)
+        except SignatureExistsError as exc:
+            # Lost a race with another request for the same item. The caller
+            # cannot tell this from the check before it, which is correct: both
+            # mean somebody already signed.
+            raise AlreadySignedError(str(row["signer_role"])) from exc
 
     def live_for_assignment(self, assignment_id: str, patient_id: str) -> list[dict[str, object]]:
         """The calling patient's signatures on one of their own forms."""
         return self._signatures.list_live_for_assignment(assignment_id, patient_id)
 
     # --- the checks, one method each ---
+
+    def _item_row(self, assignment: dict[str, object], item_id: str) -> dict[str, object] | None:
+        return next(
+            (
+                item
+                for item in self._packets.list_items(str(assignment["version_id"]))
+                if str(item["id"]) == item_id
+            ),
+            None,
+        )
 
     def _consent_item(self, assignment: dict[str, object], item_id: str) -> _ConsentItem:
         """The item, iff it is a document to sign on this form.
@@ -258,14 +267,7 @@ class IntakeSignatureService:
         be asked for with a re-signature rule on one form and without one on
         another.
         """
-        row = next(
-            (
-                item
-                for item in self._packets.list_items(str(assignment["version_id"]))
-                if str(item["id"]) == item_id
-            ),
-            None,
-        )
+        row = self._item_row(assignment, item_id)
         if row is None:
             raise NotASignableItemError(item_id)
         try:
@@ -340,6 +342,51 @@ class IntakeSignatureService:
             }
         )
         self._assignments.record_save(assignment_id, request.patient_id, now)
+
+
+def _checked_signer(request: SigningRequest) -> str:
+    """The typed name, once the form is open and the signer has said everything asked."""
+    if str(request.assignment["status"]) not in WRITABLE_STATUSES:
+        raise AssignmentClosedError(str(request.assignment["id"]))
+    if not request.affirmed:
+        raise NotAffirmedError(request.item_id)
+    typed_name = request.typed_name.strip()
+    if not typed_name or len(typed_name) > TYPED_NAME_MAX_LEN:
+        raise TypedNameError(request.item_id)
+    if request.signer_role not in SIGNER_ROLES:
+        raise SignerRoleNotAskedError(request.signer_role)
+    return typed_name
+
+
+def _signature_row(
+    request: SigningRequest,
+    typed_name: str,
+    document_version_id: str | None,
+    document_digest: str,
+    now: datetime,
+) -> dict[str, object]:
+    """The row as it will be stored, its evidence digest taken over the same fields."""
+    row: dict[str, object] = {
+        "id": str(uuid.uuid4()),
+        "assignment_id": str(request.assignment["id"]),
+        "patient_id": request.patient_id,
+        "item_id": request.item_id,
+        "document_version_id": document_version_id,
+        "subject_kind": "document" if document_version_id else "estimate",
+        "document_digest": document_digest,
+        "signer_role": request.signer_role,
+        "signer_typed_name": typed_name,
+        "consent_statement_version": CURRENT_CONSENT_STATEMENT_VERSION,
+        "signed_at": now,
+        "auth_strength": request.auth_strength,
+        "session_id": request.session_id,
+        "ip": request.ip,
+        "user_agent": request.user_agent,
+        "created_at": now,
+        "superseded_at": None,
+    }
+    row["evidence_digest"] = evidence_digest(row)
+    return row
 
 
 def _roles_of(document: dict[str, object]) -> list[str]:

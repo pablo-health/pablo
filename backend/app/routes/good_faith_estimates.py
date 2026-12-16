@@ -9,7 +9,6 @@ Audit payloads and logs carry ids and dates, never a name or an amount.
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from operator import attrgetter
 from typing import TYPE_CHECKING, Annotated
 
@@ -23,6 +22,7 @@ from ..claims.good_faith_estimate import (
     EstimateDocument,
     due_by_at_scheduling,
     due_by_on_request,
+    provider_snapshot,
     render_estimate_pdf,
     twelve_months_from,
     valid_diagnosis_code,
@@ -537,14 +537,6 @@ def download_my_estimate(
 # ---------------------------------------------------------------------------
 # Rendering
 # ---------------------------------------------------------------------------
-
-
-def provider_snapshot(block: ProviderBlock) -> dict[str, object]:
-    """The provider as stored on the estimate: everything but the TIN, plus a name and NPI."""
-    snapshot: dict[str, object] = {k: v for k, v in asdict(block).items() if k != "tax_id"}
-    snapshot["name"] = block.practice_name or block.clinician_name
-    snapshot["npi"] = block.practice_npi or block.clinician_npi
-    return snapshot
 
 
 def _rendering_clinician(

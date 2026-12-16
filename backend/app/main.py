@@ -115,6 +115,7 @@ from .routes import (
     patient_import_origin,
     patient_intake,
     patient_intake_assignments,
+    patient_intake_estimates,
     patient_intake_export,
     patient_intake_review,
     patient_messages,
@@ -622,6 +623,9 @@ app.include_router(
     patient_intake_assignments.router, dependencies=[Depends(require_portal_module("intake"))]
 )
 app.include_router(patient_intake_assignments.clinician_router)
+app.include_router(
+    patient_intake_estimates.router, dependencies=[Depends(require_portal_module("intake"))]
+)
 # Reading a form that came back and answering it: corrections, acceptance,
 # and a value entered for somebody in the room. Clinician-only, so it is
 # unconditional for the same reason the read beside it is.
