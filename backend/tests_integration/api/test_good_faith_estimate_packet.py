@@ -20,6 +20,7 @@ from app.api_errors import register_exception_handlers
 from app.auth.patient_context import AuthStrength, PatientContext, get_patient_context
 from app.claims import good_faith_estimate_records as records
 from app.db import arm_current_patient_id, arm_current_user_id, set_tenant_schema
+from app.db.good_faith_estimate_models import GoodFaithEstimateRow
 from app.db.models import (
     AppointmentTypeRow,
     IntakeItemDefinitionRow,
@@ -55,6 +56,7 @@ from tests_integration.api.test_good_faith_estimates import (
     _USER,
     _USER_ID,
     _book,
+    _issue,
     _ny,
     _patient,
     _printed,
@@ -240,6 +242,135 @@ def test_a_self_pay_answer_offers_the_estimate_and_signing_issues_it_once(
 
     arm_current_user_id(db, _USER_ID)
     assert _sweep(db, _ny(date(2027, 3, 2))) == []  # the deadline job leaves a signed client be
+
+
+def _sign_shown(db: Session, api: dict[str, Any], patient: str) -> dict[str, Any]:
+    assignment, _pay, page = _packet(db, patient)
+    _as_patient(db, api, patient)
+    item = f"/api/patient/intake/assignments/{assignment}/items/{page}"
+    shown = api["client"].get(f"{item}/estimate").json()
+    assert _sign(api, item, shown["content_digest"]).status_code == 201
+    arm_current_user_id(db, _USER_ID)
+    return shown
+
+
+def _held(db: Session, patient: str) -> list[tuple[str, str, list[str]]]:
+    return sorted(
+        (r.status, r.delivered_via, [line["service_code"] for line in r.line_items])
+        for r in records.list_for_patient(db, patient)
+    )
+
+
+def test_signing_quotes_again_what_an_issued_estimate_it_supersedes_held(
+    db: Session, api: dict[str, Any]
+) -> None:
+    patient = _patient(db)
+    _book(db, patient, _type(db, fee=20000, cpt="90847", name="Family"), date(2027, 3, 24), weeks=2)
+    [draft_id] = _sweep(db, _ny(date(2027, 3, 4)))
+    _issue(db, db.get(GoodFaithEstimateRow, draft_id), _ny(date(2027, 3, 4), 12))
+    _book(db, patient, _type(db), date(2027, 3, 8), weeks=3)
+
+    shown = _sign_shown(db, api, patient)
+    assert [(ln["service_code"], ln["quantity"]) for ln in shown["line_items"]] == [
+        ("90837", 53),
+        ("90847", 53),  # a weekly rule is projected over the 12 months, as the job does
+    ]
+    assert _held(db, patient) == [
+        ("issued", "packet_signature", ["90837", "90847"]),
+        ("superseded", "clinician", ["90847"]),
+    ]
+    assert _sweep(db, _ny(date(2027, 3, 12))) == []
+    assert _sweep(db, _ny(date(2027, 3, 20))) == []
+
+
+def test_an_intake_visit_then_weekly_sessions_are_both_on_the_signed_estimate(
+    db: Session, api: dict[str, Any]
+) -> None:
+    patient = _patient(db)
+    _book(db, patient, _type(db, fee=20000, cpt="90791", name="Intake"), date(2027, 3, 8))
+    _book(db, patient, _type(db), date(2027, 3, 15), weeks=3)
+
+    shown = _sign_shown(db, api, patient)
+    assert (shown["period_start"], shown["period_end"]) == ("2027-03-08", "2028-03-07")
+    assert [(ln["service_code"], ln["quantity"]) for ln in shown["line_items"]] == [
+        ("90791", 1),
+        ("90837", 53),
+    ]
+    assert shown["total_cents"] == 20000 + 15000 * 53
+    assert _sweep(db, _ny(date(2027, 3, 12))) == []
+
+
+def test_a_booking_with_no_fee_takes_the_page_away_from_the_whole_estimate(
+    db: Session, api: dict[str, Any]
+) -> None:
+    patient = _patient(db)
+    _book(db, patient, _type(db), date(2027, 3, 8), weeks=3)
+    _book(db, patient, _type(db, fee=None, cpt="90847", name="Family"), date(2027, 3, 24))
+    assignment, _pay, page = _packet(db, patient)
+    _as_patient(db, api, patient)
+    item = f"/api/patient/intake/assignments/{assignment}/items/{page}"
+    assert api["client"].get(f"{item}/estimate").status_code == 404
+
+
+def test_a_booking_past_the_12_months_is_left_for_a_later_estimate(
+    db: Session, api: dict[str, Any]
+) -> None:
+    patient = _patient(db)
+    _book(db, patient, _type(db), date(2027, 3, 8))
+    _book(db, patient, _type(db, fee=None, cpt="90847", name="Family"), date(2028, 3, 9))
+    shown = _sign_shown(db, api, patient)
+    assert [ln["service_code"] for ln in shown["line_items"]] == ["90837"]
+
+
+def test_the_patient_session_gets_its_own_identity_back_after_the_page(
+    db: Session, api: dict[str, Any]
+) -> None:
+    patient = _patient(db)
+    _book(db, patient, _type(db), date(2027, 3, 8), weeks=3)
+    assignment, _pay, page = _packet(db, patient)
+    _as_patient(db, api, patient)
+    item = f"/api/patient/intake/assignments/{assignment}/items/{page}"
+
+    def borrowed() -> object:
+        return db.execute(text("SELECT current_setting('app.current_user_id', true)")).scalar()
+
+    assert borrowed() in ("", None)
+    shown = api["client"].get(f"{item}/estimate").json()
+    assert borrowed() in ("", None)
+    assert _sign(api, item, shown["content_digest"]).status_code == 201
+    assert borrowed() in ("", None)
+
+
+def test_a_choice_question_with_a_self_pay_option_leaves_the_flag_alone(
+    db: Session, api: dict[str, Any]
+) -> None:
+    patient = _patient(db, pays=None)
+    assignment, _pay, _page = _packet(db, patient)
+    choice = str(uuid.uuid4())
+    db.add(
+        IntakeItemDefinitionRow(
+            id=choice,
+            version_id=db.get(PatientIntakeAssignmentRow, assignment).version_id,
+            key="how",
+            position=3,
+            item_type="single_choice",
+            required=False,
+            config={
+                "options": [
+                    {"key": "self_pay", "label": "Out of pocket"},
+                    {"key": "other", "label": "Other"},
+                ]
+            },
+        )
+    )
+    db.flush()
+    _as_patient(db, api, patient)
+    saved = api["client"].put(
+        f"/api/patient/intake/assignments/{assignment}/items/{choice}",
+        json={"value": {"key": "self_pay"}},
+    )
+    assert saved.status_code == 200, saved.text
+    assert db.get(PatientRow, patient).pays_without_insurance is None
 
 
 def test_a_fee_changed_after_the_page_was_read_is_refused_and_stores_nothing(

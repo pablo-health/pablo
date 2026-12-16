@@ -48,7 +48,6 @@ from .claims import _practice_timezone
 from .good_faith_estimates import get_estimate_bucket, get_estimate_storage
 from .intake_signing_errors import SIGNING_REFUSALS, signing_refused
 from .patient_intake_assignments import (
-    _item_type,
     _own_assignment,
     get_patient_intake_assignment_service,
     get_patient_intake_signature_service,
@@ -78,7 +77,8 @@ _NO_ESTIMATE = "There is no estimate to sign here."
 
 def _estimate_item(service: IntakeAssignmentService, assignment: Row, item_id: str) -> None:
     """404 unless ``item_id`` is an estimate page on this form."""
-    if _item_type(service, assignment, item_id) != "good_faith_estimate":
+    item = service.item(str(assignment["version_id"]), item_id)
+    if item is None or item["item_type"] != "good_faith_estimate":
         raise NotFoundError(_NO_ESTIMATE, {"item_id": item_id})
 
 
@@ -97,8 +97,8 @@ def _view(item_id: str, estimate: PacketEstimate) -> PacketEstimateResponse:
         item_id=item_id,
         client_name=estimate.client_name,
         client_date_of_birth=estimate.client.date_of_birth,
-        period_start=estimate.quoted.period_start,
-        period_end=estimate.quoted.period_end,
+        period_start=estimate.period_start,
+        period_end=estimate.period_end,
         line_items=[EstimateLineModel.model_validate(line.as_json()) for line in estimate.lines],
         total_cents=estimate.total_cents,
         provider={

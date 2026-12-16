@@ -33,6 +33,7 @@ from .service_codes import describe_service_code
 from .superbill import ProviderBlock, money, pairs_table, patient_rows, provider_rows, us_date
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from datetime import tzinfo
 
     from ..models.claims import PersonSnapshot
@@ -134,6 +135,10 @@ class Quote:
     @property
     def priced(self) -> bool:
         return self.line.unit_cents is not None
+
+
+def lines_total(lines: Iterable[EstimateLine]) -> int:
+    return sum(line.total_cents or 0 for line in lines)
 
 
 def provider_snapshot(block: ProviderBlock) -> dict[str, object]:
@@ -250,7 +255,7 @@ class EstimateDocument:
 
     @property
     def total_cents(self) -> int:
-        return sum(line.total_cents or 0 for line in self.lines)
+        return lines_total(self.lines)
 
 
 def render_estimate_pdf(document: EstimateDocument) -> bytes:

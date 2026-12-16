@@ -32,15 +32,17 @@ from .good_faith_estimate import (
     EstimateDocument,
     EstimateLine,
     Quote,
+    lines_total,
     provider_snapshot,
     render_estimate_pdf,
+    twelve_months_from,
 )
 from .good_faith_estimate_records import (
     DraftFields,
     create_draft,
     issue,
-    next_booking,
     quote_booking,
+    upcoming_bookings,
 )
 from .superbill import ProviderBlock, provider_block
 
@@ -52,15 +54,20 @@ if TYPE_CHECKING:
 
     from ..models.claims import PersonSnapshot
     from ..repositories.user import UserRepository
+    from ..scheduling_engine.models.appointment import Appointment
 
 
 @dataclass(frozen=True)
 class PacketEstimate:
-    """One estimate as the packet shows it, and everything needed to issue it unchanged."""
+    """One estimate as the packet shows it, and everything needed to issue it unchanged.
+
+    ``quotes`` holds every booking and series in the period, soonest first, so the estimate
+    the signature issues holds all of them and supersedes nothing it does not re-quote.
+    """
 
     patient_id: str
     clinician_id: str
-    quoted: Quote
+    quotes: tuple[Quote, ...]
     block: ProviderBlock
     tax_id: str
     client: PersonSnapshot
@@ -68,7 +75,16 @@ class PacketEstimate:
 
     @property
     def lines(self) -> list[EstimateLine]:
-        return [self.quoted.line]
+        return [q.line for q in self.quotes]
+
+    @property
+    def period_start(self) -> date:
+        return self.quotes[0].period_start
+
+    @property
+    def period_end(self) -> date:
+        end = max(q.period_end for q in self.quotes)
+        return min(end, twelve_months_from(self.period_start))
 
     @property
     def client_name(self) -> str:
@@ -76,7 +92,7 @@ class PacketEstimate:
 
     @property
     def total_cents(self) -> int:
-        return self.quoted.line.total_cents or 0
+        return lines_total(self.lines)
 
     def content(self) -> dict[str, object]:
         """What the client is shown, and what the digest is taken over."""
@@ -85,8 +101,8 @@ class PacketEstimate:
                 "name": self.client_name,
                 "date_of_birth": _iso(self.client.date_of_birth),
             },
-            "period_start": self.quoted.period_start.isoformat(),
-            "period_end": self.quoted.period_end.isoformat(),
+            "period_start": self.period_start.isoformat(),
+            "period_end": self.period_end.isoformat(),
             "line_items": [line.as_json() for line in self.lines],
             "total_cents": self.total_cents,
             "provider": provider_snapshot(self.block),
@@ -123,22 +139,22 @@ def packet_estimate(
     tz_for: Callable[[str], tzinfo],
     now: datetime,
 ) -> PacketEstimate | None:
-    """The estimate to offer, or ``None``: not self-pay, nothing booked, no fee, or no provider.
+    """The estimate to offer, or ``None``: not self-pay, nothing booked, a booking with no fee,
+    or no provider. It quotes every booking starting within 12 months of the soonest; the
+    soonest booking's clinician is the provider.
 
     ``None`` means no page; the deadline job drafts one for the clinician instead.
     """
     row = session.get(PatientRow, patient_id)
     if row is None or row.pays_without_insurance is not True:
         return None
-    booked = next_booking(session, patient_id, now)
-    clinician = users.get(booked[0].user_id) if booked else None
-    if booked is None or clinician is None:
+    series = upcoming_bookings(session, patient_id, now)
+    quotes = _priced_quotes(session, series, row.rate_cents, tz_for)
+    clinician = users.get(series[0][0].user_id) if quotes else None
+    if quotes is None or clinician is None:
         return None
     tz = tz_for(clinician.id)
     with acting_as(session, clinician.id):
-        quoted = quote_booking(
-            PostgresAppointmentTypeRepository(session), booked, row.rate_cents, tz
-        )
         profiles = PostgresClinicianProfileRepository(session)
         block = provider_block(
             billing_snapshot(load_billing_profile(session), profiles.get(clinician.id), clinician),
@@ -146,19 +162,42 @@ def packet_estimate(
             profiles.get,
         )
     snapshot = provider_snapshot(block)
-    if quoted is None or not quoted.priced or not block.tax_id:
-        return None
-    if not snapshot["name"] or not snapshot["npi"]:
+    if not block.tax_id or not snapshot["name"] or not snapshot["npi"]:
         return None
     return PacketEstimate(
         patient_id=patient_id,
         clinician_id=clinician.id,
-        quoted=quoted,
+        quotes=quotes,
         block=block,
         tax_id=block.tax_id,
         client=client_snapshot(_row_to_patient(row)),
         tz=tz,
     )
+
+
+def _priced_quotes(
+    session: Session,
+    series: list[list[Appointment]],
+    rate_cents: int | None,
+    tz_for: Callable[[str], tzinfo],
+) -> tuple[Quote, ...] | None:
+    """A quote per series starting within 12 months of the first, each read as its clinician.
+
+    ``None`` when nothing is booked or any of them has no fee.
+    """
+    quotes: list[Quote] = []
+    for booked in series:
+        user_id = booked[0].user_id
+        with acting_as(session, user_id):
+            quoted = quote_booking(
+                PostgresAppointmentTypeRepository(session), booked, rate_cents, tz_for(user_id)
+            )
+        if quotes and quoted and quoted.period_start > twelve_months_from(quotes[0].period_start):
+            break
+        if quoted is None or not quoted.priced:
+            return None
+        quotes.append(quoted)
+    return tuple(quotes) or None
 
 
 def estimate_for_signature(session: Session, signature_id: str) -> GoodFaithEstimateRow | None:
@@ -179,7 +218,7 @@ def issue_packet_estimate(
 
     ``upload(estimate_id, pdf)`` stores the PDF and returns its object key.
     """
-    quoted = estimate.quoted
+    soonest = estimate.quotes[0]
 
     def store(frozen: GoodFaithEstimateRow) -> tuple[bytes, str]:
         pdf = render_estimate_pdf(
@@ -201,11 +240,11 @@ def issue_packet_estimate(
             DraftFields(
                 patient_id=estimate.patient_id,
                 trigger="packet",
-                period_start=quoted.period_start,
-                period_end=quoted.period_end,
+                period_start=estimate.period_start,
+                period_end=estimate.period_end,
                 lines=estimate.lines,
-                appointment_id=quoted.appointment_id,
-                appointment_type_id=quoted.appointment_type_id,
+                appointment_id=soonest.appointment_id,
+                appointment_type_id=soonest.appointment_type_id,
             ),
             now,
         )

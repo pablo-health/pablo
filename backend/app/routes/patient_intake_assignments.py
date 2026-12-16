@@ -82,7 +82,7 @@ from ..claims.eligibility import (
 )
 from ..claims.good_faith_estimate_packet import record_payment_answer
 from ..db import get_db_session
-from ..intake.answers import AnswerError
+from ..intake.answers import PAYMENT_METHODS, AnswerError
 from ..intake.consent_statement import consent_statement
 from ..intake.export import item_heading
 from ..intake.items import stored_config
@@ -469,7 +469,7 @@ def save_my_answer(
         # the answer — safe to hand back to whoever is reading the form.
         raise UnprocessableEntityError(str(exc), {"item_id": item_id}) from exc
 
-    if _item_type(service, assignment, item_id) == "payment_method":
+    if _is_payment_answer(service, assignment, item_id, body.value):
         record_payment_answer(get_db_session(), patient.patient_id, body.value)
 
     if worth_auditing:
@@ -739,15 +739,14 @@ def _correction_response(
     )
 
 
-def _item_type(service: IntakeAssignmentService, assignment: Row, item_id: str) -> str | None:
-    return next(
-        (
-            str(row["item_type"])
-            for row in service.items(str(assignment["version_id"]))
-            if str(row["id"]) == item_id
-        ),
-        None,
-    )
+def _is_payment_answer(
+    service: IntakeAssignmentService, assignment: Row, item_id: str, value: object
+) -> bool:
+    """Whether the save answered the insurance-or-self-pay question; reads the item only then."""
+    if not isinstance(value, dict) or value.get("key") not in PAYMENT_METHODS:
+        return False
+    item = service.item(str(assignment["version_id"]), item_id)
+    return item is not None and item["item_type"] == "payment_method"
 
 
 def _own_assignment(service: IntakeAssignmentService, assignment_id: str, patient_id: str) -> Row:

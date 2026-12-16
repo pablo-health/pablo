@@ -29,6 +29,7 @@ from .good_faith_estimate import (
     Quote,
     covers,
     due_by_at_scheduling,
+    lines_total,
     quote,
     twelve_months_from,
 )
@@ -210,7 +211,7 @@ def issue(  # noqa: PLR0913 — the row, who issued it and how, what was printed
         )
     row.provider = dict(provider)
     row.tax_id_encrypted = encrypt_tokens({"tax_id": tax_id}) if tax_id else None
-    row.total_cents = sum(line.total_cents or 0 for line in lines)
+    row.total_cents = lines_total(lines)
     row.status = "issued"
     row.issued_at = now
     row.issued_by = issued_by
@@ -314,9 +315,14 @@ def quote_booking(
     return quote(booked, kind, resolve_rate_cents(rate_cents, kind), tz)
 
 
+def upcoming_bookings(session: Session, patient_id: str, now: datetime) -> list[list[Appointment]]:
+    """The client's bookings and series still to happen, soonest first, from every calendar."""
+    return list(_booked_by_series(session, [patient_id], now).values())
+
+
 def next_booking(session: Session, patient_id: str, now: datetime) -> list[Appointment] | None:
     """The client's soonest booking or series still to happen, from any clinician's calendar."""
-    return next(iter(_booked_by_series(session, [patient_id], now).values()), None)
+    return next(iter(upcoming_bookings(session, patient_id, now)), None)
 
 
 def next_booking_quote(

@@ -90,6 +90,12 @@ if TYPE_CHECKING:
     from ..repositories.patient_intake_assignment import PatientIntakeAssignmentRepository
     from ..repositories.row import Row
 
+
+def item_on_version(packets: IntakePacketRepository, version_id: str, item_id: str) -> Row | None:
+    """One question on a version, or ``None`` if it is not on that version."""
+    return next((row for row in packets.list_items(version_id) if str(row["id"]) == item_id), None)
+
+
 #: How long a burst of saves counts as one visit for the audit log. A
 #: patient works through a form a question at a time, and a row per
 #: keystroke-sized save would bury the disclosures that carry weight. See
@@ -260,6 +266,9 @@ class IntakeAssignmentService:
         """The questions on a version, in the order the patient reads them."""
         return self._packets.list_items(version_id)
 
+    def item(self, version_id: str, item_id: str) -> Row | None:
+        return item_on_version(self._packets, version_id, item_id)
+
     def version(self, version_id: str) -> Row | None:
         """One version of a form, whoever is asking.
 
@@ -381,14 +390,7 @@ class IntakeAssignmentService:
         if reopened is not None and item_id not in event_item_ids(reopened):
             raise CorrectionScopeError(item_id)
 
-        row = next(
-            (
-                item
-                for item in self._packets.list_items(str(assignment["version_id"]))
-                if str(item["id"]) == item_id
-            ),
-            None,
-        )
+        row = self.item(str(assignment["version_id"]), item_id)
         if row is None:
             raise LookupError(item_id)
 

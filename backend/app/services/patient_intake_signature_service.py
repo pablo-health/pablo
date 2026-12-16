@@ -62,6 +62,7 @@ from ..repositories.patient_intake_assignment import WRITABLE_STATUSES
 from ..repositories.patient_intake_signature import SignatureExistsError
 from ..utcnow import utc_now
 from .intake_document_service import SIGNER_ROLES
+from .patient_intake_assignment_service import item_on_version
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -243,14 +244,7 @@ class IntakeSignatureService:
     # --- the checks, one method each ---
 
     def _item_row(self, assignment: dict[str, object], item_id: str) -> dict[str, object] | None:
-        return next(
-            (
-                item
-                for item in self._packets.list_items(str(assignment["version_id"]))
-                if str(item["id"]) == item_id
-            ),
-            None,
-        )
+        return item_on_version(self._packets, str(assignment["version_id"]), item_id)
 
     def _consent_item(self, assignment: dict[str, object], item_id: str) -> _ConsentItem:
         """The item, iff it is a document to sign on this form.
