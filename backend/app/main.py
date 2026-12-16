@@ -59,6 +59,7 @@ from .repositories import get_practice_note_type_repository
 from .routes import (
     admin,
     admin_pentest,
+    appointment_types,
     auth,
     away_periods,
     billing_export,
@@ -422,6 +423,7 @@ app.include_router(practice_balances.router)
 app.include_router(billing_export.router)
 app.include_router(billing_report.router)
 app.include_router(scheduling.router)
+app.include_router(appointment_types.router)
 
 
 def portal_module_routers(modules: Iterable[str]) -> list[APIRouter]:
