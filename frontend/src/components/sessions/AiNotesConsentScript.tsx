@@ -11,7 +11,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useAiNotesConsentSetting } from "@/hooks/useAiConsent"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
+import type { SessionWords } from "@/lib/peopleTerm"
 import { AUDIO_RETENTION_ON_SIGNING } from "@/lib/api/practices"
 
 /** A retention window as someone would say it: "1 year", "2 years", "90 days". */
@@ -32,9 +33,9 @@ export function formatRetention(days: number): string {
  * setting, whether or not its control is shown in Settings), and that the
  * client can say no at any time.
  */
-export function consentScript(retentionDays: number): string[] {
+export function consentScript(retentionDays: number, visit: SessionWords): string[] {
   return [
-    "I've started recording our session.",
+    `I've started recording our ${visit.one}.`,
     "The recording is turned into a written transcript, and an AI tool uses it to draft my notes. I read and correct every note myself.",
     // The practice's setting, and no more. 0 is enforced by signing itself,
     // so the script can say it plainly; for a number of days, whether deletion
@@ -55,6 +56,7 @@ export function AiNotesConsentScriptButton({ className }: { className?: string }
   const { data: setting } = useAiNotesConsentSetting()
   const [open, setOpen] = useState(false)
   const people = usePeopleTerm()
+  const visit = useSessionWords()
 
   if (!setting?.ask_clients_about_ai_notes) return null
 
@@ -81,7 +83,7 @@ export function AiNotesConsentScriptButton({ className }: { className?: string }
             data-testid="ai-notes-consent-script"
             className="space-y-2 border-l-2 border-primary-200 pl-4 text-[15px] leading-relaxed text-neutral-900"
           >
-            {consentScript(setting.audio_retention_days).map((line) => (
+            {consentScript(setting.audio_retention_days, visit).map((line) => (
               <p key={line}>{line}</p>
             ))}
           </blockquote>

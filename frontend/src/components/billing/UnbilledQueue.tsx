@@ -25,7 +25,7 @@ import { CircleDollarSign } from "lucide-react"
 import { useUnbilledQueue } from "@/hooks/useBilling"
 import { useCardPaymentsConfigured } from "@/hooks/usePayments"
 import { useUserTimeZone, formatInUserTimeZone } from "@/hooks/usePreferences"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { formatCents } from "@/lib/money"
 import type { UnbilledSessionItem } from "@/types/billing"
 import { Button } from "@/components/ui/button"
@@ -39,6 +39,7 @@ export function UnbilledQueue() {
   const { data, isLoading } = useUnbilledQueue()
   const timeZone = useUserTimeZone()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
 
   if (isLoading) {
     return (
@@ -58,7 +59,7 @@ export function UnbilledQueue() {
         <CircleDollarSign className="mx-auto h-8 w-8 text-neutral-300" />
         <p className="mt-3 text-sm font-medium text-neutral-900">Nothing unbilled</p>
         <p className="mt-1 text-sm text-neutral-500">
-          Every signed session has been paid.
+          Every signed {visit.one} has been paid.
         </p>
       </div>
     )

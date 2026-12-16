@@ -92,6 +92,7 @@ export function FirebaseLoginScreen() {
     if (forcedLogoutReason === "account_conflict") {
       return "This email is already linked to a different sign-in. Contact your administrator to restore access."
     }
+    // session-term-ok: the sign-in session
     return "Your session expired. Please sign in again."
   })
 

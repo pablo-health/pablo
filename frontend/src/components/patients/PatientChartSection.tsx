@@ -25,7 +25,7 @@ import { PatientChartExtras } from "@/components/patients/PatientChartExtras"
 import { RecentlyDeletedSessions } from "@/components/sessions/RecentlyDeletedSessions"
 import { usePatientNotes } from "@/hooks/useNotes"
 import { useNoteTypeLabel } from "@/hooks/useNoteTypes"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
 import { usePatientAbility } from "@/hooks/usePatients"
@@ -77,6 +77,7 @@ function NotesTab({ patientId }: { patientId: string }) {
   const { data, isPending, error } = usePatientNotes(patientId)
   const noteTypeLabel = useNoteTypeLabel()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
 
   // isPending, not isLoading: the query is disabled until sign-in resolves,
   // and a disabled query is not "loading" yet has no data. Reading that as
@@ -129,7 +130,7 @@ function NotesTab({ patientId }: { patientId: string }) {
                     {noteTypeLabel(note.note_type)}
                   </span>
                   {note.restricted && <OnlyYouBadge />}
-                  <span className="text-xs text-neutral-500">{noteOrigin(note)}</span>
+                  <span className="text-xs text-neutral-500">{noteOrigin(note, visit)}</span>
                 </span>
                 <span className="flex shrink-0 items-center gap-3">
                   <span className="text-xs text-neutral-500">

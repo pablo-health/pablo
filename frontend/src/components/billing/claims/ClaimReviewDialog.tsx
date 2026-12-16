@@ -41,6 +41,7 @@ import { VisitCodesSection } from "../VisitCodesEditor"
 import { ClaimStateBadge } from "./ClaimBadges"
 import { ClaimFindings } from "./ClaimFindings"
 import { formatIsoDate } from "./claimPresentation"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 interface ClaimReviewDialogProps {
   open: boolean
@@ -103,6 +104,9 @@ interface ReviewBodyProps {
   onClose: () => void
 }
 
+// Stands in for the build failure's message until render, where the visit word is known.
+const BUILD_FAILED = "build-failed"
+
 function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: ReviewBodyProps) {
   const build = useBuildClaim()
   const validate = useValidateClaim()
@@ -110,6 +114,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
   // dialog is building, and re-running the build on that would cancel it.
   const [openedOn] = useState(existingClaimId)
   const [claimId, setClaimId] = useState<string | undefined>(openedOn)
+  const visit = useSessionWords()
   const [failure, setFailure] = useState<string | null>(null)
   const [blocked, setBlocked] = useState<ClaimFinding[] | null>(null)
   const [filed, setFiled] = useState(false)
@@ -140,7 +145,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
         setFailure(
           error instanceof Error && error.message
             ? error.message
-            : "The claim could not be built from this session.",
+            : BUILD_FAILED,
         )
       })
     return () => {
@@ -176,7 +181,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
     <>
       {failure && (
         <p role="alert" className="text-sm text-red-700">
-          {failure}
+          {failure === BUILD_FAILED ? `The claim could not be built from this ${visit.one}.` : failure}
         </p>
       )}
 

@@ -13,6 +13,7 @@ import { DisconnectCalendarDialog } from "@/components/calendar/connect/Disconne
 import { CalendarReadProblem } from "@/components/calendar/CalendarReadProblem"
 import { formatLastRead } from "@/components/calendar/calendarReadTime"
 import { needsReconnect } from "@/hooks/useGoogleCalendarStatus"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { FollowCalendarSetting } from "./FollowCalendarSetting"
 import { useBooksSessionsNamedInTitle } from "./NameBookingSetting"
 
@@ -21,6 +22,7 @@ const STATUS_QUERY_KEY = ["google-calendar", "status"]
 /** Summary row in settings; the connect flow itself lives in the wizard. */
 export function GoogleCalendarSettings() {
   const queryClient = useQueryClient()
+  const visit = useSessionWords()
   const [disconnectError, setDisconnectError] = useState<string | null>(null)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   // Waits for sign-in, so a full page load of Settings never asks with no
@@ -52,7 +54,7 @@ export function GoogleCalendarSettings() {
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {status.write_target === "primary"
                   ? "Your main calendar"
-                  : "A separate calendar for Pablo sessions"}
+                  : `A separate calendar for Pablo ${visit.many}`}
               </p>
               {status.last_synced_at && (
                 <p data-testid="calendar-last-read" className="mt-0.5 text-xs text-muted-foreground">

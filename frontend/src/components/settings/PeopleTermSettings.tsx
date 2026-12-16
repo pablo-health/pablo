@@ -25,6 +25,10 @@ const WORDS: { value: PeopleTerm; label: string }[] = [
   { value: "patients", label: "Patients" }, // people-term-ok: the choice itself
 ]
 
+// The same choice names a visit, so the person choosing is told.
+// people-term-ok: names both words the choice sets; session-term-ok: names both words the choice sets
+const VISIT_WORD = "This also names a visit: sessions with clients, appointments with patients."
+
 /**
  * Whether the app says "clients" or "patients".
  *
@@ -60,6 +64,7 @@ export function PeopleTermSettings() {
             ))}
           </SelectContent>
         </Select>
+        <p className="text-sm text-neutral-600">{VISIT_WORD}</p>
       </div>
 
       {data.can_set_practice_default && (
@@ -83,7 +88,7 @@ export function PeopleTermSettings() {
             </SelectContent>
           </Select>
           <p className="text-sm text-neutral-600">
-            Used when a clinician&rsquo;s type and license don&rsquo;t settle it. Each clinician can still choose their own.
+            Used when a clinician&rsquo;s type and license don&rsquo;t settle it. Each clinician can still choose their own. {VISIT_WORD}
           </p>
         </div>
       )}

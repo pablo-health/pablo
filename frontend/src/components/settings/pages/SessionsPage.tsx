@@ -11,6 +11,7 @@ import { TranscriptionSettings } from "../TranscriptionSettings"
 import { SessionsRecordingCard } from "../settingsSlots.extensions"
 import { SettingsCard } from "../ui"
 import { isEnabled } from "@/lib/featureFlags"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { useSettingsPreferences } from "../useSettingsPreferences"
 
 /**
@@ -22,6 +23,7 @@ import { useSettingsPreferences } from "../useSettingsPreferences"
  */
 export function SessionsPage() {
   const { preferences, save, isSaving } = useSettingsPreferences()
+  const visit = useSessionWords()
 
   return (
     <>
@@ -32,8 +34,8 @@ export function SessionsPage() {
       )}
 
       <SettingsCard
-        title="Video sessions"
-        description="Where a session happens when you meet online. Pablo uses the service you already have."
+        title={`Video ${visit.many}`}
+        description={`Where ${visit.aOne} happens when you meet online. Pablo uses the service you already have.`}
       >
         <TelehealthSettings />
         <ClientVideoLinkSetting />
@@ -49,7 +51,7 @@ export function SessionsPage() {
             )}
 
             {isEnabled("audio_retention") && (
-              <SettingsCard title="Audio retention" description="When session audio is deleted.">
+              <SettingsCard title="Audio retention" description={`When ${visit.one} audio is deleted.`}>
                 <AudioRetentionSettings />
               </SettingsCard>
             )}

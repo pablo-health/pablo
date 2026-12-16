@@ -7,6 +7,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { useCoverageActivity } from "@/hooks/useAwayPeriods"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { sayPeople } from "@/lib/peopleTerm"
 import type { AwayPeriod } from "@/types/away"
 import { day } from "./day"
 
@@ -19,7 +20,7 @@ const ACTIVITY_LABELS: ReadonlyArray<[prefix: string, label: string]> = [
   ["patient_viewed", "Opened the record"],
   ["patient_updated", "Updated the record"],
   ["note_", "Worked on a note"],
-  ["session_", "Worked on a session"],
+  ["session_", "Worked on {aSession}"],
   ["patient_message", "Messages"],
   ["refill_request", "Refill request"],
   ["appointment_", "Appointment"],
@@ -61,7 +62,7 @@ function Activity({ periodId }: { periodId: string }) {
             {item.client_name ?? people.One}
           </Link>
           {" · "}
-          {activityLabel(item.action)}
+          {sayPeople(activityLabel(item.action), people)}
         </li>
       ))}
     </ul>

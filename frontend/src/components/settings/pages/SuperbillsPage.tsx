@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { usePatientList } from "@/hooks/usePatients"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import {
   fetchSuperbill,
   superbillFilename,
@@ -32,6 +32,7 @@ import { SettingsCard, StatusBlock } from "../ui"
  */
 export function SuperbillsPage() {
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const { data: patientsData, isLoading: isLoadingPatients } = usePatientList({ page_size: 100 })
   const [patientId, setPatientId] = useState("")
   const [start, setStart] = useState("")
@@ -135,7 +136,7 @@ export function SuperbillsPage() {
           </div>
         </form>
         <p className="mt-4 text-sm text-muted-foreground">
-          Session fees are set on each appointment type, in{" "}
+          {visit.One} fees are set on each appointment type, in{" "}
           <Link href="/dashboard/settings/scheduling" className="underline">
             Scheduling
           </Link>

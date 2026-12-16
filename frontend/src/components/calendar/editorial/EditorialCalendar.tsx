@@ -4,6 +4,7 @@
 
 import { useCallback, useMemo, useState } from "react"
 import type { CSSProperties } from "react"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { useAppointmentList, useUpdateAppointment } from "@/hooks/useAppointments"
 import {
   useHeldGoogleRemovals,
@@ -14,7 +15,7 @@ import { usePatientList } from "@/hooks/usePatients"
 import { useOutsideSessions } from "@/hooks/useOutsideSessions"
 import { useGroupSessions } from "@/hooks/useGroups"
 import { useAvailabilityRules } from "@/hooks/useAvailability"
-import { summarize } from "@/components/settings/AvailabilitySettings"
+import { summarize } from "@/components/settings/availabilitySummary"
 import { useToast } from "@/components/ui/Toast"
 import { ApiError } from "@/lib/api/client"
 import type { CalendarGroupSession } from "@/types/groups"
@@ -119,6 +120,7 @@ export function EditorialCalendar({
   timeZone,
   skipSpentWeek = false,
 }: EditorialCalendarProps) {
+  const visit = useSessionWords()
   const preset = DENSITY_PRESETS[density]
   const [view, setView] = useState<EditorialView>(defaultView)
   const [anchor, setAnchor] = useState<Date>(() => new Date())
@@ -199,8 +201,8 @@ export function EditorialCalendar({
   const dayBlockedLabel = useMemo(() => {
     if (view !== "day" || availabilityRules.length === 0) return undefined
     const rule = matchWholeDayBlockRule(availabilityRules, anchor)
-    return rule ? summarize(rule) : undefined
-  }, [view, availabilityRules, anchor])
+    return rule ? summarize(rule, visit) : undefined
+  }, [view, availabilityRules, anchor, visit])
 
   // Decided once, as soon as the hours and this week's sessions are in, and
   // never again: after that the anchor is the clinician's to move.

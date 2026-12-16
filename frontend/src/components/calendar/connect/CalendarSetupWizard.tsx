@@ -8,9 +8,9 @@ import { useAuthQuery } from "@/hooks/useAuthQuery"
 import { CheckCircle2 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { useBooksSessionsNamedInTitle } from "@/components/settings/NameBookingSetting"
-import { sayPeople } from "@/lib/peopleTerm"
+import { sayPeople, type SessionWords } from "@/lib/peopleTerm"
 import {
   SetupNav,
   SetupStepHead,
@@ -49,13 +49,15 @@ import {
   type ImportProposal,
 } from "@/lib/api/scheduling"
 
-const GOOGLE_STEPS: SetupStepperStep[] = [
-  { id: "connect", label: "Connect" },
-  // Not "Calendar": every step of this wizard is about a calendar.
-  { id: "sessions", label: "Session calendar" },
-  { id: "clients", label: "Your {people}" },
-  { id: "review", label: "Review" },
-]
+function googleSteps(visit: SessionWords): SetupStepperStep[] {
+  return [
+    { id: "connect", label: "Connect" },
+    // Not "Calendar": every step of this wizard is about a calendar.
+    { id: "sessions", label: `${visit.One} calendar` },
+    { id: "clients", label: "Your {people}" },
+    { id: "review", label: "Review" },
+  ]
+}
 
 /** Prepended where the wizard is the calendar's first run — see
  * `withHoursStep`. */
@@ -180,8 +182,9 @@ export function CalendarSetupWizard({
   // The one source of step numbers: the stepper reads this list, and every
   // card's "Step N" is its position in it.
   const people = usePeopleTerm()
+  const visit = useSessionWords()
   const booksNamedSessions = useBooksSessionsNamedInTitle()
-  const steps = (withHoursStep ? [HOURS_STEP, ...GOOGLE_STEPS] : GOOGLE_STEPS).map((s) => ({
+  const steps = (withHoursStep ? [HOURS_STEP, ...googleSteps(visit)] : googleSteps(visit)).map((s) => ({
     ...s,
     label: sayPeople(s.label, people),
   }))
@@ -652,7 +655,7 @@ export function CalendarSetupWizard({
       lede={
         withHoursStep
           ? "Your hours first, then Google Calendar if you use it."
-          : "Add sessions to Google Calendar and avoid double-booking."
+          : `Add ${visit.many} to Google Calendar and avoid double-booking.`
       }
       onFinishLater={onReviewStep || askingHours ? undefined : finishLater}
       footer={

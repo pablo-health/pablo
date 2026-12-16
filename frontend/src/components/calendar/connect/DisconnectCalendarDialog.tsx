@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 /**
  * Confirms a Google Calendar disconnect before it happens.
@@ -31,13 +32,14 @@ export function DisconnectCalendarDialog({
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
 }) {
+  const visit = useSessionWords()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Disconnect Google Calendar?</DialogTitle>
           <DialogDescription>
-            Sessions already in Pablo stay, but changes in Google won&rsquo;t reach them. Pablo
+            {visit.Many} already in Pablo stay, but changes in Google won&rsquo;t reach them. Pablo
             stops using your Google Calendar and deletes what it read from it.
           </DialogDescription>
         </DialogHeader>

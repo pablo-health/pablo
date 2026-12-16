@@ -12,7 +12,7 @@ import { SetupStepHead } from "@/components/setup"
 import { billingProfileGaps } from "@/components/settings/billingProfileGaps"
 import { useSettingsUserStatus } from "@/components/settings/useSettingsPreferences"
 import { useBillingProfile } from "@/hooks/useBillingProfile"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import type { PeopleWords } from "@/lib/peopleTerm"
 import type { CurrentStateId } from "./routes"
 import { usePaymentsConnected } from "./setupSlots.extensions"
@@ -61,6 +61,7 @@ export function DoneStep({
   // flight. Only an explicit `false` is grounds for saying something is left.
   const paymentsConnected = usePaymentsConnected()
   const people = usePeopleTerm()
+  const visit = useSessionWords()
 
   const onPlatform = selected.includes("platform")
   const billsInsurance = selected.includes("own_insurance")
@@ -102,7 +103,7 @@ export function DoneStep({
       <ul className="space-y-3 text-sm text-neutral-700">
         {takesDirectPay && (
           <li>
-            Finalize a session and it appears in{" "}
+            Finalize {visit.aOne} and it appears in{" "}
             <Link href="/dashboard/billing" className="font-medium underline underline-offset-4">
               Billing
             </Link>
