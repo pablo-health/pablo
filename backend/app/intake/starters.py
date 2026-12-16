@@ -192,22 +192,13 @@ CLIENT_DETAILS = Starter(
     ),
 )
 
-# The email wording. Second person, no pronoun for the provider; it says
-# what the choice changes and how to change it later, and no more.
+# The default email wording: the practice's disclaimer and the question the
+# card's buttons answer. A practice edits its own copy like any document.
 _EMAIL_CONSENT_BODY = """\
 # Email communication consent
 
-Your provider can send you messages by email, such as appointment details and \
-replies to your questions.
-
-Email is convenient, but it is not as private as the client portal. Someone \
-else who can open your email could read it.
-
-If you agree, emails to you may include information about your care. If you \
-do not, that information stays in the client portal, and an email only lets \
-you know there is something new to read there.
-
-You can change your answer at any time by telling your provider.
+We do not recommend sending sensitive health information by email, but it is \
+your choice. Do you consent?
 """
 
 #: The wording the portal shows when a client is asked about email. The

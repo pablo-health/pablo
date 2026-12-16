@@ -59,7 +59,7 @@ if TYPE_CHECKING:
 #: clients are asked to agree to, so it is made on purpose or not at all.
 _PINNED_DIGESTS = {
     "ai_tools_consent": "74cb25d38d5ec6b64aa3d07cbe8cc3dcd3ffce7ce897014495e8e7714336a40b",
-    "email_consent": "08c0a628bcdf74d5dc22057319595456017bc05b04efa6daf6d7ac44b35438ae",
+    "email_consent": "a8d3c2fb1b7762cd179edff101b60820602e21e07406180b31e5b44f04afa608",
 }
 
 _VALUES = {"audio_retention": retention_phrase(365), "audio_retention_days": "365"}
