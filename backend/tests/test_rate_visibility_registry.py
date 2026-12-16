@@ -72,6 +72,7 @@ NOT_A_RATE: typing.Mapping[tuple[str, str], str] = {
     ("POST", "/api/appointment-types"): "the practice's list fees, not one client's rate",
     ("PATCH", "/api/appointment-types/{appointment_type_id}"): "the practice's list fees",
     ("GET", "/api/patient/good-faith-estimates"): "the client's own, in the portal",
+    ("POST", "/api/patient/good-faith-estimates/{estimate_id}/acknowledge"): "the client's own",
     ("GET", "/api/practice/summary"): "totals per clinician, for the owner and admins, who bill",
     **dict.fromkeys(
         [

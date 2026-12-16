@@ -3,7 +3,9 @@
 """Good Faith Estimates on the client record, the practice's drafts, and the client's copy.
 
 Clinician routes follow the superbill's access rule: a client the caller cannot see is 404.
-The portal lists issued estimates only; a draft, or another client's estimate, is 404.
+The portal lists issued estimates only; a draft, or another client's estimate, is 404. A
+client's acknowledgement or request is written over a session armed as their clinician,
+because a client only reads this table.
 Audit payloads and logs carry ids and dates, never a name or an amount.
 """
 
@@ -41,9 +43,15 @@ from ..claims.good_faith_estimate_records import (
     update_draft,
     void,
 )
+from ..claims.good_faith_estimate_upkeep import (
+    billed_cents,
+    record_basis,
+    refresh_draft,
+    request_reissue,
+)
 from ..claims.superbill import ProviderBlock, provider_block
 from ..db import get_db_session
-from ..db.good_faith_estimate_models import GoodFaithEstimateRow  # noqa: TC001 — read at runtime
+from ..db.good_faith_estimate_models import GoodFaithEstimateRow
 from ..db.models import AppointmentRow
 from ..models.audit import AuditAction, ResourceType
 from ..models.good_faith_estimate import (
@@ -55,11 +63,13 @@ from ..models.good_faith_estimate import (
 )
 from ..permissions.clinician_roles import ClinicianAction, for_client, only_rate_visible
 from ..portal.clinicians import primary_clinician_id
+from ..portal.portal_settings import portal_enabled_for_schema
 from ..repositories import (
     get_clinician_profile_repository,
     get_patient_repository,
     get_user_repository,
 )
+from ..repositories.postgres.user import PostgresUserRepository
 from ..scheduling_engine.services.business_days import local_date
 from ..services import AuditService, get_audit_service
 from ..services.file_storage import FileStorageProvider, file_storage_from_settings
@@ -67,11 +77,14 @@ from ..settings import Settings, get_settings
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
 from .claims import _practice_timezone, get_billing_profile_loader
+from .patient_booking import clinician_session
 from .superbills import get_billing_tax_id_loader
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from datetime import tzinfo
+    from datetime import datetime, tzinfo
+
+    from sqlalchemy.orm import Session
 
     from ..models import Patient, User
     from ..repositories.clinician_profile import ClinicianProfileRepository
@@ -113,6 +126,7 @@ Storage = Annotated[FileStorageProvider, Depends(get_estimate_storage)]
 Bucket = Annotated[str, Depends(get_estimate_bucket)]
 Tenant = Annotated[TenantContext, Depends(get_tenant_context)]
 CurrentPatient = Annotated[PatientContext, Depends(get_patient_context)]
+AppSettings = Annotated[Settings, Depends(get_settings)]
 
 
 def _estimate(patient_id: str, estimate_id: str) -> GoodFaithEstimateRow:
@@ -120,6 +134,15 @@ def _estimate(patient_id: str, estimate_id: str) -> GoodFaithEstimateRow:
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, _NOT_FOUND)
     return row
+
+
+def _as_read(
+    session: Session, row: GoodFaithEstimateRow, now: datetime, tz: tzinfo
+) -> GoodFaithEstimateResponse:
+    """A clinician's read: an unedited re-issue follows the schedule; issued shows billed so far."""
+    refresh_draft(session, row, now, tz)
+    billed = billed_cents(session, row, tz) if row.status == "issued" else None
+    return GoodFaithEstimateResponse.from_row(row, local_date(now, tz), billed)
 
 
 def _changes(row: GoodFaithEstimateRow) -> dict[str, object]:
@@ -152,8 +175,8 @@ def list_estimates(
 ) -> GoodFaithEstimateListResponse:
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
     for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
-    today = local_date(utc_now(), _practice_timezone(users, user.id))
-    rows = list_for_patient(get_db_session(), patient_id)
+    tz, now, session = _practice_timezone(users, user.id), utc_now(), get_db_session()
+    rows = list_for_patient(session, patient_id)
     audit.log(
         AuditAction.GOOD_FAITH_ESTIMATE_VIEWED,
         user,
@@ -163,9 +186,7 @@ def list_estimates(
         patient=patient,
         changes={"estimate_ids": [r.id for r in rows]},
     )
-    return GoodFaithEstimateListResponse(
-        data=[GoodFaithEstimateResponse.from_row(r, today) for r in rows]
-    )
+    return GoodFaithEstimateListResponse(data=[_as_read(session, r, now, tz) for r in rows])
 
 
 @router.get("/{patient_id}/good-faith-estimates/{estimate_id}")
@@ -180,7 +201,6 @@ def get_estimate(
 ) -> GoodFaithEstimateResponse:
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
     for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
-    today = local_date(utc_now(), _practice_timezone(users, user.id))
     row = _estimate(patient_id, estimate_id)
     audit.log(
         AuditAction.GOOD_FAITH_ESTIMATE_VIEWED,
@@ -191,7 +211,7 @@ def get_estimate(
         patient=patient,
         changes=_changes(row),
     )
-    return GoodFaithEstimateResponse.from_row(row, today)
+    return _as_read(get_db_session(), row, utc_now(), _practice_timezone(users, user.id))
 
 
 @router.post("/{patient_id}/good-faith-estimates", status_code=status.HTTP_201_CREATED)
@@ -324,9 +344,14 @@ def issue_estimate(
     storage: Storage,
     bucket: Bucket,
     tenant: Tenant,
+    settings: AppSettings,
     audit: AuditService = Depends(get_audit_service),
 ) -> Response:
-    """Issue a draft: the PDF is rendered, stored on the client record and returned."""
+    """Issue a draft: the PDF is rendered, stored on the client record and returned.
+
+    Where the practice offers the portal, the client reads it there; otherwise the clinician
+    hands it over.
+    """
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
     for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     row = _estimate(patient_id, estimate_id)
@@ -346,6 +371,7 @@ def issue_estimate(
     )
     tz = _practice_timezone(users, user.id)
     now = utc_now()
+    refresh_draft(get_db_session(), row, now, tz)
 
     def store(frozen: GoodFaithEstimateRow) -> tuple[bytes, str]:
         pdf = render_estimate_pdf(_document(frozen, patient, block, tz))
@@ -362,7 +388,7 @@ def issue_estimate(
             provider=provider_snapshot(block),
             tax_id=tax_id,
             issued_by=user.id,
-            delivered_via="clinician",
+            delivered_via="portal" if _portal_offered(settings, tenant) else "clinician",
             signature_id=None,
             store_pdf=store,
             now=now,
@@ -374,6 +400,7 @@ def issue_estimate(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             EstimateIncompleteResponse(message=str(exc), missing=exc.missing).model_dump(),
         ) from exc
+    record_basis(get_db_session(), row, now, tz)
     audit.log(
         AuditAction.GOOD_FAITH_ESTIMATE_ISSUED,
         user,
@@ -534,6 +561,59 @@ def download_my_estimate(
     return _pdf_response(pdf, row)
 
 
+@patient_router.post("/{estimate_id}/acknowledge")
+def acknowledge_my_estimate(
+    estimate_id: str,
+    request: Request,
+    patient: CurrentPatient,
+    audit: AuditService = Depends(get_audit_service),
+) -> GoodFaithEstimateResponse:
+    """The client says they received the estimate; the first time is the one kept."""
+    row_id = _issued_for(patient, estimate_id).id
+    with clinician_session(patient) as (session, _clinician, _practice):
+        row = session.get(GoodFaithEstimateRow, row_id)
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, _NOT_FOUND)
+        first = row.acknowledged_at is None
+        if first:
+            row.acknowledged_at = utc_now()
+            session.commit()
+        response = GoodFaithEstimateResponse.from_row(row)
+    if first:
+        audit.log_patient_principal_action(
+            action=AuditAction.GOOD_FAITH_ESTIMATE_ACKNOWLEDGED,
+            request=request,
+            patient_id=patient.patient_id,
+            resource_type=ResourceType.PATIENT,
+            resource_id=patient.patient_id,
+            session_id=patient.session_id,
+            changes={"estimate_id": row_id},
+        )
+    return response
+
+
+@patient_router.post("/request", status_code=status.HTTP_204_NO_CONTENT)
+def request_new_estimate(
+    request: Request,
+    patient: CurrentPatient,
+    audit: AuditService = Depends(get_audit_service),
+) -> None:
+    """The client asks for a new estimate; while one is pending, asking again adds nothing."""
+    with clinician_session(patient) as (session, clinician, _practice):
+        tz = _practice_timezone(PostgresUserRepository(session), clinician)
+        estimate_id = request_reissue(session, patient.patient_id, utc_now(), tz)
+        session.commit()
+    audit.log_patient_principal_action(
+        action=AuditAction.GOOD_FAITH_ESTIMATE_REQUESTED,
+        request=request,
+        patient_id=patient.patient_id,
+        resource_type=ResourceType.PATIENT,
+        resource_id=patient.patient_id,
+        session_id=patient.session_id,
+        changes={"estimate_id": estimate_id},
+    )
+
+
 # ---------------------------------------------------------------------------
 # Rendering
 # ---------------------------------------------------------------------------
@@ -545,6 +625,13 @@ def provider_snapshot(block: ProviderBlock) -> dict[str, object]:
     snapshot["name"] = block.practice_name or block.clinician_name
     snapshot["npi"] = block.practice_npi or block.clinician_npi
     return snapshot
+
+
+def _portal_offered(settings: Settings, tenant: TenantContext) -> bool:
+    """The deployment serves the portal and this practice offers it to its clients."""
+    return settings.enable_patient_portal and portal_enabled_for_schema(
+        str(tenant.practice_schema or "")
+    )
 
 
 def _rendering_clinician(

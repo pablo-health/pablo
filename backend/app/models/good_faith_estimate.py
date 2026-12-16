@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
-from ..claims.good_faith_estimate import EstimateLine
+from ..claims.good_faith_estimate import EstimateLine, over_by_300
 
 if TYPE_CHECKING:
     from ..db.good_faith_estimate_models import GoodFaithEstimateRow
@@ -47,10 +47,15 @@ class GoodFaithEstimateResponse(BaseModel):
     issued_at: datetime | None
     supersedes_id: str | None
     created_at: datetime
+    reissue_reason: str | None = None
+    acknowledged_at: datetime | None = None
+    #: On an issued estimate read by the clinician: charges posted inside its period.
+    billed_cents: int | None = None
+    over_by_300: bool = False
 
     @classmethod
     def from_row(
-        cls, row: GoodFaithEstimateRow, today: date | None = None
+        cls, row: GoodFaithEstimateRow, today: date | None = None, billed: int | None = None
     ) -> GoodFaithEstimateResponse:
         return cls(
             id=row.id,
@@ -73,6 +78,10 @@ class GoodFaithEstimateResponse(BaseModel):
             issued_at=row.issued_at,
             supersedes_id=row.supersedes_id,
             created_at=row.created_at,
+            reissue_reason=row.reissue_reason,
+            acknowledged_at=row.acknowledged_at,
+            billed_cents=billed,
+            over_by_300=billed is not None and over_by_300(billed, row.total_cents),
         )
 
 
