@@ -646,7 +646,7 @@ describe("UploadTranscriptDialog", () => {
       vi.mocked(sessionsApi.uploadSession).mockResolvedValue(mockSession)
       // Overlay polls the list and finds the processing session
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [{ ...mockSession, status: "processing" }].map(listItemOf),
+        data: [listItemOf({ ...mockSession, status: "processing" })],
         total: 1,
         page: 1,
         page_size: 50,
@@ -697,7 +697,7 @@ describe("UploadTranscriptDialog", () => {
       vi.mocked(sessionsApi.uploadSession).mockResolvedValue(mockSession)
       // List returns processing session so overlay finds the id
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [{ ...mockSession, patient_id: "patient-1", status: "processing" }].map(listItemOf),
+        data: [listItemOf({ ...mockSession, patient_id: "patient-1", status: "processing" })],
         total: 1,
         page: 1,
         page_size: 50,

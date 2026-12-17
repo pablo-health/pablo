@@ -26,7 +26,7 @@ import { useRecentlyDeletedSessions, useRestoreSession } from "@/hooks/useSessio
 import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { ApiError } from "@/lib/api/client"
-import type { SessionResponse } from "@/types/sessions"
+import type { SessionListItem } from "@/types/sessions"
 
 const MS_PER_DAY = 1000 * 60 * 60 * 24
 
@@ -61,10 +61,10 @@ export function RecentlyDeletedSessions({ patientId }: RecentlyDeletedSessionsPr
   const { data } = useRecentlyDeletedSessions(patientId)
   const restore = useRestoreSession()
 
-  const sessions: SessionResponse[] = data?.data ?? []
+  const sessions: SessionListItem[] = data?.data ?? []
   if (sessions.length === 0) return null
 
-  const handleRestore = async (session: SessionResponse) => {
+  const handleRestore = async (session: SessionListItem) => {
     try {
       await restore.mutateAsync(session.id)
       showToast(`Restored ${visit.one} ${session.session_number}.`, "success")
