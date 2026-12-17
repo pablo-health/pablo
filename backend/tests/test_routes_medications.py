@@ -543,6 +543,14 @@ class TestAudit:
         assert entry.action == AuditAction.MEDICATION_DELETED
         assert (entry.resource_id, entry.patient_id) == (med["id"], _PATIENT_ID)
 
+    def test_delete_names_the_records_client_not_the_urls(
+        self, client_with_repo: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        med = _create_med(client_with_repo)
+        url = f"/api/patients/{_OTHER_PATIENT_ID}/medications/{med['id']}"
+        assert client_with_repo.delete(url).status_code == 204
+        assert audited_entries(mock_audit_service)[-1].patient_id == _PATIENT_ID
+
     def test_refused_requests_write_nothing(
         self, client_with_repo: TestClient, mock_audit_service: AuditService
     ) -> None:
