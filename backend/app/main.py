@@ -73,6 +73,7 @@ from .routes import (
     claims,
     claims_export,
     client_ai_consent,
+    client_merge,
     companion_devices,
     compliance,
     coverage,
@@ -116,6 +117,7 @@ from .routes import (
     patient_import_origin,
     patient_intake,
     patient_intake_assignments,
+    patient_intake_estimates,
     patient_intake_export,
     patient_intake_review,
     patient_messages,
@@ -135,6 +137,7 @@ from .routes import (
     practice_billing,
     practice_client_video_link,
     practice_domains,
+    practice_hold,
     practice_invites,
     practice_locations,
     practice_members,
@@ -378,10 +381,12 @@ app.include_router(practice_agreement.router)
 app.include_router(people_term.router)
 app.include_router(practice_ai_notes_consent.router)
 app.include_router(practice_client_video_link.router)
+app.include_router(practice_hold.router)
 # Before the patients router, whose /{patient_id} paths would otherwise match it.
 app.include_router(coverage_import.router)
 app.include_router(patients.router)
 app.include_router(patient_activity.router)
+app.include_router(client_merge.router)
 app.include_router(patient_allergies.router)
 app.include_router(patient_preferences.router)
 app.include_router(patient_problems.router)
@@ -626,6 +631,9 @@ app.include_router(
     patient_intake_assignments.router, dependencies=[Depends(require_portal_module("intake"))]
 )
 app.include_router(patient_intake_assignments.clinician_router)
+app.include_router(
+    patient_intake_estimates.router, dependencies=[Depends(require_portal_module("intake"))]
+)
 # Reading a form that came back and answering it: corrections, acceptance,
 # and a value entered for somebody in the room. Clinician-only, so it is
 # unconditional for the same reason the read beside it is.

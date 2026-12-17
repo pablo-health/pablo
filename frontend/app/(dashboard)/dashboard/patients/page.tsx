@@ -2,7 +2,8 @@
 
 "use client"
 
-import { PatientsView } from "@/components/patients/PatientsView"
+import { Suspense } from "react"
+import { PatientTable } from "@/components/patients/PatientTable"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 
 export default function PatientsPage() {
@@ -18,7 +19,9 @@ export default function PatientsPage() {
         </p>
       </div>
 
-      <PatientsView />
+      <Suspense fallback={null}>
+        <PatientTable />
+      </Suspense>
     </div>
   )
 }

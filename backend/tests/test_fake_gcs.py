@@ -225,6 +225,20 @@ class TestJsonApi:
         storage.delete(bucket=_BUCKET, object_name="t2/a")
         assert storage.fetch_metadata(bucket=_BUCKET, object_name="t2/a") is None
 
+    def test_delete_all_versions_removes_the_object_and_keeps_its_prefix_siblings(
+        self, storage: GcsFileStorage
+    ) -> None:
+        # The real client's versioned listing and per-generation delete, end to end.
+        for name in ("t4/a.wav", "t4/a.wav.speech.wav"):
+            storage.upload_bytes(
+                bucket=_BUCKET, object_name=name, data=b"x", content_type="audio/wav"
+            )
+
+        storage.delete_all_versions(bucket=_BUCKET, object_name="t4/a.wav")
+        storage.delete_all_versions(bucket=_BUCKET, object_name="t4/a.wav")
+
+        assert storage.list_names(bucket=_BUCKET, prefix="t4/") == ["t4/a.wav.speech.wav"]
+
     def test_streamed_upload_spans_resumable_chunks(self, storage: GcsFileStorage) -> None:
         # Past the 1 MiB chunk size, so the upload takes more than one PUT.
         body = bytes(range(256)) * (10 * 1024)

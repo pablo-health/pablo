@@ -8,6 +8,7 @@
  */
 
 import { getClientAuthProvider } from "@/lib/auth/provider"
+import { PRACTICE_HOLD_PATH, PRACTICE_ON_HOLD } from "@/lib/practiceHold"
 import { BACKGROUND_REQUEST_HEADER, isBackgroundRequest } from "./backgroundRequests"
 import { apiErrorInterceptors } from "./client.extensions"
 import { forwardedClientHeaders } from "./clientForwarding"
@@ -120,6 +121,21 @@ function handleDashboardStepUp() {
   window.location.assign("/mfa-step-up")
 }
 
+let practiceHoldInFlight = false
+
+/**
+ * Send a member of a practice an operator has just put on hold to the notice.
+ *
+ * The dashboard layout catches a hold already in place; this catches one placed
+ * while a page is open, on any request. Re-entry guarded like the step-up.
+ */
+function handlePracticeHold() {
+  if (typeof window === "undefined" || practiceHoldInFlight) return
+  if ((window.location?.pathname ?? "") === PRACTICE_HOLD_PATH) return
+  practiceHoldInFlight = true
+  window.location.assign(PRACTICE_HOLD_PATH)
+}
+
 /**
  * The `&returnTo=` fragment that sends the user back where they were once they
  * sign in again, or "" when there is nowhere sensible to return to.
@@ -228,6 +244,15 @@ function plainDetailFrom(data: unknown): string | null {
   if (typeof data !== "object" || data === null) return null
   const detail = (data as Record<string, unknown>).detail
   return typeof detail === "string" && detail !== "" ? detail : null
+}
+
+/** A refusal raised as `detail: {message, ...}`; its fields ride on `ApiError.details`. */
+function objectDetailFrom(data: unknown): Record<string, unknown> | null {
+  if (typeof data !== "object" || data === null) return null
+  const detail = (data as Record<string, unknown>).detail
+  return typeof detail === "object" && detail !== null && !Array.isArray(detail)
+    ? (detail as Record<string, unknown>)
+    : null
 }
 
 /** One entry of a request-validation failure: where in the body, and why. */
@@ -402,17 +427,17 @@ export function buildApiUrl(endpoint: string): string {
 }
 
 /**
- * The `X-Client-Build` header naming the commit this bundle was built from, or
- * nothing when the build did not record one (a local `next dev`, a build made
- * outside CI). It lets a failed request be matched to the build the person was
- * actually running. The API never requires it.
- *
- * Read on each call rather than once at import: Next inlines the literal
- * `process.env.NEXT_PUBLIC_…` reference at build time either way, and reading it
- * late is what lets a test set it.
+ * The commit this bundle was built from, or undefined when the build recorded
+ * none (`next dev`, a build outside CI). Read per call so a test can set it;
+ * Next inlines the literal `process.env.NEXT_PUBLIC_…` reference either way.
  */
+export function clientBuild(): string | undefined {
+  return process.env.NEXT_PUBLIC_CLIENT_BUILD || undefined
+}
+
+/** `X-Client-Build`, so a failed request maps to the build that sent it. Optional to the API. */
 function clientBuildHeader(): Record<string, string> {
-  const build = process.env.NEXT_PUBLIC_CLIENT_BUILD
+  const build = clientBuild()
   return build ? { "X-Client-Build": build } : {}
 }
 
@@ -575,6 +600,10 @@ export async function apiClient<T>(
       handleDashboardStepUp()
     }
 
+    if (errorCode === PRACTICE_ON_HOLD && !token) {
+      handlePracticeHold()
+    }
+
     const apiError = new ApiError(errorCode, errorMessage, errorDetails, response.status)
     if (interceptorData) Object.assign(apiError, interceptorData)
     throw apiError
@@ -674,13 +703,17 @@ async function fetchDownload(
   })
   if (!response.ok) {
     let errorData: ApiErrorResponse | null = null
+    let errorBody: unknown = null
     if (response.headers.get("content-type")?.includes("application/json")) {
       try {
-        errorData = findErrorEnvelope((await response.json()) as unknown)
+        errorBody = (await response.json()) as unknown
+        errorData = findErrorEnvelope(errorBody)
       } catch {
         // Non-JSON error body — fall through to the generic message.
       }
     }
+    const detail = objectDetailFrom(errorBody)
+    const detailMessage = typeof detail?.message === "string" ? detail.message : null
     const errorCode = errorData?.error?.code || "UNKNOWN_ERROR"
     // Same unrecoverable-401 boot as apiClient — a dead session must not
     // strand the user on a page where downloads silently fail.
@@ -694,8 +727,10 @@ async function fetchDownload(
     throw new ApiError(
       errorCode,
       errorData?.error?.message ||
+        plainDetailFrom(errorBody) ||
+        detailMessage ||
         `API request failed with status ${response.status}`,
-      errorData?.error?.details,
+      errorData?.error?.details ?? detail ?? undefined,
       response.status,
     )
   }

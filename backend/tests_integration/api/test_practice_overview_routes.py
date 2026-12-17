@@ -39,7 +39,6 @@ from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401
     _CLINICIANS,
     _OUTSIDER,
     _OWNER,
-    acting,
     tenant_schema,
 )
 

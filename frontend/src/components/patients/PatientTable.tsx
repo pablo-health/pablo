@@ -2,11 +2,18 @@
 
 "use client"
 
+/**
+ * The clients page: an Active / Archived toggle kept in the URL
+ * (?view=archived), a search that finds archived clients too, and the
+ * active list a page at a time.
+ */
+
 import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Pencil, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Table,
   TableBody,
@@ -19,7 +26,11 @@ import { usePatientList } from "@/hooks/usePatients"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import type { PatientResponse } from "@/types/patients"
+import { ArchivedPatients, ReactivateButton } from "./ArchivedPatients"
+import { ListPager } from "./ListPager"
 import { PatientForm } from "./PatientForm"
+
+export const CLIENTS_PAGE_SIZE = 25
 
 function useDebounce<T>(value: T, delay: number): T {
   const [debouncedValue, setDebouncedValue] = useState<T>(value)
@@ -34,10 +45,14 @@ function useDebounce<T>(value: T, delay: number): T {
 
 export function PatientTable() {
   const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const view = searchParams.get("view") === "archived" ? "archived" : "active"
   const people = usePeopleTerm()
   const visit = useSessionWords()
   const { readOnly } = useReadOnlyMode()
   const [searchTerm, setSearchTerm] = useState("")
+  const [page, setPage] = useState(1)
   const [formDialogOpen, setFormDialogOpen] = useState(false)
   const [formMode, setFormMode] = useState<"create" | "edit">("create")
   const [selectedPatient, setSelectedPatient] = useState<PatientResponse | undefined>()
@@ -45,16 +60,32 @@ export function PatientTable() {
   // Debounce search term
   const debouncedSearch = useDebounce(searchTerm, 500)
 
-  // Fetch patients with search. page_size=100 (the API max) so a roster
-  // larger than the old default of 20 is fully visible; revisit with real
-  // pagination if a practice grows past 100 (PABLO-y93).
-  const { data: patientsResponse, isLoading, error } = usePatientList({
-    search: debouncedSearch || undefined,
-    page_size: 100,
-  })
+  // A search covers active and archived clients alike, whichever view is on.
+  const showArchivedList = view === "archived" && !debouncedSearch
+  const { data: patientsResponse, isLoading, error } = usePatientList(
+    {
+      search: debouncedSearch || undefined,
+      include_archived: debouncedSearch ? true : undefined,
+      page,
+      page_size: CLIENTS_PAGE_SIZE,
+    },
+    undefined,
+    { enabled: !showArchivedList },
+  )
 
   const patients = patientsResponse?.data || []
   const total = patientsResponse?.total ?? 0
+  const pageCount = Math.max(1, Math.ceil(total / CLIENTS_PAGE_SIZE))
+  const firstShown = (page - 1) * CLIENTS_PAGE_SIZE + 1
+
+  const switchView = (next: string) => {
+    setPage(1)
+    const params = new URLSearchParams(searchParams.toString())
+    if (next === "archived") params.set("view", "archived")
+    else params.delete("view")
+    const query = params.toString()
+    router.replace(query ? `${pathname}?${query}` : pathname)
+  }
 
   const handleAddPatient = () => {
     setFormMode("create")
@@ -95,6 +126,13 @@ export function PatientTable() {
   return (
     <>
       <div className="space-y-4">
+        <Tabs value={view} onValueChange={switchView}>
+          <TabsList>
+            <TabsTrigger value="active">Active</TabsTrigger>
+            <TabsTrigger value="archived">Archived</TabsTrigger>
+          </TabsList>
+        </Tabs>
+
         {/* Search and Add Patient */}
         <div className="flex justify-between items-center gap-4">
           <div className="relative flex-1 max-w-md">
@@ -103,7 +141,10 @@ export function PatientTable() {
               type="text"
               placeholder={`Search ${people.many}...`}
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(e) => {
+                setSearchTerm(e.target.value)
+                setPage(1)
+              }}
               className="pl-10"
             />
           </div>
@@ -114,7 +155,9 @@ export function PatientTable() {
           )}
         </div>
 
-        {/* Table */}
+        {showArchivedList ? (
+          <ArchivedPatients />
+        ) : (
         <div className="card">
           {error ? (
             <div className="text-center py-12">
@@ -137,8 +180,8 @@ export function PatientTable() {
           ) : (
             <div className="overflow-x-auto">
               <p className="mb-3 text-sm text-neutral-500">
-                {patients.length < total
-                  ? `Showing ${patients.length} of ${total} ${people.many}`
+                {total > CLIENTS_PAGE_SIZE
+                  ? `Showing ${firstShown}–${firstShown + patients.length - 1} of ${total} ${people.many}`
                   : `${total} ${total === 1 ? people.one : people.many}`}
               </p>
               <Table>
@@ -159,8 +202,12 @@ export function PatientTable() {
                   {patients.map((patient) => (
                     <TableRow
                       key={patient.id}
-                      className="cursor-pointer hover:bg-neutral-50"
-                      onClick={() => router.push(`/dashboard/patients/${patient.id}`)}
+                      className={patient.archived ? undefined : "cursor-pointer hover:bg-neutral-50"}
+                      onClick={
+                        patient.archived
+                          ? undefined
+                          : () => router.push(`/dashboard/patients/${patient.id}`)
+                      }
                     >
                       <TableCell className="font-medium">
                         {patient.first_name} {patient.last_name}
@@ -172,6 +219,14 @@ export function PatientTable() {
                             Needs full name
                           </span>
                         ) : null}
+                        {patient.archived ? (
+                          <span
+                            data-testid="archived-badge"
+                            className="ml-2 inline-flex px-2 py-0.5 text-xs font-medium rounded-full bg-neutral-100 text-neutral-700"
+                          >
+                            Archived
+                          </span>
+                        ) : null}
                       </TableCell>
                       <TableCell>{patient.email || "N/A"}</TableCell>
                       <TableCell>{patient.phone || "N/A"}</TableCell>
@@ -181,6 +236,9 @@ export function PatientTable() {
                       {!readOnly && (
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+                            {patient.archived ? (
+                              <ReactivateButton patient={patient} />
+                            ) : (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -189,6 +247,7 @@ export function PatientTable() {
                             >
                               <Pencil className="w-4 h-4" />
                             </Button>
+                            )}
                           </div>
                         </TableCell>
                       )}
@@ -196,9 +255,11 @@ export function PatientTable() {
                   ))}
                 </TableBody>
               </Table>
+              <ListPager page={page} pageCount={pageCount} onPage={setPage} />
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Patient Form Dialog */}

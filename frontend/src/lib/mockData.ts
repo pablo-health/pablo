@@ -435,7 +435,10 @@ export const mockSessionResponses: SessionResponse[] = [
 ]
 
 export const mockSessionListResponse: SessionListResponse = {
-  data: mockSessionResponses,
+  data: mockSessionResponses.map(({ transcript, ...session }) => ({
+    ...session,
+    has_transcript: transcript.content.trim() !== "",
+  })),
   total: mockSessionResponses.length,
   page: 1,
   page_size: 20,

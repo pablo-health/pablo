@@ -34,20 +34,9 @@
  *     so the frontend never breaks because of a missing endpoint.
  */
 
-import { buildApiUrl, getAuthHeader } from "@/lib/api/client"
+import { buildApiUrl, clientBuild, getAuthHeader } from "@/lib/api/client"
 
 const FE_ERROR_ENDPOINT = "/api/internal/fe-error"
-
-/**
- * Build-time-injected commit SHA. Vite/Next.js will inline this at
- * build via NEXT_PUBLIC_BUILD_SHA or fall back to "unknown".
- */
-const BUILD_SHA: string =
-  (typeof process !== "undefined" &&
-    typeof process.env !== "undefined" &&
-    (process.env.NEXT_PUBLIC_BUILD_SHA ||
-      process.env.NEXT_PUBLIC_GIT_SHA)) ||
-  "unknown"
 
 /**
  * Keys the frontend will never include in a payload to the backend.
@@ -171,7 +160,7 @@ export async function reportFrontendError(
       options.routeTemplate ?? window.location.pathname,
       MAX_ROUTE,
     ),
-    build_sha: BUILD_SHA,
+    build_sha: clientBuild() ?? "unknown",
     user_agent: scrubString(
       options.userAgent ?? navigator.userAgent ?? "",
       MAX_USER_AGENT,

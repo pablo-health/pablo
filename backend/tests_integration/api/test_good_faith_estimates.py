@@ -136,7 +136,7 @@ def _type(
 def _book(
     session: Session,
     patient_id: str,
-    type_id: str,
+    type_id: str | None,
     on: date,
     *,
     weeks: int = 1,
@@ -144,7 +144,7 @@ def _book(
     clinician: str = _USER_ID,
 ) -> None:
     series = str(uuid.uuid4()) if weeks > 1 else None
-    slot = next(_MINUTES)
+    slot = next(_MINUTES) % 14  # hours 8 to 21; other modules book through this too
     arm_current_user_id(session, clinician)  # RLS lets a clinician write only their own bookings
     for i in range(weeks):
         start = _ny(on + timedelta(weeks=i), 8 + slot, 0)
@@ -337,6 +337,8 @@ def api(session: Session, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     acting: dict[str, Any] = {"patient": None, "session": session}
     monkeypatch.setattr(routes, "get_db_session", lambda: acting["session"])
     monkeypatch.setattr(clinician_roles, "get_db_session", lambda: acting["session"])
+    # A practice that has not offered the portal; the portal's own tests replace this.
+    monkeypatch.setattr(routes, "portal_enabled_for_schema", lambda _schema: False)
     overrides: dict[Any, Any] = {
         require_baa_acceptance: lambda: _USER,
         get_patient_repository: lambda: PostgresPatientRepository(session),
@@ -404,7 +406,7 @@ def test_clinician_drafts_on_request_edits_issues_and_voids(
     assert row is not None
     assert row.tax_id_encrypted
     assert "84-4459714" not in row.tax_id_encrypted
-    assert (row.issued_by, row.delivered_via) == (_USER_ID, "clinician")
+    assert (row.issued_by, row.delivered_via) == (_USER_ID, "clinician")  # no portal offered
 
     assert client.post(f"{base}/{estimate}/void").json()["status"] == "void"
     actions = _actions(api["audit"])
@@ -427,7 +429,7 @@ def test_the_estimate_names_the_bookings_clinician_and_the_local_issue_date(
     session: Session, api: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     patient = _patient(session, rate=15000)
-    _book(session, patient, _type(session), date(2027, 3, 8), clinician=_OTHER_ID)
+    _book(session, patient, None, date(2027, 3, 8), clinician=_OTHER_ID)  # priced by the rate
     [draft_id] = _sweep(session, _ny(date(2027, 3, 2)))
     monkeypatch.setattr(
         routes, "utc_now", lambda: _ny(date(2027, 3, 2), 20)
@@ -481,9 +483,13 @@ def test_without_a_booking_the_estimate_names_the_primary_clinician_or_refuses(
     assert "Jo Okafor" in _printed(issued.content)
 
 
-def test_practice_drafts_list_flags_overdue(session: Session, api: dict[str, Any]) -> None:
-    patient = _patient(session)
-    for due in (date(2026, 1, 5), date(2099, 1, 5)):
+def test_practice_drafts_list_names_the_client_and_flags_overdue(
+    session: Session, api: dict[str, Any]
+) -> None:
+    avery, jo = _patient(session), _patient(session)
+    session.get_one(PatientRow, jo).first_name = "Jo"
+    session.flush()
+    for patient, due in ((avery, date(2026, 1, 5)), (jo, date(2099, 1, 5))):
         records.create_draft(
             session,
             records.DraftFields(
@@ -497,10 +503,33 @@ def test_practice_drafts_list_flags_overdue(session: Session, api: dict[str, Any
             _BOOKED_ON,
         )
     listed = api["client"].get("/api/good-faith-estimates/drafts").json()["data"]
-    assert [(d["due_by"], d["overdue"]) for d in listed] == [
-        ("2026-01-05", True),
-        ("2099-01-05", False),
+    assert [(d["due_by"], d["overdue"], d["patient_name"]) for d in listed] == [
+        ("2026-01-05", True, "Avery Lane"),
+        ("2099-01-05", False, "Jo Lane"),
     ]
+
+
+def test_practice_drafts_list_leaves_out_a_deleted_client(
+    session: Session, api: dict[str, Any]
+) -> None:
+    kept, deleted = _patient(session), _patient(session)
+    for patient in (kept, deleted):
+        records.create_draft(
+            session,
+            records.DraftFields(
+                patient_id=patient,
+                trigger="requested",
+                period_start=date(2026, 1, 1),
+                period_end=date(2026, 12, 31),
+                lines=[],
+                due_by=date(2026, 1, 5),
+            ),
+            _BOOKED_ON,
+        )
+    session.get_one(PatientRow, deleted).deleted_at = _BOOKED_ON
+    session.flush()
+    listed = api["client"].get("/api/good-faith-estimates/drafts").json()["data"]
+    assert [d["patient_id"] for d in listed] == [kept]
 
 
 def test_portal_lists_issued_only_and_isolates_clients_and_practices(

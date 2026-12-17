@@ -30,6 +30,8 @@ Semantics shared by both backends:
 * ``fetch_metadata`` returns ``(size_bytes, content_type)`` or ``None``
   when the object does not exist.
 * ``delete`` is idempotent — an already-missing object is a success.
+  ``delete_all_versions`` is too, and also removes the noncurrent versions
+  a versioned bucket keeps of the object.
 """
 
 from __future__ import annotations
@@ -207,6 +209,15 @@ class FileStorageProvider(ABC):
     def delete(self, *, bucket: str, object_name: str) -> None:
         """Delete an object; already-gone is a success."""
 
+    def delete_all_versions(self, *, bucket: str, object_name: str) -> None:
+        """Delete an object and every older version the bucket keeps of it.
+
+        A plain delete on a versioned bucket leaves the old data readable as a
+        noncurrent version. The default is the plain delete, for backends that
+        keep no versions; already-gone is a success.
+        """
+        self.delete(bucket=bucket, object_name=object_name)
+
     @abstractmethod
     def list_names(self, *, bucket: str, prefix: str) -> list[str]:
         """Return every object name in ``bucket`` starting with ``prefix``."""
@@ -365,6 +376,11 @@ class GcsFileStorage(FileStorageProvider):
         from .signed_upload import delete_blob
 
         delete_blob(client=self._client(), bucket=bucket, object_name=object_name)
+
+    def delete_all_versions(self, *, bucket: str, object_name: str) -> None:
+        from .signed_upload import delete_blob_all_generations
+
+        delete_blob_all_generations(client=self._client(), bucket=bucket, object_name=object_name)
 
     def list_names(self, *, bucket: str, prefix: str) -> list[str]:
         from .signed_upload import list_blob_names

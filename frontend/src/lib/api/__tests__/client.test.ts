@@ -555,6 +555,41 @@ describe("file downloads", () => {
     expect(file.filename).toBe("patient_p1_export_2026-09-26.pdf")
     expect(await file.blob.text()).toBe("%PDF-1.4")
   })
+
+  function refusal(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    })
+  }
+
+  it("keeps a refusal's message and carries its other fields on details", async () => {
+    const client = await freshClient()
+    const detail = {
+      message: "The estimate is missing required information.",
+      missing: ["provider.npi", "provider.tax_id"],
+    }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(refusal(422, { detail })))
+
+    await expect(client.postFile("/api/x/issue", {})).rejects.toMatchObject({
+      status: 422,
+      message: "The estimate is missing required information.",
+      details: { missing: ["provider.npi", "provider.tax_id"] },
+    })
+  })
+
+  it("keeps the words of a bare-detail refusal", async () => {
+    const client = await freshClient()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(refusal(409, { detail: "Only a draft can be issued." })),
+    )
+
+    await expect(client.postFile("/api/x/issue", {})).rejects.toMatchObject({
+      status: 409,
+      message: "Only a draft can be issued.",
+    })
+  })
 })
 
 /**
@@ -623,6 +658,63 @@ describe.each(["nested", "flat"] as const)("dashboard MFA step-up (%s envelope)"
 
     await expect(client.get("/api/dashboard/summary", "caller-token")).rejects.toMatchObject({
       code: "MFA_REQUIRED",
+    })
+    expect(assignSpy).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * A hold placed while a page is open: whatever request meets it sends the
+ * member to the notice, once.
+ */
+describe("practice on hold", () => {
+  function onHold(): Response {
+    return new Response(
+      JSON.stringify({ error: { code: "PRACTICE_ON_HOLD", message: "Paused.", details: {} } }),
+      { status: 403, headers: { "content-type": "application/json" } },
+    )
+  }
+
+  function standOn(pathname: string) {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: { assign: assignSpy, href: `http://test${pathname}`, pathname },
+    })
+  }
+
+  it("sends the member to the notice once, whatever the method", async () => {
+    standOn("/onboarding/profile")
+    const client = await freshClient()
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => onHold()))
+
+    const results = await Promise.allSettled([
+      client.get("/api/users/me/preferences"),
+      client.post("/api/patients", {}),
+    ])
+
+    expect(results.every((r) => r.status === "rejected")).toBe(true)
+    expect(assignSpy).toHaveBeenCalledTimes(1)
+    expect(assignSpy).toHaveBeenCalledWith("/on-hold")
+    expect(signOut).not.toHaveBeenCalled()
+  })
+
+  it("stays put on the notice itself", async () => {
+    standOn("/on-hold")
+    const client = await freshClient()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(onHold()))
+
+    await expect(client.get("/api/x")).rejects.toMatchObject({ code: "PRACTICE_ON_HOLD" })
+    expect(assignSpy).not.toHaveBeenCalled()
+  })
+
+  it("does not redirect when the caller supplied its own token", async () => {
+    standOn("/dashboard")
+    const client = await freshClient()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(onHold()))
+
+    await expect(client.get("/api/x", "caller-token")).rejects.toMatchObject({
+      code: "PRACTICE_ON_HOLD",
     })
     expect(assignSpy).not.toHaveBeenCalled()
   })

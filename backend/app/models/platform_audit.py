@@ -27,6 +27,8 @@ class PlatformAuditAction(StrEnum):
     # cross-correlate Cloud Run logs and the compliance bucket.
     PENTEST_RUN_STARTED = "pentest_run_started"
     PENTEST_RUN_COMPLETED = "pentest_run_completed"
+    PRACTICE_HOLD_PLACED = "practice_hold_placed"
+    PRACTICE_HOLD_RELEASED = "practice_hold_released"
 
 
 class PlatformResourceType(StrEnum):

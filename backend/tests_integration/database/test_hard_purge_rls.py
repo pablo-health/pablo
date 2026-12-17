@@ -209,7 +209,7 @@ class _RecordingStorage:
         self.deleted: list[str] = []
         self.listed: list[str] = []
 
-    def delete(self, *, bucket: str, object_name: str) -> None:
+    def delete_all_versions(self, *, bucket: str, object_name: str) -> None:
         self.deleted.append(f"{bucket}/{object_name}")
 
     def list_names(self, *, bucket: str, prefix: str) -> list[str]:
@@ -223,7 +223,7 @@ class _RecordingComplianceStorage:
     def __init__(self) -> None:
         self.deleted: list[str] = []
 
-    def delete(self, uri: str) -> None:
+    def delete_all_versions(self, uri: str) -> None:
         self.deleted.append(uri)
 
 

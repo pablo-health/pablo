@@ -49,6 +49,7 @@ from ..models.notes import (
     NoteAddendumResponse,
     NoteSignatureResponse,
     NoteSigningRecordResponse,
+    NoteSummary,
     SignNoteRequest,
     UnlockNoteRequest,
 )
@@ -587,12 +588,8 @@ def list_patient_notes(
         key=lambda n: n.finalized_at or n.created_at,
         reverse=True,
     )
-    # This endpoint returns the full SOAP body of every note for the patient,
-    # so it is a bulk per-record content read. Emit one note-scoped viewed
-    # event per note (resource_type=session, the clinical-artifact family) so
-    # the audit-of-record is consistent with how single notes are surfaced via
-    # the session detail view. The read-coalescing gate keeps repeats cheap;
-    # the batch writes the patient's rows in one trip.
+    # Rows carry no note body (NoteSummary), but each still names a note on
+    # this chart: one note-scoped viewed row per note, coalesced, in one batch.
     with audit.batched():
         for n in notes:
             audit.log_note_action(
@@ -606,7 +603,7 @@ def list_patient_notes(
             )
     imported = imported_note_ids(notes, sessions, user.id)
     response = PatientNotesListResponse(
-        data=[NoteResponse.from_note(n, imported=n.id in imported) for n in notes],
+        data=[NoteSummary.from_note(n, imported=n.id in imported) for n in notes],
         total=len(notes),
     )
     # Last query done and the response built: give the connection back

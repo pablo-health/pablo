@@ -1860,10 +1860,13 @@ def engine_known_tenant_tables() -> set[str]:
 
 def _registries() -> Registries:
     """The registrations as they stand now, for the planner (read at call time)."""
+    from ..patients.merge_registry import move_arms  # lazy: it imports this package
+
     return Registries(
         owner_scoped=_OVERLAY_OWNER_SCOPED,
         patient_readable=PATIENT_READABLE_TABLES,
         patient_writable=PATIENT_WRITABLE_TABLES,
+        client_merge=move_arms(),
     )
 
 

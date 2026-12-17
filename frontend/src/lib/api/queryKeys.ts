@@ -514,6 +514,14 @@ const baseQueryKeys = {
       [...baseQueryKeys.homework.all, "byPatient", patientId] as const,
   },
 
+  // A client's Good Faith Estimates, on the Billing tab
+  goodFaithEstimates: {
+    all: ["goodFaithEstimates"] as const,
+    byPatient: (patientId: string) =>
+      [...baseQueryKeys.goodFaithEstimates.all, "byPatient", patientId] as const,
+    drafts: () => [...baseQueryKeys.goodFaithEstimates.all, "drafts"] as const,
+  },
+
   // The clinician's away dates
   away: {
     all: ["away"] as const,

@@ -47,6 +47,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from tests_integration.database.merge_arm import move_arm_policies
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -476,7 +478,7 @@ class TestTableShipped:
             "rls_patient_self_insert",
             "rls_patient_self_write",
             "rls_patient_access",
-        }, names
+        } | move_arm_policies(_EVENTS), names
 
     def test_the_responses_table_records_where_an_answer_came_from(
         self, engine: Engine, tenant_schema: str

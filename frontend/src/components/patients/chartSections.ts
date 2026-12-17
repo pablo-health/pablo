@@ -84,9 +84,9 @@ export const CHART_SECTIONS: Record<ChartSectionKey, ChartSection> = {
 
 /**
  * Balance, Payments and Insurance were chart tabs of their own before they
- * became parts of Billing; a link naming one, or `rate`, opens Billing there.
+ * became parts of Billing; a link naming one, `rate` or `estimate` opens Billing there.
  */
-export const BILLING_SECTIONS = ["balance", "rate", "payments", "insurance"] as const
+export const BILLING_SECTIONS = ["balance", "rate", "payments", "insurance", "estimate"] as const
 export type BillingSectionKey = (typeof BILLING_SECTIONS)[number]
 
 const isChartSection = (tab: string): tab is ChartSectionKey => Object.hasOwn(CHART_SECTIONS, tab)

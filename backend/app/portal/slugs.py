@@ -62,6 +62,7 @@ RESERVED_SLUGS = frozenset(
         "mfa-enrollment",
         "mfa-step-up",
         "native-auth",
+        "on-hold",
         "onboarding",
         "verify-email",
         # Names a hosted domain's own hosts would use (see above).

@@ -26,6 +26,10 @@ class AuditAction(StrEnum):
     PATIENT_RESTORED = "patient_restored"
     PATIENT_EXPORTED = "patient_exported"
     PATIENT_PURGED = "patient_purged"
+    # Two records of one client: compared, merged into one, and the merge undone.
+    CLIENT_MERGE_PREVIEWED = "client_merge_previewed"
+    CLIENT_MERGED = "client_merged"
+    CLIENT_MERGE_UNDONE = "client_merge_undone"
     # The practice owner read who acted on this patient's record, and when.
     # Reading the trail is itself an access to it, so it lands in the trail.
     PATIENT_ACTIVITY_VIEWED = "patient_activity_viewed"
@@ -670,6 +674,21 @@ class AuditAction(StrEnum):
     HOMEWORK_EDITED = "homework_edited"
     HOMEWORK_MARKED = "homework_marked"
 
+    # A client's medications, outcome scores and diagnostic assessments. LISTED
+    # is one row per list read; payloads carry ids and field names, never values.
+    MEDICATION_LISTED = "medication_listed"
+    MEDICATION_ADDED = "medication_added"
+    MEDICATION_UPDATED = "medication_updated"
+    MEDICATION_DELETED = "medication_deleted"
+    OUTCOME_MEASURE_LISTED = "outcome_measure_listed"
+    OUTCOME_MEASURE_VIEWED = "outcome_measure_viewed"
+    OUTCOME_MEASURE_RECORDED = "outcome_measure_recorded"
+    OUTCOME_MEASURE_DELETED = "outcome_measure_deleted"
+    DIAGNOSTIC_ASSESSMENT_LISTED = "diagnostic_assessment_listed"
+    DIAGNOSTIC_ASSESSMENT_VIEWED = "diagnostic_assessment_viewed"
+    DIAGNOSTIC_ASSESSMENT_RECORDED = "diagnostic_assessment_recorded"
+    DIAGNOSTIC_ASSESSMENT_DELETED = "diagnostic_assessment_deleted"
+
     # The waitlist. VIEWED is a clinician reading their list (one row per
     # client on it) or one client's place on it; the others are changes to
     # one entry, or to the order. Payloads carry ids, the operation and the
@@ -811,6 +830,8 @@ class AuditAction(StrEnum):
     GOOD_FAITH_ESTIMATE_ISSUED = "good_faith_estimate_issued"
     GOOD_FAITH_ESTIMATE_VOIDED = "good_faith_estimate_voided"
     GOOD_FAITH_ESTIMATE_DOWNLOADED = "good_faith_estimate_downloaded"
+    GOOD_FAITH_ESTIMATE_ACKNOWLEDGED = "good_faith_estimate_acknowledged"
+    GOOD_FAITH_ESTIMATE_REQUESTED = "good_faith_estimate_requested"
 
     # Statements: one client's financial history as a document. The payload names the ledger
     # rows totalled and the balance printed, never a service, a visit's date or anything clinical.

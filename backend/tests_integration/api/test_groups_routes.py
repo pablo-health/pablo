@@ -28,8 +28,8 @@ if TYPE_CHECKING:
 
 pytestmark = practice.pytestmark
 tenant_schema = practice.tenant_schema
-acting = practice.acting
 _OWNER, _A, _B, _C = practice._OWNER, practice._A, practice._B, practice._C
+_CLINICIANS = practice._CLINICIANS  # read by the api conftest's acting
 
 _NY = ZoneInfo("America/New_York")
 _NEXT_WEEK = datetime.now(_NY).date() + timedelta(days=7)

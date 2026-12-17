@@ -33,8 +33,9 @@ from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401
     _A,
     _B,
     _C,
+    _CLINICIANS,
     _OUTSIDER,
-    acting,
+    _OWNER,
     team,
     tenant_schema,
     x,
@@ -118,7 +119,7 @@ def claimed(engine: Engine, tenant_schema: str, team: str) -> str:  # noqa: F811
 @pytest.fixture
 def card_processing(
     fastapi_app: FastAPI,
-    acting: dict[str, str],  # noqa: F811 — overrides set after its own, cleared by it
+    acting: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Card processing and document storage set up, so neither answers 503 first."""
@@ -143,7 +144,7 @@ class TestPerClientRoutes:
     def test_supervisor_and_covering_are_refused(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         owing: str,
         card_processing: None,
         who: str,
@@ -164,7 +165,7 @@ class TestPerClientRoutes:
     def test_primary_and_co_treating_are_let_through(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         owing: str,
         card_processing: None,
         who: str,
@@ -180,7 +181,7 @@ class TestPerClientRoutes:
     def test_primary_and_co_treating_read_the_amounts(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         owing: str,
         card_processing: None,
         who: str,
@@ -195,7 +196,7 @@ class TestPerClientRoutes:
     def test_charge_amount_leaves_the_amount_to_be_typed_where_the_rate_is_hidden(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         owing: str,
         card_processing: None,
         who: str,
@@ -215,7 +216,7 @@ class TestPracticeWideLists:
     def test_balances_list_the_client_only_where_the_role_shows_amounts(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         owing: str,
         who: str,
         sees: bool,
@@ -230,7 +231,7 @@ class TestPracticeWideLists:
     def test_payments_export_streams_only_rate_visible_clients(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         owing: str,
         who: str,
         sees: bool,
@@ -244,7 +245,7 @@ class TestPracticeWideLists:
     def test_claims_export_streams_only_rate_visible_clients(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         claimed: str,
         who: str,
         sees: bool,
@@ -258,7 +259,7 @@ class TestPracticeWideLists:
     def test_billing_report_counts_only_rate_visible_clients(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         owing: str,
         who: str,
         sees: bool,
@@ -278,7 +279,7 @@ class TestPracticeWideLists:
     def test_estimate_drafts_list_only_rate_visible_clients(
         self,
         api: TestClient,
-        acting: dict[str, str],  # noqa: F811
+        acting: dict[str, str],
         engine: Engine,
         tenant_schema: str,  # noqa: F811
         team: str,  # noqa: F811
@@ -306,7 +307,7 @@ class TestPracticeWideLists:
 @pytest.mark.parametrize(("who", "sees"), _SEES)
 def test_saving_allergies_answers_with_the_chart_as_the_role_shows_it(
     api: TestClient,
-    acting: dict[str, str],  # noqa: F811
+    acting: dict[str, str],
     team: str,  # noqa: F811
     who: str,
     sees: bool,
