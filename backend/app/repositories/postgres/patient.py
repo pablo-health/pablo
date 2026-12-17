@@ -342,7 +342,8 @@ class PostgresPatientRepository(PatientRepository):
                 )
             )
 
-        stmt = stmt.order_by(PatientRow.last_name_lower, PatientRow.first_name_lower)
+        # id breaks name ties, so OFFSET pages agree on the order.
+        stmt = stmt.order_by(PatientRow.last_name_lower, PatientRow.first_name_lower, PatientRow.id)
 
         total = self._session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         offset = (page - 1) * page_size

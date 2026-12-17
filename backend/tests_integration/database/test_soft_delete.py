@@ -467,6 +467,20 @@ class TestArchivedListing:
         assert [len(first), len(second)] == [2, 1]
         assert {p.id for p, _ in first + second} == set(ids)
 
+    def test_pages_through_same_name_live_patients_without_repeats(
+        self, pg_session: Session
+    ) -> None:
+        ids = [f"{n:08x}-0000-4000-8000-000000000000" for n in range(1, 31)]
+        for patient_id in ids:
+            _seed_patient(pg_session, patient_id)
+        pg_session.commit()
+        repo = PostgresPatientRepository(pg_session)
+
+        first, total = repo.list_by_user(_USER_ID, page=1, page_size=25)
+        second, _ = repo.list_by_user(_USER_ID, page=2, page_size=25)
+        assert total == 30
+        assert {p.id for p in first + second} == set(ids)
+
 
 class TestSearchWithArchived:
     def test_finds_live_and_archived_matches_on_the_callers_grants_only(
