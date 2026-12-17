@@ -24,6 +24,7 @@ from app.db.models import PatientCoverageRow, PayerRow
 from app.db.payer_profile_models import EligibilityPayerProfileRow
 from app.db.provisioning import create_practice_schema
 from app.models.eligibility_refresh import (
+    BatchCheck,
     BatchCheckResult,
     BatchPoll,
     PayerProfile,
@@ -402,6 +403,41 @@ def test_a_step_that_fails_after_its_mid_step_commit_learns_the_same_on_its_retr
     assert client.failed == 1
     assert {p: v.model_dump() for p, v in _profiles(session).items()} == clean
     assert set(clean) == {_CARD, _CARVING, _ADMIN}
+
+
+class _SubmitFailsOnce(_ByPayer):
+    """The next pass's submit, inside collect, dies after the finished pass's counts."""
+
+    submits = 0  # not `calls`: _Batches already counts submits under that name
+
+    def submit_eligibility_batch(self, checks: list[BatchCheck], *, name: str) -> str:
+        self.submits += 1
+        if self.submits == 2:  # 1 is start_run's primary submit; 2 is inside collect
+            raise RuntimeError("worker died mid-call")
+        return super().submit_eligibility_batch(checks, name=name)
+
+
+def test_a_step_that_fails_on_the_next_pass_submit_keeps_the_finished_pass_counts(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    _seed_all(session)
+    _run(session, _ByPayer(), _START)
+    clean = {p: v.model_dump() for p, v in _profiles(session).items()}
+    session.execute(delete(EligibilityPayerProfileRow))
+
+    client = _SubmitFailsOnce()
+    deps = _deps(session, client)
+    start = _START + timedelta(days=1)
+    run, _ = start_run(session, deps, _USER, start)
+    now = start + timedelta(hours=1)
+    with pytest.raises(RuntimeError):
+        collect(session, deps, _USER, run.id, now)
+    session.rollback()
+    _collect_until_settled(session, deps, run.id, now)
+
+    # The failed batch's checks are never answered, so only payers counted before it compare.
+    after = {p: v.model_dump() for p, v in _profiles(session).items()}
+    assert {p: after.get(p) for p in (_CARD, _CARVING)} == {p: clean[p] for p in (_CARD, _CARVING)}
 
 
 def test_a_payer_id_that_never_answers_gets_no_profile(
