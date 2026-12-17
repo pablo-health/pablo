@@ -1595,6 +1595,19 @@ class TestOneBillPerVisit:
 
         assert response.status_code == 200
 
+    def test_a_pending_balance_payment_does_not_block_a_visit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "pending", held="payment")
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 200, response.text
+
     def test_the_constraint_firing_is_the_same_409(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Two requests that both passed the check: the database refuses the second."""
         payments = _FakePayments(_stored_card())
