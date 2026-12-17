@@ -246,6 +246,15 @@ function plainDetailFrom(data: unknown): string | null {
   return typeof detail === "string" && detail !== "" ? detail : null
 }
 
+/** A refusal raised as `detail: {message, ...}`; its fields ride on `ApiError.details`. */
+function objectDetailFrom(data: unknown): Record<string, unknown> | null {
+  if (typeof data !== "object" || data === null) return null
+  const detail = (data as Record<string, unknown>).detail
+  return typeof detail === "object" && detail !== null && !Array.isArray(detail)
+    ? (detail as Record<string, unknown>)
+    : null
+}
+
 /** One entry of a request-validation failure: where in the body, and why. */
 export interface ValidationIssue {
   loc: (string | number)[]
@@ -694,13 +703,17 @@ async function fetchDownload(
   })
   if (!response.ok) {
     let errorData: ApiErrorResponse | null = null
+    let errorBody: unknown = null
     if (response.headers.get("content-type")?.includes("application/json")) {
       try {
-        errorData = findErrorEnvelope((await response.json()) as unknown)
+        errorBody = (await response.json()) as unknown
+        errorData = findErrorEnvelope(errorBody)
       } catch {
         // Non-JSON error body — fall through to the generic message.
       }
     }
+    const detail = objectDetailFrom(errorBody)
+    const detailMessage = typeof detail?.message === "string" ? detail.message : null
     const errorCode = errorData?.error?.code || "UNKNOWN_ERROR"
     // Same unrecoverable-401 boot as apiClient — a dead session must not
     // strand the user on a page where downloads silently fail.
@@ -714,8 +727,10 @@ async function fetchDownload(
     throw new ApiError(
       errorCode,
       errorData?.error?.message ||
+        plainDetailFrom(errorBody) ||
+        detailMessage ||
         `API request failed with status ${response.status}`,
-      errorData?.error?.details,
+      errorData?.error?.details ?? detail ?? undefined,
       response.status,
     )
   }
