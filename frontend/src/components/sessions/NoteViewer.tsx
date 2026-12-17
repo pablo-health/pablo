@@ -71,6 +71,7 @@ import { NothingEntered } from "./NothingEntered"
 import { SourceBadge, SourceHighlight } from "./SourceBadge"
 import { SchemaNoteView } from "./SchemaNoteView"
 import { addToProblemListAction } from "./AddToProblemList"
+import { saveNoteEdit, type NoteSaveHandler } from "./saveNoteEdit"
 
 export interface NoteViewerProps {
   note: Note
@@ -79,7 +80,7 @@ export interface NoteViewerProps {
   readonly?: boolean
   /** Metadata used for the PDF export header. PDF button hidden when omitted. */
   pdfMetadata?: PDFExportMetadata
-  onSave?: (editedNote: NoteContent) => void
+  onSave?: NoteSaveHandler
   onClaimClick?: (sourceSegmentIds: number[]) => void
   /**
    * Original document text for an imported note. When set, each field, of
@@ -209,7 +210,7 @@ interface SOAPViewProps {
   fromTranscript?: boolean
   readonly?: boolean
   pdfMetadata?: PDFExportMetadata
-  onSave?: (editedNote: NoteContent) => void
+  onSave?: NoteSaveHandler
   onClaimClick?: (sourceSegmentIds: number[]) => void
   groundingSource?: string
   className?: string
@@ -286,9 +287,10 @@ function SOAPNoteView({
           ? `${narrative.objective}\n\n${obsText}`
           : obsText
       }
-      onSave?.({ note_type: "soap", ...narrative })
-      setEditMode(false)
-      setEditState(null)
+      saveNoteEdit(onSave, { note_type: "soap", ...narrative }, () => {
+        setEditMode(false)
+        setEditState(null)
+      })
     }
   }
 
@@ -647,7 +649,7 @@ interface NarrativeViewProps {
   imported?: boolean
   readonly?: boolean
   pdfMetadata?: PDFExportMetadata
-  onSave?: (editedNote: NoteContent) => void
+  onSave?: NoteSaveHandler
   className?: string
 }
 
@@ -686,10 +688,8 @@ function NarrativeNoteView({
     setEditMode(true)
   }
 
-  const handleSave = () => {
-    onSave?.({ note_type: "narrative", body: draft })
-    setEditMode(false)
-  }
+  const handleSave = () =>
+    saveNoteEdit(onSave, { note_type: "narrative", body: draft }, () => setEditMode(false))
 
   const handleCancel = () => {
     if (hasUnsavedChanges()) {

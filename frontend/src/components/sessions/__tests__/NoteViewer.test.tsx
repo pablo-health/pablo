@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { NoteViewer } from "../NoteViewer"
 import { peopleWords } from "@/lib/peopleTerm"
 import type {
@@ -391,6 +391,20 @@ describe("NoteViewer (SOAP)", () => {
 
       fireEvent.click(screen.getByText("Save Changes"))
       expect(screen.queryByText("Save Changes")).not.toBeInTheDocument()
+    })
+
+    it("stays in edit mode with the edit when the save is refused", async () => {
+      renderViewer({ onSave: () => Promise.reject(new Error("refused")) })
+
+      fireEvent.click(screen.getByText("Edit"))
+      fireEvent.change(screen.getAllByRole("textbox")[0], {
+        target: { value: "Depression symptoms" },
+      })
+      fireEvent.click(screen.getByText("Save Changes"))
+
+      await act(() => Promise.resolve())
+      expect(screen.getByText("Save Changes")).toBeInTheDocument()
+      expect(screen.getAllByRole("textbox")[0]).toHaveValue("Depression symptoms")
     })
   })
 

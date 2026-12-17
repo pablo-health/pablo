@@ -40,13 +40,13 @@ import { areAllGrounded } from "@/lib/utils/grounding"
 import { exportNoteToPDF, type PDFExportMetadata } from "@/lib/utils/pdfExport"
 import type { NoteFieldSchema, NoteTypeSchema } from "@/types/noteTypes"
 import type {
-  NoteContent,
   SchemaNoteContent,
   SchemaSectionValues,
 } from "@/types/sessions"
 import { DiagnosesEditor, DiagnosesList, type DiagnosisAction } from "./DiagnosesField"
 import { GroundingBadge } from "./GroundingBadge"
 import { NothingEntered } from "./NothingEntered"
+import { saveNoteEdit, type NoteSaveHandler } from "./saveNoteEdit"
 
 export interface SchemaNoteViewProps {
   noteTypeKey: string
@@ -64,7 +64,7 @@ export interface SchemaNoteViewProps {
   readonly?: boolean
   /** Open the blank note to type into, with nothing offered to save: a look at a note type. */
   preview?: boolean
-  onSave?: (editedNote: NoteContent) => void
+  onSave?: NoteSaveHandler
   /** Offered beside each stated diagnosis while the note is not being edited. */
   diagnosisAction?: DiagnosisAction
   /** Header of the note's PDF. Export PDF is offered only when given. */
@@ -214,12 +214,15 @@ export function SchemaNoteBody({
   }
 
   const handleSave = () => {
-    onSave?.({
-      note_type: "schema",
-      key: definition.key,
-      sections: sectionsFrom(definition, displaySections, drafts),
-    })
-    setEditMode(false)
+    saveNoteEdit(
+      onSave,
+      {
+        note_type: "schema",
+        key: definition.key,
+        sections: sectionsFrom(definition, displaySections, drafts),
+      },
+      () => setEditMode(false),
+    )
   }
 
   const handleCancel = () => {

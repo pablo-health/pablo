@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { NoteViewer } from "../NoteViewer"
@@ -279,6 +279,22 @@ describe("catalog-driven note view", () => {
       assessment: { impression: "" },
       plan: { next_steps: [] },
     })
+  })
+
+  it("keeps a blank note's editor open with the text when the save is refused", async () => {
+    vi.mocked(getNoteType).mockResolvedValue(DAP)
+    const onSave = () => Promise.reject(new Error("refused"))
+    render(<NoteViewer note={createMockNote({ note_type: "dap" })} onSave={onSave} />, {
+      wrapper,
+    })
+
+    fireEvent.change(await screen.findByLabelText("Client report"), {
+      target: { value: "First session" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }))
+
+    await act(() => Promise.resolve())
+    expect(screen.getByLabelText("Client report")).toHaveValue("First session")
   })
 
   it("opens a new note written by hand in the editor, with the chart's fields filled in", async () => {
