@@ -83,8 +83,14 @@ export interface NoteSource {
   diagnoses: NoteDiagnosisCode[]
 }
 
+/** A note as a list row carries it: no body, inputs or rating reasons. */
+export type NoteSummary = Omit<
+  Note,
+  "note_inputs" | "content" | "content_edited" | "quality_rating_reason" | "quality_rating_sections"
+>
+
 export interface PatientNotesListResponse {
-  data: Note[]
+  data: NoteSummary[]
   total: number
 }
 

@@ -27,7 +27,7 @@ from .enums import (
     TranscriptFormat,
     VideoPlatform,
 )
-from .notes import NoteSignerFields  # noqa: TC001 — runtime Pydantic field
+from .notes import NoteSignerFields
 from .soap_note import (
     CONFIDENCE_THRESHOLDS,
     AssessmentNote,
@@ -346,22 +346,88 @@ def _clinician_addendum_seconds(session: TherapySession) -> float | None:
     return max(end - boundary, 0.0)
 
 
-class SessionListResponse(BaseModel):
-    """Response model for list of therapy sessions."""
+class SessionListItem(BaseModel):
+    """A session as a list row shows it: no transcript and no note body.
 
-    data: list[SessionResponse]
+    The content comes from ``GET /api/sessions/{id}`` when one is opened.
+    """
+
+    id: str
+    user_id: str
+    patient_id: str
+    patient_name: str
+    session_date: datetime
+    session_number: int
+    status: SessionStatus
+    created_at: datetime
+    updated_at: datetime | None = None
+    scheduled_at: datetime | None = None
+    session_type: str | None = None
+    duration_minutes: int | None = None
+    source: str | None = None
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    processing_started_at: datetime | None = None
+    processing_completed_at: datetime | None = None
+    has_transcript: bool
+    note: NoteSummary | None = None
+    # Set only on the recently-deleted listing (``include_deleted=recent``).
+    deleted_at: datetime | None = None
+    restore_deadline: datetime | None = None
+
+    @staticmethod
+    def from_session(
+        session: TherapySession,
+        patient_name: str,
+        note: Note | None = None,
+        *,
+        deleted_at: datetime | None = None,
+        restore_deadline: datetime | None = None,
+    ) -> SessionListItem:
+        imported = session.status == SessionStatus.IMPORTED
+        return SessionListItem(
+            id=session.id,
+            user_id=session.user_id,
+            patient_id=session.patient_id,
+            patient_name=patient_name,
+            session_date=session.session_date,
+            session_number=session.session_number,
+            status=SessionStatus(session.status),
+            created_at=session.created_at,
+            updated_at=session.updated_at,
+            scheduled_at=session.scheduled_at,
+            session_type=session.session_type,
+            duration_minutes=session.duration_minutes,
+            source=session.source,
+            started_at=session.started_at,
+            ended_at=session.ended_at,
+            processing_started_at=session.processing_started_at,
+            processing_completed_at=session.processing_completed_at,
+            has_transcript=bool((session.transcript.content or "").strip()),
+            note=NoteSummary.from_note(note, imported=imported) if note else None,
+            deleted_at=deleted_at,
+            restore_deadline=restore_deadline,
+        )
+
+
+class SessionListResponse(BaseModel):
+    """Response model for ``GET /api/sessions``."""
+
+    data: list[SessionListItem]
     total: int
     page: int
     page_size: int
 
 
-# Resolve SessionResponse's forward ref to NoteResponse. The local import
+# Resolve the forward refs to the notes models. The local import
 # avoids a circular import at module load: notes.py imports nothing from
 # this module, but session.py is imported before notes.py from
-# ``app.models.__init__``, so we cannot import NoteResponse at the top.
-from .notes import NoteResponse  # noqa: E402, TC001
+# ``app.models.__init__``, so we cannot import them at the top.
+from .note import Note  # noqa: E402, TC001
+from .notes import NoteResponse, NoteSummary  # noqa: E402
 
 SessionResponse.model_rebuild()
+SessionListItem.model_rebuild()
 
 
 # --- TherapySession dataclass ---

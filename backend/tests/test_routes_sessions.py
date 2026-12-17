@@ -210,9 +210,9 @@ class TestSessionRouteAccessControl:
 
 
 class TestSessionListAudit:
-    """The session list embeds full SOAP content per item, so it must audit a
-    per-record ``session_viewed`` for each session it returns — the same
-    audit-of-record as the detail view, kept affordable by read-coalescing.
+    """Each list row names a client and a visit, so the list audits a
+    ``session_viewed`` for each session it returns, kept affordable by
+    read-coalescing.
     """
 
     def test_list_emits_session_viewed_per_returned_session(
