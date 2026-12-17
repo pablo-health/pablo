@@ -4835,7 +4835,7 @@ CREATE POLICY rls_client_merge_move_read ON __TENANT_SCHEMA__.group_memberships 
    FROM __TENANT_SCHEMA__.client_merges m
   WHERE (((m.id)::text = current_setting('app.client_merge_id'::text, true)) AND m.moving AND ((group_memberships.patient_id = m.survivor_id) OR (group_memberships.patient_id = m.merged_id)))))));
 
-COMMENT ON POLICY rls_client_merge_move_read ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-3804b1ca7fe1d869bf7cc6cf53ae90c045e200a22628d0f27ae3d729d100a9c5';
+COMMENT ON POLICY rls_client_merge_move_read ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-13893e1d9b1551b305c1f8a2c6e9f23cfce2b4acff7d71f1e94b3fed1b348db5';
 
 CREATE POLICY rls_client_merge_move_read ON __TENANT_SCHEMA__.homework_assignments FOR SELECT USING (((COALESCE(current_setting('app.client_merge_id'::text, true), ''::text) <> ''::text) AND (EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.client_merges m
@@ -5107,7 +5107,7 @@ CREATE POLICY rls_client_merge_move_update ON __TENANT_SCHEMA__.group_membership
    FROM __TENANT_SCHEMA__.client_merges m
   WHERE (((m.id)::text = current_setting('app.client_merge_id'::text, true)) AND m.moving AND ((group_memberships.patient_id IS NULL) OR ((group_memberships.patient_id = m.survivor_id) OR (group_memberships.patient_id = m.merged_id))))))));
 
-COMMENT ON POLICY rls_client_merge_move_update ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-3804b1ca7fe1d869bf7cc6cf53ae90c045e200a22628d0f27ae3d729d100a9c5';
+COMMENT ON POLICY rls_client_merge_move_update ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-13893e1d9b1551b305c1f8a2c6e9f23cfce2b4acff7d71f1e94b3fed1b348db5';
 
 CREATE POLICY rls_client_merge_move_update ON __TENANT_SCHEMA__.homework_assignments FOR UPDATE USING (((COALESCE(current_setting('app.client_merge_id'::text, true), ''::text) <> ''::text) AND (EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.client_merges m
@@ -5487,7 +5487,7 @@ COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.group_attendance IS 'r
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.group_memberships USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
-COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-3804b1ca7fe1d869bf7cc6cf53ae90c045e200a22628d0f27ae3d729d100a9c5';
+COMMENT ON POLICY rls_patient_access ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-13893e1d9b1551b305c1f8a2c6e9f23cfce2b4acff7d71f1e94b3fed1b348db5';
 
 CREATE POLICY rls_patient_access ON __TENANT_SCHEMA__.homework_assignments USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
@@ -5898,6 +5898,10 @@ COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.chat_messages IS 'r
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.good_faith_estimates FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
 
 COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.good_faith_estimates IS 'rls-fingerprint-v1-056a15864da5379f752677dde0f8866924688dc137917c8ba0b31b0dfe0a1cf6';
+
+CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.group_memberships FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
+
+COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.group_memberships IS 'rls-fingerprint-v1-13893e1d9b1551b305c1f8a2c6e9f23cfce2b4acff7d71f1e94b3fed1b348db5';
 
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.homework_assignments FOR SELECT USING ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND ((status)::text = ANY ((ARRAY['assigned'::character varying, 'done'::character varying])::text[]))));
 

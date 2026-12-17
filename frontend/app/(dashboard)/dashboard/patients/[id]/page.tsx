@@ -4,6 +4,7 @@
 
 import { use } from "react"
 import { ChartClinicians } from "@/components/patients/ChartClinicians"
+import { ChartGroups } from "@/components/patients/ChartGroups"
 import { ClientTasks } from "@/components/patients/ClientTasks"
 import { ClientPreferences } from "@/components/patients/preferences/ClientPreferences"
 import { EditPatientButton } from "@/components/patients/EditPatientButton"
@@ -85,6 +86,7 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
         />
         <ClientTasks patientId={patient.id} patientName={fullName} />
         <ChartClinicians patientId={patient.id} />
+        <ChartGroups patientId={patient.id} />
       </PatientSummary>
 
       <PatientChartSection patientId={patient.id} tab={tab} />

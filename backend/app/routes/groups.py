@@ -6,6 +6,7 @@
   written once on first read, with how many came and how many belong.
 * ``GET|POST /api/groups``, ``GET|PATCH /api/groups/{id}``, ``POST /api/groups/{id}/end``.
 * ``POST /api/groups/{id}/members``, ``DELETE /api/groups/{id}/members/{patient_id}``.
+* ``GET /api/groups/clients/{patient_id}`` — one client's groups, for their chart.
 * ``GET /api/groups/{id}/sessions/{sid}`` and its ``start``, ``attendance/{patient_id}``,
   ``everyone-here`` and ``end``: running one meeting.
 
@@ -31,6 +32,7 @@ from ..auth.service import (
     require_baa_acceptance,
 )
 from ..db import get_db_session
+from ..groups.member import RECENT_MARKS, client_groups
 from ..groups.service import Access, GroupService
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
@@ -38,6 +40,7 @@ from ..models.groups import (
     AddMemberRequest,
     AttendanceMark,
     CalendarGroupSession,
+    ClientGroups,
     CreateGroupRequest,
     Group,
     GroupDetail,
@@ -66,7 +69,6 @@ router = APIRouter(
     prefix="/api/groups", tags=["groups"], dependencies=[Depends(require_active_subscription)]
 )
 
-RECENT_MARKS = 8
 MAX_RANGE = timedelta(days=62)
 
 
@@ -262,6 +264,35 @@ def create_group(
         resource_id=group.id,
     )
     return _detail(service, group, service.repo.leaders(group.id))
+
+
+@router.get("/clients/{patient_id}")
+def get_client_groups(
+    patient_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    patients: PatientRepository = Depends(get_patient_repository),
+    audit: AuditService = Depends(get_audit_service),
+) -> ClientGroups:
+    """The client's groups for their chart, to anyone treating them: no roster, no other member."""
+    patient = visible_patient(
+        patients,
+        str(patient_id),
+        service.user.id,
+        lambda _pid: NotFoundError("Client not found", code="PATIENT_NOT_FOUND"),
+    )
+    groups = client_groups(service.session, patient.id, utc_now())
+    for group in groups:
+        audit.log(
+            AuditAction.GROUP_VIEWED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.GROUP,
+            resource_id=group.group_id,
+            patient_id=patient.id,
+            changes={"patient_ids": [patient.id]},
+        )
+    return ClientGroups(groups=groups)
 
 
 @router.get("/{group_id}")

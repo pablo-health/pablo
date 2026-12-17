@@ -1642,6 +1642,10 @@ PATIENT_READABLE_TABLES: dict[str, str] = {
     # reads this table returns the drug name and dose and nothing else. Only
     # active rows are offered; that filter is the route's too.
     "patient_medications": "patient_id",
+    # Which groups the client is in, so the portal can list their next group
+    # sessions. Read-only: the row also carries the fee and the waitlist place,
+    # and the one patient route that reads it returns neither.
+    "group_memberships": "patient_id",
     # Read-only deliberately: booking and cancelling answer to the
     # practice's own rules — notice periods, which types are bookable,
     # whether a request needs confirming — so they belong to a route that
