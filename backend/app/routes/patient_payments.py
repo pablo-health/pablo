@@ -581,8 +581,8 @@ def create_charge(
     clinician needs the ledger row and the reason rather than an exception that
     discards both.
 
-    422 for a ``session`` amount on a visit that is not the visit's rate, as
-    :func:`app.routes.patient_write_offs._check_visit_payment` does. 409 for a
+    422 for a ``session`` amount on a visit that is not the visit's rate; on a visit
+    with no rate, the typed amount is its bill. 409 for a
     ``session`` charge on a visit with an open claim (:func:`open_claim_on_visit`),
     and 409 while a session charge on the visit is pending (:func:`_visit_charge_in_flight`).
     """
@@ -606,11 +606,12 @@ def create_charge(
             )
         # A visit's bill is its newest session attempt (balance.visit_bills), so a
         # part-amount on the visit would replace the bill rather than pay toward it.
+        # With no rate there is nothing to replace: the typed amount is the visit's bill.
         if payload.kind == "session" and payload.amount_cents is not None:
             rate_cents = _effective_rate_cents(
                 patient, payload.appointment_id, user.id, appointments, appointment_types
             )
-            if payload.amount_cents != rate_cents:
+            if rate_cents is not None and payload.amount_cents != rate_cents:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Charge a different amount without picking a visit.",

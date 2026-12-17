@@ -247,6 +247,32 @@ class TestChargeRoute:
         assert processor.creates == 2
         assert _session_statuses(engine, tenant_schema, visit) == ["failed", "succeeded"]
 
+    def test_a_typed_amount_settles_a_visit_with_no_rate(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            conn.execute(
+                text("UPDATE patients SET rate_cents = NULL WHERE id = CAST(:p AS uuid)"),
+                {"p": x},
+            )
+        typed = {"appointment_id": visit, "amount_cents": 9000}
+
+        first = api.post(f"/api/patients/{x}/charges", json=typed)
+        second = api.post(f"/api/patients/{x}/charges", json=typed)
+
+        assert first.status_code == 200, first.text
+        assert second.status_code == 409, second.text
+        assert second.json()["detail"] == "This visit has already been paid."
+        assert processor.creates == 1
+        assert _session_statuses(engine, tenant_schema, visit) == ["succeeded"]
+
 
 class TestIndex:
     def test_refuses_a_second_pending_session_charge_on_one_visit(

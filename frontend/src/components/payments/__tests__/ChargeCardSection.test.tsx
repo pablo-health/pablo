@@ -300,7 +300,11 @@ describe("ChargeCardSection", () => {
     }
   })
 
-  it("sends a typed amount without the visit, which only takes its own rate", async () => {
+  it.each([
+    [false, { amount_cents: 9000, appointment_id: "visit-1" }],
+    // The visit may have a rate this role cannot see, which a typed amount would not match.
+    [true, { amount_cents: 9000 }],
+  ])("sends a typed amount with the visit unless the rate is hidden (%s)", async (hidden, data) => {
     const user = userEvent.setup()
     mockUseChargeAmount.mockReturnValue({
       data: {
@@ -308,6 +312,7 @@ describe("ChargeCardSection", () => {
         currency: "usd",
         application_fee_bps: 0,
         application_fee_cents: null,
+        rate_hidden: hidden,
       },
       isLoading: false,
       error: null,
@@ -317,10 +322,7 @@ describe("ChargeCardSection", () => {
     await user.type(screen.getByLabelText("Amount"), "90")
     await user.click(screen.getByRole("button", { name: "Charge $90.00" }))
 
-    expect(mockCharge).toHaveBeenCalledWith({
-      patientId: "patient-1",
-      data: { amount_cents: 9000 },
-    })
+    expect(mockCharge).toHaveBeenCalledWith({ patientId: "patient-1", data })
   })
 
   it("says why a visit with a claim open is refused", async () => {
