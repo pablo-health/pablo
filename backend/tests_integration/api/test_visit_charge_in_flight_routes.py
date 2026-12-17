@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""One session charge in flight per visit, on the real charge route under RLS.
+"""One session or copay charge in flight per visit, on the real charge route under RLS.
 
 A charge is written ``pending`` before the processor is called, and a call
 that times out leaves it there while the money may already have moved. A
@@ -47,10 +47,10 @@ pytestmark = pytest.mark.skipif(
 _RATE_CENTS = 15000
 #: Days back for each visit: A's calendar refuses overlapping bookings.
 _VISIT_DAYS = itertools.count(1)
-_INDEX = "ux_patient_charges_one_pending_session"
+_INDEX = "ux_patient_charges_one_pending_visit_charge"
 _REVISION = (
     Path(__file__).resolve().parents[2]
-    / "alembic/versions/c5d2e8a1f3b7_one_pending_session_charge_per_visit.py"
+    / "alembic/versions/c5d2e8a1f3b7_one_pending_charge_per_visit.py"
 )
 
 
@@ -62,11 +62,16 @@ class _Processor:
     def __init__(self) -> None:
         self.creates = 0
         self.succeed = True
+        self.create_fails = False
         self._lock = threading.Lock()
 
     def create_charge(self, _credentials: object, _charge: object) -> str:
+        from fastapi import HTTPException
+
         with self._lock:
             self.creates += 1
+            if self.create_fails:
+                raise HTTPException(502, detail="The card processor could not be reached.")
             return f"pi_{uuid.uuid4().hex}"
 
     def confirm_charge(self, _credentials: object, _payment_id: str, **_kw: Any) -> Any:
@@ -129,8 +134,8 @@ def visit(engine: Engine, tenant_schema: str, x: str) -> str:  # noqa: F811
     return appointment_id
 
 
-def _seed_session_charge(
-    engine: Engine, schema: str, patient: str, visit: str, status: str
+def _seed_charge(
+    engine: Engine, schema: str, patient: str, visit: str, status: str, kind: str = "session"
 ) -> None:
     with engine.begin() as conn:
         _scoped(conn, schema, _A)
@@ -138,10 +143,11 @@ def _seed_session_charge(
             text(
                 "INSERT INTO patient_charges (id, patient_id, appointment_id, kind, amount_cents, "
                 "currency, status, method, created_by_user_id, created_at) VALUES (:id, "
-                "CAST(:p AS uuid), CAST(:v AS uuid), 'session', :a, 'usd', :s, 'card', :u, now())"
+                "CAST(:p AS uuid), CAST(:v AS uuid), :k, :a, 'usd', :s, 'card', :u, now())"
             ),
             {
                 "id": uuid.uuid4().hex,
+                "k": kind,
                 "p": patient,
                 "v": visit,
                 "a": _RATE_CENTS,
@@ -165,12 +171,15 @@ def _session_statuses(engine: Engine, schema: str, visit: str) -> list[str]:
         )
 
 
-def _charge(api: TestClient, patient: str, visit: str) -> Any:
-    return api.post(f"/api/patients/{patient}/charges", json={"appointment_id": visit})
+def _charge(api: TestClient, patient: str, visit: str, kind: str = "session") -> Any:
+    return api.post(
+        f"/api/patients/{patient}/charges", json={"appointment_id": visit, "kind": kind}
+    )
 
 
 class TestChargeRoute:
-    def test_a_pending_session_charge_refuses_a_second_without_calling_the_processor(
+    @pytest.mark.parametrize(("held", "asked"), [("session", "session"), ("copay", "session")])
+    def test_a_pending_charge_refuses_a_second_without_calling_the_processor(
         self,
         api: TestClient,
         engine: Engine,
@@ -178,10 +187,12 @@ class TestChargeRoute:
         x: str,  # noqa: F811
         visit: str,
         processor: _Processor,
+        held: str,
+        asked: str,
     ) -> None:
-        _seed_session_charge(engine, tenant_schema, x, visit, "pending")
+        _seed_charge(engine, tenant_schema, x, visit, "pending", held)
 
-        response = _charge(api, x, visit)
+        response = _charge(api, x, visit, asked)
 
         assert response.status_code == 409, response.text
         assert "already being processed" in response.json()["detail"]
@@ -247,20 +258,47 @@ class TestChargeRoute:
         assert processor.creates == 2
         assert _session_statuses(engine, tenant_schema, visit) == ["failed", "succeeded"]
 
+    def test_a_create_that_fails_does_not_lock_the_visit(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        """No intent id was recorded, so no confirm ran and no webhook will ever name the row."""
+        processor.create_fails = True
+        first = _charge(api, x, visit)
+        assert first.status_code == 502, first.text
+        assert _session_statuses(engine, tenant_schema, visit) == ["failed"]
+
+        processor.create_fails = False
+        retried = _charge(api, x, visit)
+
+        assert retried.status_code == 200, retried.text
+        assert processor.creates == 2
+        assert _session_statuses(engine, tenant_schema, visit) == ["failed", "succeeded"]
+
 
 class TestIndex:
-    def test_refuses_a_second_pending_session_charge_on_one_visit(
+    @pytest.mark.parametrize(
+        ("first", "second"), [("session", "session"), ("copay", "copay"), ("session", "copay")]
+    )
+    def test_refuses_a_second_pending_charge_on_one_visit(
         self,
         engine: Engine,
         tenant_schema: str,  # noqa: F811
         x: str,  # noqa: F811
         visit: str,
+        first: str,
+        second: str,
     ) -> None:
         from sqlalchemy.exc import IntegrityError
 
-        _seed_session_charge(engine, tenant_schema, x, visit, "pending")
+        _seed_charge(engine, tenant_schema, x, visit, "pending", first)
         with pytest.raises(IntegrityError) as exc:
-            _seed_session_charge(engine, tenant_schema, x, visit, "pending")
+            _seed_charge(engine, tenant_schema, x, visit, "pending", second)
         assert _INDEX in str(exc.value)
 
     def test_a_charge_with_no_visit_is_not_constrained(
@@ -292,7 +330,7 @@ class TestRevisionWithExistingDuplicates:
         visit: str,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        spec = importlib.util.spec_from_file_location("one_pending_session", _REVISION)
+        spec = importlib.util.spec_from_file_location("one_pending_charge", _REVISION)
         assert spec is not None
         assert spec.loader is not None
         revision = importlib.util.module_from_spec(spec)
@@ -315,7 +353,7 @@ class TestRevisionWithExistingDuplicates:
 
             with pytest.raises(RuntimeError) as exc:
                 revision.upgrade()
-            assert "1 visit(s) hold 2 pending session charges" in str(exc.value)
+            assert "1 visit(s) hold 2 pending card charges" in str(exc.value)
             assert visit in str(exc.value)
             pending = conn.execute(
                 text(

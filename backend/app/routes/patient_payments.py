@@ -584,7 +584,7 @@ def create_charge(
     422 for a ``session`` amount on a visit that is not the visit's rate, as
     :func:`app.routes.patient_write_offs._check_visit_payment` does. 409 for a
     ``session`` charge on a visit with an open claim (:func:`open_claim_on_visit`),
-    and 409 while a session charge on the visit is pending (:func:`_visit_charge_in_flight`).
+    and 409 while a charge on the visit is pending (:func:`_visit_charge_in_flight`).
     """
     credentials = _require_credentials(tenant.practice_id)
     processor = _require_processor(credentials)
@@ -796,13 +796,15 @@ _VISIT_CHARGE_IN_FLIGHT = "A charge for this visit is already being processed."
 
 
 def _visit_charge_in_flight(ledger: list[PatientCharge], appointment_id: str) -> bool:
-    """Is a session charge on this visit still waiting on the processor?
+    """Is a session or copay charge on this visit still waiting on the processor?
 
-    A ``failed`` row does not count, so a decline can be retried. A stuck row
-    blocks until the processor's webhook settles it, which is the safe way round.
+    A ``failed`` row does not count, so a decline can be retried. A pending row
+    has an intent id, and blocks until the processor's webhook settles it.
     """
     return any(
-        row.kind == "session" and row.status == "pending" and row.appointment_id == appointment_id
+        row.kind in ("session", "copay")
+        and row.status == "pending"
+        and row.appointment_id == appointment_id
         for row in ledger
     )
 

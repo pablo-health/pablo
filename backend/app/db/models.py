@@ -4445,8 +4445,8 @@ class PatientChargeRow(Base):
             unique=True,
             postgresql_where=text("stripe_payment_intent_id IS NOT NULL"),
         ),
-        # At most one balance payment in flight per client, and one session charge
-        # per visit: the routes' read-then-insert checks race. Revisions b8f43d2e17c0, c5d2e8a1f3b7.
+        # One balance payment in flight per client, one session or copay charge per
+        # visit: the routes' read-then-insert checks race. Revisions b8f43d2e17c0, c5d2e8a1f3b7.
         Index(
             "ux_patient_charges_one_pending_payment",
             "patient_id",
@@ -4454,11 +4454,11 @@ class PatientChargeRow(Base):
             postgresql_where=text("kind = 'payment' AND status = 'pending'"),
         ),
         Index(
-            "ux_patient_charges_one_pending_session",
+            "ux_patient_charges_one_pending_visit_charge",
             "appointment_id",
             unique=True,
             postgresql_where=text(
-                "kind = 'session' AND status = 'pending' AND appointment_id IS NOT NULL"
+                "kind IN ('session', 'copay') AND status = 'pending' AND appointment_id IS NOT NULL"
             ),
         ),
     )

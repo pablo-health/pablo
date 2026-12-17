@@ -38,10 +38,10 @@ class PaymentAlreadyInFlightError(Exception):
 
 
 class VisitChargeInFlightError(Exception):
-    """A session charge on this visit is already on its way to the processor.
+    """A card charge on this visit is already on its way to the processor.
 
     Raised by :meth:`PatientPaymentRepository.stage_charge` when the database
-    refuses a second pending ``session`` row on one visit.
+    refuses a second pending ``session`` or ``copay`` row on one visit.
     """
 
 
