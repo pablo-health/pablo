@@ -34,6 +34,13 @@ vi.mock("@/lib/api/coverage", () => ({
   fetchCoverage: (...args: unknown[]) => mockCoverage(...args),
 }))
 
+// The coverage hook waits for the client's read; a client whose read does not
+// say means it still asks.
+vi.mock("@/lib/api/patients", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/patients")>()),
+  getPatient: vi.fn().mockResolvedValue({ id: "patient-a" }),
+}))
+
 const SIGNED = "https://storage.example/signed/card-front.png"
 const OBJECT_URL = "blob:pablo/card-front"
 

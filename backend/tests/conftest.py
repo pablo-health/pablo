@@ -103,9 +103,11 @@ from app.repositories import (  # noqa: E402
     get_allowlist_repository,
     get_clinician_profile_repository,
     get_identity_repository,
+    get_patient_coverage_repository,
     get_user_repository,
 )
 from app.repositories.audit import InMemoryAuditRepository  # noqa: E402
+from app.repositories.coverage import InMemoryPatientCoverageRepository  # noqa: E402
 from app.repositories.external_calendar_event import (  # noqa: E402
     InMemoryExternalCalendarEventRepository,
 )
@@ -315,6 +317,12 @@ def mock_mapping_repo() -> InMemoryPatientSourceMappingRepository:
 def mock_problem_repo() -> InMemoryPatientProblemRepository:
     """Fresh in-memory problem list for each test."""
     return InMemoryPatientProblemRepository()
+
+
+@pytest.fixture
+def mock_coverage_repo() -> InMemoryPatientCoverageRepository:
+    """No client has coverage on file unless a test puts one there."""
+    return InMemoryPatientCoverageRepository()
 
 
 @pytest.fixture
@@ -529,10 +537,12 @@ def client(
     mock_mapping_repo: InMemoryPatientSourceMappingRepository,
     mock_problem_repo: InMemoryPatientProblemRepository,
     mock_dictation_repo: InMemorySessionDictationRepository,
+    mock_coverage_repo: InMemoryPatientCoverageRepository,
 ) -> Any:
     """Create a TestClient with mocked dependencies."""
     # Override dependencies
     app.dependency_overrides[get_patient_repository] = lambda: mock_repo
+    app.dependency_overrides[get_patient_coverage_repository] = lambda: mock_coverage_repo
     app.dependency_overrides[get_problem_repository] = lambda: mock_problem_repo
     app.dependency_overrides[get_sessions_patient_repository] = lambda: mock_repo
     app.dependency_overrides[get_therapy_session_repository] = lambda: mock_session_repo

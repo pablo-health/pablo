@@ -32,6 +32,7 @@ import {
 } from "@/lib/api/coverage"
 import { queryKeys } from "@/lib/api/queryKeys"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
+import { usePatient } from "./usePatients"
 
 export function usePayers(token?: string) {
   return useAuthQuery<PayerListResponse>({
@@ -129,38 +130,51 @@ export function useRefreshPayerEnrollments(token?: string) {
 }
 
 /** The client's coverage on file, or `null` when there is none. Not retried:
- * "nothing on file" is already a `null`, not an error. */
+ * "nothing on file" is already a `null`, not an error.
+ *
+ * Asked only once the client's own read is in and does not say "no plan", so
+ * a self-pay chart makes no request. It shares the chart's patient query. */
 export function usePatientCoverage(patientId: string | undefined, token?: string) {
-  return useAuthQuery<CoverageResponse | null>({
+  const patient = usePatient(patientId ?? "", token, { enabled: !!patientId })
+  const noPlan = patient.data?.has_active_coverage === false
+  const query = useAuthQuery<CoverageResponse | null>({
     queryKey: queryKeys.coverage.byPatient(patientId ?? ""),
     queryFn: () => fetchCoverage(patientId!, token),
-    enabled: !!patientId,
+    enabled: !!patientId && patient.isSuccess && !noPlan,
     retry: false,
   })
+  return {
+    ...query,
+    data: noPlan ? null : query.data,
+    isLoading: query.isLoading || patient.isLoading,
+  }
+}
+
+/** A plan put on, changed or taken off changes the client's read too: it says
+ * whether one is on file. */
+function coverageAndClient(patientId: string) {
+  return [queryKeys.coverage.byPatient(patientId), queryKeys.patients.detail(patientId)]
 }
 
 export function useCreateCoverage(token?: string) {
   return useAuthMutation<CoverageResponse, { patientId: string; data: CreateCoverageRequest }>({
     mutationFn: ({ patientId, data }) => createCoverage(patientId, data, token),
     // A typed-in payer lands on the list too.
-    invalidateKeys: ({ patientId }) => [
-      queryKeys.coverage.byPatient(patientId),
-      queryKeys.payers.all,
-    ],
+    invalidateKeys: ({ patientId }) => [...coverageAndClient(patientId), queryKeys.payers.all],
   })
 }
 
 export function useUpdateCoverage(token?: string) {
   return useAuthMutation<CoverageResponse, { patientId: string; data: UpdateCoverageRequest }>({
     mutationFn: ({ patientId, data }) => updateCoverage(patientId, data, token),
-    invalidateKeys: ({ patientId }) => [queryKeys.coverage.byPatient(patientId)],
+    invalidateKeys: ({ patientId }) => coverageAndClient(patientId),
   })
 }
 
 export function useDeactivateCoverage(token?: string) {
   return useAuthMutation<void, { patientId: string }>({
     mutationFn: ({ patientId }) => deactivateCoverage(patientId, token),
-    invalidateKeys: ({ patientId }) => [queryKeys.coverage.byPatient(patientId)],
+    invalidateKeys: ({ patientId }) => coverageAndClient(patientId),
   })
 }
 
