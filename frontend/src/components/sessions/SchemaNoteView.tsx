@@ -20,7 +20,7 @@
 "use client"
 
 import { useState } from "react"
-import { Download, Edit, Save, X } from "lucide-react"
+import { Download, Edit } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
@@ -46,7 +46,12 @@ import type {
 import { DiagnosesEditor, DiagnosesList, type DiagnosisAction } from "./DiagnosesField"
 import { GroundingBadge } from "./GroundingBadge"
 import { NothingEntered } from "./NothingEntered"
-import { saveNoteEdit, type NoteSaveHandler } from "./saveNoteEdit"
+import {
+  NoteEditActions,
+  NoteEditFields,
+  useNoteSave,
+  type NoteSaveHandler,
+} from "./NoteEditActions"
 
 export interface SchemaNoteViewProps {
   noteTypeKey: string
@@ -198,6 +203,7 @@ export function SchemaNoteBody({
   const isEdited = !!noteEdited
 
   const [editMode, setEditMode] = useState(startEditing)
+  const { save, saving } = useNoteSave(onSave)
   const [drafts, setDrafts] = useState<Drafts>(() =>
     startEditing ? draftsFrom(definition, displaySections) : {},
   )
@@ -214,8 +220,7 @@ export function SchemaNoteBody({
   }
 
   const handleSave = () => {
-    saveNoteEdit(
-      onSave,
+    save(
       {
         note_type: "schema",
         key: definition.key,
@@ -284,7 +289,7 @@ export function SchemaNoteBody({
         </div>
       </div>
 
-      <div className="divide-y divide-neutral-200">
+      <NoteEditFields saving={saving} className="divide-y divide-neutral-200">
         {inTheNote(definition.sections).map((section) => {
           const values = displaySections[section.key] ?? {}
           const shown = editMode
@@ -321,21 +326,14 @@ export function SchemaNoteBody({
             </div>
           )
         })}
-      </div>
+      </NoteEditFields>
 
       {editMode && !preview && (
-        <div className="flex justify-end gap-2 pt-4 border-t border-neutral-200">
-          {!isManual && (
-            <Button variant="outline" onClick={handleCancel}>
-              <X className="w-4 h-4 mr-2" />
-              Cancel
-            </Button>
-          )}
-          <Button onClick={handleSave}>
-            <Save className="w-4 h-4 mr-2" />
-            Save Changes
-          </Button>
-        </div>
+        <NoteEditActions
+          saving={saving}
+          onCancel={isManual ? undefined : handleCancel}
+          onSave={handleSave}
+        />
       )}
 
       <Dialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>

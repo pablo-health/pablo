@@ -17,7 +17,7 @@
 "use client"
 
 import { useState } from "react"
-import { Download, Edit, X, Save } from "lucide-react"
+import { Download, Edit } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
@@ -71,7 +71,12 @@ import { NothingEntered } from "./NothingEntered"
 import { SourceBadge, SourceHighlight } from "./SourceBadge"
 import { SchemaNoteView } from "./SchemaNoteView"
 import { addToProblemListAction } from "./AddToProblemList"
-import { saveNoteEdit, type NoteSaveHandler } from "./saveNoteEdit"
+import {
+  NoteEditActions,
+  NoteEditFields,
+  useNoteSave,
+  type NoteSaveHandler,
+} from "./NoteEditActions"
 
 export interface NoteViewerProps {
   note: Note
@@ -254,6 +259,7 @@ function SOAPNoteView({
       : "",
   )
   const [showConfirmDialog, setShowConfirmDialog] = useState(false)
+  const { save, saving } = useNoteSave(onSave)
   const [clinicalObs, setClinicalObs] = useState<ClinicalObservation>(EMPTY_CLINICAL_OBSERVATION)
   const people = usePeopleTerm()
 
@@ -287,7 +293,7 @@ function SOAPNoteView({
           ? `${narrative.objective}\n\n${obsText}`
           : obsText
       }
-      saveNoteEdit(onSave, { note_type: "soap", ...narrative }, () => {
+      save({ note_type: "soap", ...narrative }, () => {
         setEditMode(false)
         setEditState(null)
       })
@@ -380,7 +386,7 @@ function SOAPNoteView({
       </div>
 
       {/* Document View — all sections rendered vertically */}
-      <div className="divide-y divide-neutral-200">
+      <NoteEditFields saving={saving} className="divide-y divide-neutral-200">
         {SOAP_SECTIONS.map((section) => (
           <div key={section.key} className="py-5 first:pt-2">
             <h4 className="text-base font-semibold text-neutral-900 mb-3">
@@ -432,22 +438,15 @@ function SOAPNoteView({
             )}
           </div>
         ))}
-      </div>
+      </NoteEditFields>
 
       {/* Edit Mode Actions */}
       {editMode && (
-        <div className="flex justify-end gap-2 pt-4 border-t border-neutral-200">
-          {!isManual && (
-            <Button variant="outline" onClick={handleCancel}>
-              <X className="w-4 h-4 mr-2" />
-              Cancel
-            </Button>
-          )}
-          <Button onClick={handleSave}>
-            <Save className="w-4 h-4 mr-2" />
-            Save Changes
-          </Button>
-        </div>
+        <NoteEditActions
+          saving={saving}
+          onCancel={isManual ? undefined : handleCancel}
+          onSave={handleSave}
+        />
       )}
 
       {/* Unsaved Changes Dialog */}
@@ -674,6 +673,7 @@ function NarrativeNoteView({
   const [draft, setDraft] = useState<string>("")
   const [initialDraft, setInitialDraft] = useState<string>("")
   const [showConfirmDialog, setShowConfirmDialog] = useState(false)
+  const { save, saving } = useNoteSave(onSave)
 
   const displayNote =
     noteEdited ?? note ?? (startEmptyEditing ? { body: "" } : null)
@@ -688,8 +688,7 @@ function NarrativeNoteView({
     setEditMode(true)
   }
 
-  const handleSave = () =>
-    saveNoteEdit(onSave, { note_type: "narrative", body: draft }, () => setEditMode(false))
+  const handleSave = () => save({ note_type: "narrative", body: draft }, () => setEditMode(false))
 
   const handleCancel = () => {
     if (hasUnsavedChanges()) {
@@ -751,7 +750,7 @@ function NarrativeNoteView({
         </div>
       </div>
 
-      <div className="py-2">
+      <NoteEditFields saving={saving} className="py-2">
         {editMode ? (
           <textarea
             value={draft}
@@ -767,21 +766,14 @@ function NarrativeNoteView({
         ) : (
           <NothingEntered />
         )}
-      </div>
+      </NoteEditFields>
 
       {editMode && (
-        <div className="flex justify-end gap-2 pt-4 border-t border-neutral-200">
-          {!isManual && (
-            <Button variant="outline" onClick={handleCancel}>
-              <X className="w-4 h-4 mr-2" />
-              Cancel
-            </Button>
-          )}
-          <Button onClick={handleSave}>
-            <Save className="w-4 h-4 mr-2" />
-            Save Changes
-          </Button>
-        </div>
+        <NoteEditActions
+          saving={saving}
+          onCancel={isManual ? undefined : handleCancel}
+          onSave={handleSave}
+        />
       )}
 
       <Dialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>

@@ -403,8 +403,30 @@ describe("NoteViewer (SOAP)", () => {
       fireEvent.click(screen.getByText("Save Changes"))
 
       await act(() => Promise.resolve())
-      expect(screen.getByText("Save Changes")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled()
       expect(screen.getAllByRole("textbox")[0]).toHaveValue("Depression symptoms")
+      expect(screen.getAllByRole("textbox")[0]).toBeEnabled()
+    })
+
+    it("locks the editor while the save is in flight and closes it once the save lands", async () => {
+      let land = () => {}
+      const onSave = vi.fn(() => new Promise<void>((resolve) => (land = resolve)))
+      renderViewer({ onSave })
+
+      fireEvent.click(screen.getByText("Edit"))
+      fireEvent.click(screen.getByText("Save Changes"))
+
+      const saving = screen.getByRole("button", { name: "Saving…" })
+      expect(saving).toBeDisabled()
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled()
+      for (const field of screen.getAllByRole("textbox")) expect(field).toBeDisabled()
+      fireEvent.click(saving)
+      expect(onSave).toHaveBeenCalledTimes(1)
+
+      await act(async () => land())
+      expect(screen.queryByRole("button", { name: /saving|save changes/i })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByText("Edit"))
+      expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled()
     })
   })
 
@@ -837,6 +859,20 @@ describe("NoteViewer (Narrative)", () => {
     const textareas = screen.getAllByRole("textbox")
     expect(textareas).toHaveLength(1)
     expect(textareas[0]).toHaveValue(narrativeContent.body)
+  })
+
+  it("locks the body while the save is in flight", async () => {
+    let land = () => {}
+    const onSave = vi.fn(() => new Promise<void>((resolve) => (land = resolve)))
+    renderNarrative({ onSave })
+
+    fireEvent.click(screen.getByText("Edit"))
+    fireEvent.click(screen.getByText("Save Changes"))
+
+    expect(screen.getByRole("textbox", { name: /narrative note body/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled()
+    await act(async () => land())
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
   })
 
   it("calls onSave with the edited body on save", () => {

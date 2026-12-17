@@ -295,6 +295,24 @@ describe("catalog-driven note view", () => {
 
     await act(() => Promise.resolve())
     expect(screen.getByLabelText("Client report")).toHaveValue("First session")
+    expect(screen.getByLabelText("Client report")).toBeEnabled()
+  })
+
+  it("locks a note's fields while its save is in flight", async () => {
+    vi.mocked(getNoteType).mockResolvedValue(DAP)
+    let land = () => {}
+    const onSave = vi.fn(() => new Promise<void>((resolve) => (land = resolve)))
+    render(<NoteViewer note={createMockNote({ note_type: "dap" })} onSave={onSave} />, {
+      wrapper,
+    })
+
+    fireEvent.click(await screen.findByRole("button", { name: /save changes/i }))
+
+    expect(screen.getByLabelText("Client report")).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled()
+    expect(onSave).toHaveBeenCalledTimes(1)
+    await act(async () => land())
+    expect(screen.queryByRole("button", { name: "Saving…" })).not.toBeInTheDocument()
   })
 
   it("opens a new note written by hand in the editor, with the chart's fields filled in", async () => {
