@@ -14,6 +14,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from app.claims.clearinghouse import ClearinghouseUnavailableError
 from app.claims.eligibility_refresh import collect, start_run
 from app.claims.eligibility_refresh_report import latest_run_id, report_view, run_view
 from app.claims.payer_profiles import TablePayerProfileProvider, known_carveout
@@ -29,7 +30,7 @@ from app.models.eligibility_refresh import (
     ServiceTypeCount,
 )
 from app.models.eligibility_wire import EligibilityResponse
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
 from tests_integration.api.test_eligibility_refresh import (  # noqa: F401 — fixtures, used by name
     _SCHEMA,
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterator, Mapping
     from datetime import datetime
 
+    from app.models.claims_transport import Payer
     from sqlalchemy import Engine
     from sqlalchemy.orm import Session
 
@@ -365,6 +367,41 @@ def test_a_known_carveout_routes_on_the_clients_latest_answer_not_an_older_one(
     assert [m for m, _, payer in sent if payer == _CARVING] == ["CARVE1"]
     assert ("CARVE1", "MH", _ADMIN) not in sent
     assert {(m, "MH", _ADMIN) for m in _MANY[1:]} <= set(sent)
+
+
+class _SearchFailsOnce(_ByPayer):
+    """The administrator search times out once, after the first checks' answers are committed."""
+
+    failed = 0
+
+    def search_payers(self, query: str) -> list[Payer]:
+        if not self.failed:
+            self.failed += 1
+            raise ClearinghouseUnavailableError("timeout")
+        return super().search_payers(query)
+
+
+def test_a_step_that_fails_after_its_mid_step_commit_learns_the_same_on_its_retry(
+    session: Session,  # noqa: F811 — the imported fixture
+) -> None:
+    _seed_all(session)
+    _run(session, _ByPayer(), _START)
+    clean = {p: v.model_dump() for p, v in _profiles(session).items()}
+    session.execute(delete(EligibilityPayerProfileRow))
+
+    client = _SearchFailsOnce()
+    deps = _deps(session, client)
+    start = _START + timedelta(days=1)
+    run, _ = start_run(session, deps, _USER, start)
+    now = start + timedelta(hours=1)
+    with pytest.raises(ClearinghouseUnavailableError):
+        collect(session, deps, _USER, run.id, now)
+    session.rollback()  # as the route does; the queue then retries the step
+    assert _collect_until_settled(session, deps, run.id, now) == "complete"
+
+    assert client.failed == 1
+    assert {p: v.model_dump() for p, v in _profiles(session).items()} == clean
+    assert set(clean) == {_CARD, _CARVING, _ADMIN}
 
 
 def test_a_payer_id_that_never_answers_gets_no_profile(
