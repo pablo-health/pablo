@@ -4445,24 +4445,21 @@ class PatientChargeRow(Base):
             unique=True,
             postgresql_where=text("stripe_payment_intent_id IS NOT NULL"),
         ),
-        # At most one balance payment in flight per client, and the database is
-        # what says so. The route's own check is not enough: it reads the ledger
-        # then inserts, so two requests can both read before either writes. A
-        # staged row is ``pending``, and ``pending`` deliberately does not count
-        # as collected — so while the first request is at the processor the
-        # balance still reads as owed and the second charges the card again for
-        # the whole of it. Two charges and a refund somebody has to notice.
-        #
-        # ``kind = 'payment'`` only: every other kind is a BILL rather than a
-        # collection, and a client can legitimately have any number of those
-        # outstanding. ``status = 'pending'`` only, so a terminal row never
-        # blocks — a decline is final, and retrying is a fresh charge a
-        # clinician asked for.
+        # At most one balance payment in flight per client, and one session charge
+        # per visit: the routes' read-then-insert checks race. Revisions b8f43d2e17c0, c5d2e8a1f3b7.
         Index(
             "ux_patient_charges_one_pending_payment",
             "patient_id",
             unique=True,
             postgresql_where=text("kind = 'payment' AND status = 'pending'"),
+        ),
+        Index(
+            "ux_patient_charges_one_pending_session",
+            "appointment_id",
+            unique=True,
+            postgresql_where=text(
+                "kind = 'session' AND status = 'pending' AND appointment_id IS NOT NULL"
+            ),
         ),
     )
 

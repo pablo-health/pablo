@@ -1,0 +1,327 @@
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""One session charge in flight per visit, on the real charge route under RLS.
+
+A charge is written ``pending`` before the processor is called, and a call
+that times out leaves it there while the money may already have moved. A
+second charge on that visit must be refused before the processor is touched,
+by the route's check for the ordinary retry and by the unique index for two
+requests that both pass the check. A declined row never blocks.
+
+Run: ``make test-integration``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import itertools
+import os
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from sqlalchemy import text
+
+from tests_integration.api.test_coverage import _scoped
+from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401 — fixtures
+    _A,
+    acting,
+    tenant_schema,
+    x,
+)
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
+    from sqlalchemy.engine import Engine
+
+_db_url = os.environ.get("DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(
+    not _db_url or os.environ.get("DATABASE_BACKEND") != "postgres",
+    reason="PostgreSQL not configured. Set DATABASE_URL and DATABASE_BACKEND=postgres.",
+)
+
+_RATE_CENTS = 15000
+#: Days back for each visit: A's calendar refuses overlapping bookings.
+_VISIT_DAYS = itertools.count(1)
+_INDEX = "ux_patient_charges_one_pending_session"
+_REVISION = (
+    Path(__file__).resolve().parents[2]
+    / "alembic/versions/c5d2e8a1f3b7_one_pending_session_charge_per_visit.py"
+)
+
+
+class _Processor:
+    """Counts every call that could move money, and succeeds or declines as told."""
+
+    kind = "stripe"
+
+    def __init__(self) -> None:
+        self.creates = 0
+        self.succeed = True
+        self._lock = threading.Lock()
+
+    def create_charge(self, _credentials: object, _charge: object) -> str:
+        with self._lock:
+            self.creates += 1
+            return f"pi_{uuid.uuid4().hex}"
+
+    def confirm_charge(self, _credentials: object, _payment_id: str, **_kw: Any) -> Any:
+        from app.payments.processor import ChargeAttempt
+
+        if self.succeed:
+            return ChargeAttempt(succeeded=True, detail=None)
+        return ChargeAttempt(succeeded=False, detail="card_declined")
+
+
+@pytest.fixture
+def processor(acting: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> _Processor:  # noqa: F811
+    from app.payments.provider import PaymentCredentials
+    from app.routes import patient_payments
+
+    acting["id"] = _A
+    fake = _Processor()
+    stub = SimpleNamespace(credentials_for_practice=lambda _pid: PaymentCredentials("sk_test"))
+    monkeypatch.setattr(patient_payments, "get_payment_credential_provider", lambda: stub)
+    monkeypatch.setattr(patient_payments, "_require_processor", lambda _credentials: fake)
+    return fake
+
+
+@pytest.fixture
+def visit(engine: Engine, tenant_schema: str, x: str) -> str:  # noqa: F811
+    """A visit of A's with client x, who has a rate and a card on file."""
+    appointment_id = str(uuid.uuid4())
+    start = datetime.now(UTC).replace(microsecond=0) - timedelta(days=next(_VISIT_DAYS))
+    with engine.begin() as conn:
+        _scoped(conn, tenant_schema, _A)
+        conn.execute(
+            text("UPDATE patients SET rate_cents = :r WHERE id = CAST(:p AS uuid)"),
+            {"r": _RATE_CENTS, "p": x},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO appointments (id, user_id, patient_id, title, start_at, end_at, "
+                "duration_minutes, status, session_type, is_exception, reminder_24h_sent, "
+                "reminder_1h_sent, created_at) VALUES (CAST(:id AS uuid), CAST(:u AS uuid), "
+                "CAST(:p AS uuid), 'Session', :start, :end, 50, 'completed', 'individual', "
+                "false, false, false, now())"
+            ),
+            {
+                "id": appointment_id,
+                "u": _A,
+                "p": x,
+                "start": start,
+                "end": start + timedelta(minutes=50),
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO patient_payment_methods (id, patient_id, stripe_customer_id, "
+                "stripe_payment_method_id, card_brand, card_last4, card_exp_month, "
+                "card_exp_year, created_by_user_id, created_at) VALUES (:id, CAST(:p AS uuid), "
+                "'cus_test', 'pm_test', 'visa', '4242', 12, 2030, :u, now())"
+            ),
+            {"id": uuid.uuid4().hex, "p": x, "u": _A},
+        )
+    return appointment_id
+
+
+def _seed_session_charge(
+    engine: Engine, schema: str, patient: str, visit: str, status: str
+) -> None:
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        conn.execute(
+            text(
+                "INSERT INTO patient_charges (id, patient_id, appointment_id, kind, amount_cents, "
+                "currency, status, method, created_by_user_id, created_at) VALUES (:id, "
+                "CAST(:p AS uuid), CAST(:v AS uuid), 'session', :a, 'usd', :s, 'card', :u, now())"
+            ),
+            {
+                "id": uuid.uuid4().hex,
+                "p": patient,
+                "v": visit,
+                "a": _RATE_CENTS,
+                "s": status,
+                "u": _A,
+            },
+        )
+
+
+def _session_statuses(engine: Engine, schema: str, visit: str) -> list[str]:
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        return list(
+            conn.execute(
+                text(
+                    "SELECT status FROM patient_charges WHERE appointment_id = CAST(:v AS uuid) "
+                    "ORDER BY created_at, id"
+                ),
+                {"v": visit},
+            ).scalars()
+        )
+
+
+def _charge(api: TestClient, patient: str, visit: str) -> Any:
+    return api.post(f"/api/patients/{patient}/charges", json={"appointment_id": visit})
+
+
+class TestChargeRoute:
+    def test_a_pending_session_charge_refuses_a_second_without_calling_the_processor(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        _seed_session_charge(engine, tenant_schema, x, visit, "pending")
+
+        response = _charge(api, x, visit)
+
+        assert response.status_code == 409, response.text
+        assert "already being processed" in response.json()["detail"]
+        assert processor.creates == 0
+        assert _session_statuses(engine, tenant_schema, visit) == ["pending"]
+
+    def test_two_requests_at_once_reach_the_processor_once(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Both pass the route's check before either inserts; only the index is left."""
+        from app.routes import patient_payments
+
+        both_checked = threading.Barrier(2, timeout=30)
+        check = patient_payments._visit_charge_in_flight
+
+        def check_together(ledger: list[Any], appointment_id: str) -> bool:
+            answer = check(ledger, appointment_id)
+            both_checked.wait()
+            return answer
+
+        monkeypatch.setattr(patient_payments, "_visit_charge_in_flight", check_together)
+        codes: list[int] = []
+
+        def post() -> None:
+            codes.append(_charge(api, x, visit).status_code)
+
+        threads = [threading.Thread(target=post) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+
+        assert sorted(codes) == [200, 409]
+        assert processor.creates == 1
+        assert _session_statuses(engine, tenant_schema, visit) == ["succeeded"]
+
+    def test_a_declined_charge_can_be_retried(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        processor.succeed = False
+        declined = _charge(api, x, visit)
+        assert declined.status_code == 200, declined.text
+        assert declined.json()["status"] == "failed"
+
+        processor.succeed = True
+        retried = _charge(api, x, visit)
+
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["status"] == "succeeded"
+        assert processor.creates == 2
+        assert _session_statuses(engine, tenant_schema, visit) == ["failed", "succeeded"]
+
+
+class TestIndex:
+    def test_refuses_a_second_pending_session_charge_on_one_visit(
+        self,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+    ) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        _seed_session_charge(engine, tenant_schema, x, visit, "pending")
+        with pytest.raises(IntegrityError) as exc:
+            _seed_session_charge(engine, tenant_schema, x, visit, "pending")
+        assert _INDEX in str(exc.value)
+
+    def test_a_charge_with_no_visit_is_not_constrained(
+        self,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+    ) -> None:
+        for _ in range(2):
+            with engine.begin() as conn:
+                _scoped(conn, tenant_schema, _A)
+                conn.execute(
+                    text(
+                        "INSERT INTO patient_charges (id, patient_id, kind, amount_cents, "
+                        "currency, status, method, created_by_user_id, created_at) VALUES "
+                        "(:id, CAST(:p AS uuid), 'session', 100, 'usd', 'pending', 'card', :u, "
+                        "now())"
+                    ),
+                    {"id": uuid.uuid4().hex, "p": x, "u": _A},
+                )
+
+
+class TestRevisionWithExistingDuplicates:
+    def test_lists_them_and_deletes_nothing(
+        self,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        spec = importlib.util.spec_from_file_location("one_pending_session", _REVISION)
+        assert spec is not None
+        assert spec.loader is not None
+        revision = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(revision)
+
+        with engine.connect() as conn:
+            _scoped(conn, tenant_schema, _A)
+            conn.execute(text(f"DROP INDEX {_INDEX}"))
+            for _ in range(2):
+                conn.execute(
+                    text(
+                        "INSERT INTO patient_charges (id, patient_id, appointment_id, kind, "
+                        "amount_cents, currency, status, method, created_by_user_id, "
+                        "created_at) VALUES (:id, CAST(:p AS uuid), CAST(:v AS uuid), "
+                        "'session', 100, 'usd', 'pending', 'card', :u, now())"
+                    ),
+                    {"id": uuid.uuid4().hex, "p": x, "v": visit, "u": _A},
+                )
+            monkeypatch.setattr(revision, "op", SimpleNamespace(get_bind=lambda: conn))
+
+            with pytest.raises(RuntimeError) as exc:
+                revision.upgrade()
+            assert "1 visit(s) hold 2 pending session charges" in str(exc.value)
+            assert visit in str(exc.value)
+            pending = conn.execute(
+                text(
+                    "SELECT count(*) FROM patient_charges WHERE appointment_id = CAST(:v AS uuid)"
+                ),
+                {"v": visit},
+            ).scalar()
+            assert pending == 2
+            conn.rollback()

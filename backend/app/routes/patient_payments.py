@@ -102,7 +102,7 @@ from ..repositories import (
     get_patient_repository,
     get_payer_repository,
 )
-from ..repositories.patient_payment import PaymentAlreadyInFlightError
+from ..repositories.patient_payment import PaymentAlreadyInFlightError, VisitChargeInFlightError
 from ..scheduling_engine.services.rate_resolver import resolve_rate_cents
 from ..services import AuditService, get_audit_service
 from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
@@ -583,7 +583,8 @@ def create_charge(
 
     422 for a ``session`` amount on a visit that is not the visit's rate, as
     :func:`app.routes.patient_write_offs._check_visit_payment` does. 409 for a
-    ``session`` charge on a visit with an open claim (:func:`open_claim_on_visit`).
+    ``session`` charge on a visit with an open claim (:func:`open_claim_on_visit`),
+    and 409 while a session charge on the visit is pending (:func:`_visit_charge_in_flight`).
     """
     credentials = _require_credentials(tenant.practice_id)
     processor = _require_processor(credentials)
@@ -594,6 +595,9 @@ def create_charge(
             raise HTTPException(
                 status.HTTP_409_CONFLICT, detail="This visit has already been paid."
             )
+        # A pending row may already hold the money: a timed-out call leaves it there.
+        if _visit_charge_in_flight(payments.list_charges(patient_id), payload.appointment_id):
+            raise HTTPException(status.HTTP_409_CONFLICT, detail=_VISIT_CHARGE_IN_FLIGHT)
         # The remittance bills the client's share, so a full-rate bill beside it bills twice.
         if payload.kind == "session" and open_claim_on_visit(claims, payload.appointment_id):
             raise HTTPException(
@@ -629,16 +633,20 @@ def create_charge(
     # about — a decline, or a call that never came back. The OUTCOME lives on
     # the ledger row this event names. Both are committed together, before
     # the processor is called at all, so a failure below can roll neither away.
-    charge = payments.stage_charge(
-        patient_id=patient_id,
-        appointment_id=payload.appointment_id,
-        amount_cents=amount_cents,
-        currency=DEFAULT_CHARGE_CURRENCY,
-        user_id=user.id,
-        processor_kind=processor.kind,
-        kind=payload.kind,
-        claim_id=_claim_on_visit(payload, claims),
-    )
+    try:
+        charge = payments.stage_charge(
+            patient_id=patient_id,
+            appointment_id=payload.appointment_id,
+            amount_cents=amount_cents,
+            currency=DEFAULT_CHARGE_CURRENCY,
+            user_id=user.id,
+            processor_kind=processor.kind,
+            kind=payload.kind,
+            claim_id=_claim_on_visit(payload, claims),
+        )
+    except VisitChargeInFlightError as exc:
+        # Two requests both passed the check above; the database refused the second.
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=_VISIT_CHARGE_IN_FLIGHT) from exc
     audit.log(
         AuditAction.PATIENT_CHARGE_CREATED,
         user,
@@ -783,6 +791,21 @@ def charge_balance(
 #: different accounts of what happened depending on how close the two
 #: requests landed.
 _PAYMENT_IN_FLIGHT = "A payment for this client is already being processed."
+
+_VISIT_CHARGE_IN_FLIGHT = "A charge for this visit is already being processed."
+
+
+def _visit_charge_in_flight(ledger: list[PatientCharge], appointment_id: str) -> bool:
+    """Is a session charge on this visit still waiting on the processor?
+
+    A ``failed`` row does not count, so a decline can be retried. A stuck row
+    blocks until the processor's webhook settles it, which is the safe way round.
+    """
+    return any(
+        row.kind == "session" and row.status == "pending" and row.appointment_id == appointment_id
+        for row in ledger
+    )
+
 
 #: Said instead of "owes nothing" when the ledger cannot know. Names where
 #: the answer is rather than leaving her to work out why the number is zero.

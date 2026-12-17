@@ -3596,6 +3596,10 @@ CREATE UNIQUE INDEX ux_patient_charges_one_pending_payment ON __TENANT_SCHEMA__.
 
 
 
+CREATE UNIQUE INDEX ux_patient_charges_one_pending_session ON __TENANT_SCHEMA__.patient_charges USING btree (appointment_id) WHERE (((kind)::text = 'session'::text) AND ((status)::text = 'pending'::text) AND (appointment_id IS NOT NULL));
+
+
+
 CREATE UNIQUE INDEX ux_patient_charges_payment_intent ON __TENANT_SCHEMA__.patient_charges USING btree (processor_kind, stripe_payment_intent_id) WHERE (stripe_payment_intent_id IS NOT NULL);
 
 

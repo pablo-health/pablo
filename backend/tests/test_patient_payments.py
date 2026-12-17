@@ -54,7 +54,7 @@ from app.repositories import (
 )
 from app.repositories.audit import InMemoryAuditRepository
 from app.repositories.patient import InMemoryPatientRepository
-from app.repositories.patient_payment import PaymentAlreadyInFlightError
+from app.repositories.patient_payment import PaymentAlreadyInFlightError, VisitChargeInFlightError
 from app.routes import patient_payments
 from app.routes import patients as patient_routes
 from app.scheduling_engine.models.appointment import Appointment
@@ -1435,6 +1435,9 @@ class TestLedgerRead:
 # ---------------------------------------------------------------------------
 
 
+_VISIT_IN_FLIGHT = "A charge for this visit is already being processed."
+
+
 class TestOneBillPerVisit:
     """A new card charge on a visit pays its one bill, or is refused if it is paid."""
 
@@ -1520,6 +1523,58 @@ class TestOneBillPerVisit:
 
         assert response.status_code == 200
         assert patient_balance(payments.charges).balance_cents == 0
+
+    @pytest.mark.parametrize("kind", ["session", "copay"])
+    def test_a_visit_with_a_charge_in_flight_is_refused(
+        self, kind: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A timed-out call leaves the row pending while the money may have moved."""
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "pending")
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges",
+            json={"kind": kind, "appointment_id": _APPOINTMENT_ID},
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == _VISIT_IN_FLIGHT
+        assert seen == []
+        assert len(payments.charges) == 1
+
+    def test_a_charge_in_flight_on_another_visit_does_not_block(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "pending")
+        payments.charges[0].appointment_id = "another-visit"
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 200
+
+    def test_the_constraint_firing_is_the_same_409(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Two requests that both passed the check: the database refuses the second."""
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "failed")
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        def refuse(**_kwargs: Any) -> PatientCharge:
+            raise VisitChargeInFlightError(_PATIENT_ID)
+
+        monkeypatch.setattr(payments, "stage_charge", refuse)
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == _VISIT_IN_FLIGHT
+        assert seen == []
 
     def test_a_won_dispute_leaves_one_succeeded_charge(self) -> None:
         payments = _FakePayments(_stored_card())
