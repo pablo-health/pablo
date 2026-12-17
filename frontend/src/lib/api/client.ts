@@ -246,10 +246,7 @@ function plainDetailFrom(data: unknown): string | null {
   return typeof detail === "string" && detail !== "" ? detail : null
 }
 
-/**
- * A refusal raised as `detail: {message, ...}`: the route's own words, with its
- * other fields (such as `missing`) carried on `ApiError.details`.
- */
+/** A refusal raised as `detail: {message, ...}`; its fields ride on `ApiError.details`. */
 function objectDetailFrom(data: unknown): Record<string, unknown> | null {
   if (typeof data !== "object" || data === null) return null
   const detail = (data as Record<string, unknown>).detail
