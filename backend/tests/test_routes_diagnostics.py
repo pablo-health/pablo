@@ -19,10 +19,13 @@ from app.diagnostics.definition_provider import BaselineDefinitionProvider
 from app.diagnostics.router import get_diagnostic_service
 from app.diagnostics.service import DiagnosticService
 from app.main import app
+from app.models import AuditAction
 from app.repositories import InMemoryPatientRepository  # noqa: TC002 — runtime fixture type
 from app.repositories.diagnostic_assessment import InMemoryDiagnosticAssessmentRepository
+from app.services import AuditService  # noqa: TC002 — runtime fixture type
 from fastapi.testclient import TestClient  # noqa: TC002 — runtime fixture type
 
+from .conftest import audited_entries
 from .diagnostics_fixtures import (
     SYNTHETIC2_ALL_GATES,
     SYNTHETIC2_MET_CRITERIA,
@@ -280,3 +283,68 @@ class TestPatientAccessEnforcement:
         other_patient = seed_patient(mock_repo, "someone-else").id
         resp = restricted_client.get(f"/api/patients/{other_patient}/diagnostic-assessments")
         assert resp.status_code == 404
+
+
+class TestAudit:
+    """Each assessment route writes a row naming the client, and no diagnosis."""
+
+    def _create(self, client: TestClient) -> dict[str, Any]:
+        resp = client.post(f"/api/patients/{_PATIENT_ID}/diagnostic-assessments", json=_body())
+        assert resp.status_code == 201, resp.text
+        data: dict[str, Any] = resp.json()
+        return data
+
+    def test_create(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        assessment = self._create(client_with_repo)
+        [entry] = audited_entries(mock_audit_service)
+        assert entry.action == AuditAction.DIAGNOSTIC_ASSESSMENT_RECORDED
+        assert entry.resource_type == "diagnostic_assessment"
+        assert (entry.resource_id, entry.patient_id) == (assessment["id"], _PATIENT_ID)
+        assert entry.changes is None
+
+    def test_list(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        resp = client_with_repo.get(f"/api/patients/{_PATIENT_ID}/diagnostic-assessments")
+        assert resp.status_code == 200
+        [entry] = audited_entries(mock_audit_service)
+        assert entry.action == AuditAction.DIAGNOSTIC_ASSESSMENT_LISTED
+        assert (entry.resource_id, entry.patient_id) == (_PATIENT_ID, _PATIENT_ID)
+
+    def test_get(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        assessment = self._create(client_with_repo)
+        url = f"/api/diagnostic-assessments/{assessment['id']}"
+        assert client_with_repo.get(url).status_code == 200
+        entry = audited_entries(mock_audit_service)[-1]
+        assert entry.action == AuditAction.DIAGNOSTIC_ASSESSMENT_VIEWED
+        assert (entry.resource_id, entry.patient_id) == (assessment["id"], _PATIENT_ID)
+
+    def test_delete(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        assessment = self._create(client_with_repo)
+        url = f"/api/diagnostic-assessments/{assessment['id']}"
+        assert client_with_repo.delete(url).status_code == 204
+        entry = audited_entries(mock_audit_service)[-1]
+        assert entry.action == AuditAction.DIAGNOSTIC_ASSESSMENT_DELETED
+        assert (entry.resource_id, entry.patient_id) == (assessment["id"], _PATIENT_ID)
+
+    def test_definitions_write_nothing(
+        self, client_with_repo: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        assert client_with_repo.get("/api/diagnostic-definitions").status_code == 200
+        assert audited_entries(mock_audit_service) == []
+
+    def test_refused_requests_write_nothing(
+        self, restricted_client: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        unknown = str(uuid.uuid4())
+        assert (
+            restricted_client.post(
+                f"/api/patients/{_PATIENT_ID}/diagnostic-assessments", json=_body()
+            ).status_code
+            == 404
+        )
+        assert (
+            restricted_client.get(f"/api/patients/{unknown}/diagnostic-assessments").status_code
+            == 404
+        )
+        assert restricted_client.get(f"/api/diagnostic-assessments/{unknown}").status_code == 404
+        assert restricted_client.delete(f"/api/diagnostic-assessments/{unknown}").status_code == 404
+        assert audited_entries(mock_audit_service) == []
