@@ -150,7 +150,14 @@ def test_merging_adds_counts_and_keeps_the_latest_samples() -> None:
         deltas, "P1", "primary", "MH", responded=True, found=True, reject_codes=[], seconds=120
     )
     count_check(
-        deltas, "P1", "primary", "MH", responded=False, found=False, reject_codes=["72"], seconds=360
+        deltas,
+        "P1",
+        "primary",
+        "MH",
+        responded=False,
+        found=False,
+        reject_codes=["72"],
+        seconds=360,
     )
     once = merged(PayerProfile(payer_id="P1"), deltas["P1"])
     twice = merged(once, deltas["P1"])
