@@ -29,6 +29,7 @@ parsing runs against a real 402 response.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -1545,6 +1546,20 @@ class TestOneBillPerVisit:
         assert second.json()["detail"] == "This visit has already been paid."
         summary = patient_balance(payments.charges)
         assert (summary.owed_cents, summary.balance_cents) == (9000, 0)
+
+    def test_a_colleagues_visit_with_a_type_reads_as_a_rate_not_as_none(self) -> None:
+        payments = _FakePayments(_stored_card())
+        visit = replace(_appointment(), user_id="colleague")
+        client = _client(payments, _FakePatients(), appointments=_FakeAppointments(visit))
+        url = f"/api/patients/{_PATIENT_ID}"
+
+        preview = client.get(f"{url}/charge-amount", params={"appointment_id": _APPOINTMENT_ID})
+        typed = {"appointment_id": _APPOINTMENT_ID, "amount_cents": 9000}
+        refused = client.post(f"{url}/charges", json=typed)
+
+        assert preview.json()["rate_hidden"] is True
+        assert refused.status_code == 422, refused.text
+        assert payments.charges == []
 
     def test_a_typed_amount_on_a_no_rate_visit_with_a_charge_in_flight_is_refused(
         self, monkeypatch: pytest.MonkeyPatch
