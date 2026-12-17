@@ -29,7 +29,8 @@ from sqlalchemy import text
 from tests_integration.api.test_coverage import _scoped
 from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401 — fixtures
     _A,
-    acting,
+    _CLINICIANS,
+    _OWNER,
     tenant_schema,
     x,
 )
@@ -83,7 +84,7 @@ class _Processor:
 
 
 @pytest.fixture
-def processor(acting: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> _Processor:  # noqa: F811
+def processor(acting: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> _Processor:
     from app.payments.provider import PaymentCredentials
     from app.routes import patient_payments
 
