@@ -81,16 +81,13 @@ def test_list_patients_with_data(client: TestClient, sample_patient_data: dict[s
     assert data["data"][1]["first_name"] == "Jane"
 
 
-def test_list_patients_audits_view_per_returned_patient(
+def test_list_patients_audits_one_row_naming_every_patient(
     client: TestClient,
     sample_patient_data: dict[str, Any],
     mock_audit_service: AuditService,
 ) -> None:
-    """The list payload carries clinical PHI (diagnosis) plus identifiers for
-    every patient, so each returned patient is audited as patient_viewed —
-    the same audit-of-record as the detail view, kept affordable by
-    read-coalescing.
-    """
+    """The page carries diagnosis and contact details for every client on it,
+    so one row names each of them, and none reads as a chart open."""
     first = client.post("/api/patients", json=sample_patient_data).json()["id"]
     second = client.post("/api/patients", json={"first_name": "Jane", "last_name": "Smith"}).json()[
         "id"
@@ -99,12 +96,36 @@ def test_list_patients_audits_view_per_returned_patient(
     response = client.get("/api/patients")
     assert response.status_code == status.HTTP_200_OK
 
-    viewed = {
-        entry.resource_id
-        for entry in audited_entries(mock_audit_service)
-        if entry.action == AuditAction.PATIENT_VIEWED.value
+    entries = audited_entries(mock_audit_service)
+    listed = [e for e in entries if e.action == AuditAction.PATIENT_LISTED.value]
+    assert len(listed) == 1
+    assert listed[0].via == "list"
+    assert listed[0].changes == {
+        "screen": "client_list",
+        "count": 2,
+        "patient_ids": sorted([first, second]),
     }
-    assert viewed == {first, second}
+    assert not [e for e in entries if e.action == AuditAction.PATIENT_VIEWED.value]
+
+
+def test_search_is_recorded_as_a_search(
+    client: TestClient,
+    sample_patient_data: dict[str, Any],
+    mock_audit_service: AuditService,
+) -> None:
+    first = client.post("/api/patients", json=sample_patient_data).json()["id"]
+
+    response = client.get("/api/patients", params={"search": "Jo"})
+    assert response.status_code == status.HTTP_200_OK
+
+    listed = [
+        e
+        for e in audited_entries(mock_audit_service)
+        if e.action == AuditAction.PATIENT_LISTED.value
+    ]
+    assert [(e.via, e.changes["patient_ids"]) for e in listed] == [("search", [first])]
+    # The one client every record belongs to, so it is found on that client too.
+    assert listed[0].patient_id == first
 
 
 def test_get_patient_by_id_success(client: TestClient, sample_patient_data: dict[str, Any]) -> None:

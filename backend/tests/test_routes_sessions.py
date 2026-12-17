@@ -210,12 +210,10 @@ class TestSessionRouteAccessControl:
 
 
 class TestSessionListAudit:
-    """The session list embeds full SOAP content per item, so it must audit a
-    per-record ``session_viewed`` for each session it returns — the same
-    audit-of-record as the detail view, kept affordable by read-coalescing.
-    """
+    """The session list embeds full SOAP content per item, so one row names
+    every session it returns, and none reads as a session opened."""
 
-    def test_list_emits_session_viewed_per_returned_session(
+    def test_list_writes_one_row_naming_every_session(
         self,
         client: TestClient,
         mock_session_repo: InMemoryTherapySessionRepository,
@@ -228,21 +226,19 @@ class TestSessionListAudit:
         resp = client.get("/api/sessions")
         assert resp.status_code == 200
 
-        viewed = {
-            entry.resource_id
-            for entry in audited_entries(mock_audit_service)
-            if entry.action == AuditAction.SESSION_VIEWED.value
-        }
-        assert viewed == {first.id, second.id}
+        entries = audited_entries(mock_audit_service)
+        listed = [e for e in entries if e.action == AuditAction.SESSION_LISTED.value]
+        assert [(e.via, e.changes["screen"], set(e.changes["ids"])) for e in listed] == [
+            ("list", "session_list", {first.id, second.id})
+        ]
+        assert not [e for e in entries if e.action == AuditAction.SESSION_VIEWED.value]
 
 
 class TestTodaySessionsAudit:
-    """GET /api/sessions/today discloses patient names + free-text session notes,
-    so it audits a per-record ``session_viewed`` for each session it returns —
-    the same audit-of-record contract as the full session list.
-    """
+    """GET /api/sessions/today discloses names and free-text session notes,
+    so it writes one row naming every session it returns."""
 
-    def test_today_emits_session_viewed_per_returned_session(
+    def test_today_writes_one_row_naming_every_session(
         self,
         client: TestClient,
         mock_session_repo: InMemoryTherapySessionRepository,
@@ -256,12 +252,14 @@ class TestTodaySessionsAudit:
         resp = client.get("/api/sessions/today")
         assert resp.status_code == 200
 
-        viewed = {
-            entry.resource_id
-            for entry in audited_entries(mock_audit_service)
-            if entry.action == AuditAction.SESSION_VIEWED.value
-        }
-        assert viewed == {first.id, second.id}
+        listed = [
+            e
+            for e in audited_entries(mock_audit_service)
+            if e.action == AuditAction.SESSION_LISTED.value
+        ]
+        assert [(e.changes["screen"], set(e.changes["ids"])) for e in listed] == [
+            ("today_sessions", {first.id, second.id})
+        ]
 
 
 class TestPatchSessionStatus:

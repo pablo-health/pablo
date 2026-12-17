@@ -50,7 +50,7 @@ from ..models import (
     SessionResponse,
     User,
 )
-from ..models.audit import ResourceType
+from ..models.audit import VIA_CALENDAR, ResourceType
 from ..models.availability_rule_params import (
     AvailabilityRuleParamsError,
     validate_rule_params,
@@ -1133,20 +1133,17 @@ def list_appointments(
     appointments = service.list_appointments(user.id, start.isoformat(), end.isoformat(), tz=tz)
     names = _patient_name_map(patient_repo, user.id, appointments)
     statuses = _session_status_map(session_repo, user.id, appointments)
-    # The payload carries each patient's display name, which makes reading
-    # this list a per-record identifier read rather than bare calendar
-    # metadata — audit one appointment_viewed per row, mirroring the
-    # patients list. The read-coalescing gate collapses repeats of the same
-    # appointment within the window, so calendar refetches don't flood the
-    # log.
-    for a in appointments:
-        audit.log_appointment_action(
-            AuditAction.APPOINTMENT_VIEWED,
-            user,
-            http_request,
-            a.id,
-            patient_id=a.patient_id,
-        )
+    # The payload carries each client's name, so the row names every
+    # appointment shown rather than recording bare calendar metadata.
+    audit.log_list_read(
+        AuditAction.APPOINTMENT_LISTED,
+        user,
+        http_request,
+        screen="calendar",
+        via=VIA_CALENDAR,
+        resource_type=ResourceType.APPOINTMENT,
+        records=[(a.id, a.patient_id) for a in appointments],
+    )
     return AppointmentListResponse(
         data=[
             _to_response(
@@ -1471,14 +1468,15 @@ def google_calendar_held_removals(
 ) -> HeldRemovalsResponse:
     """How many upcoming sessions a bulk deletion in Google left waiting."""
     held = follower.held_removals(user.id)
-    for appt in held:
-        audit.log_appointment_action(
-            AuditAction.APPOINTMENT_VIEWED,
-            user,
-            http_request,
-            appt.id,
-            patient_id=appt.patient_id,
-        )
+    with audit.batched(via=VIA_CALENDAR):
+        for appt in held:
+            audit.log_appointment_action(
+                AuditAction.APPOINTMENT_VIEWED,
+                user,
+                http_request,
+                appt.id,
+                patient_id=appt.patient_id,
+            )
     return HeldRemovalsResponse(count=len(held))
 
 

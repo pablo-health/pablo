@@ -31,7 +31,7 @@ from ..models import (
     UpdatePatientRequest,
     User,
 )
-from ..models.audit import ResourceType
+from ..models.audit import VIA_LIST, VIA_SEARCH, ResourceType
 from ..models.export import Practitioner
 from ..permissions.clinician_roles import (
     RATE_FIELDS,
@@ -233,6 +233,8 @@ def record_exported_files(
                 resource_id=patient.id,
                 patient=patient,
                 changes=changes,
+                # Part of an export, so never folded into an earlier card read.
+                coalesce=False,
             )
 
 
@@ -391,9 +393,15 @@ def list_patients(
         deleted_pairs, total = repo.list_archived(user.id, page=page, page_size=page_size)
         shown = for_clients(user, [p.id for p, _stamp in deleted_pairs])
         responses = [_as_seen_by(p, shown[p.id], deleted_at=stamp) for p, stamp in deleted_pairs]
-        with audit.batched():
-            for p, _stamp in deleted_pairs:
-                audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, p)
+        audit.log_list_read(
+            AuditAction.PATIENT_LISTED,
+            user,
+            request,
+            screen="recently_deleted_clients",
+            via=VIA_LIST,
+            resource_type=ResourceType.PATIENT,
+            records=[(p.id, p.id) for p, _stamp in deleted_pairs],
+        )
         # Last query done and the response built: give the connection back
         # before serialization rather than holding it idle until teardown.
         release_db_connection()
@@ -408,15 +416,17 @@ def list_patients(
 
     shown = for_clients(user, [p.id for p in patients])
     responses = [_as_seen_by(p, shown[p.id]) for p in patients]
-    # The list payload carries clinical PHI (diagnosis) plus identifiers
-    # (DOB, email, phone) for every patient returned, so reading it is a
-    # per-record content read on par with the GET /api/patients/{id} detail
-    # view — audit one patient_viewed per patient. The read-coalescing gate
-    # collapses repeats of the same patient within the window; the batch
-    # writes the page's rows in one trip.
-    with audit.batched():
-        for p in patients:
-            audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, p)
+    # The page carries diagnosis and contact details for every client on it,
+    # so the row names each one; a search is a deliberate lookup, kept apart.
+    audit.log_list_read(
+        AuditAction.PATIENT_LISTED,
+        user,
+        request,
+        screen="client_list",
+        via=VIA_SEARCH if search else VIA_LIST,
+        resource_type=ResourceType.PATIENT,
+        records=[(p.id, p.id) for p in patients],
+    )
 
     # Last query done and the response built: give the connection back
     # before serialization rather than holding it idle until teardown.

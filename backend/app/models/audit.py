@@ -675,6 +675,8 @@ class AuditAction(StrEnum):
     # one entry, or to the order. Payloads carry ids, the operation and the
     # names of the fields that changed, never the days or times wanted.
     WAITLIST_VIEWED = "waitlist_viewed"
+    # The waitlist screen, one row per load naming the entries it showed.
+    WAITLIST_LISTED = "waitlist_listed"
     WAITLIST_ENTRY_ADDED = "waitlist_entry_added"
     WAITLIST_ENTRY_UPDATED = "waitlist_entry_updated"
     WAITLIST_ENTRY_REMOVED = "waitlist_entry_removed"
@@ -916,6 +918,18 @@ ACTOR_TYPES: tuple[str, ...] = (
 # opaque label for filtering. Dotted, stable, and never PHI.
 ACTOR_COMPONENT_MAX_LENGTH = 64
 
+# How a read reached its records, set by the server, never by the caller:
+# one record opened, a list or search screen, the calendar, a briefing.
+# NULL on writes, and on every row written before the column existed.
+VIA_RECORD = "record"
+VIA_LIST = "list"
+VIA_SEARCH = "search"
+VIA_CALENDAR = "calendar"
+VIA_BRIEFING = "briefing"
+VIAS: tuple[str, ...] = (VIA_RECORD, VIA_LIST, VIA_SEARCH, VIA_CALENDAR, VIA_BRIEFING)
+# Ids in one list row: above every page a list serves, so a list is one row.
+LIST_READ_IDS_PER_ROW = 500
+
 
 @dataclass(frozen=True)
 class AuditCursor:
@@ -1004,6 +1018,8 @@ class AuditLogEntry:
     # where ``user_id`` names the scope rather than an actor; ``None`` for
     # every human kind, whose actor is already named by ``user_id``.
     actor_component: str | None = None
+    # How a read reached its records (``VIAS``); None on writes.
+    via: str | None = None
 
     # What action was performed
     action: str = ""  # AuditAction value
@@ -1045,4 +1061,5 @@ class AuditLogEntry:
             ip_address=data.get("ip_address"),
             user_agent=data.get("user_agent"),
             changes=data.get("changes"),
+            via=data.get("via"),
         )
