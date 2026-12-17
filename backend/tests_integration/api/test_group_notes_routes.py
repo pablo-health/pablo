@@ -38,8 +38,8 @@ if TYPE_CHECKING:
 
 pytestmark = practice.pytestmark
 tenant_schema = practice.tenant_schema
-acting = practice.acting
 _OWNER, _A, _C = practice._OWNER, practice._A, practice._C
+_CLINICIANS = practice._CLINICIANS  # read by the api conftest's acting
 
 _SUMMARY = {"topics": "Sleep and worry", "exercises": "Box breathing", "plan": "Keep a log"}
 _SIGNER = {"signer_name": "Avery Ashworth", "signer_credentials": "LCSW"}

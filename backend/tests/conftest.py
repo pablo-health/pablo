@@ -278,6 +278,15 @@ def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_client_merges(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No chart was merged away: the mock session holds no merge rows.
+
+    Merges are tested against Postgres (``tests_integration/api/test_client_merge_routes.py``).
+    """
+    monkeypatch.setattr("app.routes.client_merge.merged_into", lambda _patient_id: None)
+
+
+@pytest.fixture(autouse=True)
 def mock_firebase_init() -> Any:
     """Prevent Firebase Admin SDK from making real network calls in tests.
 

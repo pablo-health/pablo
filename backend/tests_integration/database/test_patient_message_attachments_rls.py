@@ -43,6 +43,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
+from tests_integration.database.merge_arm import move_arm_policies
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -347,7 +349,7 @@ class TestTableShipped:
             "rls_patient_self_insert",
             "rls_patient_self_write",
             "rls_patient_access",
-        }, names
+        } | move_arm_policies(_ATTACHMENTS), names
 
 
 class TestPatientPrincipalIsolation:

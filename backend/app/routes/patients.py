@@ -72,6 +72,7 @@ from ..services.practice_billing_profile import load_billing_profile
 from ..undo_window import IncludeDeletedMode
 from ..utcnow import utc_now
 from .claims import _practice_timezone
+from .client_merge import not_found_details, refuse_restore_if_merged
 from .patient_documents import download_action_for, get_patient_documents_service
 from .patient_intake_export import get_intake_form_files
 from .patient_statements import get_practice_block
@@ -464,7 +465,7 @@ def get_patient(
     patient = repo.get(patient_id, user.id)
 
     if not patient:
-        raise NotFoundError("Patient not found", {"patient_id": patient_id})
+        raise NotFoundError("Patient not found", not_found_details(patient_id))
 
     audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, patient)
     permissions = for_client(user, patient.id)
@@ -623,6 +624,7 @@ def restore_patient(
     come back with it; ones deleted on their own earlier stay deleted, and
     session numbers are kept.
     """
+    refuse_restore_if_merged(patient_id)
     restored = repo.restore(patient_id, user.id)
     if restored is None:
         raise NotFoundError("Patient not found", {"patient_id": patient_id})

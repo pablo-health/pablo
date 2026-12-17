@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from ...db.models import ClaimLineRow, ClaimRow
 from ...models.claims import (
@@ -309,8 +309,18 @@ class PostgresClaimRepository(ClaimRepository):
                 ClaimRow.submission_pending_at.is_(None),
             )
             .values(submission_idempotency_key=key, submission_pending_at=at, updated_at=utc_now())
-            .returning(ClaimRow.id)
+            .returning(ClaimRow.patient_id)
         ).scalar_one_or_none()
+        if won is not None:
+            # A claim went out for a merged client: that merge can no longer be undone.
+            self._session.execute(
+                text(
+                    "UPDATE client_merges SET undo_closed_at = now(),"
+                    " undo_closed_reason = 'claim_submitted' WHERE survivor_id = CAST(:p AS uuid)"
+                    " AND state = 'done' AND undo_closed_at IS NULL"
+                ),
+                {"p": won},
+            )
         return won is not None
 
     def update(self, claim: Claim) -> Claim:
