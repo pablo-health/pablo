@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 
 pytestmark = practice.pytestmark
 tenant_schema = practice.tenant_schema
-acting = practice.acting
+_OWNER, _CLINICIANS = practice._OWNER, practice._CLINICIANS
 _A, _B = practice._A, practice._B
 
 _TODAY = datetime.now(groups._NY).date()
