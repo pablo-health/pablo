@@ -33,7 +33,6 @@ SESSION_CONTENT_FIELDS = {
     "transcript_segments",
     "redacted_transcript",
     "naturalized_transcript",
-    "notes",
     "error",
 }
 NOTE_CONTENT_FIELDS = {
@@ -64,7 +63,9 @@ def _seed(
             session_number=1,
             status=SessionStatus.PENDING_REVIEW,
             transcript=Transcript(format="txt", content=transcript),
-            notes=SECRET,
+            notes="Telehealth, first visit",
+            video_link="https://meet.example.com/abc",
+            video_platform="zoom",
             error=SECRET,
             redacted_transcript=SECRET,
             naturalized_transcript=SECRET,
@@ -109,6 +110,10 @@ def test_session_list_carries_no_transcript_or_note_body(
     assert row["id"] == session.id
     assert row["has_transcript"] is True
     assert not SESSION_CONTENT_FIELDS & row.keys()
+    # The companion's Session History row shows these.
+    assert row["notes"] == "Telehealth, first visit"
+    assert row["video_platform"] == "zoom"
+    assert row["video_link"] == "https://meet.example.com/abc"
     # What the sessions page shows is still there.
     assert row["note"]["id"] == note.id
     assert row["note"]["quality_rating"] == 4

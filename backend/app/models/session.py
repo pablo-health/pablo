@@ -362,6 +362,10 @@ class SessionListItem(BaseModel):
     created_at: datetime
     updated_at: datetime | None = None
     scheduled_at: datetime | None = None
+    # The companion's Session History shows these three on each row.
+    video_link: str | None = None
+    video_platform: str | None = None
+    notes: str | None = None
     session_type: str | None = None
     duration_minutes: int | None = None
     source: str | None = None
@@ -396,6 +400,9 @@ class SessionListItem(BaseModel):
             created_at=session.created_at,
             updated_at=session.updated_at,
             scheduled_at=session.scheduled_at,
+            video_link=session.video_link,
+            video_platform=session.video_platform,
+            notes=session.notes,
             session_type=session.session_type,
             duration_minutes=session.duration_minutes,
             source=session.source,
