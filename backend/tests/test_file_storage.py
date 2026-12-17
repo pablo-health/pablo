@@ -31,6 +31,8 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from google.cloud.exceptions import NotFound
 
+from tests.versioned_gcs_fake import VersionedGcsClient
+
 # ---- GCS fakes (mirrors the pattern in test_patient_documents_service) ----
 
 
@@ -164,47 +166,9 @@ class TestGcsFileStorage:
         assert sorted(names) == ["obj.speech.aac", "obj.speech.wav"]
 
 
-class _VersionedBlob:
-    """One generation of an object, as a versioned listing returns it."""
-
-    def __init__(self, store: _VersionedGcsClient, name: str, generation: int) -> None:
-        self._store = store
-        self.name = name
-        self.generation = generation
-
-    def delete(self) -> None:
-        self._store.delete_generation(self.name, self.generation)
-
-
-class _VersionedGcsClient:
-    """A versioned bucket: an overwrite or a delete keeps the old generation."""
-
-    def __init__(self) -> None:
-        self.generations: dict[str, list[int]] = {}
-        self.raise_on_delete: Exception | None = None
-
-    def write(self, name: str, *generations: int) -> None:
-        self.generations.setdefault(name, []).extend(generations)
-
-    def delete_generation(self, name: str, generation: int) -> None:
-        if self.raise_on_delete is not None:
-            raise self.raise_on_delete
-        self.generations[name].remove(generation)
-
-    def list_blobs(
-        self, bucket_name: str, prefix: str = "", versions: bool = False
-    ) -> list[_VersionedBlob]:
-        return [
-            _VersionedBlob(self, name, gen)
-            for name, gens in self.generations.items()
-            if name.startswith(prefix)
-            for gen in (gens if versions else gens[-1:])
-        ]
-
-
 class TestGcsDeleteAllVersions:
     def test_removes_every_generation_of_the_object_only(self) -> None:
-        client = _VersionedGcsClient()
+        client = VersionedGcsClient()
         client.write("t/a.wav", 1, 2, 3)
         client.write("t/a.wav.speech.wav", 7)
         storage = GcsFileStorage(client_factory=lambda: client)
@@ -214,7 +178,7 @@ class TestGcsDeleteAllVersions:
         assert client.generations == {"t/a.wav": [], "t/a.wav.speech.wav": [7]}
 
     def test_missing_object_and_vanished_generation_are_a_success(self) -> None:
-        client = _VersionedGcsClient()
+        client = VersionedGcsClient()
         storage = GcsFileStorage(client_factory=lambda: client)
         storage.delete_all_versions(bucket="b", object_name="t/none")
 
@@ -223,7 +187,7 @@ class TestGcsDeleteAllVersions:
         storage.delete_all_versions(bucket="b", object_name="t/a.wav")
 
     def test_any_other_failure_raises(self) -> None:
-        client = _VersionedGcsClient()
+        client = VersionedGcsClient()
         client.write("t/a.wav", 1)
         client.raise_on_delete = RuntimeError("storage timeout")
         storage = GcsFileStorage(client_factory=lambda: client)

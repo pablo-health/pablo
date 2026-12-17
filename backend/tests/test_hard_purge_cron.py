@@ -18,6 +18,8 @@ from app.jobs.hard_purge_retention_stub import (
     register_compliance_retention_stub_writer,
 )
 
+from tests.versioned_gcs_fake import VersionedGcsClient
+
 
 def test_default_writer_is_audit_only_when_nothing_is_registered() -> None:
     register_compliance_retention_stub_writer(None)
@@ -340,25 +342,11 @@ def test_purge_leaves_no_old_version_of_a_document_or_its_audio() -> None:
     """On a versioned bucket a plain delete keeps the old data; the purge must not."""
     from app.services.file_storage import GcsFileStorage
 
-    generations = {"docs/a.pdf": [1, 2], "audio/s.wav": [5], "audio/s.wav.speech.wav": [9]}
-
-    class _Blob:
-        def __init__(self, name: str, generation: int) -> None:
-            self.name, self.generation = name, generation
-
-        def delete(self) -> None:
-            generations[self.name].remove(self.generation)
-
-    class _VersionedClient:
-        def list_blobs(self, bucket: str, prefix: str = "", versions: bool = False) -> list[_Blob]:
-            return [
-                _Blob(name, gen)
-                for name, gens in generations.items()
-                if name.startswith(prefix)
-                for gen in (gens if versions else gens[-1:])
-            ]
-
-    storage = GcsFileStorage(client_factory=_VersionedClient)
+    client = VersionedGcsClient()
+    client.write("docs/a.pdf", 1, 2)
+    client.write("audio/s.wav", 5)
+    client.write("audio/s.wav.speech.wav", 9)
+    storage = GcsFileStorage(client_factory=lambda: client)
     with (
         patch(
             "app.jobs.hard_purge_cron._resolve_documents_storage",
@@ -373,7 +361,7 @@ def test_purge_leaves_no_old_version_of_a_document_or_its_audio() -> None:
         hard_purge_cron._delete_audio_blobs(["audio/s.wav"])
         hard_purge_cron._delete_speech_sibling_blobs(["audio/s.wav"])
 
-    assert generations == {"docs/a.pdf": [], "audio/s.wav": [], "audio/s.wav.speech.wav": []}
+    assert client.generations == {"docs/a.pdf": [], "audio/s.wav": [], "audio/s.wav.speech.wav": []}
 
 
 def test_delete_document_blobs_logs_when_bucket_unconfigured() -> None:
@@ -434,7 +422,7 @@ def test_delete_task_document_blobs_deletes_each_uri() -> None:
     storage = MagicMock()
     with patch("app.jobs.hard_purge_cron._resolve_compliance_storage", return_value=storage):
         hard_purge_cron._delete_task_document_blobs(["gs://b/one", "file:///srv/two"])
-    assert [call.args[0] for call in storage.delete.call_args_list] == [
+    assert [call.args[0] for call in storage.delete_all_versions.call_args_list] == [
         "gs://b/one",
         "file:///srv/two",
     ]
@@ -540,7 +528,7 @@ class _RecordingComplianceStorage:
     def __init__(self, events: list[str]) -> None:
         self._events = events
 
-    def delete(self, uri: str) -> None:
+    def delete_all_versions(self, uri: str) -> None:
         self._events.append(f"blob_delete:compliance:{uri}")
 
 

@@ -36,8 +36,9 @@ Every ``patient_id`` column in a practice schema either cascades from
 is covered by the database rather than by remembering to extend a list here.
 A hard purge leaves zero rows and zero blobs for the client across all
 surfaces; cascades never touch storage, so the blobs are collected and
-deleted first. Each document and audio object goes with every older version
-a versioned bucket keeps of it, since a plain delete there leaves the data.
+deleted first. Each document, audio object and task attachment goes with
+every older version a versioned bucket keeps of it, since a plain delete
+there leaves the data.
 
 Tasks are the one table where the client's rows and the clinician's meet.
 A to-do about the client goes, and so do its steps and the files attached
@@ -353,7 +354,7 @@ def _delete_task_document_blobs(uris: list[str]) -> None:
         return
     storage = _resolve_compliance_storage()
     for uri in uris:
-        storage.delete(uri)
+        storage.delete_all_versions(uri)
 
 
 def _audio_objects_for_patient(conn: Any, schema: str, patient_id: str) -> list[str]:
