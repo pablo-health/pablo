@@ -24,6 +24,10 @@ const portal = vi.hoisted(() => ({ enabled: true }))
 vi.mock("@/lib/api/portalSettings", () => ({
   getPortalSettings: async () => ({ enabled: portal.enabled, decided: true, modules: {} }),
 }))
+const deployment = vi.hoisted(() => ({ portal: true }))
+vi.mock("@/lib/featureGates", () => ({
+  useFeature: (name: string) => name === "patient_portal" && deployment.portal,
+}))
 const saveFile = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/saveFile", () => ({ saveFile }))
 
@@ -61,6 +65,7 @@ let store: GoodFaithEstimate[] = []
 beforeEach(() => {
   vi.clearAllMocks()
   portal.enabled = true
+  deployment.portal = true
   store = []
   vi.mocked(estimatesApi.listEstimates).mockImplementation(async () => ({ data: [...store] }))
   vi.mocked(estimatesApi.getEstimate).mockImplementation(
@@ -254,6 +259,17 @@ describe("EstimateSection", () => {
       expect(screen.getByTestId("estimate-delivery")).toHaveTextContent("Given as PDF, Dec 10"),
     )
     expect(saveFile).toHaveBeenCalledWith(PDF.blob, PDF.filename)
+  })
+
+  it("hints at a PDF when the deployment serves no portal, whatever the practice chose", async () => {
+    deployment.portal = false
+    store = [estimate({}), REISSUE]
+    renderSection()
+
+    await userEvent.click(await screen.findByRole("button", { name: "Draft new estimate" }))
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Issue downloads a PDF to give the client.",
+    )
   })
 
   it("saves an edit before issuing", async () => {

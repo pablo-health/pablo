@@ -27,6 +27,7 @@ import { useIssueEstimate, useUpdateEstimate, useVoidEstimate } from "@/hooks/us
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { usePortalSettings } from "@/hooks/usePortalSettings"
 import { ApiError } from "@/lib/api/client"
+import { useFeature } from "@/lib/featureGates"
 import { centsToDollars, dollarsToCents, formatCents } from "@/lib/money"
 import type { EstimateDraftChange, GoodFaithEstimate } from "@/types/goodFaithEstimates"
 import { missingDetailsLine } from "./estimateDisplay"
@@ -105,7 +106,10 @@ export function EstimateEditor({ patientId, estimate, onClose }: EstimateEditorP
   const issue = useIssueEstimate()
   const voidDraft = useVoidEstimate()
   const people = usePeopleTerm()
-  const { data: portal } = usePortalSettings()
+  // The server sends to the portal only when the deployment serves one and the practice offers it.
+  const deploymentPortal = useFeature("patient_portal")
+  const { data: portal } = usePortalSettings({ enabled: deploymentPortal })
+  const toPortal = deploymentPortal && portal?.enabled === true
 
   const change = changeFrom(form)
   const total = totalOf(change)
@@ -140,7 +144,7 @@ export function EstimateEditor({ patientId, estimate, onClose }: EstimateEditorP
         <DialogHeader>
           <DialogTitle>Good Faith Estimate</DialogTitle>
           <DialogDescription>
-            {portal?.enabled
+            {toPortal
               ? `Issue sends it to the ${people.one}’s portal.`
               : `Issue downloads a PDF to give the ${people.one}.`}
           </DialogDescription>
