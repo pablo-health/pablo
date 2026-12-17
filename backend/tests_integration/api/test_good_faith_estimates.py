@@ -483,9 +483,13 @@ def test_without_a_booking_the_estimate_names_the_primary_clinician_or_refuses(
     assert "Jo Okafor" in _printed(issued.content)
 
 
-def test_practice_drafts_list_flags_overdue(session: Session, api: dict[str, Any]) -> None:
-    patient = _patient(session)
-    for due in (date(2026, 1, 5), date(2099, 1, 5)):
+def test_practice_drafts_list_names_the_client_and_flags_overdue(
+    session: Session, api: dict[str, Any]
+) -> None:
+    avery, jo = _patient(session), _patient(session)
+    session.get_one(PatientRow, jo).first_name = "Jo"
+    session.flush()
+    for patient, due in ((avery, date(2026, 1, 5)), (jo, date(2099, 1, 5))):
         records.create_draft(
             session,
             records.DraftFields(
@@ -499,9 +503,9 @@ def test_practice_drafts_list_flags_overdue(session: Session, api: dict[str, Any
             _BOOKED_ON,
         )
     listed = api["client"].get("/api/good-faith-estimates/drafts").json()["data"]
-    assert [(d["due_by"], d["overdue"]) for d in listed] == [
-        ("2026-01-05", True),
-        ("2099-01-05", False),
+    assert [(d["due_by"], d["overdue"], d["patient_name"]) for d in listed] == [
+        ("2026-01-05", True, "Avery Lane"),
+        ("2099-01-05", False, "Jo Lane"),
     ]
 
 

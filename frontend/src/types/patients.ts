@@ -133,6 +133,7 @@ export interface UpdatePatientRequest {
   rate_cents?: number | null
   /** `null` clears it. */
   sliding_scale_note?: string | null
+  pays_without_insurance?: boolean | null
 }
 
 /**
