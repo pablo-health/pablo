@@ -20,7 +20,7 @@ question for someone with the processor's dashboard open. Resolve them and
 re-run.
 
 Revision ID: c5d2e8a1f3b7
-Revises: a4aa8864ef29
+Revises: 3571de93633b
 Create Date: 2026-12-17
 """
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "c5d2e8a1f3b7"
-down_revision: str | Sequence[str] | None = "a4aa8864ef29"
+down_revision: str | Sequence[str] | None = "3571de93633b"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
