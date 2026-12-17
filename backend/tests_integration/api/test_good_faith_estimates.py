@@ -509,6 +509,29 @@ def test_practice_drafts_list_names_the_client_and_flags_overdue(
     ]
 
 
+def test_practice_drafts_list_leaves_out_a_deleted_client(
+    session: Session, api: dict[str, Any]
+) -> None:
+    kept, deleted = _patient(session), _patient(session)
+    for patient in (kept, deleted):
+        records.create_draft(
+            session,
+            records.DraftFields(
+                patient_id=patient,
+                trigger="requested",
+                period_start=date(2026, 1, 1),
+                period_end=date(2026, 12, 31),
+                lines=[],
+                due_by=date(2026, 1, 5),
+            ),
+            _BOOKED_ON,
+        )
+    session.get_one(PatientRow, deleted).deleted_at = _BOOKED_ON
+    session.flush()
+    listed = api["client"].get("/api/good-faith-estimates/drafts").json()["data"]
+    assert [d["patient_id"] for d in listed] == [kept]
+
+
 def test_portal_lists_issued_only_and_isolates_clients_and_practices(
     session: Session,
     api: dict[str, Any],
