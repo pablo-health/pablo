@@ -183,14 +183,14 @@ def test_delete_audio_blobs_noop_when_empty() -> None:
         resolver.assert_not_called()
 
 
-def test_delete_audio_blobs_invokes_provider_delete_per_object() -> None:
+def test_delete_audio_blobs_deletes_every_version_per_object() -> None:
     storage = MagicMock()
     with patch(
         "app.jobs.hard_purge_cron._resolve_audio_storage",
         return_value=(storage, "audio-bucket"),
     ):
         hard_purge_cron._delete_audio_blobs(["obj-a.wav", "obj-b.wav"])
-    assert storage.delete.call_args_list == [
+    assert storage.delete_all_versions.call_args_list == [
         call(bucket="audio-bucket", object_name="obj-a.wav"),
         call(bucket="audio-bucket", object_name="obj-b.wav"),
     ]
@@ -203,7 +203,7 @@ def test_delete_audio_blobs_propagates_errors() -> None:
     see test_file_storage.py.)
     """
     storage = MagicMock()
-    storage.delete.side_effect = RuntimeError("storage timeout")
+    storage.delete_all_versions.side_effect = RuntimeError("storage timeout")
     with (
         patch(
             "app.jobs.hard_purge_cron._resolve_audio_storage",
@@ -235,7 +235,7 @@ def test_delete_speech_sibling_blobs_lists_by_prefix_and_deletes_matches() -> No
         call(bucket="audio-bucket", prefix="obj-a.wav.speech."),
         call(bucket="audio-bucket", prefix="obj-b.wav.speech."),
     ]
-    storage.delete.assert_called_once_with(
+    storage.delete_all_versions.assert_called_once_with(
         bucket="audio-bucket", object_name="obj-a.wav.speech.wav"
     )
 
@@ -323,17 +323,57 @@ def test_delete_document_blobs_noop_when_empty() -> None:
         resolver.assert_not_called()
 
 
-def test_delete_document_blobs_invokes_provider_delete_per_object() -> None:
+def test_delete_document_blobs_deletes_every_version_per_object() -> None:
     storage = MagicMock()
     with patch(
         "app.jobs.hard_purge_cron._resolve_documents_storage",
         return_value=(storage, "docs-bucket"),
     ):
         hard_purge_cron._delete_document_blobs(["docs/a.pdf", "docs/b.pdf"])
-    assert storage.delete.call_args_list == [
+    assert storage.delete_all_versions.call_args_list == [
         call(bucket="docs-bucket", object_name="docs/a.pdf"),
         call(bucket="docs-bucket", object_name="docs/b.pdf"),
     ]
+
+
+def test_purge_leaves_no_old_version_of_a_document_or_its_audio() -> None:
+    """On a versioned bucket a plain delete keeps the old data; the purge must not."""
+    from app.services.file_storage import GcsFileStorage
+
+    generations = {"docs/a.pdf": [1, 2], "audio/s.wav": [5], "audio/s.wav.speech.wav": [9]}
+
+    class _Blob:
+        def __init__(self, name: str, generation: int) -> None:
+            self.name, self.generation = name, generation
+
+        def delete(self) -> None:
+            generations[self.name].remove(self.generation)
+
+    class _VersionedClient:
+        def list_blobs(self, bucket: str, prefix: str = "", versions: bool = False) -> list[_Blob]:
+            return [
+                _Blob(name, gen)
+                for name, gens in generations.items()
+                if name.startswith(prefix)
+                for gen in (gens if versions else gens[-1:])
+            ]
+
+    storage = GcsFileStorage(client_factory=_VersionedClient)
+    with (
+        patch(
+            "app.jobs.hard_purge_cron._resolve_documents_storage",
+            return_value=(storage, "docs-bucket"),
+        ),
+        patch(
+            "app.jobs.hard_purge_cron._resolve_audio_storage",
+            return_value=(storage, "audio-bucket"),
+        ),
+    ):
+        hard_purge_cron._delete_document_blobs(["docs/a.pdf"])
+        hard_purge_cron._delete_audio_blobs(["audio/s.wav"])
+        hard_purge_cron._delete_speech_sibling_blobs(["audio/s.wav"])
+
+    assert generations == {"docs/a.pdf": [], "audio/s.wav": [], "audio/s.wav.speech.wav": []}
 
 
 def test_delete_document_blobs_logs_when_bucket_unconfigured() -> None:
@@ -345,7 +385,7 @@ def test_delete_document_blobs_logs_when_bucket_unconfigured() -> None:
 
 def test_delete_document_blobs_propagates_errors() -> None:
     storage = MagicMock()
-    storage.delete.side_effect = RuntimeError("storage timeout")
+    storage.delete_all_versions.side_effect = RuntimeError("storage timeout")
     with (
         patch(
             "app.jobs.hard_purge_cron._resolve_documents_storage",
@@ -487,7 +527,7 @@ class _RecordingStorage:
         self._events = events
         self._label = label
 
-    def delete(self, *, bucket: str, object_name: str) -> None:
+    def delete_all_versions(self, *, bucket: str, object_name: str) -> None:
         self._events.append(f"blob_delete:{self._label}:{object_name}")
 
     def list_names(self, *, bucket: str, prefix: str) -> list[str]:

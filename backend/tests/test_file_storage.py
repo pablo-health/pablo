@@ -164,6 +164,74 @@ class TestGcsFileStorage:
         assert sorted(names) == ["obj.speech.aac", "obj.speech.wav"]
 
 
+class _VersionedBlob:
+    """One generation of an object, as a versioned listing returns it."""
+
+    def __init__(self, store: _VersionedGcsClient, name: str, generation: int) -> None:
+        self._store = store
+        self.name = name
+        self.generation = generation
+
+    def delete(self) -> None:
+        self._store.delete_generation(self.name, self.generation)
+
+
+class _VersionedGcsClient:
+    """A versioned bucket: an overwrite or a delete keeps the old generation."""
+
+    def __init__(self) -> None:
+        self.generations: dict[str, list[int]] = {}
+        self.raise_on_delete: Exception | None = None
+
+    def write(self, name: str, *generations: int) -> None:
+        self.generations.setdefault(name, []).extend(generations)
+
+    def delete_generation(self, name: str, generation: int) -> None:
+        if self.raise_on_delete is not None:
+            raise self.raise_on_delete
+        self.generations[name].remove(generation)
+
+    def list_blobs(
+        self, bucket_name: str, prefix: str = "", versions: bool = False
+    ) -> list[_VersionedBlob]:
+        return [
+            _VersionedBlob(self, name, gen)
+            for name, gens in self.generations.items()
+            if name.startswith(prefix)
+            for gen in (gens if versions else gens[-1:])
+        ]
+
+
+class TestGcsDeleteAllVersions:
+    def test_removes_every_generation_of_the_object_only(self) -> None:
+        client = _VersionedGcsClient()
+        client.write("t/a.wav", 1, 2, 3)
+        client.write("t/a.wav.speech.wav", 7)
+        storage = GcsFileStorage(client_factory=lambda: client)
+
+        storage.delete_all_versions(bucket="b", object_name="t/a.wav")
+
+        assert client.generations == {"t/a.wav": [], "t/a.wav.speech.wav": [7]}
+
+    def test_missing_object_and_vanished_generation_are_a_success(self) -> None:
+        client = _VersionedGcsClient()
+        storage = GcsFileStorage(client_factory=lambda: client)
+        storage.delete_all_versions(bucket="b", object_name="t/none")
+
+        client.write("t/a.wav", 1)
+        client.raise_on_delete = NotFound("gone")
+        storage.delete_all_versions(bucket="b", object_name="t/a.wav")
+
+    def test_any_other_failure_raises(self) -> None:
+        client = _VersionedGcsClient()
+        client.write("t/a.wav", 1)
+        client.raise_on_delete = RuntimeError("storage timeout")
+        storage = GcsFileStorage(client_factory=lambda: client)
+
+        with pytest.raises(RuntimeError, match="storage timeout"):
+            storage.delete_all_versions(bucket="b", object_name="t/a.wav")
+
+
 # ---- S3 ---------------------------------------------------------------
 
 
@@ -305,6 +373,15 @@ class TestLocalFileStorage:
         storage.delete(bucket=base, object_name="a.pdf")
         storage.delete(bucket=base, object_name="a.pdf")  # already gone — no raise
         assert storage.fetch_metadata(bucket=base, object_name="a.pdf") is None
+
+    def test_delete_all_versions_is_the_plain_delete(self, tmp_path: Any) -> None:
+        storage = LocalFileStorage()
+        storage.upload_bytes(
+            bucket=str(tmp_path), object_name="t/a.pdf", data=b"x", content_type="x"
+        )
+        storage.delete_all_versions(bucket=str(tmp_path), object_name="t/a.pdf")
+        storage.delete_all_versions(bucket=str(tmp_path), object_name="t/a.pdf")
+        assert storage.fetch_metadata(bucket=str(tmp_path), object_name="t/a.pdf") is None
 
     def test_presigned_operations_are_unsupported(self) -> None:
         storage = LocalFileStorage()
