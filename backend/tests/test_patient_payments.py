@@ -54,7 +54,7 @@ from app.repositories import (
 )
 from app.repositories.audit import InMemoryAuditRepository
 from app.repositories.patient import InMemoryPatientRepository
-from app.repositories.patient_payment import PaymentAlreadyInFlightError
+from app.repositories.patient_payment import PaymentAlreadyInFlightError, VisitChargeInFlightError
 from app.routes import patient_payments
 from app.routes import patients as patient_routes
 from app.scheduling_engine.models.appointment import Appointment
@@ -937,7 +937,7 @@ class TestCharge:
         assert response.json()["status"] == "failed"
         assert response.json()["status_detail"] == "processing"
 
-    def test_an_unreachable_processor_leaves_the_row_pending(
+    def test_a_confirm_that_never_answers_leaves_the_row_pending(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The whole point of the ledger-first ordering: an attempt that never
@@ -945,16 +945,51 @@ class TestCharge:
         payments = _FakePayments(_stored_card())
         client = _client(payments, _FakePatients())
 
-        def _boom(method: str, url: str, **kwargs: Any) -> httpx.Response:
-            raise httpx.ConnectError("no route to the processor")
+        def _responder(method: str, url: str) -> tuple[int, dict[str, Any]]:
+            if url.endswith("/confirm"):
+                raise httpx.ConnectError("no route to the processor")
+            return 200, {"id": _PI_ID, "status": "requires_confirmation"}
 
-        monkeypatch.setattr(stripe_api.httpx, "request", _boom)
+        _install_stripe(monkeypatch, _responder)
 
         response = client.post(f"/api/patients/{_PATIENT_ID}/charges", json={"amount_cents": 15000})
 
         assert response.status_code == 502
         assert len(payments.charges) == 1
         assert payments.charges[0].status == "pending"
+
+    @pytest.mark.parametrize("create_fails", ["unreachable", "no_id"])
+    def test_a_create_that_fails_closes_the_row_and_a_retry_charges(
+        self, create_fails: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No intent id means no confirm ran, so no money moved; pending would lock the visit."""
+        payments = _FakePayments(_stored_card())
+        visits = _FakeAppointments(_appointment())
+        client = _client(payments, _FakePatients(rate_cents=15000), appointments=visits)
+        failing = [True]
+
+        def _responder(method: str, url: str) -> tuple[int, dict[str, Any]]:
+            if failing[0]:
+                if create_fails == "unreachable":
+                    raise httpx.ConnectError("no route to the processor")
+                return 200, {"status": "requires_confirmation"}
+            if url.endswith("/confirm"):
+                return 200, {"id": _PI_ID, "status": "succeeded"}
+            return 200, {"id": _PI_ID, "status": "requires_confirmation"}
+
+        _install_stripe(monkeypatch, _responder)
+        body = {"appointment_id": _APPOINTMENT_ID}
+
+        first = client.post(f"/api/patients/{_PATIENT_ID}/charges", json=body)
+        failing[0] = False
+        retry = client.post(f"/api/patients/{_PATIENT_ID}/charges", json=body)
+
+        assert first.status_code == 502
+        assert retry.status_code == 200, retry.text
+        assert [(c.status, c.status_detail) for c in payments.charges] == [
+            ("failed", "processing_error"),
+            ("succeeded", None),
+        ]
 
     def test_the_amount_must_be_positive_and_bounded(self) -> None:
         payments = _FakePayments(_stored_card())
@@ -1435,16 +1470,21 @@ class TestLedgerRead:
 # ---------------------------------------------------------------------------
 
 
+_VISIT_IN_FLIGHT = "A charge for this visit is already being processed."
+
+
 class TestOneBillPerVisit:
     """A new card charge on a visit pays its one bill, or is refused if it is paid."""
 
-    def _visit_client(self, payments: _FakePayments, status: str) -> TestClient:
+    def _visit_client(
+        self, payments: _FakePayments, status: str, held: str = "session"
+    ) -> TestClient:
         payments.charges.append(
             PatientCharge(
                 id=f"earlier-{status}",
                 patient_id=_PATIENT_ID,
                 appointment_id=_APPOINTMENT_ID,
-                kind="session",
+                kind=held,
                 amount_cents=15000,
                 currency="usd",
                 status=status,
@@ -1520,6 +1560,72 @@ class TestOneBillPerVisit:
 
         assert response.status_code == 200
         assert patient_balance(payments.charges).balance_cents == 0
+
+    @pytest.mark.parametrize("held", ["session", "copay"])
+    @pytest.mark.parametrize("kind", ["session", "copay"])
+    def test_a_visit_with_a_charge_in_flight_is_refused(
+        self, kind: str, held: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A timed-out confirm leaves the row pending while the money may have moved."""
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "pending", held)
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges",
+            json={"kind": kind, "appointment_id": _APPOINTMENT_ID},
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == _VISIT_IN_FLIGHT
+        assert seen == []
+        assert len(payments.charges) == 1
+
+    def test_a_charge_in_flight_on_another_visit_does_not_block(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "pending")
+        payments.charges[0].appointment_id = "another-visit"
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 200
+
+    def test_a_pending_balance_payment_does_not_block_a_visit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "pending", held="payment")
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 200, response.text
+
+    def test_the_constraint_firing_is_the_same_409(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Two requests that both passed the check: the database refuses the second."""
+        payments = _FakePayments(_stored_card())
+        client = self._visit_client(payments, "failed")
+        seen = _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        def refuse(**_kwargs: Any) -> PatientCharge:
+            raise VisitChargeInFlightError(_PATIENT_ID)
+
+        monkeypatch.setattr(payments, "stage_charge", refuse)
+
+        response = client.post(
+            f"/api/patients/{_PATIENT_ID}/charges", json={"appointment_id": _APPOINTMENT_ID}
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == _VISIT_IN_FLIGHT
+        assert seen == []
 
     def test_a_won_dispute_leaves_one_succeeded_charge(self) -> None:
         payments = _FakePayments(_stored_card())

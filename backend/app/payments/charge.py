@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Shown as "The processor had an error. Trying again may work.", which is true here.
+_NOT_CREATED = "processing_error"
+
 
 def take_the_money(  # noqa: PLR0913 — keyword-only, every argument a distinct input
     *,
@@ -58,20 +61,25 @@ def take_the_money(  # noqa: PLR0913 — keyword-only, every argument a distinct
     metadata = {METADATA_CHARGE_ID: charge.id, METADATA_USER_ID: user_id}
     if practice_id is not None:
         metadata[METADATA_PRACTICE_ID] = practice_id
-    payment_intent_id = processor.create_charge(
-        credentials,
-        ChargeRequest(
-            amount_cents=charge.amount_cents,
-            currency=charge.currency,
-            customer_id=card.stripe_customer_id,
-            payment_method_id=card.stripe_payment_method_id or "",
-            metadata=metadata,
-            application_fee_cents=credentials.application_fee_cents(charge.amount_cents),
-            idempotency_key=f"patient-charge-create:{charge.id}",
-        ),
-    )
+    try:
+        payment_intent_id = processor.create_charge(
+            credentials,
+            ChargeRequest(
+                amount_cents=charge.amount_cents,
+                currency=charge.currency,
+                customer_id=card.stripe_customer_id,
+                payment_method_id=card.stripe_payment_method_id or "",
+                metadata=metadata,
+                application_fee_cents=credentials.application_fee_cents(charge.amount_cents),
+                idempotency_key=f"patient-charge-create:{charge.id}",
+            ),
+        )
+    except Exception:
+        _close_unconfirmed(payments, charge)
+        raise
     if not payment_intent_id:
         logger.error("payment_intent_create_no_id charge_id=%s", charge.id)
+        _close_unconfirmed(payments, charge)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="The card processor returned no payment intent; the charge was not completed.",
@@ -106,3 +114,11 @@ def take_the_money(  # noqa: PLR0913 — keyword-only, every argument a distinct
         settled.status_detail,
     )
     return settled
+
+
+def _close_unconfirmed(payments: PatientPaymentRepository, charge: PatientCharge) -> None:
+    """Fail a row whose create never returned an id: no confirm ran, so no money moved.
+
+    Left ``pending`` it would block the visit or the balance for good, since no webhook names it.
+    """
+    payments.close_charge(charge.id, status="failed", status_detail=_NOT_CREATED)
