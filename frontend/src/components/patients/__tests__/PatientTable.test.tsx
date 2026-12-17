@@ -433,6 +433,27 @@ describe("PatientTable", () => {
         { timeout: 2000 },
       )
     })
+    it("goes back to the first page on a switch to Archived and back", async () => {
+      const user = userEvent.setup()
+      const { Wrapper } = createWrapper()
+      vi.mocked(patientsApi.listPatients).mockImplementation(async (params) => ({
+        data: params?.page === 2 ? [mockPatients[2]] : mockPatients.slice(0, 2),
+        total: 30,
+        page: params?.page ?? 1,
+        page_size: CLIENTS_PAGE_SIZE,
+      }))
+
+      const { rerender } = render(<PatientTable />, { wrapper: Wrapper })
+      await user.click(await screen.findByRole("button", { name: "Next" }))
+      expect(await screen.findByText("Showing 26–26 of 30 clients")).toBeInTheDocument()
+
+      await user.click(screen.getByRole("tab", { name: "Archived" }))
+      rerender(<PatientTable />)
+      await user.click(screen.getByRole("tab", { name: "Active" }))
+      rerender(<PatientTable />)
+
+      expect(await screen.findByText("Showing 1–2 of 30 clients")).toBeInTheDocument()
+    })
   })
 
   describe("Active and Archived", () => {
