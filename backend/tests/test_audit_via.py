@@ -268,7 +268,8 @@ def test_a_chart_opened_after_the_tasks_list_keeps_its_own_row(
     audit: AuditService, repo: InMemoryAuditRepository, mock_user: User
 ) -> None:
     client = MagicMock(spec=Patient, id="p-1")
-    tasks_routes._log_views(audit, mock_user, MagicMock(), {"p-1": client})
+    screen = tasks_routes._tasks_screen({"p-1": client})
+    audit.log_list_read(AuditAction.PATIENT_LISTED, mock_user, MagicMock(), **screen)
     audit.log_patient_action(AuditAction.PATIENT_VIEWED, mock_user, MagicMock(), client)
 
     assert [(e.action, e.via) for e in repo._entries] == [

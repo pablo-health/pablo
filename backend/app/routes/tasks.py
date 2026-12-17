@@ -28,7 +28,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Form, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -145,19 +145,14 @@ def _clients(patients: PatientRepository, user_id: str, tasks: list[Task]) -> di
     return patients.get_multiple(ids, user_id) if ids else {}
 
 
-def _log_views(
-    audit: AuditService, user: User, request: Request, clients: Mapping[str, Patient]
-) -> None:
-    """A response that names clients shows who they are: one tasks-screen row naming them."""
-    audit.log_list_read(
-        AuditAction.PATIENT_LISTED,
-        user,
-        request,
-        screen="tasks",
-        via=VIA_LIST,
-        resource_type=ResourceType.PATIENT,
-        records=[(c.id, c.id) for c in clients.values()],
-    )
+def _tasks_screen(clients: Mapping[str, Patient]) -> dict[str, Any]:
+    """The list row for a response naming clients: it shows who they are."""
+    return {
+        "screen": "tasks",
+        "via": VIA_LIST,
+        "resource_type": ResourceType.PATIENT,
+        "records": [(c.id, c.id) for c in clients.values()],
+    }
 
 
 def _linked_client(
@@ -238,7 +233,7 @@ def list_tasks(
     )
     tasks = repo.list_by_user(user.id, filters)
     clients = _clients(patients, user.id, tasks)
-    _log_views(audit, user, request, clients)
+    audit.log_list_read(AuditAction.PATIENT_LISTED, user, request, **_tasks_screen(clients))
     return [_to_response(t, clients) for t in tasks]
 
 
@@ -256,7 +251,7 @@ def get_task(
     if task is None:
         raise NotFoundError(_NOT_FOUND)
     clients = _clients(patients, user.id, [task])
-    _log_views(audit, user, request, clients)
+    audit.log_list_read(AuditAction.PATIENT_LISTED, user, request, **_tasks_screen(clients))
     return _to_response(task, clients)
 
 
@@ -293,7 +288,7 @@ def create_task(
     )
     created = repo.create(task)
     clients = _clients(patients, user.id, [created])
-    _log_views(audit, user, request, clients)
+    audit.log_list_read(AuditAction.PATIENT_LISTED, user, request, **_tasks_screen(clients))
     return _to_response(created, clients)
 
 
@@ -325,7 +320,7 @@ def update_task(
     existing.updated_at = utc_now()
     updated = repo.update(existing)
     clients = _clients(patients, user.id, [updated])
-    _log_views(audit, user, request, clients)
+    audit.log_list_read(AuditAction.PATIENT_LISTED, user, request, **_tasks_screen(clients))
     return _to_response(updated, clients)
 
 
@@ -345,7 +340,7 @@ def complete_task(
         raise NotFoundError(_NOT_FOUND)
     done = task_service.complete_task(repo, existing)
     clients = _clients(patients, user.id, [done])
-    _log_views(audit, user, request, clients)
+    audit.log_list_read(AuditAction.PATIENT_LISTED, user, request, **_tasks_screen(clients))
     return _to_response(done, clients)
 
 
