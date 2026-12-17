@@ -519,6 +519,7 @@ const baseQueryKeys = {
     all: ["goodFaithEstimates"] as const,
     byPatient: (patientId: string) =>
       [...baseQueryKeys.goodFaithEstimates.all, "byPatient", patientId] as const,
+    drafts: () => [...baseQueryKeys.goodFaithEstimates.all, "drafts"] as const,
   },
 
   // The clinician's away dates
