@@ -69,7 +69,7 @@ from ..models import (
     User,
 )
 from ..models.note import Note
-from ..models.session import TherapySession
+from ..models.session import SessionListItem, TherapySession
 from ..notes import (
     NoteTypeAuthorizer,
     NoteTypeDefinition,
@@ -893,7 +893,7 @@ def list_sessions(
             for s, stamp in deleted_pairs:
                 patient = deleted_patients.get(s.patient_id)
                 responses.append(
-                    SessionResponse.from_session(
+                    SessionListItem.from_session(
                         s,
                         patient.display_name if patient else "Unknown",
                         deleted_at=stamp,
@@ -920,19 +920,10 @@ def list_sessions(
     for s in sessions:
         patient = patients.get(s.patient_id)
         patient_name = patient.display_name if patient else "Unknown"
-        session_responses.append(
-            SessionResponse.from_session(
-                s,
-                patient_name,
-                _embed_note(notes.get(s.id)),
-            )
-        )
-    # This list embeds the full SOAP note in each item (see _embed_note),
-    # so reading it is a per-record content read on par with the
-    # GET /api/sessions/{id} detail view — audit one session_viewed per
-    # session. The read-coalescing gate collapses repeats of the same
-    # session within the window, so refetches don't flood the audit sink;
-    # the batch writes the page's rows in one trip.
+        session_responses.append(SessionListItem.from_session(s, patient_name, notes.get(s.id)))
+    # Rows carry no note or transcript (SessionListItem), but each still names
+    # a client and a visit: one session_viewed per session, coalesced, in one
+    # batch.
     with audit.batched():
         for s in sessions:
             audit.log_session_action(

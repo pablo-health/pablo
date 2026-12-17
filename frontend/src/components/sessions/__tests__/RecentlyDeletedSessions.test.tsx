@@ -16,7 +16,7 @@ import { RecentlyDeletedSessions } from "../RecentlyDeletedSessions"
 import * as sessionsApi from "@/lib/api/sessions"
 import { ApiError } from "@/lib/api/client"
 import { ToastProvider } from "@/components/ui/Toast"
-import { createMockSession } from "@/test/factories"
+import { createMockSession, listItemOf } from "@/test/factories"
 
 vi.mock("@/lib/api/sessions")
 vi.mock("@/lib/auth-context", () => ({
@@ -88,7 +88,7 @@ describe("RecentlyDeletedSessions", () => {
 
   it("lists each deleted session with its number and days remaining", async () => {
     vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-      data: [buildSoftDeleted({ id: "s1", session_number: 3, daysAgo: 5 })],
+      data: [buildSoftDeleted({ id: "s1", session_number: 3, daysAgo: 5 })].map(listItemOf),
       total: 1,
       page: 1,
       page_size: 1,
@@ -106,7 +106,7 @@ describe("RecentlyDeletedSessions", () => {
   it("restores on click and confirms in a toast", async () => {
     const deleted = buildSoftDeleted({ id: "s1", session_number: 3 })
     vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-      data: [deleted],
+      data: [deleted].map(listItemOf),
       total: 1,
       page: 1,
       page_size: 1,
@@ -127,7 +127,7 @@ describe("RecentlyDeletedSessions", () => {
 
   it("points at the client when the session went with a deleted client", async () => {
     vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-      data: [buildSoftDeleted({ id: "s1", session_number: 3 })],
+      data: [buildSoftDeleted({ id: "s1", session_number: 3 })].map(listItemOf),
       total: 1,
       page: 1,
       page_size: 1,

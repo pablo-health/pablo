@@ -9,7 +9,7 @@
  * ``./notes.ts`` for the Note shape.
  */
 
-import type { Note, NoteType } from "./notes"
+import type { Note, NoteSummary, NoteType } from "./notes"
 
 export type { Note, NoteType } from "./notes"
 
@@ -229,10 +229,44 @@ export interface SessionResponse {
 }
 
 /**
+ * A session as a list row carries it: no transcript and no note body. Open
+ * the session (`getSession`) for those.
+ */
+export interface SessionListItem
+  extends Pick<
+    SessionResponse,
+    | "id"
+    | "user_id"
+    | "patient_id"
+    | "patient_name"
+    | "session_date"
+    | "session_number"
+    | "status"
+    | "created_at"
+    | "updated_at"
+    | "scheduled_at"
+    | "video_link"
+    | "video_platform"
+    | "notes"
+    | "session_type"
+    | "duration_minutes"
+    | "source"
+    | "started_at"
+    | "ended_at"
+    | "processing_started_at"
+    | "processing_completed_at"
+    | "deleted_at"
+    | "restore_deadline"
+  > {
+  has_transcript: boolean
+  note: NoteSummary | null
+}
+
+/**
  * Paginated list of sessions
  */
 export interface SessionListResponse {
-  data: SessionResponse[]
+  data: SessionListItem[]
   total: number
   page: number
   page_size: number

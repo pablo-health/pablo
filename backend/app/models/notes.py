@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Self
 
 from pydantic import BaseModel, Field
 
@@ -72,8 +72,8 @@ class NoteSourceResponse(BaseModel):
         )
 
 
-class NoteResponse(BaseModel):
-    """API response shape for a clinical note."""
+class NoteSummary(BaseModel):
+    """A note as a list row shows it: no body, inputs or rating reasons."""
 
     id: str
     patient_id: str
@@ -81,13 +81,8 @@ class NoteResponse(BaseModel):
     note_type: str
     #: Version of a practice-defined note type; ``None`` for built-ins.
     note_type_version: int | None = None
-    note_inputs: dict[str, str] | None = None
-    content: dict[str, Any] | None = None
-    content_edited: dict[str, Any] | None = None
     finalized_at: datetime | None = None
     quality_rating: int | None = None
-    quality_rating_reason: str | None = None
-    quality_rating_sections: list[str] | None = None
     status: str = "complete"
     #: Who wrote the note; ``None`` on rows that predate the column.
     author_user_id: str | None = None
@@ -105,22 +100,17 @@ class NoteResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    @staticmethod
-    def from_note(note: Note, *, imported: bool = False) -> NoteResponse:
+    @classmethod
+    def from_note(cls, note: Note, *, imported: bool = False) -> Self:
         source = note_source(note)
-        return NoteResponse(
+        return cls(
             id=note.id,
             patient_id=note.patient_id,
             session_id=note.session_id,
             note_type=note.note_type,
             note_type_version=note.note_type_version,
-            note_inputs=note.note_inputs,
-            content=note.content,
-            content_edited=note.content_edited,
             finalized_at=note.finalized_at,
             quality_rating=note.quality_rating,
-            quality_rating_reason=note.quality_rating_reason,
-            quality_rating_sections=note.quality_rating_sections,
             status=note.status,
             author_user_id=note.author_user_id,
             restricted=note.restricted,
@@ -132,10 +122,31 @@ class NoteResponse(BaseModel):
         )
 
 
+class NoteResponse(NoteSummary):
+    """API response shape for one clinical note, with its content."""
+
+    note_inputs: dict[str, str] | None = None
+    content: dict[str, Any] | None = None
+    content_edited: dict[str, Any] | None = None
+    quality_rating_reason: str | None = None
+    quality_rating_sections: list[str] | None = None
+
+    @classmethod
+    def from_note(cls, note: Note, *, imported: bool = False) -> Self:
+        return cls(
+            **dict(NoteSummary.from_note(note, imported=imported)),
+            note_inputs=note.note_inputs,
+            content=note.content,
+            content_edited=note.content_edited,
+            quality_rating_reason=note.quality_rating_reason,
+            quality_rating_sections=note.quality_rating_sections,
+        )
+
+
 class PatientNotesListResponse(BaseModel):
     """Response model for ``GET /api/patients/{patient_id}/notes``."""
 
-    data: list[NoteResponse]
+    data: list[NoteSummary]
     total: int
 
 

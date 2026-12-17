@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import type { SessionWords } from "@/lib/peopleTerm"
-import type { Note, NoteSource } from "@/types/notes"
+import type { Note, NoteSource, NoteSummary } from "@/types/notes"
 
 /**
  * Route for a note: session-bound notes open the recorded session, standalone
  * notes open their patient-scoped edit page.
  */
-export function noteHref(patientId: string, note: Note): string {
+export function noteHref(patientId: string, note: NoteSummary): string {
   return note.session_id
     ? `/dashboard/sessions/${note.session_id}`
     : `/dashboard/patients/${patientId}/notes/${note.id}`
@@ -22,7 +22,7 @@ export interface NoteStatus {
  * Ready-to-sign vs signed badge, keyed off `finalized_at`. An imported note was
  * signed where it was written, so it is never awaiting a signature here.
  */
-export function noteStatus(note: Note): NoteStatus {
+export function noteStatus(note: NoteSummary): NoteStatus {
   if (note.imported) return { label: "Imported", className: "bg-neutral-100 text-neutral-700" }
   return note.finalized_at
     ? { label: "Signed", className: "bg-secondary-100 text-secondary-700" }
@@ -67,7 +67,7 @@ export function withNoteSuffix(typeLabel: string): string {
  * Where a note came from, for a list's Source column: the system it was
  * imported from, else whether it hangs off a session.
  */
-export function noteOrigin(note: Note, visit: SessionWords): string {
+export function noteOrigin(note: NoteSummary, visit: SessionWords): string {
   const system = sourceSystemName(note.source?.system)
   if (system) return `Imported from ${system}`
   if (note.imported) return "Imported"
@@ -78,7 +78,7 @@ export function noteOrigin(note: Note, visit: SessionWords): string {
  * The date a list shows for a note: the visit an imported note records, else
  * when it was finalized, else when it last changed.
  */
-export function noteListDate(note: Note): string | null {
+export function noteListDate(note: NoteSummary): string | null {
   return note.source?.visit_date ?? note.finalized_at ?? note.updated_at
 }
 
