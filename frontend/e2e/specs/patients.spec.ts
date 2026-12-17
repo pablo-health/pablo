@@ -26,12 +26,18 @@ async function skipNextStep(page: Page): Promise<void> {
   await expect(page.getByRole("dialog")).not.toBeVisible({ timeout: 5000 })
 }
 
+/** The list shows a page at a time, so a spec finds its client by searching. */
+async function searchFor(page: Page, name: string): Promise<void> {
+  await page.getByPlaceholder(/search clients/i).fill(name)
+}
+
 async function createPatientViaDialog(page: Page, firstName: string, lastName: string): Promise<void> {
   await page.getByRole("button", { name: /add client/i }).click()
   await page.getByLabel(/first name/i).fill(firstName)
   await page.getByLabel(/last name/i).fill(lastName)
   await page.getByRole("button", { name: /create client/i }).click()
   await skipNextStep(page)
+  await searchFor(page, firstName)
 }
 
 test.describe("Patient Management", () => {
@@ -145,6 +151,7 @@ test.describe("Patient Management", () => {
 
       await page.getByRole("button", { name: /create client/i }).click()
       await skipNextStep(page)
+      await searchFor(page, `John-${timestamp}`)
 
       await expect(page.getByText(`John-${timestamp} Doe`)).toBeVisible()
       await expect(page.getByText(`john${timestamp}@example.com`)).toBeVisible()
@@ -254,6 +261,7 @@ test.describe("Patient Management", () => {
   }) => {
     const patient = await givePatient(api)
     await openPatients(page)
+    await searchFor(page, patient.first_name)
     await page
       .getByRole("button", { name: `Edit client ${patient.first_name} ${patient.last_name}` })
       .click()
@@ -271,6 +279,7 @@ test.describe("Patient Management", () => {
     await page.getByLabel(/last name/i).fill("Client")
     await page.getByRole("button", { name: /create client/i }).click()
     await skipNextStep(page)
+    await searchFor(page, `Dx-${timestamp}`)
 
     await page.getByText(`Dx-${timestamp} Client`).click()
     await openChartDetails(page)
@@ -345,9 +354,45 @@ test.describe("Patient Management", () => {
         .click()
       await expect(page.getByText(`Reactivated ${first} Rivera.`)).toBeVisible()
 
-      await page.getByRole("tab", { name: /all clients/i }).click()
-      await expect(page.getByText(`${first} Rivera`)).toBeVisible()
+      await page.getByRole("tab", { name: "Active" }).click()
+      await searchFor(page, first)
+      const row = page.locator("tr", { hasText: `${first} Rivera` })
+      await expect(row).toBeVisible()
+      await expect(row.getByTestId("archived-badge")).toHaveCount(0)
     })
+  })
+
+  test("Active shows a page of 25; an archived client is listed in Archived and found by search", async ({
+    signedInPage: page,
+    api,
+  }) => {
+    for (let i = 0; i < 30; i++) await givePatient(api)
+    // Sorts ahead of every other client, so on page one if it were active.
+    const archived = await givePatient(api, {
+      first_name: "Wren",
+      last_name: `Aaarchived${Date.now().toString(36)}`,
+    })
+    const name = `Wren ${archived.last_name}`
+    await api.request("DELETE", `/api/patients/${archived.id}`, {
+      acknowledged_retention_obligation: true,
+    })
+    await openPatients(page)
+
+    await expect(page.getByRole("tab", { name: "Active" })).toHaveAttribute("aria-selected", "true")
+    await expect(page.locator("table tbody tr")).toHaveCount(25)
+    await expect(page.getByRole("button", { name: "Next" })).toBeVisible()
+    await expect(page.getByText(name)).toHaveCount(0)
+
+    await page.getByRole("tab", { name: "Archived" }).click()
+    await expect(page).toHaveURL(/\/dashboard\/patients\?view=archived$/)
+    await expect(page.getByRole("button", { name: `Reactivate client ${name}` })).toBeVisible()
+
+    await page.getByRole("tab", { name: "Active" }).click()
+    await expect(page).toHaveURL(/\/dashboard\/patients$/)
+    await searchFor(page, archived.last_name)
+    const row = page.locator("tr", { hasText: name })
+    await expect(row.getByTestId("archived-badge")).toHaveText("Archived")
+    await expect(row.getByRole("button", { name: `Reactivate client ${name}` })).toBeVisible()
   })
 
   test.describe("Patient Detail Navigation", () => {
@@ -388,6 +433,7 @@ test.describe("Patient Management", () => {
 
         await page.getByRole("button", { name: /create client/i }).click()
         await skipNextStep(page)
+        await searchFor(page, `Status-${status}-${timestamp}`)
 
         const row = page.locator("tr", { hasText: `Status-${status}-${timestamp}` })
         await expect(row.getByText(status.replace("_", " "), { exact: true })).toBeVisible()

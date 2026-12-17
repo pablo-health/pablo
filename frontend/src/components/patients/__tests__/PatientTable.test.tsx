@@ -10,16 +10,25 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { PatientTable } from "../PatientTable"
+import { CLIENTS_PAGE_SIZE, PatientTable } from "../PatientTable"
 import * as patientsApi from "@/lib/api/patients"
+import { ToastProvider } from "@/components/ui/Toast"
+import { createMockPatient } from "@/test/factories"
 import type { PatientResponse } from "@/types/patients"
 
-// Mock Next.js router
+// Mock Next.js router; replace() writes the query string the next render reads.
 const mockPush = vi.fn()
+let mockQuery = ""
+const mockReplace = vi.fn((href: string) => {
+  mockQuery = href.includes("?") ? href.slice(href.indexOf("?") + 1) : ""
+})
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
     push: mockPush,
+    replace: mockReplace,
   }),
+  usePathname: () => "/dashboard/patients",
+  useSearchParams: () => new URLSearchParams(mockQuery),
 }))
 
 vi.mock("@/lib/api/patients")
@@ -34,7 +43,9 @@ const createWrapper = () => {
   })
 
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>{children}</ToastProvider>
+    </QueryClientProvider>
   )
   Wrapper.displayName = "QueryWrapper"
   return { Wrapper, queryClient }
@@ -113,6 +124,7 @@ describe("PatientTable", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockPush.mockClear()
+    mockQuery = ""
   })
 
   afterEach(() => {
@@ -344,53 +356,229 @@ describe("PatientTable", () => {
       expect(screen.getByPlaceholderText(/search clients/i)).toBeInTheDocument()
     })
 
-    it("requests page_size=100 so a roster over 20 is fully visible", async () => {
-      const { Wrapper } = createWrapper()
-      vi.mocked(patientsApi.listPatients).mockResolvedValue({
-        data: mockPatients,
-        total: 3,
-        page: 1,
-        page_size: 100,
-      })
-
-      render(<PatientTable />, { wrapper: Wrapper })
-
-      await waitFor(() =>
-        expect(patientsApi.listPatients).toHaveBeenCalledWith(
-          expect.objectContaining({ page_size: 100 }),
-          undefined,
-        ),
-      )
-    })
-
     it("shows the total count", async () => {
       const { Wrapper } = createWrapper()
       vi.mocked(patientsApi.listPatients).mockResolvedValue({
         data: mockPatients,
         total: 3,
         page: 1,
-        page_size: 100,
+        page_size: CLIENTS_PAGE_SIZE,
       })
 
       render(<PatientTable />, { wrapper: Wrapper })
 
       expect(await screen.findByText("3 clients")).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument()
+    })
+  })
+
+  describe("Paging", () => {
+    it("asks for 25 a page and moves with Next and Previous", async () => {
+      const user = userEvent.setup()
+      const { Wrapper } = createWrapper()
+      vi.mocked(patientsApi.listPatients).mockImplementation(async (params) => ({
+        data: params?.page === 2 ? [mockPatients[2]] : mockPatients.slice(0, 2),
+        total: 30,
+        page: params?.page ?? 1,
+        page_size: CLIENTS_PAGE_SIZE,
+      }))
+
+      render(<PatientTable />, { wrapper: Wrapper })
+
+      expect(await screen.findByText("Showing 1–2 of 30 clients")).toBeInTheDocument()
+      expect(CLIENTS_PAGE_SIZE).toBe(25)
+      expect(patientsApi.listPatients).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 1, page_size: 25 }),
+        undefined,
+      )
+
+      await user.click(screen.getByRole("button", { name: "Next" }))
+      expect(await screen.findByText("Showing 26–26 of 30 clients")).toBeInTheDocument()
+      expect(patientsApi.listPatients).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, page_size: 25 }),
+        undefined,
+      )
+      expect(screen.getByText("Alice Johnson")).toBeInTheDocument()
+
+      await user.click(screen.getByRole("button", { name: "Previous" }))
+      expect(await screen.findByText("Showing 1–2 of 30 clients")).toBeInTheDocument()
     })
 
-    it("surfaces the cap when the roster exceeds the page size", async () => {
+    it("goes back to the first page on a new search", async () => {
+      const user = userEvent.setup()
       const { Wrapper } = createWrapper()
       vi.mocked(patientsApi.listPatients).mockResolvedValue({
-        data: mockPatients, // 3 rows on this page
-        total: 137,
+        data: mockPatients,
+        total: 30,
         page: 1,
-        page_size: 100,
+        page_size: CLIENTS_PAGE_SIZE,
+      })
+
+      render(<PatientTable />, { wrapper: Wrapper })
+      await user.click(await screen.findByRole("button", { name: "Next" }))
+      await waitFor(() =>
+        expect(patientsApi.listPatients).toHaveBeenLastCalledWith(
+          expect.objectContaining({ page: 2 }),
+          undefined,
+        ),
+      )
+
+      await user.type(screen.getByPlaceholderText(/search clients/i), "Doe")
+      await waitFor(
+        () =>
+          expect(patientsApi.listPatients).toHaveBeenLastCalledWith(
+            expect.objectContaining({ search: "Doe", page: 1 }),
+            undefined,
+          ),
+        { timeout: 2000 },
+      )
+    })
+    it("goes back to the first page on a switch to Archived and back", async () => {
+      const user = userEvent.setup()
+      const { Wrapper } = createWrapper()
+      vi.mocked(patientsApi.listPatients).mockImplementation(async (params) => ({
+        data: params?.page === 2 ? [mockPatients[2]] : mockPatients.slice(0, 2),
+        total: 30,
+        page: params?.page ?? 1,
+        page_size: CLIENTS_PAGE_SIZE,
+      }))
+
+      const { rerender } = render(<PatientTable />, { wrapper: Wrapper })
+      await user.click(await screen.findByRole("button", { name: "Next" }))
+      expect(await screen.findByText("Showing 26–26 of 30 clients")).toBeInTheDocument()
+
+      await user.click(screen.getByRole("tab", { name: "Archived" }))
+      rerender(<PatientTable />)
+      await user.click(screen.getByRole("tab", { name: "Active" }))
+      rerender(<PatientTable />)
+
+      expect(await screen.findByText("Showing 1–2 of 30 clients")).toBeInTheDocument()
+    })
+  })
+
+  describe("Active and Archived", () => {
+    const archivedDoe = createMockPatient({
+      id: "patient-archived",
+      first_name: "Rae",
+      last_name: "Doe",
+      deleted_at: "2024-03-01T00:00:00Z",
+      archived: true,
+    })
+
+    it("shows Active by default and keeps Archived in the URL", async () => {
+      const user = userEvent.setup()
+      const { Wrapper } = createWrapper()
+      vi.mocked(patientsApi.listPatients).mockImplementation(async (params) => ({
+        data: params?.include_deleted === "recent" ? [archivedDoe] : mockPatients,
+        total: params?.include_deleted === "recent" ? 1 : 3,
+        page: 1,
+        page_size: CLIENTS_PAGE_SIZE,
+      }))
+
+      const { rerender } = render(<PatientTable />, { wrapper: Wrapper })
+
+      expect(screen.getByRole("tab", { name: "Active" })).toHaveAttribute("aria-selected", "true")
+      expect(await screen.findByText("Jane Doe")).toBeInTheDocument()
+      expect(patientsApi.listPatients).not.toHaveBeenCalledWith(
+        expect.objectContaining({ include_deleted: "recent" }),
+        undefined,
+      )
+
+      await user.click(screen.getByRole("tab", { name: "Archived" }))
+      expect(mockReplace).toHaveBeenLastCalledWith("/dashboard/patients?view=archived")
+      rerender(<PatientTable />)
+      expect(screen.getByRole("tab", { name: "Archived" })).toHaveAttribute("aria-selected", "true")
+      expect(
+        await screen.findByRole("button", { name: "Reactivate client Rae Doe" }),
+      ).toBeInTheDocument()
+      expect(screen.queryByText("Jane Doe")).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole("tab", { name: "Active" }))
+      expect(mockReplace).toHaveBeenLastCalledWith("/dashboard/patients")
+      rerender(<PatientTable />)
+      expect(await screen.findByText("Jane Doe")).toBeInTheDocument()
+    })
+
+    it("opens on Archived when the URL says so", async () => {
+      mockQuery = "view=archived"
+      const { Wrapper } = createWrapper()
+      vi.mocked(patientsApi.listPatients).mockResolvedValue({
+        data: [archivedDoe],
+        total: 1,
+        page: 1,
+        page_size: 50,
       })
 
       render(<PatientTable />, { wrapper: Wrapper })
 
+      expect(screen.getByRole("tab", { name: "Archived" })).toHaveAttribute("aria-selected", "true")
       expect(
-        await screen.findByText("Showing 3 of 137 clients"),
+        await screen.findByRole("button", { name: "Reactivate client Rae Doe" }),
       ).toBeInTheDocument()
+    })
+
+    it.each(["", "view=archived"])(
+      "a search finds archived clients too, badged, from either view (%s)",
+      async (query) => {
+        mockQuery = query
+        const user = userEvent.setup()
+        const { Wrapper } = createWrapper()
+        vi.mocked(patientsApi.listPatients).mockImplementation(async (params) => ({
+          data: params?.search ? [mockPatients[0], archivedDoe] : [],
+          total: params?.search ? 2 : 0,
+          page: 1,
+          page_size: CLIENTS_PAGE_SIZE,
+        }))
+
+        render(<PatientTable />, { wrapper: Wrapper })
+        await user.type(screen.getByPlaceholderText(/search clients/i), "Doe")
+
+        const archivedRow = (await screen.findByText("Rae Doe", {}, { timeout: 2000 })).closest(
+          "tr",
+        )!
+        expect(within(archivedRow).getByTestId("archived-badge")).toHaveTextContent("Archived")
+        expect(
+          within(archivedRow).getByRole("button", { name: "Reactivate client Rae Doe" }),
+        ).toBeInTheDocument()
+        const liveRow = screen.getByText("Jane Doe").closest("tr")!
+        expect(within(liveRow).queryByTestId("archived-badge")).not.toBeInTheDocument()
+        expect(patientsApi.listPatients).toHaveBeenLastCalledWith(
+          expect.objectContaining({ search: "Doe", include_archived: true, page_size: 25 }),
+          undefined,
+        )
+
+        await user.click(archivedRow)
+        expect(mockPush).not.toHaveBeenCalled()
+      },
+    )
+
+    it("reactivates an archived match from the search results", async () => {
+      const user = userEvent.setup()
+      const { Wrapper } = createWrapper()
+      vi.mocked(patientsApi.listPatients).mockImplementation(async (params) => ({
+        data: params?.search ? [archivedDoe] : [],
+        total: params?.search ? 1 : 0,
+        page: 1,
+        page_size: CLIENTS_PAGE_SIZE,
+      }))
+      vi.mocked(patientsApi.restorePatient).mockResolvedValue({
+        ...archivedDoe,
+        deleted_at: null,
+        archived: false,
+      })
+
+      render(<PatientTable />, { wrapper: Wrapper })
+      await user.type(screen.getByPlaceholderText(/search clients/i), "Doe")
+      await user.click(
+        await screen.findByRole(
+          "button",
+          { name: "Reactivate client Rae Doe" },
+          { timeout: 2000 },
+        ),
+      )
+
+      expect(patientsApi.restorePatient).toHaveBeenCalledWith("patient-archived", undefined)
+      expect(await screen.findByText("Reactivated Rae Doe.")).toBeInTheDocument()
     })
   })
 

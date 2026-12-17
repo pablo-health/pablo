@@ -149,8 +149,8 @@ class UpdatePatientRequest(BaseModel):
 class PatientResponse(BaseModel):
     """Patient response model for API endpoints.
 
-    ``deleted_at`` is populated only for the archived listing
-    (``GET /api/patients?include_deleted=recent``).
+    ``deleted_at`` (and ``archived``) are populated only for archived rows:
+    the archived listing and a search with ``include_archived``.
     On normal CRUD reads they stay ``None`` because the repository
     filters out soft-deleted rows (THERAPY-nyb).
     """
@@ -179,6 +179,7 @@ class PatientResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     deleted_at: datetime | None = None
+    archived: bool = Field(default=False, description="The patient is archived (soft-deleted)")
     # Chart closure (THERAPY-hek). NULL = chart open. Orthogonal to
     # soft-delete: closed charts still appear in list/get responses.
     chart_closed_at: datetime | None = None
@@ -232,6 +233,7 @@ class PatientResponse(BaseModel):
             created_at=patient.created_at,
             updated_at=patient.updated_at,
             deleted_at=deleted_at,
+            archived=deleted_at is not None,
             chart_closed_at=patient.chart_closed_at,
             chart_closure_reason=patient.chart_closure_reason,
             address_line1=patient.address_line1,

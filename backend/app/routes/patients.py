@@ -373,6 +373,9 @@ def list_patients(
             "ones, paginated. Default lists only live patients."
         ),
     ),
+    include_archived: bool = Query(
+        False, description="With a search, match archived patients too, each flagged archived"
+    ),
     user: User = Depends(require_baa_acceptance),
     repo: PatientRepository = Depends(get_patient_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -387,6 +390,8 @@ def list_patients(
     - **include_deleted**: ``recent`` lists archived (soft-deleted)
       patients instead, paginated; search does not apply. Default lists
       only live patients.
+    - **include_archived**: with a non-empty search, archived matches are
+      listed alongside live ones; ignored without a search.
 
     Returns patients sorted by last name, then first name.
     next_session_date is denormalized on the patient document.
@@ -408,10 +413,16 @@ def list_patients(
             page_size=page_size,
         )
 
-    patients, total = repo.list_by_user(user.id, search=search, page=page, page_size=page_size)
+    pairs: list[tuple[Patient, datetime | None]]
+    if include_archived and search:
+        pairs, total = repo.search_with_archived(user.id, search, page=page, page_size=page_size)
+    else:
+        live, total = repo.list_by_user(user.id, search=search, page=page, page_size=page_size)
+        pairs = [(p, None) for p in live]
+    patients = [p for p, _stamp in pairs]
 
     shown = for_clients(user, [p.id for p in patients])
-    responses = [_as_seen_by(p, shown[p.id]) for p in patients]
+    responses = [_as_seen_by(p, shown[p.id], deleted_at=stamp) for p, stamp in pairs]
     # The list payload carries clinical PHI (diagnosis) plus identifiers
     # (DOB, email, phone) for every patient returned, so reading it is a
     # per-record content read on par with the GET /api/patients/{id} detail
