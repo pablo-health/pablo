@@ -3,6 +3,7 @@
 /** How a client's Good Faith Estimates read on the Billing tab and in the portal. */
 
 import { formatCivilDate } from "@/lib/dates"
+import { sayPeople, type PeopleWords } from "@/lib/peopleTerm"
 import type { GoodFaithEstimate, ReissueReason } from "@/types/goodFaithEstimates"
 
 const SHORT_DATE: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" }
@@ -61,21 +62,17 @@ export function deliveryLine(estimate: GoodFaithEstimate): string | null {
   }
 }
 
-const REASONS: Record<Exclude<ReissueReason, "client_request">, string> = {
+const REASONS: Record<ReissueReason, string> = {
   services_changed: "The services booked changed.",
-  frequency_changed: "How often sessions happen changed.",
+  frequency_changed: "How often {sessions} happen changed.",
   fee_changed: "The fee changed.",
   period_ending: "The current estimate is ending.",
+  client_request: "The {person} asked for a new estimate.",
 }
 
 /** Why a new estimate is needed and by when, as one line. */
-export function dueLine(draft: GoodFaithEstimate, personWord: string): string {
-  const reason =
-    draft.reissue_reason === "client_request"
-      ? `The ${personWord} asked for a new estimate.`
-      : draft.reissue_reason
-        ? REASONS[draft.reissue_reason]
-        : null
+export function dueLine(draft: GoodFaithEstimate, people: PeopleWords): string {
+  const reason = draft.reissue_reason ? sayPeople(REASONS[draft.reissue_reason], people) : null
   const noun = draft.trigger === "reissue" ? "New estimate" : "Estimate"
   const due = draft.due_by
     ? `${noun} ${draft.overdue ? "was due" : "due"} ${shortDate(draft.due_by)}.`

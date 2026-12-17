@@ -181,7 +181,7 @@ export function EstimateSection({ patientId, selfPay }: { patientId: string; sel
       {draft && (
         <div className="flex items-center justify-between gap-3" data-testid="estimate-due">
           <p className={cn("text-sm", draft.overdue ? "font-medium text-amber-800" : "text-neutral-700")}>
-            {dueLine(draft, people.one)}
+            {dueLine(draft, people)}
           </p>
           {action}
         </div>
