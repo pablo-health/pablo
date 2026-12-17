@@ -73,6 +73,7 @@ from .routes import (
     claims,
     claims_export,
     client_ai_consent,
+    client_merge,
     companion_devices,
     compliance,
     coverage,
@@ -385,6 +386,7 @@ app.include_router(practice_hold.router)
 app.include_router(coverage_import.router)
 app.include_router(patients.router)
 app.include_router(patient_activity.router)
+app.include_router(client_merge.router)
 app.include_router(patient_allergies.router)
 app.include_router(patient_preferences.router)
 app.include_router(patient_problems.router)

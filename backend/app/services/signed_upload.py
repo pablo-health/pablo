@@ -239,6 +239,28 @@ def delete_blob(
         return
 
 
+def delete_blob_all_generations(
+    *,
+    client: Any,
+    bucket: str,
+    object_name: str,
+) -> None:
+    """Delete every generation of an object, live and noncurrent.
+
+    The listing is by prefix, so it is filtered to the exact name. A
+    generation already gone is a success; any other failure raises.
+    """
+    from google.cloud.exceptions import NotFound
+
+    for blob in client.list_blobs(bucket, prefix=object_name, versions=True):
+        if blob.name != object_name:
+            continue
+        try:
+            blob.delete()
+        except NotFound:
+            continue
+
+
 def list_blob_names(
     *,
     client: Any,

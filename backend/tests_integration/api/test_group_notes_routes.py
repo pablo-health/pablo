@@ -6,15 +6,19 @@ What each test would catch: a member signed without a session row of their own,
 or with the room in its transcript; a held-back member signed anyway; a note or
 summary naming another member getting signed; "a different person" asked again;
 a drafter handed another member's lines; risk content drafted or signed unread;
+a note signed or saved elsewhere while a draft was written, then overwritten;
 and a note written before the session ended or by someone who does not lead it.
 """
 
 from __future__ import annotations
 
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
+from app.db import release_db_connection_before_external_call
 from app.services.group_note_hooks import (
     MemberDraftRequest,
     MemberLines,
@@ -27,15 +31,15 @@ from tests_integration.api import test_patient_clinicians_routes as practice
 from tests_integration.api.test_coverage import _scoped
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from fastapi.testclient import TestClient
     from sqlalchemy.engine import Engine
 
 pytestmark = practice.pytestmark
 tenant_schema = practice.tenant_schema
-acting = practice.acting
 _OWNER, _A, _C = practice._OWNER, practice._A, practice._C
+_CLINICIANS = practice._CLINICIANS  # read by the api conftest's acting
 
 _SUMMARY = {"topics": "Sleep and worry", "exercises": "Box breathing", "plan": "Keep a log"}
 _SIGNER = {"signer_name": "Avery Ashworth", "signer_credentials": "LCSW"}
@@ -381,6 +385,110 @@ class TestDrafting:
         assert (written["left_for_leader"], written["participation"]) == (False, own)
         assert len(drafter.requests) == 1
         assert _sign(api, notes, risk).status_code == 200
+
+
+class _Gateway:
+    """A drafter that commits the request on entry, as the model gateway does, then *meanwhile*."""
+
+    def __init__(self, meanwhile: Callable[[], None]) -> None:
+        self.meanwhile = meanwhile
+
+    def __call__(self, request: MemberDraftRequest) -> MemberLines | None:
+        release_db_connection_before_external_call("test")
+        self.meanwhile()
+        return MemberLines("Drafted", "Drafted", "Drafted")
+
+
+class TestWhileDrafting:
+    def test_a_note_signed_while_its_draft_is_written_is_not_overwritten(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Lev", "Ray")
+        notes = _ended(api, acting, 19, {pid: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        _save(api, notes, pid, {**_lines("Signed words"), "as_written": True})
+        signed = []
+        get_group_note_drafter_registry().register(
+            _Gateway(lambda: signed.append(_sign(api, notes, pid).status_code))
+        )
+
+        refused = api.put(f"{notes}/members/{pid}", json=_lines("Second tab"))
+        assert signed == [200]
+        assert _error(refused) == (409, "NOTE_ALREADY_SIGNED")
+        (_type, _transcript, content, finalized) = _sessions(engine, tenant_schema, notes)[pid]
+        assert finalized
+        assert content["member"]["participation"] == "Signed words"
+        assert "Drafted" not in _stored(engine, tenant_schema, pid)
+
+    def test_a_note_saved_elsewhere_while_a_draft_is_written_is_not_overwritten(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Ada", "Ray")
+        notes = _ended(api, acting, 20, {pid: "present"})
+        _save(api, notes, pid, {**_lines("First"), "as_written": True})
+
+        def other_tab() -> None:
+            body = {**_lines("Other tab"), "as_written": True}
+            assert api.put(f"{notes}/members/{pid}", json=body).status_code == 200
+
+        get_group_note_drafter_registry().register(_Gateway(other_tab))
+        refused = api.put(f"{notes}/members/{pid}", json=_lines("This tab"))
+        assert _error(refused) == (409, "NOTE_CHANGED")
+        get_group_note_drafter_registry().clear()
+        assert _member(api.get(notes).json(), pid)["participation"] == "Other tab"
+
+    def test_the_save_answers_with_a_summary_saved_meanwhile(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Oz", "Ray")
+        notes = _ended(api, acting, 23, {pid: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        later = {**_SUMMARY, "plan": "Plan saved meanwhile"}
+        get_group_note_drafter_registry().register(
+            _Gateway(lambda: api.put(f"{notes}/summary", json=later))
+        )
+        saved = api.put(f"{notes}/members/{pid}", json=_lines("Lines"))
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["summary"]["plan"] == "Plan saved meanwhile"
+
+    def test_two_first_saves_at_once_leave_one_note(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Eli", "Ray")
+        notes = _ended(api, acting, 21, {pid: "present"})
+        both_drafting = threading.Barrier(2, timeout=20)
+        get_group_note_drafter_registry().register(_Gateway(both_drafting.wait))
+
+        def first_save(words: str) -> object:
+            return api.put(f"{notes}/members/{pid}", json=_lines(words))
+
+        with ThreadPoolExecutor(2) as pool:
+            responses = list(pool.map(first_save, ["Tab one", "Tab two"]))
+        assert sorted(r.status_code for r in responses) == [200, 409]  # type: ignore[attr-defined]
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            count = conn.execute(
+                text("SELECT count(*) FROM notes WHERE patient_id = CAST(:p AS uuid)"), {"p": pid}
+            ).scalar_one()
+        assert count == 1
+
+    def test_a_signed_note_still_takes_an_addendum_and_unlocks_for_edits(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Ivy", "Ray")
+        notes = _ended(api, acting, 22, {pid: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        note_id = _save(api, notes, pid, _lines("Before"))["note_id"]
+        assert _sign(api, notes, pid).status_code == 200
+
+        addendum = api.post(f"/api/notes/{note_id}/addenda", json={"text": "Later", **_SIGNER})
+        assert addendum.status_code == 201, addendum.text
+        unlocked = api.post(f"/api/notes/{note_id}/unlock", json={"reason": "Wrong plan"})
+        assert unlocked.status_code == 200, unlocked.text
+        get_group_note_drafter_registry().register(_Gateway(lambda: None))
+        assert _save(api, notes, pid, _lines("After"))["participation"] == "Drafted"
+        edited = api.patch(f"/api/notes/{note_id}", json={"content_edited": {"member": {}}})
+        assert edited.status_code == 200, edited.text
 
 
 class TestWhoMayWrite:

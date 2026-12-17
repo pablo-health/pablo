@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from ..chart_proposals.step import ChartProposalStep
-from ..db.models import ImportRecordRow
+from ..db.import_models import ImportRecordRow
 from ..db.tenant_session import tenant_db_session
 from ..repositories import (
     get_chart_history_repository,

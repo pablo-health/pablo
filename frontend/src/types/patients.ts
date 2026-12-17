@@ -12,8 +12,8 @@
  *
  * Represents a patient record with all metadata.
  *
- * `deleted_at` is populated only when the row comes from the archived
- * listing (`include_deleted=recent`). Live CRUD reads return `null`.
+ * `deleted_at` and `archived` are set only on an archived row: the archived
+ * listing (`include_deleted=recent`) or a search with `include_archived`.
  */
 export interface PatientResponse {
   id: string
@@ -33,6 +33,7 @@ export interface PatientResponse {
   created_at: string
   updated_at: string
   deleted_at: string | null
+  archived?: boolean
   address_line1: string | null
   address_line2: string | null
   city: string | null
@@ -135,6 +136,7 @@ export interface UpdatePatientRequest {
   rate_cents?: number | null
   /** `null` clears it. */
   sliding_scale_note?: string | null
+  pays_without_insurance?: boolean | null
 }
 
 /**
@@ -157,6 +159,8 @@ export interface PatientListParams {
   page?: number
   page_size?: number
   include_deleted?: "recent"
+  /** With a search, match archived clients too. Ignored without one. */
+  include_archived?: boolean
 }
 
 /** An action a clinician's role on a client may allow (the server's permission table). */

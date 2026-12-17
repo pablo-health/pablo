@@ -16,7 +16,10 @@ vi.mock("@/hooks/useNoteTypes", () => ({
   useResolveNoteTypeSpec: () => ({ mutate: vi.fn(), isPending: false }),
   usePreviewNoteDraft: () => ({ mutate: vi.fn(), isPending: false }),
 }))
-vi.mock("@/hooks/useSessions", () => ({ useSessionList: () => ({ data: undefined }) }))
+vi.mock("@/hooks/useSessions", () => ({
+  useSessionList: () => ({ data: undefined }),
+  useSession: () => ({ data: undefined }),
+}))
 
 const SPEC: PracticeNoteTypeSpec = {
   label: "",

@@ -9,6 +9,7 @@ import { AwaitingReviewPanel } from "@/components/dashboard/AwaitingReviewPanel"
 import { DashboardBanners } from "@/components/dashboard/DashboardBanners"
 import { DashboardGreeting } from "@/components/dashboard/DashboardGreeting"
 import { DashboardHomeSlot } from "@/components/dashboard/DashboardHomeSlot"
+import { EstimatesDuePanel } from "@/components/dashboard/EstimatesDuePanel"
 import { OperationalPanels } from "@/components/dashboard/OperationalPanels"
 import { PracticeSection } from "@/components/dashboard/PracticeSection"
 import { TodayPanel } from "@/components/dashboard/TodayPanel"
@@ -56,6 +57,7 @@ export default async function DashboardPage() {
           <AwaitingReviewPanel />
           <OperationalPanels>
             <TodayPanel />
+            <EstimatesDuePanel />
             <PracticeSection />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <WeekPanel />

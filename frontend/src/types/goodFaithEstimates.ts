@@ -43,6 +43,8 @@ export interface GoodFaithEstimate {
   /** On an issued estimate read by the clinician: charges posted inside its period. */
   billed_cents: number | null
   over_by_300: boolean
+  /** On the practice's drafts list only. */
+  patient_name?: string | null
 }
 
 export interface GoodFaithEstimateList {
