@@ -3,7 +3,7 @@
 /**
  * The open section of a client's chart: which one `?tab=` opens, the Notes
  * preview (recent rows, routing, the empty state), and Billing, which holds
- * Balance, Rate, Payments and Insurance and answers links that name them.
+ * Balance, Rate, Payments, Insurance and Estimate and answers links that name them.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
@@ -63,6 +63,11 @@ vi.mock("@/components/patients/IntakeCard", () => ({
 }))
 vi.mock("@/components/outcomeMeasures/OutcomeMeasuresTab", () => ({
   OutcomeMeasuresTab: () => <p data-testid="OutcomeMeasuresTab" />,
+}))
+vi.mock("@/components/payments/EstimateSection", () => ({
+  EstimateSection: ({ selfPay }: { selfPay: boolean }) => (
+    <p data-testid="EstimateSection">{selfPay ? "self-pay" : "insurance"}</p>
+  ),
 }))
 vi.mock("@/components/homework/HomeworkTab", () => ({
   HomeworkTab: () => <p data-testid="HomeworkTab" />,
@@ -305,10 +310,45 @@ describe("PatientChartSection", () => {
       "billing-rate",
       "billing-payments",
       "billing-insurance",
+      "billing-estimate",
     ])
-    for (const name of ["Balance", "Rate", "Payments", "Insurance"]) {
+    for (const name of ["Balance", "Rate", "Payments", "Insurance", "Estimate"]) {
       expect(within(panel).getByRole("region", { name })).toBeInTheDocument()
     }
+  })
+
+  it("puts Estimate first for a client who pays without insurance", async () => {
+    vi.mocked(patientsApi.getPatient).mockResolvedValue({
+      id: "p1",
+      pays_without_insurance: true,
+    } as unknown as PatientResponse)
+    render(<PatientChartSection patientId="p1" tab="billing" />, { wrapper: createWrapper() })
+
+    const panel = screen.getByRole("region", { name: "Billing" })
+    await waitFor(() =>
+      expect(within(panel).getAllByRole("region").map((region) => region.id)).toEqual([
+        "billing-estimate",
+        "billing-balance",
+        "billing-rate",
+        "billing-payments",
+        "billing-insurance",
+      ]),
+    )
+    expect(screen.getByTestId("EstimateSection")).toHaveTextContent("self-pay")
+  })
+
+  it("keeps Estimate last for a client on insurance", async () => {
+    vi.mocked(patientsApi.getPatient).mockResolvedValue({
+      id: "p1",
+      pays_without_insurance: false,
+    } as unknown as PatientResponse)
+    render(<PatientChartSection patientId="p1" tab="billing" />, { wrapper: createWrapper() })
+
+    const panel = screen.getByRole("region", { name: "Billing" })
+    await waitFor(() => expect(patientsApi.getPatient).toHaveBeenCalled())
+    expect(within(panel).getAllByRole("region").map((region) => region.id).at(-1)).toBe(
+      "billing-estimate",
+    )
   })
 
   it("leaves out Balance, Rate and the charges for a role that does not show amounts", async () => {
@@ -349,6 +389,7 @@ describe("PatientChartSection", () => {
         "billing-balance",
         "billing-rate",
         "billing-payments",
+        "billing-estimate",
       ])
     })
 
@@ -397,7 +438,7 @@ describe("PatientChartSection", () => {
       delete (Element.prototype as Partial<Element>).scrollIntoView
     })
 
-    it.each(["balance", "rate", "payments", "insurance"])(
+    it.each(["balance", "rate", "payments", "insurance", "estimate"])(
       "opens ?tab=%s on Billing, scrolled to that section",
       (section) => {
         render(<PatientChartSection patientId="p1" tab={section} />, {

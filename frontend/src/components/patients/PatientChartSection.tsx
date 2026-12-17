@@ -19,6 +19,7 @@ import { MedicationsTab } from "@/components/medications/MedicationsTab"
 import { PaymentsTab } from "@/components/payments/PaymentsTab"
 import { BalanceTab } from "@/components/payments/BalanceTab"
 import { ClientRateSection } from "@/components/payments/ClientRateSection"
+import { EstimateSection } from "@/components/payments/EstimateSection"
 import { InsuranceCard } from "@/components/insurance/InsuranceCard"
 import { IntakeCard } from "@/components/patients/IntakeCard"
 import { PatientChartExtras } from "@/components/patients/PatientChartExtras"
@@ -28,7 +29,7 @@ import { useNoteTypeLabel } from "@/hooks/useNoteTypes"
 import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { useFilesClaims } from "@/components/billing/billingSlots.extensions"
-import { usePatientAbility } from "@/hooks/usePatients"
+import { usePatient, usePatientAbility } from "@/hooks/usePatients"
 import {
   BILLING_SECTIONS,
   CHART_SECTIONS,
@@ -171,6 +172,8 @@ export function PatientChartSection({ patientId, tab }: PatientChartSectionProps
   const seesRate = usePatientAbility(patientId, "view_rates")
   const filesClaims = useFilesClaims()
   const showsInsurance = showsClaims !== false || filesClaims === false
+  const { data: patient } = usePatient(patientId, undefined, { enabled: !!patientId })
+  const selfPay = patient?.pays_without_insurance === true
 
   // A newly chosen section starts at its top; main scrolls, not the window. Runs
   // before the billing jump below, so a billing deep link still lands on its part.
@@ -182,6 +185,13 @@ export function PatientChartSection({ patientId, tab }: PatientChartSectionProps
     if (!openSection) return
     document.getElementById(billingSectionId(openSection))?.scrollIntoView?.({ block: "start" })
   }, [openSection])
+
+  // First for a client who pays without insurance, where it matters most; last otherwise.
+  const estimate = (
+    <BillingSection section="estimate" title="Estimate">
+      <EstimateSection patientId={patientId} selfPay={selfPay} />
+    </BillingSection>
+  )
 
   return (
     <section className="card" aria-labelledby="chart-section-heading">
@@ -209,6 +219,7 @@ export function PatientChartSection({ patientId, tab }: PatientChartSectionProps
       {section === "medications" && <MedicationsTab patientId={patientId} />}
       {section === "billing" && (
         <div className="space-y-8">
+          {seesRate && selfPay && estimate}
           {seesRate && (
             <>
               <BillingSection section="balance" title="Balance">
@@ -227,6 +238,7 @@ export function PatientChartSection({ patientId, tab }: PatientChartSectionProps
               <InsuranceCard patientId={patientId} />
             </BillingSection>
           )}
+          {seesRate && !selfPay && estimate}
         </div>
       )}
       <PatientChartExtras patientId={patientId} section={section} />

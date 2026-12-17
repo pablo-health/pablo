@@ -31,6 +31,11 @@ import { HomeworkSummary } from "@/components/portal/homework/HomeworkSummary"
 import { PortalHomework } from "@/components/portal/homework/PortalHomework"
 import { PortalRefills } from "@/components/portal/refills/PortalRefills"
 import { RefillsSummary } from "@/components/portal/refills/RefillsSummary"
+import {
+  EstimatesGate,
+  EstimatesSummary,
+  PortalEstimates,
+} from "@/components/portal/estimates/PortalEstimates"
 import { extensionPortalSlots } from "./modules.extensions"
 import { registerPortalSlot, type PortalSlotProps } from "./slots"
 
@@ -48,6 +53,10 @@ function AppointmentsSlot({ sessionToken }: PortalSlotProps) {
 
 function HomeworkSlot({ sessionToken }: PortalSlotProps) {
   return <PortalHomework sessionToken={sessionToken} />
+}
+
+function EstimatesSlot({ sessionToken }: PortalSlotProps) {
+  return <PortalEstimates sessionToken={sessionToken} />
 }
 
 function RefillsSlot({ sessionToken }: PortalSlotProps) {
@@ -112,6 +121,15 @@ registerPortalSlot({
   Summary: RefillsSummary,
   module: "refills",
   label: "Refills",
+})
+// Estimates are a notice the client is owed, so no module turns them off; the
+// gate hides the section until the practice has issued one.
+registerPortalSlot({
+  id: "estimates",
+  Component: EstimatesSlot,
+  Summary: EstimatesSummary,
+  Gate: EstimatesGate,
+  label: "Estimates",
 })
 // Whatever the deployment adds comes after everything the engine mounts, in
 // the order the deployment lists it. The base build lists nothing.

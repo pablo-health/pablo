@@ -55,6 +55,8 @@ export interface PatientResponse {
   rate_cents?: number | null
   /** The sliding-scale arrangement, in the clinician's words. */
   sliding_scale_note?: string | null
+  /** True when the client pays without insurance; null when never answered. */
+  pays_without_insurance?: boolean | null
   /** What the caller's role on this client lets them do; on the detail read only. */
   abilities?: PatientAbility[]
 }
