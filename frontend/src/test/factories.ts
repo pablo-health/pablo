@@ -8,6 +8,7 @@
  */
 
 import type {
+  SessionListItem,
   SessionResponse,
   SOAPNoteModel,
   SOAPSentence,
@@ -70,6 +71,50 @@ export function createMockSession(
     naturalized_transcript: null,
     note: null,
     ...overrides,
+  }
+}
+
+/** The row `GET /api/sessions` sends for this session: no transcript or note body. */
+export function listItemOf(session: SessionResponse): SessionListItem {
+  const { note } = session
+  return {
+    id: session.id,
+    user_id: session.user_id,
+    patient_id: session.patient_id,
+    patient_name: session.patient_name,
+    session_date: session.session_date,
+    session_number: session.session_number,
+    status: session.status,
+    created_at: session.created_at,
+    updated_at: session.updated_at,
+    scheduled_at: session.scheduled_at,
+    session_type: session.session_type,
+    duration_minutes: session.duration_minutes,
+    source: session.source,
+    started_at: session.started_at,
+    ended_at: session.ended_at,
+    processing_started_at: session.processing_started_at,
+    processing_completed_at: session.processing_completed_at,
+    deleted_at: session.deleted_at,
+    restore_deadline: session.restore_deadline,
+    has_transcript: session.transcript.content.trim() !== "",
+    note: note && {
+      id: note.id,
+      patient_id: note.patient_id,
+      session_id: note.session_id,
+      note_type: note.note_type,
+      note_type_version: note.note_type_version,
+      finalized_at: note.finalized_at,
+      quality_rating: note.quality_rating,
+      status: note.status,
+      author_user_id: note.author_user_id,
+      restricted: note.restricted,
+      imported: note.imported,
+      requires_signature: note.requires_signature,
+      source: note.source,
+      created_at: note.created_at,
+      updated_at: note.updated_at,
+    },
   }
 }
 
