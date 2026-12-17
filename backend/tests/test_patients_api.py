@@ -9,10 +9,20 @@ from typing import Any
 from app.auth.service import get_current_user_id, require_baa_acceptance
 from app.main import app
 from app.models import TherapySession, User
-from app.models.audit import AuditAction
+from app.models.audit import AuditAction, AuditLogEntry, ResourceType
 from app.models.transcript import Transcript
 from app.models.validators import validate_phone
+from app.repositories.audit import InMemoryAuditRepository
+from app.repositories.patient import InMemoryPatientRepository
+from app.repositories.session import InMemoryTherapySessionRepository
+from app.repositories.user import InMemoryUserRepository
+from app.scheduling_engine.models.appointment import Appointment
+from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.services import AuditService
+from app.services.audit_review_service import (
+    MIN_APPOINTMENTS_FOR_CARETEAM_CHECK,
+    AuditReviewService,
+)
 from app.utcnow import utc_now
 from fastapi import status
 from fastapi.testclient import TestClient
@@ -126,15 +136,68 @@ def test_a_search_writes_one_row_per_client_it_found(
     response = client.get("/api/patients", params={"search": "Smith"})
     assert response.status_code == status.HTTP_200_OK
 
-    listed = [
+    viewed = [
         e
         for e in audited_entries(mock_audit_service)
-        if e.action == AuditAction.PATIENT_LISTED.value
+        if e.action == AuditAction.PATIENT_VIEWED.value
     ]
-    assert sorted((e.patient_id, e.resource_id, e.via) for e in listed) == [
+    assert sorted((e.patient_id, e.resource_id, e.via) for e in viewed) == [
         (p, p, "search") for p in found
     ]
-    assert {e.changes["screen"] for e in listed} == {"client_list"}
+    assert {e.changes["screen"] for e in viewed} == {"client_list"}
+
+
+def test_the_access_review_flags_a_search_row(
+    client: TestClient,
+    sample_patient_data: dict[str, Any],
+    mock_audit_service: AuditService,
+) -> None:
+    """The row a search writes reaches the no-treatment-relationship and
+    grant checks, as a search did before rows carried a via."""
+    patient_id = client.post("/api/patients", json=sample_patient_data).json()["id"]
+    assert client.get("/api/patients", params={"search": "Doe"}).status_code == 200
+    (row,) = [e for e in audited_entries(mock_audit_service) if e.via == "search"]
+
+    audit_repo = InMemoryAuditRepository()
+    appointments = InMemoryAppointmentRepository()
+    long_ago = utc_now() - timedelta(days=30)
+    audit_repo.append(
+        AuditLogEntry(
+            user_id="u_owner",
+            action=AuditAction.PATIENT_CREATED.value,
+            resource_type=ResourceType.PATIENT.value,
+            resource_id=patient_id,
+            patient_id=patient_id,
+            timestamp=long_ago.isoformat(),
+        )
+    )
+    for i in range(MIN_APPOINTMENTS_FOR_CARETEAM_CHECK):
+        start = long_ago - timedelta(days=i)
+        appointments.create(
+            Appointment(
+                id=f"a{i}",
+                user_id=row.user_id,
+                patient_id=f"other-{i}",
+                title="t",
+                start_at=start,
+                end_at=start + timedelta(hours=1),
+                duration_minutes=60,
+                status="completed",
+                session_type="individual",
+            )
+        )
+    audit_repo.append(row)
+    review = AuditReviewService(
+        audit_repo=audit_repo,
+        patient_repo=InMemoryPatientRepository(),
+        user_repo=InMemoryUserRepository(),
+        appointment_repo=appointments,
+        session_repo=InMemoryTherapySessionRepository(),
+    )
+
+    (flagged,) = [e for e in review.compute_payload().entries if e.get("via") == "search"]
+    assert flagged["is_no_treatment_relationship"] is True
+    assert flagged["is_unauthorized_access"] is True
 
 
 def test_the_recently_deleted_list_writes_one_row_naming_every_client(

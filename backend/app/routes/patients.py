@@ -418,12 +418,13 @@ def list_patients(
     shown = for_clients(user, [p.id for p in patients])
     responses = [_as_seen_by(p, shown[p.id]) for p in patients]
     # The page carries diagnosis and contact details for every client on it.
-    # A search is the deliberate lookup the access review checks: one row per client.
+    # A search is the deliberate lookup the access review checks: one patient_viewed
+    # per client, the action its rules read; via=search keeps a chart open's own row.
     if search:
         with audit.batched(via=VIA_SEARCH):
             for p in patients:
                 audit.log_patient_action(
-                    AuditAction.PATIENT_LISTED, user, request, p, {"screen": "client_list"}
+                    AuditAction.PATIENT_VIEWED, user, request, p, {"screen": "client_list"}
                 )
     else:
         audit.log_list_read(
