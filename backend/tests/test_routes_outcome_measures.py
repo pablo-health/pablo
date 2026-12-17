@@ -20,6 +20,8 @@ from typing import Any
 
 import pytest
 from app.main import app
+from app.models import AuditAction
+from app.models.audit import AuditLogEntry  # noqa: TC002 — runtime return type
 from app.outcome_measures.router import (
     get_outcome_measure_repository,
     get_outcome_measure_service,
@@ -27,9 +29,12 @@ from app.outcome_measures.router import (
 from app.outcome_measures.service import OutcomeMeasureService
 from app.repositories import InMemoryPatientRepository  # noqa: TC002 — runtime fixture type
 from app.repositories.outcome_measure import InMemoryOutcomeMeasureRepository
+from app.services import AuditService  # noqa: TC002 — runtime fixture type
 from fastapi.testclient import TestClient  # noqa: TC002 — runtime fixture type
 
 from tests.patient_seeds import seed_patient
+
+from .conftest import audited_entries
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -439,3 +444,68 @@ class TestPatientAccessEnforcement:
             json=_phq9_body(),
         )
         assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Audit
+# ---------------------------------------------------------------------------
+
+
+def _last_entry(audit: AuditService) -> AuditLogEntry:
+    entries = audited_entries(audit)
+    assert entries, "nothing audited"
+    return entries[-1]
+
+
+class TestAudit:
+    """Each route writes a row naming the client, and no score; a refused one writes none."""
+
+    def _create(self, client: TestClient) -> dict[str, Any]:
+        resp = client.post(f"/api/patients/{_PATIENT_ID}/outcome-measures", json=_phq9_body())
+        assert resp.status_code == 201, resp.text
+        data: dict[str, Any] = resp.json()
+        return data
+
+    def test_create(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        measure = self._create(client_with_repo)
+        [entry] = audited_entries(mock_audit_service)
+        assert entry.action == AuditAction.OUTCOME_MEASURE_RECORDED
+        assert entry.resource_type == "outcome_measure"
+        assert (entry.resource_id, entry.patient_id) == (measure["id"], _PATIENT_ID)
+        assert entry.changes is None
+
+    def test_list(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        resp = client_with_repo.get(f"/api/patients/{_PATIENT_ID}/outcome-measures")
+        assert resp.status_code == 200
+        [entry] = audited_entries(mock_audit_service)
+        assert entry.action == AuditAction.OUTCOME_MEASURE_LISTED
+        assert (entry.resource_id, entry.patient_id) == (_PATIENT_ID, _PATIENT_ID)
+
+    def test_get(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        measure = self._create(client_with_repo)
+        assert client_with_repo.get(f"/api/outcome-measures/{measure['id']}").status_code == 200
+        entry = _last_entry(mock_audit_service)
+        assert entry.action == AuditAction.OUTCOME_MEASURE_VIEWED
+        assert (entry.resource_id, entry.patient_id) == (measure["id"], _PATIENT_ID)
+
+    def test_delete(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        measure = self._create(client_with_repo)
+        assert client_with_repo.delete(f"/api/outcome-measures/{measure['id']}").status_code == 204
+        entry = _last_entry(mock_audit_service)
+        assert entry.action == AuditAction.OUTCOME_MEASURE_DELETED
+        assert (entry.resource_id, entry.patient_id) == (measure["id"], _PATIENT_ID)
+
+    def test_refused_requests_write_nothing(
+        self, restricted_client: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        unknown = str(uuid.uuid4())
+        assert (
+            restricted_client.post(
+                f"/api/patients/{_PATIENT_ID}/outcome-measures", json=_phq9_body()
+            ).status_code
+            == 404
+        )
+        assert restricted_client.get(f"/api/patients/{unknown}/outcome-measures").status_code == 404
+        assert restricted_client.get(f"/api/outcome-measures/{unknown}").status_code == 404
+        assert restricted_client.delete(f"/api/outcome-measures/{unknown}").status_code == 404
+        assert audited_entries(mock_audit_service) == []

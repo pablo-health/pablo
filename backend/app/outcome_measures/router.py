@@ -20,14 +20,16 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from ..api_errors import BadRequestError, NotFoundError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
+from ..models import AuditAction, ResourceType
 from ..repositories import get_outcome_measure_repository as _repo_factory
 from ..routes._deps import patient_not_found, require_linked_visit, visible_patient
 from ..routes.patients import get_patient_repository, get_therapy_session_repository
 from ..routes.scheduling import get_appointment_repository
+from ..services import AuditService, get_audit_service
 from .instruments import InstrumentValidationError
 from .schemas import CreateOutcomeMeasureRequest, OutcomeMeasureListResponse, OutcomeMeasureResponse
 from .service import OutcomeMeasureNotFoundError, OutcomeMeasureService, UnknownInstrumentError
@@ -80,14 +82,25 @@ def get_outcome_measure_service(
 )
 def get_outcome_measure(
     measure_id: str,
+    http_request: Request,
     user: User = Depends(require_baa_acceptance),
     service: OutcomeMeasureService = Depends(get_outcome_measure_service),
+    audit: AuditService = Depends(get_audit_service),
 ) -> OutcomeMeasureResponse:
     """Fetch a single outcome measure by id."""
     try:
-        return service.get(measure_id, user.id)
+        measure = service.get(measure_id, user.id)
     except OutcomeMeasureNotFoundError as exc:
         raise NotFoundError("Outcome measure not found", {"measure_id": measure_id}) from exc
+    audit.log(
+        AuditAction.OUTCOME_MEASURE_VIEWED,
+        user,
+        http_request,
+        ResourceType.OUTCOME_MEASURE,
+        measure.id,
+        patient_id=measure.patient_id,
+    )
+    return measure
 
 
 @outcome_measures_router.delete(
@@ -96,14 +109,24 @@ def get_outcome_measure(
 )
 def delete_outcome_measure(
     measure_id: str,
+    http_request: Request,
     user: User = Depends(require_baa_acceptance),
     service: OutcomeMeasureService = Depends(get_outcome_measure_service),
+    audit: AuditService = Depends(get_audit_service),
 ) -> None:
     """Soft-delete an outcome measure (sets deleted_at; preserves the audit row)."""
     try:
-        service.soft_delete(measure_id, user.id)
+        owner_id = service.soft_delete(measure_id, user.id)
     except OutcomeMeasureNotFoundError as exc:
         raise NotFoundError("Outcome measure not found", {"measure_id": measure_id}) from exc
+    audit.log(
+        AuditAction.OUTCOME_MEASURE_DELETED,
+        user,
+        http_request,
+        ResourceType.OUTCOME_MEASURE,
+        measure_id,
+        patient_id=owner_id,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -119,10 +142,12 @@ def delete_outcome_measure(
 def create_outcome_measure(
     patient_id: str,
     request: CreateOutcomeMeasureRequest,
+    http_request: Request,
     user: User = Depends(require_baa_acceptance),
     service: OutcomeMeasureService = Depends(get_outcome_measure_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     appointments: AppointmentRepository = Depends(get_appointment_repository),
+    audit: AuditService = Depends(get_audit_service),
 ) -> OutcomeMeasureResponse:
     """Record a scored clinical instrument result for a patient.
 
@@ -135,7 +160,7 @@ def create_outcome_measure(
         sessions, appointments, request.session_id, request.appointment_id, patient_id, user.id
     )
     try:
-        return service.create(patient_id, request, user.id)
+        measure = service.create(patient_id, request, user.id)
     except OutcomeMeasureNotFoundError as exc:
         # Denied write to a patient the caller can't access. Surface as 404
         # (not 403) to avoid leaking patient existence — mirrors reads.
@@ -154,6 +179,15 @@ def create_outcome_measure(
         ) from exc
     except ValueError as exc:
         raise BadRequestError(str(exc), {}, code="INVALID_REQUEST") from exc
+    audit.log(
+        AuditAction.OUTCOME_MEASURE_RECORDED,
+        user,
+        http_request,
+        ResourceType.OUTCOME_MEASURE,
+        measure.id,
+        patient_id=measure.patient_id,
+    )
+    return measure
 
 
 @patient_outcome_measures_router.get(
@@ -162,10 +196,12 @@ def create_outcome_measure(
 )
 def list_outcome_measures(
     patient_id: str,
+    http_request: Request,
     instrument: str | None = Query(default=None, description="Filter by instrument code"),
     user: User = Depends(require_baa_acceptance),
     service: OutcomeMeasureService = Depends(get_outcome_measure_service),
     patient_repo: PatientRepository = Depends(get_patient_repository),
+    audit: AuditService = Depends(get_audit_service),
 ) -> OutcomeMeasureListResponse:
     """List outcome measures for a patient, ordered by administered_at ascending.
 
@@ -173,6 +209,7 @@ def list_outcome_measures(
     trend chart).  404 when the caller cannot see the patient, as the notes
     list does.
     """
-    visible_patient(patient_repo, patient_id, user.id, patient_not_found)
+    patient = visible_patient(patient_repo, patient_id, user.id, patient_not_found)
     measures = service.list_for_patient(patient_id, user.id, instrument=instrument)
+    audit.log_patient_action(AuditAction.OUTCOME_MEASURE_LISTED, user, http_request, patient)
     return OutcomeMeasureListResponse(data=measures, total=len(measures))
