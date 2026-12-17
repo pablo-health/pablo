@@ -36,7 +36,8 @@ from ..api_errors import BadRequestError, ConflictError, NotFoundError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..db import get_db_session
 from ..models import AuditAction, User
-from ..models.audit import VIA_LIST, ResourceType
+from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..services import AuditService, get_audit_service
 from ..waitlist.repository import WaitlistRepository
 from ..waitlist.schemas import (

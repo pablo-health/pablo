@@ -14,8 +14,12 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
-from app.models.audit import LIST_READ_IDS_PER_ROW, AuditAction, ResourceType
+from app.models.audit import AuditAction, ResourceType
+from app.models.audit_via import LIST_READ_IDS_PER_ROW
+from app.models.patient import Patient
 from app.repositories.audit import InMemoryAuditRepository
+from app.routes import tasks as tasks_routes
+from app.routes.patients import record_exported_files
 from app.services import recording_consent
 from app.services.audit_service import AuditService
 from app.settings import get_settings
@@ -258,3 +262,45 @@ def test_the_recording_refusal_writes_uncoalesced() -> None:
     recording_consent.RecordingConsentGate._audit_refusal(patient, MagicMock(), MagicMock(), audit)
 
     assert audit.log_patient_action.call_args.kwargs["coalesce"] is False
+
+
+def test_a_chart_opened_after_the_tasks_list_keeps_its_own_row(
+    audit: AuditService, repo: InMemoryAuditRepository, mock_user: User
+) -> None:
+    client = MagicMock(spec=Patient, id="p-1")
+    tasks_routes._log_views(audit, mock_user, MagicMock(), {"p-1": client})
+    audit.log_patient_action(AuditAction.PATIENT_VIEWED, mock_user, MagicMock(), client)
+
+    assert [(e.action, e.via) for e in repo._entries] == [
+        ("patient_listed", "list"),
+        ("patient_viewed", "record"),
+    ]
+
+
+def test_a_batch_leaves_a_write_without_via(
+    audit: AuditService, repo: InMemoryAuditRepository, mock_user: User
+) -> None:
+    with audit.batched(via="list"):
+        _read(audit, mock_user, AuditAction.PATIENT_VIEWED)
+        _read(audit, mock_user, AuditAction.PATIENT_UPDATED)
+
+    assert [(e.action, e.via) for e in repo._entries] == [
+        ("patient_viewed", "list"),
+        ("patient_updated", None),
+    ]
+
+
+def test_an_uncoalesced_row_cannot_join_a_batch(audit: AuditService, mock_user: User) -> None:
+    with pytest.raises(ValueError, match="can't join a batch"), audit.batched():
+        _read(audit, mock_user, AuditAction.PATIENT_CHARGES_VIEWED, coalesce=False)
+
+
+def test_an_export_after_the_charges_card_keeps_its_charges_row(
+    audit: AuditService, repo: InMemoryAuditRepository, mock_user: User
+) -> None:
+    patient = MagicMock(spec=Patient, id="p-1")
+    _read(audit, mock_user, AuditAction.PATIENT_CHARGES_VIEWED)
+    record_exported_files(audit, mock_user, MagicMock(), patient, {"charge_ids": ["c-1"]})
+
+    charges = [e for e in repo._entries if e.action == AuditAction.PATIENT_CHARGES_VIEWED.value]
+    assert [e.changes for e in charges] == [None, {"charge_ids": ["c-1"]}]

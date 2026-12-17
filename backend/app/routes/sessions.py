@@ -889,19 +889,18 @@ def list_sessions(
             list({s.patient_id for s, _stamp in deleted_pairs}), user.id
         )
         responses = []
-        for s, stamp in deleted_pairs:
-            patient = deleted_patients.get(s.patient_id)
-            responses.append(
-                SessionResponse.from_session(
-                    s,
-                    patient.display_name if patient else "Unknown",
-                    deleted_at=stamp,
-                    restore_deadline=stamp + timedelta(days=UNDO_WINDOW_DAYS),
+        with audit.batched():
+            for s, stamp in deleted_pairs:
+                patient = deleted_patients.get(s.patient_id)
+                responses.append(
+                    SessionResponse.from_session(
+                        s,
+                        patient.display_name if patient else "Unknown",
+                        deleted_at=stamp,
+                        restore_deadline=stamp + timedelta(days=UNDO_WINDOW_DAYS),
+                    )
                 )
-            )
-        audit.log_session_list(
-            user, request, "recently_deleted_sessions", [s for s, _ in deleted_pairs]
-        )
+                audit.log_session_action(AuditAction.SESSION_VIEWED, user, request, s, patient)
         return SessionListResponse(
             data=responses,
             total=len(responses),
@@ -928,9 +927,13 @@ def list_sessions(
                 _embed_note(notes.get(s.id)),
             )
         )
-    # Each item embeds its full SOAP note (see _embed_note), so the row names
-    # every session on the page.
-    audit.log_session_list(user, request, "session_list", sessions)
+    # Each item embeds its full note and transcript, so the page is a chart
+    # read: one row per session, until the list stops sending that content.
+    with audit.batched():
+        for s in sessions:
+            audit.log_session_action(
+                AuditAction.SESSION_VIEWED, user, request, s, patients.get(s.patient_id)
+            )
 
     return SessionListResponse(
         data=session_responses,

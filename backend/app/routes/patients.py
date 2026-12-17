@@ -31,7 +31,8 @@ from ..models import (
     UpdatePatientRequest,
     User,
 )
-from ..models.audit import VIA_LIST, VIA_SEARCH, ResourceType
+from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST, VIA_SEARCH
 from ..models.export import Practitioner
 from ..permissions.clinician_roles import (
     RATE_FIELDS,
@@ -416,17 +417,24 @@ def list_patients(
 
     shown = for_clients(user, [p.id for p in patients])
     responses = [_as_seen_by(p, shown[p.id]) for p in patients]
-    # The page carries diagnosis and contact details for every client on it,
-    # so the row names each one; a search is a deliberate lookup, kept apart.
-    audit.log_list_read(
-        AuditAction.PATIENT_LISTED,
-        user,
-        request,
-        screen="client_list",
-        via=VIA_SEARCH if search else VIA_LIST,
-        resource_type=ResourceType.PATIENT,
-        records=[(p.id, p.id) for p in patients],
-    )
+    # The page carries diagnosis and contact details for every client on it.
+    # A search is the deliberate lookup the access review checks: one row per client.
+    if search:
+        with audit.batched(via=VIA_SEARCH):
+            for p in patients:
+                audit.log_patient_action(
+                    AuditAction.PATIENT_LISTED, user, request, p, {"screen": "client_list"}
+                )
+    else:
+        audit.log_list_read(
+            AuditAction.PATIENT_LISTED,
+            user,
+            request,
+            screen="client_list",
+            via=VIA_LIST,
+            resource_type=ResourceType.PATIENT,
+            records=[(p.id, p.id) for p in patients],
+        )
 
     # Last query done and the response built: give the connection back
     # before serialization rather than holding it idle until teardown.

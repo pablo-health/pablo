@@ -457,14 +457,15 @@ class TestCalendar:
         _blocks(api, signed_in, _OWNER)
         with engine.begin() as conn:
             _scoped(conn, schema, _OWNER)
-            changes = conn.execute(
+            changes, via = conn.execute(
                 text(
-                    "SELECT changes FROM audit_logs WHERE action = 'practice_overview_viewed' "
+                    "SELECT changes, via FROM audit_logs WHERE action = 'practice_overview_viewed' "
                     "AND resource_id LIKE 'calendar:%' AND user_id = :u "
                     "ORDER BY timestamp DESC LIMIT 1"
                 ),
                 {"u": _OWNER},
-            ).scalar_one()
+            ).one()
+        assert via == "calendar"
         assert changes["named_patient_ids"] == sorted([world.clients["Yara"], world.clients["Vik"]])
 
 

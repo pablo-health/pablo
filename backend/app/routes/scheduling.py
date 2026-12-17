@@ -50,7 +50,8 @@ from ..models import (
     SessionResponse,
     User,
 )
-from ..models.audit import VIA_CALENDAR, ResourceType
+from ..models.audit import ResourceType
+from ..models.audit_via import VIA_CALENDAR
 from ..models.availability_rule_params import (
     AvailabilityRuleParamsError,
     validate_rule_params,

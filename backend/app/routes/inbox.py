@@ -34,7 +34,8 @@ from ..inbox.registry import InboxContext, InboxRegistry, get_inbox_registry
 from ..inbox.replies import handle_earlier
 from ..inbox.service import InboxService, UnknownInboxItemError
 from ..models import AuditAction, User
-from ..models.audit import VIA_LIST, ResourceType
+from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..models.inbox import (
     DISPOSITION_DISMISSED,
     DISPOSITION_RESTORED,

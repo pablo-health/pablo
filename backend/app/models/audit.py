@@ -670,12 +670,11 @@ class AuditAction(StrEnum):
     HOMEWORK_EDITED = "homework_edited"
     HOMEWORK_MARKED = "homework_marked"
 
-    # The waitlist. VIEWED is a clinician reading their list (one row per
-    # client on it) or one client's place on it; the others are changes to
-    # one entry, or to the order. Payloads carry ids, the operation and the
-    # names of the fields that changed, never the days or times wanted.
+    # The waitlist. LISTED is the list screen, one row per load; VIEWED is
+    # one client's place on it; the others are changes to one entry, or to
+    # the order. Payloads carry ids, the operation and the names of the
+    # fields that changed, never the days or times wanted.
     WAITLIST_VIEWED = "waitlist_viewed"
-    # The waitlist screen, one row per load naming the entries it showed.
     WAITLIST_LISTED = "waitlist_listed"
     WAITLIST_ENTRY_ADDED = "waitlist_entry_added"
     WAITLIST_ENTRY_UPDATED = "waitlist_entry_updated"
@@ -917,18 +916,6 @@ ACTOR_TYPES: tuple[str, ...] = (
 # components without dragging values through here. Consumers treat it as an
 # opaque label for filtering. Dotted, stable, and never PHI.
 ACTOR_COMPONENT_MAX_LENGTH = 64
-
-# How a read reached its records, set by the server, never by the caller:
-# one record opened, a list or search screen, the calendar, a briefing.
-# NULL on writes, and on every row written before the column existed.
-VIA_RECORD = "record"
-VIA_LIST = "list"
-VIA_SEARCH = "search"
-VIA_CALENDAR = "calendar"
-VIA_BRIEFING = "briefing"
-VIAS: tuple[str, ...] = (VIA_RECORD, VIA_LIST, VIA_SEARCH, VIA_CALENDAR, VIA_BRIEFING)
-# Ids in one list row: above every page a list serves, so a list is one row.
-LIST_READ_IDS_PER_ROW = 500
 
 
 @dataclass(frozen=True)

@@ -58,7 +58,8 @@ from ..auth.route_access import subscription_exempt
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..away.service import AwayAcknowledger, get_away_acknowledger
 from ..models import AuditAction, User
-from ..models.audit import VIA_LIST, ResourceType
+from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..models.refill_request import REFILL_STATUS_REQUESTED, RefillRequest
 from ..models.refill_request_api import (
     CreateRefillRequest,

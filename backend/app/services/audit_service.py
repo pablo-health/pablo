@@ -13,16 +13,13 @@ from ..models.audit import (
     ACTOR_TYPE_CLINICIAN,
     ACTOR_TYPE_PATIENT,
     ACTOR_TYPE_SYSTEM,
-    LIST_READ_IDS_PER_ROW,
     PHI_FIELD_NAMES,
-    VIA_LIST,
-    VIA_RECORD,
-    VIAS,
     AuditAction,
     AuditCursor,
     AuditLogEntry,
     ResourceType,
 )
+from ..models.audit_via import LIST_READ_IDS_PER_ROW, VIA_LIST, stored_via
 from ..repositories.audit import AuditRepository, InMemoryAuditRepository
 from ..request_context import extract_request_context
 from .audit_coalesce import (
@@ -67,10 +64,9 @@ class AuditService:
 
     def __init__(self, repo: AuditRepository) -> None:
         self._repo = repo
-        # Entries collected by :meth:`batched`, each with whether it may
-        # coalesce; None outside a batch.
-        self._batch: list[tuple[AuditLogEntry, bool]] | None = None
-        # How the records were reached, for entries logged inside a batch.
+        # Entries collected by :meth:`batched`; None outside a batch.
+        self._batch: list[AuditLogEntry] | None = None
+        # How the records were reached, for reads logged inside a batch.
         self._via: str | None = None
 
     @contextmanager
@@ -78,7 +74,8 @@ class AuditService:
         """Persist every entry logged inside the block together, on exit.
 
         ``via`` says how the records were reached (``VIAS``); it is stamped
-        on every entry inside the block that does not name its own.
+        on every read inside the block that does not name its own. Writes
+        keep NULL. An uncoalesced row can't join a batch.
 
         For a list view that audits one read per row this turns N Redis
         round-trips, N INSERT flushes and N mirror writes into one of each.
@@ -173,7 +170,7 @@ class AuditService:
             logger.warning("Audit coalesce check failed; writing row (fail-open)", exc_info=True)
             return False
 
-    def _duplicates_in(self, entries: list[tuple[AuditLogEntry, bool]]) -> list[bool]:
+    def _duplicates_in(self, entries: list[AuditLogEntry]) -> list[bool]:
         """The batch form of :meth:`_should_skip_duplicate`: one flag per entry.
 
         Every coalescable entry's ``SET NX`` goes to Redis in one pipeline,
@@ -185,8 +182,8 @@ class AuditService:
         skip = [False] * len(entries)
         gated = [
             (i, gate)
-            for i, (entry, coalesce) in enumerate(entries)
-            if coalesce and (gate := self._coalesce_gate(entry)) is not None
+            for i, entry in enumerate(entries)
+            if (gate := self._coalesce_gate(entry)) is not None
         ]
         if not gated:
             return skip
@@ -208,12 +205,6 @@ class AuditService:
 
     @staticmethod
     def _prepare(entry: AuditLogEntry) -> None:
-        if entry.via is None and entry.action.endswith(("_viewed", "_viewed_restricted")):
-            # A read that names no other path is a read of the one record.
-            entry.via = VIA_RECORD
-        if entry.via is not None and entry.via not in VIAS:
-            msg = f"unknown audit via {entry.via!r}"
-            raise ValueError(msg)
         if entry.changes is not None:
             _assert_changes_phi_free(entry.changes)
         if entry.actor_component is not None:
@@ -225,11 +216,13 @@ class AuditService:
             entry.actor_component = entry.actor_component[:ACTOR_COMPONENT_MAX_LENGTH]
 
     def _persist(self, entry: AuditLogEntry, *, coalesce: bool = True) -> None:
-        if entry.via is None:
-            entry.via = self._via
+        entry.via = stored_via(entry.action, entry.via, self._via)
         self._prepare(entry)
         if self._batch is not None:
-            self._batch.append((entry, coalesce))
+            if not coalesce:
+                msg = f"{entry.action} is written uncoalesced, so it can't join a batch"
+                raise ValueError(msg)
+            self._batch.append(entry)
             return
         if coalesce and self._should_skip_duplicate(entry):
             return
@@ -245,9 +238,9 @@ class AuditService:
             raise
         self._mirror([entry])
 
-    def _persist_many(self, entries: list[tuple[AuditLogEntry, bool]]) -> None:
+    def _persist_many(self, entries: list[AuditLogEntry]) -> None:
         skip = self._duplicates_in(entries)
-        kept = [e for (e, _c), s in zip(entries, skip, strict=True) if not s]
+        kept = [e for e, s in zip(entries, skip, strict=True) if not s]
         if not kept:
             return
         try:

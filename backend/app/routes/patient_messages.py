@@ -128,7 +128,8 @@ from ..models import (
     ThreadExportResponse,
     User,
 )
-from ..models.audit import VIA_LIST, ResourceType
+from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..models.patient_message import (
     SENDER_CLINICIAN,
     SENDER_PATIENT,

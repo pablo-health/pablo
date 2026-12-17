@@ -236,7 +236,7 @@ class TestSessionsListAuditBehavior:
         pg_session.expire_all()
         rows = (
             pg_session.execute(
-                text("SELECT action, resource_type, resource_id FROM practice.audit_logs")
+                text("SELECT action, resource_type, resource_id, via FROM practice.audit_logs")
             )
             .mappings()
             .all()
@@ -246,3 +246,4 @@ class TestSessionsListAuditBehavior:
         assert row["action"] == "session_viewed"
         assert row["resource_type"] == "session"
         assert row["resource_id"] == session.id
+        assert row["via"] == "record"

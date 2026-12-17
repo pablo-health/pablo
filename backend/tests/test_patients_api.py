@@ -108,14 +108,22 @@ def test_list_patients_audits_one_row_naming_every_patient(
     assert not [e for e in entries if e.action == AuditAction.PATIENT_VIEWED.value]
 
 
-def test_search_is_recorded_as_a_search(
+def test_a_search_writes_one_row_per_client_it_found(
     client: TestClient,
     sample_patient_data: dict[str, Any],
     mock_audit_service: AuditService,
 ) -> None:
-    first = client.post("/api/patients", json=sample_patient_data).json()["id"]
+    """A search is the lookup the access review checks, so each client found
+    keeps a row of their own, with their id on it."""
+    found = sorted(
+        client.post(
+            "/api/patients", json={**sample_patient_data, "first_name": n, "last_name": "Smith"}
+        ).json()["id"]
+        for n in ("Avery", "Blake", "Casey")
+    )
+    client.post("/api/patients", json={**sample_patient_data, "last_name": "Jones"})
 
-    response = client.get("/api/patients", params={"search": "Jo"})
+    response = client.get("/api/patients", params={"search": "Smith"})
     assert response.status_code == status.HTTP_200_OK
 
     listed = [
@@ -123,9 +131,38 @@ def test_search_is_recorded_as_a_search(
         for e in audited_entries(mock_audit_service)
         if e.action == AuditAction.PATIENT_LISTED.value
     ]
-    assert [(e.via, e.changes["patient_ids"]) for e in listed] == [("search", [first])]
-    # The one client every record belongs to, so it is found on that client too.
-    assert listed[0].patient_id == first
+    assert sorted((e.patient_id, e.resource_id, e.via) for e in listed) == [
+        (p, p, "search") for p in found
+    ]
+    assert {e.changes["screen"] for e in listed} == {"client_list"}
+
+
+def test_the_recently_deleted_list_writes_one_row_naming_every_client(
+    client: TestClient,
+    sample_patient_data: dict[str, Any],
+    mock_audit_service: AuditService,
+) -> None:
+    ids = [
+        client.post("/api/patients", json={**sample_patient_data, "last_name": n}).json()["id"]
+        for n in ("Avery", "Blake")
+    ]
+    for patient_id in ids:
+        client.request(
+            "DELETE",
+            f"/api/patients/{patient_id}",
+            json={"acknowledged_retention_obligation": True},
+        )
+
+    assert client.get("/api/patients?include_deleted=recent").status_code == status.HTTP_200_OK
+
+    entries = audited_entries(mock_audit_service)
+    listed = [e for e in entries if e.action == AuditAction.PATIENT_LISTED.value]
+    assert [(e.via, e.changes) for e in listed] == [
+        (
+            "list",
+            {"screen": "recently_deleted_clients", "count": 2, "patient_ids": sorted(ids)},
+        )
+    ]
 
 
 def test_get_patient_by_id_success(client: TestClient, sample_patient_data: dict[str, Any]) -> None:

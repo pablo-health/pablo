@@ -210,10 +210,10 @@ class TestSessionRouteAccessControl:
 
 
 class TestSessionListAudit:
-    """The session list embeds full SOAP content per item, so one row names
-    every session it returns, and none reads as a session opened."""
+    """Each item carries its full note and transcript, so the list is a chart
+    read: one ``session_viewed`` per session, via record."""
 
-    def test_list_writes_one_row_naming_every_session(
+    def test_list_writes_a_chart_read_per_session(
         self,
         client: TestClient,
         mock_session_repo: InMemoryTherapySessionRepository,
@@ -227,11 +227,35 @@ class TestSessionListAudit:
         assert resp.status_code == 200
 
         entries = audited_entries(mock_audit_service)
-        listed = [e for e in entries if e.action == AuditAction.SESSION_LISTED.value]
-        assert [(e.via, e.changes["screen"], set(e.changes["ids"])) for e in listed] == [
-            ("list", "session_list", {first.id, second.id})
-        ]
-        assert not [e for e in entries if e.action == AuditAction.SESSION_VIEWED.value]
+        viewed = {
+            (e.resource_id, e.via) for e in entries if e.action == AuditAction.SESSION_VIEWED.value
+        }
+        assert viewed == {(first.id, "record"), (second.id, "record")}
+        assert not [e for e in entries if e.action == AuditAction.SESSION_LISTED.value]
+
+    def test_recently_deleted_list_writes_a_chart_read_per_session(
+        self,
+        client: TestClient,
+        mock_repo: InMemoryPatientRepository,
+        mock_session_repo: InMemoryTherapySessionRepository,
+        mock_audit_service: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _patient, first = _seed_patient_session(mock_repo, mock_session_repo, mock_user_id)
+        _other, second = _seed_patient_session(mock_repo, mock_session_repo, mock_user_id)
+        mock_session_repo.delete(first.id, mock_user_id)
+        mock_session_repo.delete(second.id, mock_user_id)
+
+        resp = client.get("/api/sessions?include_deleted=recent")
+        assert resp.status_code == 200
+        assert len(resp.json()["data"]) == 2
+
+        viewed = {
+            (e.resource_id, e.via)
+            for e in audited_entries(mock_audit_service)
+            if e.action == AuditAction.SESSION_VIEWED.value
+        }
+        assert viewed == {(first.id, "record"), (second.id, "record")}
 
 
 class TestTodaySessionsAudit:
