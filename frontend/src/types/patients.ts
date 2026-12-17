@@ -57,6 +57,8 @@ export interface PatientResponse {
   sliding_scale_note?: string | null
   /** True when the client pays without insurance; null when never answered. */
   pays_without_insurance?: boolean | null
+  /** Whether a plan is on file; on the detail read only, `null` or absent when unknown. */
+  has_active_coverage?: boolean | null
   /** What the caller's role on this client lets them do; on the detail read only. */
   abilities?: PatientAbility[]
 }

@@ -54,11 +54,15 @@ from ..repositories import (
     get_notes_repository as _notes_repo_factory,
 )
 from ..repositories import (
+    get_patient_coverage_repository as _coverage_repo_factory,
+)
+from ..repositories import (
     get_patient_repository as _patient_repo_factory,
 )
 from ..repositories import (
     get_session_repository as _session_repo_factory,
 )
+from ..repositories.coverage import PatientCoverageRepository
 from ..services import AuditService, ExportService, PatientDocumentsService, get_audit_service
 from ..services.export_archive import practitioner_from
 from ..services.export_billing import BillingRecordSource
@@ -435,6 +439,7 @@ def get_patient(
     request: Request,
     user: User = Depends(require_baa_acceptance),
     repo: PatientRepository = Depends(get_patient_repository),
+    coverage: PatientCoverageRepository = Depends(_coverage_repo_factory),
     audit: AuditService = Depends(get_audit_service),
 ) -> PatientResponse:
     """
@@ -454,6 +459,8 @@ def get_patient(
     permissions = for_client(user, patient.id)
     response = _as_seen_by(patient, permissions)
     response.abilities = [a.value for a in permissions.abilities()]
+    # The chart asks for coverage only when there is some; a 404 there is not an error.
+    response.has_active_coverage = coverage.get_active(patient.id) is not None
     return response
 
 

@@ -171,6 +171,8 @@ class PatientResponse(BaseModel):
     sliding_scale_note: str | None = None
     superbill_includes_diagnosis: bool = False
     pays_without_insurance: bool | None = None
+    # Set on the single-client read only: whether GET .../coverage would find a plan.
+    has_active_coverage: bool | None = None
     session_count: int
     last_session_date: datetime | None = None
     next_session_date: datetime | None = None
