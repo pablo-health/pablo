@@ -388,7 +388,7 @@ class TestDrafting:
 
 
 class _Gateway:
-    """A drafter that commits the request on entry, as the model gateway does, then runs *meanwhile*."""
+    """A drafter that commits the request on entry, as the model gateway does, then *meanwhile*."""
 
     def __init__(self, meanwhile: Callable[[], None]) -> None:
         self.meanwhile = meanwhile
