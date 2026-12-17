@@ -224,6 +224,7 @@ def test_a_practice_admin_reads_a_payer_profile_and_it_holds_payer_counts_only(
     assert set(body) == {
         "payer_id",
         "answered",
+        "responses",
         "service_types",
         "carveouts",
         "pass_checks",
