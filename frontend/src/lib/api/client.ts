@@ -427,17 +427,17 @@ export function buildApiUrl(endpoint: string): string {
 }
 
 /**
- * The `X-Client-Build` header naming the commit this bundle was built from, or
- * nothing when the build did not record one (a local `next dev`, a build made
- * outside CI). It lets a failed request be matched to the build the person was
- * actually running. The API never requires it.
- *
- * Read on each call rather than once at import: Next inlines the literal
- * `process.env.NEXT_PUBLIC_…` reference at build time either way, and reading it
- * late is what lets a test set it.
+ * The commit this bundle was built from, or undefined when the build recorded
+ * none (`next dev`, a build outside CI). Read per call so a test can set it;
+ * Next inlines the literal `process.env.NEXT_PUBLIC_…` reference either way.
  */
+export function clientBuild(): string | undefined {
+  return process.env.NEXT_PUBLIC_CLIENT_BUILD || undefined
+}
+
+/** `X-Client-Build`, so a failed request maps to the build that sent it. Optional to the API. */
 function clientBuildHeader(): Record<string, string> {
-  const build = process.env.NEXT_PUBLIC_CLIENT_BUILD
+  const build = clientBuild()
   return build ? { "X-Client-Build": build } : {}
 }
 
