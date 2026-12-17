@@ -23,7 +23,7 @@ beforeEach(() => {
 })
 
 describe("portal modules", () => {
-  it("registers forms, then messaging, then appointments, then homework, then refills", async () => {
+  it("registers forms, then messaging, then appointments, then homework, then refills, then estimates", async () => {
     await import("../modules")
     const { getPortalSlots } = await import("../slots")
 
@@ -33,6 +33,7 @@ describe("portal modules", () => {
       "appointments",
       "homework",
       "refills",
+      "estimates",
     ])
   })
 
@@ -53,6 +54,7 @@ describe("portal modules", () => {
       ["appointments", "appointments"],
       ["homework", "homework"],
       ["refills", "refills"],
+      ["estimates", undefined],
     ])
   })
 
@@ -80,6 +82,7 @@ describe("portal modules", () => {
         "appointments",
         "homework",
         "refills",
+        "estimates",
         "extra",
       ])
       expect(slots[0].label).toBe("Forms")
