@@ -12,6 +12,7 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { EstimateSection } from "../EstimateSection"
+import { ApiError } from "@/lib/api/client"
 import * as estimatesApi from "@/lib/api/goodFaithEstimates"
 import type { GoodFaithEstimate } from "@/types/goodFaithEstimates"
 
@@ -281,6 +282,91 @@ describe("EstimateSection", () => {
     expect(order(estimatesApi.updateEstimate)).toBeLessThan(order(estimatesApi.issueEstimate))
   })
 
+  it("says which practice details to add when Issue is refused for them", async () => {
+    vi.mocked(estimatesApi.issueEstimate).mockRejectedValue(
+      new ApiError(
+        "UNKNOWN_ERROR",
+        "The estimate is missing required information.",
+        {
+          message: "The estimate is missing required information.",
+          missing: ["provider.npi", "provider.tax_id"],
+        },
+        422,
+      ),
+    )
+    store = [estimate({}), REISSUE]
+    renderSection()
+
+    await userEvent.click(await screen.findByRole("button", { name: "Draft new estimate" }))
+    const dialog = await screen.findByRole("dialog")
+    await userEvent.click(within(dialog).getByRole("button", { name: "Issue" }))
+
+    const alert = await within(dialog).findByRole("alert")
+    expect(alert).toHaveTextContent("Add the practice’s NPI and tax ID in billing settings, then issue.")
+    expect(within(alert).getByRole("link", { name: "Open billing settings" })).toHaveAttribute(
+      "href",
+      "/dashboard/billing/setup/identity",
+    )
+  })
+
+  it("shows the server's words for any other refusal", async () => {
+    vi.mocked(estimatesApi.issueEstimate).mockRejectedValue(
+      new ApiError(
+        "UNKNOWN_ERROR",
+        "This client has no clinician to name on the estimate.",
+        { message: "This client has no clinician to name on the estimate.", missing: ["provider.clinician"] },
+        422,
+      ),
+    )
+    store = [estimate({}), REISSUE]
+    renderSection()
+
+    await userEvent.click(await screen.findByRole("button", { name: "Draft new estimate" }))
+    const dialog = await screen.findByRole("dialog")
+    await userEvent.click(within(dialog).getByRole("button", { name: "Issue" }))
+
+    const alert = await within(dialog).findByRole("alert")
+    expect(alert).toHaveTextContent("This client has no clinician to name on the estimate.")
+    expect(within(alert).queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("closes once issued even when reading it back fails, and keeps the PDF", async () => {
+    store = [estimate({}), REISSUE]
+    renderSection()
+    await userEvent.click(await screen.findByRole("button", { name: "Draft new estimate" }))
+    const dialog = await screen.findByRole("dialog")
+    vi.mocked(estimatesApi.getEstimate).mockRejectedValue(new Error("network"))
+    await userEvent.click(within(dialog).getByRole("button", { name: "Issue" }))
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    expect(saveFile).toHaveBeenCalledWith(PDF.blob, PDF.filename)
+    await waitFor(() =>
+      expect(screen.getByTestId("estimate-delivery")).toHaveTextContent("Sent to portal, Dec 10"),
+    )
+    expect(estimatesApi.issueEstimate).toHaveBeenCalledTimes(1)
+  })
+
+  it("offers the re-issue over a scheduled draft due sooner", async () => {
+    const sooner = {
+      ...REISSUE,
+      id: "e9",
+      trigger: "scheduled",
+      reissue_reason: null,
+      due_by: "2026-12-02",
+      supersedes_id: null,
+      line_items: [{ ...REISSUE.line_items[0], quantity: 52 }],
+    }
+    store = [estimate({}), sooner, REISSUE]
+    renderSection()
+
+    expect(await screen.findByTestId("estimate-due")).toHaveTextContent(
+      "How often sessions happen changed. New estimate due Dec 4.",
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Draft new estimate" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByLabelText("Count")).toHaveValue("104")
+  })
+
   it("keeps Void in the More menu, not beside Issue", async () => {
     store = [estimate({}), REISSUE]
     renderSection()
@@ -300,6 +386,7 @@ describe("EstimateSection", () => {
       estimate({ id: "e3", issued_at: "2026-12-09T15:00:00Z" }),
       estimate({ id: "e1", status: "superseded", delivered_via: "clinician" }),
       estimate({ id: "e0", status: "void", issued_at: null, delivered_via: null }),
+      { ...REISSUE, supersedes_id: "e3" },
     ]
     renderSection()
 

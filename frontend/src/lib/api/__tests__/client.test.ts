@@ -555,6 +555,41 @@ describe("file downloads", () => {
     expect(file.filename).toBe("patient_p1_export_2026-09-26.pdf")
     expect(await file.blob.text()).toBe("%PDF-1.4")
   })
+
+  function refusal(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    })
+  }
+
+  it("keeps a refusal's message and carries its other fields on details", async () => {
+    const client = await freshClient()
+    const detail = {
+      message: "The estimate is missing required information.",
+      missing: ["provider.npi", "provider.tax_id"],
+    }
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(refusal(422, { detail })))
+
+    await expect(client.postFile("/api/x/issue", {})).rejects.toMatchObject({
+      status: 422,
+      message: "The estimate is missing required information.",
+      details: { missing: ["provider.npi", "provider.tax_id"] },
+    })
+  })
+
+  it("keeps the words of a bare-detail refusal", async () => {
+    const client = await freshClient()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(refusal(409, { detail: "Only a draft can be issued." })),
+    )
+
+    await expect(client.postFile("/api/x/issue", {})).rejects.toMatchObject({
+      status: 409,
+      message: "Only a draft can be issued.",
+    })
+  })
 })
 
 /**

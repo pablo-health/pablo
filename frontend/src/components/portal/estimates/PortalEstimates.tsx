@@ -13,7 +13,7 @@
 import { useState, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
-import { periodLabel, shortDate } from "@/components/payments/estimateDisplay"
+import { newestFirst, periodLabel, shortDate } from "@/components/payments/estimateDisplay"
 import {
   acknowledgeMyEstimate,
   downloadMyEstimate,
@@ -32,9 +32,6 @@ function useMyEstimates(sessionToken: string) {
     queryFn: () => listMyEstimates(sessionToken),
   })
 }
-
-const newestFirst = (a: GoodFaithEstimate, b: GoodFaithEstimate) =>
-  (b.issued_at ?? b.created_at).localeCompare(a.issued_at ?? a.created_at)
 
 function EstimateRow({ sessionToken, estimate }: { sessionToken: string; estimate: GoodFaithEstimate }) {
   const queryClient = useQueryClient()

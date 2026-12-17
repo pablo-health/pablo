@@ -20,7 +20,7 @@ export function periodLabel(estimate: GoodFaithEstimate): string {
   return `${formatCivilDate(estimate.period_start, medium, "en-US")} – ${formatCivilDate(estimate.period_end, medium, "en-US")}`
 }
 
-const newestFirst = (a: GoodFaithEstimate, b: GoodFaithEstimate) =>
+export const newestFirst = (a: GoodFaithEstimate, b: GoodFaithEstimate) =>
   (b.issued_at ?? b.created_at).localeCompare(a.issued_at ?? a.created_at)
 
 /** The estimate in force: the newest issued one. */
@@ -84,4 +84,20 @@ export function dueLine(draft: GoodFaithEstimate, people: PeopleWords): string {
 export function billedShare(estimate: GoodFaithEstimate): number {
   if (!estimate.total_cents || estimate.billed_cents === null) return 0
   return Math.min(1, estimate.billed_cents / estimate.total_cents)
+}
+
+const PROVIDER_FIELDS: Record<string, string> = {
+  "provider.name": "legal name",
+  "provider.npi": "NPI",
+  "provider.tax_id": "tax ID",
+}
+
+/** What to add before Issue goes through, from a refusal's `missing` list; null when none is a practice detail. */
+export function missingDetailsLine(missing: unknown): string | null {
+  if (!Array.isArray(missing)) return null
+  const fields = Object.keys(PROVIDER_FIELDS)
+    .filter((key) => missing.includes(key))
+    .map((key) => PROVIDER_FIELDS[key])
+  if (fields.length === 0) return null
+  return `Add the practice’s ${new Intl.ListFormat("en", { type: "conjunction" }).format(fields)} in billing settings, then issue.`
 }

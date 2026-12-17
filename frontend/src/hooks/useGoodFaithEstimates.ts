@@ -51,14 +51,15 @@ export function useUpdateEstimate() {
 /**
  * Issue a draft. The route sends the PDF either way; it is saved only when
  * the estimate was not sent to the client's portal, so the clinician has it
- * to hand over.
+ * to hand over. If the read-back fails the estimate is still issued, so the
+ * PDF is saved rather than lost, and the mutation succeeds.
  */
 export function useIssueEstimate() {
-  return useAuthMutation<GoodFaithEstimate, { patientId: string; estimateId: string }>({
+  return useAuthMutation<GoodFaithEstimate | null, { patientId: string; estimateId: string }>({
     mutationFn: async ({ patientId, estimateId }) => {
       const file = await issueEstimate(patientId, estimateId)
-      const issued = await getEstimate(patientId, estimateId)
-      if (issued.delivered_via !== "portal") {
+      const issued = await getEstimate(patientId, estimateId).catch(() => null)
+      if (issued?.delivered_via !== "portal") {
         saveFile(file.blob, file.filename ?? "good-faith-estimate.pdf")
       }
       return issued

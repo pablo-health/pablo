@@ -9,7 +9,9 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import { MoreHorizontal, Plus, Trash2 } from "lucide-react"
+import { BILLING_PROFILE_SETTINGS_PATH } from "@/components/settings/paths"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -24,8 +26,10 @@ import { Label } from "@/components/ui/label"
 import { useIssueEstimate, useUpdateEstimate, useVoidEstimate } from "@/hooks/useGoodFaithEstimates"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { usePortalSettings } from "@/hooks/usePortalSettings"
+import { ApiError } from "@/lib/api/client"
 import { centsToDollars, dollarsToCents, formatCents } from "@/lib/money"
 import type { EstimateDraftChange, GoodFaithEstimate } from "@/types/goodFaithEstimates"
+import { missingDetailsLine } from "./estimateDisplay"
 
 interface LineForm {
   description: string
@@ -83,6 +87,11 @@ function errorText(error: unknown): string | null {
   return error instanceof Error && error.message ? error.message : "That did not save. Try again."
 }
 
+/** The practice details a refused Issue named, as one line; null for any other failure. */
+function missingDetails(error: unknown): string | null {
+  return error instanceof ApiError ? missingDetailsLine(error.details?.missing) : null
+}
+
 interface EstimateEditorProps {
   patientId: string
   estimate: GoodFaithEstimate
@@ -102,7 +111,9 @@ export function EstimateEditor({ patientId, estimate, onClose }: EstimateEditorP
   const total = totalOf(change)
   const edited = JSON.stringify(change) !== JSON.stringify(changeFrom(formFrom(estimate)))
   const busy = update.isPending || issue.isPending || voidDraft.isPending
-  const error = errorText(update.error ?? issue.error ?? voidDraft.error)
+  const failure = update.error ?? issue.error ?? voidDraft.error
+  const missing = missingDetails(failure)
+  const error = missing ?? errorText(failure)
 
   const setLine = (index: number, patch: Partial<LineForm>) =>
     setForm((current) => ({
@@ -245,6 +256,14 @@ export function EstimateEditor({ patientId, estimate, onClose }: EstimateEditorP
           {error && (
             <p role="alert" className="text-sm text-red-600">
               {error}
+              {missing && (
+                <>
+                  {" "}
+                  <Link href={BILLING_PROFILE_SETTINGS_PATH} className="underline">
+                    Open billing settings
+                  </Link>
+                </>
+              )}
             </p>
           )}
         </div>
