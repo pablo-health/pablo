@@ -26,11 +26,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
+
 from ..db import create_standalone_session
 from ..db.platform_models import PracticeDomainRow
 from ..portal.booking_button import booking_button_url
 from ..portal.hosted import hosted_portal_host, hosted_practice_id, practice_slug
 from ..portal.practice_hosts import HostAnswerCache, active_primary_portal_host
+from ..practice_hold import is_held
 from .store import PracticeSiteStore
 
 if TYPE_CHECKING:
@@ -56,7 +59,7 @@ class SiteHost:
 
 
 def resolve_site_host(session: Session, host: str) -> SiteHost | None:
-    """The website *host* serves, or ``None`` when it serves none.
+    """The website *host* serves, or ``None`` when it serves none or its practice is on hold.
 
     *host* is already normalized (:func:`app.portal.practice_hosts.normalize_request_host`).
     """
@@ -68,7 +71,7 @@ def resolve_site_host(session: Session, host: str) -> SiteHost | None:
         practice_id: str | None = row.practice_id
     else:
         practice_id = hosted_practice_id(session, host, "site")
-    if practice_id is None:
+    if practice_id is None or session.scalar(select(is_held(practice_id))):
         return None
     store = PracticeSiteStore(session)
     site = store.get(practice_id)

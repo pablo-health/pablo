@@ -627,3 +627,60 @@ describe.each(["nested", "flat"] as const)("dashboard MFA step-up (%s envelope)"
     expect(assignSpy).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * A hold placed while a page is open: whatever request meets it sends the
+ * member to the notice, once.
+ */
+describe("practice on hold", () => {
+  function onHold(): Response {
+    return new Response(
+      JSON.stringify({ error: { code: "PRACTICE_ON_HOLD", message: "Paused.", details: {} } }),
+      { status: 403, headers: { "content-type": "application/json" } },
+    )
+  }
+
+  function standOn(pathname: string) {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      writable: true,
+      value: { assign: assignSpy, href: `http://test${pathname}`, pathname },
+    })
+  }
+
+  it("sends the member to the notice once, whatever the method", async () => {
+    standOn("/onboarding/profile")
+    const client = await freshClient()
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => onHold()))
+
+    const results = await Promise.allSettled([
+      client.get("/api/users/me/preferences"),
+      client.post("/api/patients", {}),
+    ])
+
+    expect(results.every((r) => r.status === "rejected")).toBe(true)
+    expect(assignSpy).toHaveBeenCalledTimes(1)
+    expect(assignSpy).toHaveBeenCalledWith("/on-hold")
+    expect(signOut).not.toHaveBeenCalled()
+  })
+
+  it("stays put on the notice itself", async () => {
+    standOn("/on-hold")
+    const client = await freshClient()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(onHold()))
+
+    await expect(client.get("/api/x")).rejects.toMatchObject({ code: "PRACTICE_ON_HOLD" })
+    expect(assignSpy).not.toHaveBeenCalled()
+  })
+
+  it("does not redirect when the caller supplied its own token", async () => {
+    standOn("/dashboard")
+    const client = await freshClient()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(onHold()))
+
+    await expect(client.get("/api/x", "caller-token")).rejects.toMatchObject({
+      code: "PRACTICE_ON_HOLD",
+    })
+    expect(assignSpy).not.toHaveBeenCalled()
+  })
+})

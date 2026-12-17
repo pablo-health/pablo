@@ -129,6 +129,8 @@ ENGINE_HEADINGS: dict[str, str] = {
     "emergency_contact": "Emergency contact",
     "guardian": "Parent or guardian",
     "instructions": "Instructions",
+    "payment_method": "Insurance or self-pay",
+    "good_faith_estimate": "Good Faith Estimate",
 }
 
 #: Where an answer came from, spelled out. A blank provenance prints
@@ -192,7 +194,7 @@ class ExportSignature:
 
     document_title: str | None
     document_version: int | None
-    document_version_id: str
+    document_version_id: str | None
     document_digest: str
     signer_role: str
     signer_typed_name: str
@@ -273,13 +275,10 @@ class IntakeExport:
 
 
 def answer_lines(config: ItemConfig | None, value: Mapping[str, object] | None) -> list[str]:
-    """What one stored answer says, a line at a time.
+    """What one stored answer says, a line at a time; empty when nothing is stored.
 
-    Empty when there is nothing stored. An item whose configuration no
-    longer parses still prints what was saved against it, field by field, in
-    key order: the question cannot be read back the way it was asked, and
-    losing the answer as well would turn a broken question into a missing
-    one.
+    An item whose configuration no longer parses still prints its saved fields in key
+    order, so a broken question does not become a missing answer too.
     """
     if not value:
         return []
@@ -289,17 +288,17 @@ def answer_lines(config: ItemConfig | None, value: Mapping[str, object] | None) 
 
 
 def _lines_for(config: ItemConfig, value: Mapping[str, object]) -> list[str]:
-    """Dispatch on the parsed question, with one reader per shape.
-
-    The types with no reader of their own are the ones whose answer is a
-    paragraph — what brings you in, a written answer, a contact block — and
-    they share the last two branches rather than repeating one apiece.
-    """
+    """Dispatch on the parsed question; a paragraph answer with no reader shares the last two."""
     reader = _READERS.get(type(config))
     if reader is not None:
         return reader(config, value)
     if config.item_type == "demographics":
         return _demographics_lines(value)
+    if config.item_type == "payment_method":
+        chosen = {"insurance": "Insurance.", "self_pay": "Paying for themselves."}
+        return [chosen.get(str(value.get("key")), "Not answered.")]
+    if config.item_type == "good_faith_estimate":
+        return ["Signed."] if value.get("signed") is True else []
     text = value.get("text")
     if isinstance(text, str):
         return text.splitlines() or [text]
@@ -307,11 +306,7 @@ def _lines_for(config: ItemConfig, value: Mapping[str, object]) -> list[str]:
 
 
 def _demographics_lines(value: Mapping[str, object]) -> list[str]:
-    """What the patient said about the name and date of birth on record.
-
-    An attestation rather than an edit, so it reads as one: what they
-    confirmed, what they flagged, and anything they wrote about it.
-    """
+    """What the patient confirmed, flagged or wrote about the name and date of birth on record."""
     lines = [
         f"Name on record: {_confirmation(value.get('name_confirmed'))}",
         f"Date of birth on record: {_confirmation(value.get('dob_confirmed'))}",
@@ -755,7 +750,8 @@ def _signature(signature: ExportSignature, zone: tzinfo) -> list[str]:
         parts += _entry("Browser", signature.user_agent)
     if signature.session_id:
         parts += _entry("Session", signature.session_id, mono=True)
-    parts += _entry("Document version", signature.document_version_id, mono=True)
+    if signature.document_version_id:
+        parts += _entry("Document version", signature.document_version_id, mono=True)
     parts += _entry("Document digest", signature.document_digest, mono=True)
     parts += _entry("Evidence digest", signature.evidence_digest, mono=True)
     parts += ["</dl>", "</div>"]
