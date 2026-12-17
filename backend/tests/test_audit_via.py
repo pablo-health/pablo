@@ -101,6 +101,25 @@ def test_a_chart_opened_after_the_list_keeps_its_own_row(
     assert reads[1].patient_id == ids[1]
 
 
+def test_a_chart_opened_after_a_search_keeps_its_own_row(
+    client: TestClient,
+    sample_patient_data: dict[str, Any],
+    mock_audit_service: AuditService,
+) -> None:
+    """A search row and a chart open share patient_viewed; via keeps them apart."""
+    patient_id = client.post("/api/patients", json=sample_patient_data).json()["id"]
+
+    assert client.get("/api/patients", params={"search": "Doe"}).status_code == 200
+    assert client.get(f"/api/patients/{patient_id}").status_code == 200
+
+    reads = [
+        (e.via, e.patient_id)
+        for e in audited_entries(mock_audit_service)
+        if e.action == AuditAction.PATIENT_VIEWED.value
+    ]
+    assert sorted(reads) == [("record", patient_id), ("search", patient_id)]
+
+
 # ---------------------------------------------------------------------------
 # The service
 # ---------------------------------------------------------------------------
