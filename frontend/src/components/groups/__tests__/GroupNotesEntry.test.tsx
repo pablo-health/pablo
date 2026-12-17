@@ -152,6 +152,26 @@ describe("GroupNotesEntry", () => {
     expect(mockPush).not.toHaveBeenCalled()
   })
 
+  it("keeps a member's typed lines when their save is refused, and sends them again", async () => {
+    given()
+    mockMutateAsync.mockRejectedValueOnce(new Error("This note changed while yours was being drafted."))
+    renderScreen()
+
+    const field = block("Alex Rivera").getByRole("textbox", { name: "Plan, Alex Rivera" })
+    await userEvent.type(field, "Keep practising")
+    fireEvent.blur(field, { relatedTarget: document.body })
+    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(1))
+    expect(field).toHaveValue("Keep practising")
+
+    fireEvent.blur(field, { relatedTarget: document.body })
+    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(2))
+    expect(mockMutateAsync).toHaveBeenLastCalledWith({
+      kind: "member",
+      patientId: "p1",
+      lines: { participation: "", response: "", plan: "Keep practising" },
+    })
+  })
+
   it("shows a signed member's lines read-only and says an education member's lines are optional", () => {
     given({
       note_shape: "summary_and_attendance",
