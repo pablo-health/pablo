@@ -61,6 +61,7 @@ from .routes import (
     admin_pentest,
     appointment_types,
     auth,
+    availability_week,
     away_periods,
     billing_export,
     billing_queue,
@@ -430,6 +431,7 @@ app.include_router(practice_balances.router)
 app.include_router(billing_export.router)
 app.include_router(billing_report.router)
 app.include_router(scheduling.router)
+app.include_router(availability_week.router)
 app.include_router(appointment_types.router)
 
 

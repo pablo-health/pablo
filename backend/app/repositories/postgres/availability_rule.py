@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from ...db.models import AppointmentTypeRow, AvailabilityRuleRow
 from ...db.practice_location_models import PracticeLocationRow
@@ -65,6 +65,14 @@ class PostgresAvailabilityRuleRepository(AvailabilityRuleRepository):
         self._session.delete(row)
         self._session.flush()
         return True
+
+    def lock_week(self, user_id: str) -> None:
+        # An advisory lock, not a row lock: a clinician with no rules yet has
+        # no row to lock, and two first saves would both insert.
+        self._session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"availability-week:{user_id}"},
+        )
 
     def place_facts(self, user_id: str) -> PlaceFacts:
         where_offered = self._session.execute(

@@ -36,6 +36,9 @@ class AvailabilityRuleRepository(ABC):
     def delete(self, rule_id: str, user_id: str) -> bool:
         """Delete a rule. Returns True if deleted."""
 
+    def lock_week(self, user_id: str) -> None:  # noqa: B027 - only a shared store needs a lock
+        """Hold off any other whole-week save for ``user_id`` until this transaction ends."""
+
     def place_facts(self, user_id: str) -> PlaceFacts:  # noqa: ARG002 - storage-backed repos read it
         """Where each of the user's services may be held, and which offices are archived."""
         return PlaceFacts()
