@@ -164,6 +164,26 @@ class GroupService:
         self.session.flush()
         return group, access
 
+    def replace_leader(
+        self, group_id: str, leaver_id: str, replacement_id: str | None, now: datetime
+    ) -> Access:
+        """Take a departing clinician off the leaders, *replacement_id* in their place.
+
+        Grants come before the caller ends the leaver's: they are read through the leaver's.
+        """
+        group, before = self.open(group_id, lock=True)
+        ids = [replacement_id if uid == leaver_id else uid for uid in before]
+        leaders = self._leaders(uuid.UUID(uid) for uid in ids if uid is not None)
+        live = [m.patient_id for m in self.repo.members(group.id, before)]
+        held = sorted(self.notes_to_sign(group.id, before).keys() - set(live))
+        added = {uid: role for uid, role in leaders.items() if uid not in before}
+        new_access = self._new_access(added, [*live, *held])
+        if added:
+            self._reject_clash(group, added, now)
+        access = Access(granted=self._give(group.id, new_access, now))
+        self.repo.set_leaders(group.id, leaders)
+        return access
+
     def end(self, group_id: str, now: datetime) -> GroupRow:
         """Stop meeting. Members and grants stay, for notes still to be signed."""
         group, leaders = self.open(group_id, lock=True)

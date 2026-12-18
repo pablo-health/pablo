@@ -3,9 +3,9 @@
 """Remove a clinician from the practice, handing their clients to colleagues.
 
 * ``GET /api/practice/members/{user_id}/clients`` — the clients the clinician
-  is primary for, and who may take them.
-* ``POST /api/practice/members/{user_id}/remove`` — hand each client over and
-  end the clinician's access (:mod:`app.services.clinician_removal`).
+  is primary for, the groups they lead alone, and who may take them.
+* ``POST /api/practice/members/{user_id}/remove`` — hand each client and
+  group over and end the clinician's access (:mod:`app.services.clinician_removal`).
 
 For the practice owner and its admins; only the owner removes an admin, and
 nobody removes the owner. The practice is the caller's own.
@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from ..auth.service import require_baa_acceptance
 from ..db import get_db_session
 from ..db.practice_members import notify_membership_change
+from ..groups.service import GroupService
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
 from ..repositories import (
@@ -32,6 +33,7 @@ from ..repositories import (
 from ..services import AuditService, get_audit_service
 from ..services import clinician_removal as removal
 from ..utcnow import utc_now
+from .groups import audit_access
 from .users import _get_own_practice_as_admin
 
 router = APIRouter(prefix="/api/practice/members", tags=["practice"])
@@ -48,9 +50,16 @@ class Receiver(BaseModel):
     name: str
 
 
+class LeaverGroup(BaseModel):
+    group_id: str
+    name: str
+
+
 class LeaverClientsResponse(BaseModel):
     clients: list[LeaverClient]
-    #: Clinicians who may take the clients, by name.
+    #: Active groups nobody else leads; each needs a new leader.
+    groups: list[LeaverGroup]
+    #: Clinicians who may take the clients and lead the groups, by name.
     receivers: list[Receiver]
 
 
@@ -58,6 +67,8 @@ class RemoveMemberRequest(BaseModel):
     #: Takes every client not in ``overrides``. May be absent only when overrides cover them all.
     default_receiver_id: uuid.UUID | None = None
     overrides: dict[uuid.UUID, uuid.UUID] = {}
+    #: group_id -> its new leader, for every active group the clinician leads alone.
+    group_leaders: dict[uuid.UUID, uuid.UUID] = {}
 
 
 class RemoveMemberResponse(BaseModel):
@@ -96,6 +107,11 @@ def list_leaver_clients(
             LeaverClient(patient_id=c.patient_id, first_name=c.first_name, last_name=c.last_name)
             for c in charts
         ],
+        groups=[
+            LeaverGroup(group_id=g.group_id, name=g.name)
+            for g in removal.led_groups(session, leaver.user.id)
+            if g.alone
+        ],
         receivers=options,
     )
 
@@ -110,10 +126,11 @@ def remove_member(
     admins: PracticeAdminRepository = Depends(get_practice_admin_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> RemoveMemberResponse:
-    """Hand the clinician's clients over and end their access, all or nothing.
+    """Hand the clinician's clients and groups over and end their access, all or nothing.
 
-    400 when a client would have no receiver or the target is the owner; 403
-    when an admin removes an admin; 422 for a receiver outside the practice.
+    400 when a client or a group they lead alone would have nobody, or the target
+    is the owner; 403 when an admin removes an admin; 422 for a receiver outside
+    the practice or a group they don't lead alone.
     """
     practice = _get_own_practice_as_admin(user)
     session = get_db_session()
@@ -126,8 +143,13 @@ def remove_member(
         allowed,
         user.id,
     )
+    led = removal.led_groups(session, leaver.user.id)
+    group_leaders = {str(gid): str(leader) for gid, leader in body.group_leaders.items()}
+    removal.check_group_leaders(led, group_leaders, allowed)
     now = utc_now()
     with session.begin_nested():
+        groups = GroupService(session, user, practice.schema_name)
+        given = removal.hand_over_groups(groups, led, leaver.user.id, group_leaders, now)
         ended = removal.remove(session, leaver, plan, user.id, now)
         if leaver.is_admin:
             admins.revoke(leaver.user.id)
@@ -153,6 +175,8 @@ def remove_member(
                     "reason": "clinician_removed",
                 },
             )
+        for group_id, access in given.items():
+            audit_access(audit, user, http_request, group_id, access)
     session.commit()
     notify_membership_change(practice.id, leaver.user.id, "left")
     return RemoveMemberResponse(clients_handed_over=len(plan))
