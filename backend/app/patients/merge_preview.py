@@ -4,6 +4,8 @@
 
 The preview opens the merge as the merge itself would (so the same row policies
 decide what it may read), counts and compares, then rolls the savepoint back.
+Chart-history text and the saved card come back only for a record in
+``readable``: merging a record is not a grant to read it.
 """
 
 from __future__ import annotations
@@ -32,13 +34,23 @@ from .merge_ledger import Ledger, carrier, clinician_grants
 from .merge_registry import MergeRule, client_columns
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from sqlalchemy.orm import Session
 
 
 def preview_merge(
-    session: Session, *, caller_id: str, first_id: str, second_id: str
+    session: Session,
+    *,
+    caller_id: str,
+    first_id: str,
+    second_id: str,
+    readable: Collection[str],
 ) -> dict[str, Any]:
-    """Both records side by side, which one stays, what moves, and what needs a choice."""
+    """Both records side by side, which one stays, what moves, and what needs a choice.
+
+    *readable* is the records the caller holds a role on.
+    """
     if first_id == second_id:
         raise MergeRefused("same_record", "Pick two different records to merge.")
     refuse_if_merged(session, (first_id, second_id))
@@ -85,9 +97,9 @@ def preview_merge(
             "merged": _demographics(pair.merged),
             "default_sources": sources,
             "coverage": {pid: _coverage(ledger, pid, holders[pid]) for pid in (pair.s, pair.a)},
-            "cards": {pid: _card(ledger, pid) for pid in (pair.s, pair.a)},
+            "cards": {pid: _card(ledger, pid) for pid in (pair.s, pair.a) if pid in readable},
             "counts": _counts(ledger, pair.a, holders[pair.a]),
-            "conflicts": _conflicts(ledger, pair.s, pair.a, holders),
+            "conflicts": _conflicts(ledger, pair.s, pair.a, holders, readable),
         }
     finally:
         savepoint.rollback()
@@ -125,8 +137,14 @@ def _counts(ledger: Ledger, away: str, holder: str) -> dict[str, int]:
     return counts
 
 
-def _conflicts(ledger: Ledger, survivor: str, away: str, holders: dict[str, str]) -> dict[str, Any]:
-    """The collisions a person may choose the winner of."""
+def _conflicts(
+    ledger: Ledger,
+    survivor: str,
+    away: str,
+    holders: dict[str, str],
+    readable: Collection[str],
+) -> dict[str, Any]:
+    """The collisions a person may choose the winner of; a side's text only where readable."""
     params = {"s": survivor, "a": away}
     both = "t.patient_id IN (CAST(:s AS uuid), CAST(:a AS uuid))"
     card = ledger.run(
@@ -145,10 +163,12 @@ def _conflicts(ledger: Ledger, survivor: str, away: str, holders: dict[str, str]
         params,
     )
     shared: dict[str, dict[str, Any]] = {}
+    sides = {"survivor": survivor, "merged": away}
     for entry in entries:
         label = field_label(entry["key"]) if is_history_key(entry["key"]) else entry["key"]
         shared.setdefault(entry["key"], {"key": entry["key"], "label": label})
-        shared[entry["key"]][entry["side"]] = entry["text"]
+        if sides[entry["side"]] in readable:
+            shared[entry["key"]][entry["side"]] = entry["text"]
     return {
         "card": bool(card and card[0]),
         "coverage": all(active),

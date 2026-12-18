@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -276,39 +276,43 @@ def test_merged_away_chart_points_at_the_survivor_and_undo_is_owner_only(
             assert "Xan" not in flat
 
 
-def test_preview_shows_both_cards_and_both_texts_of_a_shared_history_field(
-    api: TestClient,
-    acting: dict[str, str],
-    engine: Engine,
-    tenant_schema: str,
-    pair: tuple[str, str],
+def _card_and_history(
+    engine: Engine, schema: str, user: str, pid: str, last4: str, story: str
 ) -> None:
-    for pid, user, last4, story in ((pair[0], _A, "4242", "Older"), (pair[1], _B, "1881", "Newer")):
-        with engine.begin() as conn:
-            _scoped(conn, tenant_schema, user)
-            conn.execute(
-                text(
-                    "INSERT INTO patient_payment_methods (id, patient_id, stripe_customer_id,"
-                    " card_brand, card_last4, created_by_user_id, created_at)"
-                    " VALUES (:id, CAST(:p AS uuid), 'cus_x', 'visa', :l4, :u, now())"
-                ),
-                {"id": f"pm_{uuid.uuid4().hex}", "p": pid, "l4": last4, "u": user},
-            )
-            conn.execute(
-                text(
-                    "INSERT INTO patient_chart_history (id, patient_id, field_key, text,"
-                    " updated_at) VALUES (gen_random_uuid(), CAST(:p AS uuid),"
-                    " 'hospitalizations', :t, now())"
-                ),
-                {"p": pid, "t": story},
-            )
-    acting["id"] = _OWNER
-    response = api.get(f"/api/patients/{pair[1]}/merge-preview", params={"other": pair[0]})
+    with engine.begin() as conn:
+        _scoped(conn, schema, user)
+        conn.execute(
+            text(
+                "INSERT INTO patient_payment_methods (id, patient_id, stripe_customer_id,"
+                " card_brand, card_last4, created_by_user_id, created_at)"
+                " VALUES (:id, CAST(:p AS uuid), 'cus_x', 'visa', :l4, :u, now())"
+            ),
+            {"id": f"pm_{uuid.uuid4().hex}", "p": pid, "l4": last4, "u": user},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO patient_chart_history (id, patient_id, field_key, text,"
+                " updated_at) VALUES (gen_random_uuid(), CAST(:p AS uuid),"
+                " 'hospitalizations', :t, now())"
+            ),
+            {"p": pid, "t": story},
+        )
+
+
+def test_preview_shows_both_cards_and_texts_to_a_clinician_on_both(
+    api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+) -> None:
+    x = _client(engine, tenant_schema, _A, created="2025-01-01T00:00:00Z")
+    y = _client(engine, tenant_schema, _A, created="2026-06-01T00:00:00Z")
+    _card_and_history(engine, tenant_schema, _A, x, "4242", "Older")
+    _card_and_history(engine, tenant_schema, _A, y, "1881", "Newer")
+    acting["id"] = _A
+    response = api.get(f"/api/patients/{y}/merge-preview", params={"other": x})
     assert response.status_code == 200, response.text
     preview = response.json()
     assert preview["cards"] == {
-        pair[0]: {"brand": "visa", "last4": "4242"},
-        pair[1]: {"brand": "visa", "last4": "1881"},
+        x: {"brand": "visa", "last4": "4242"},
+        y: {"brand": "visa", "last4": "1881"},
     }
     assert preview["conflicts"]["card"] is True
     assert preview["conflicts"]["chart_history"] == [
@@ -319,6 +323,41 @@ def test_preview_shows_both_cards_and_both_texts_of_a_shared_history_field(
             "merged": "Newer",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("who", "granted_older"), [(_OWNER, False), (_ADMIN, False), (_ADMIN, True)]
+)
+def test_preview_shows_text_and_card_only_where_the_caller_holds_a_role(
+    api: TestClient,
+    acting: dict[str, str],
+    engine: Engine,
+    tenant_schema: str,
+    pair: tuple[str, str],
+    who: str,
+    granted_older: bool,
+) -> None:
+    """Merging does not grant reading: chart-history text is the chart's, by grant only."""
+    x, y = pair
+    _card_and_history(engine, tenant_schema, _A, x, "4242", "SECRET-OLD")
+    _card_and_history(engine, tenant_schema, _B, y, "1881", "SECRET-NEW")
+    if granted_older:
+        _grant(engine, tenant_schema, who, x, "co_treating")
+    acting["id"] = who
+    assert api.get(f"/api/patients/{y}/chart-history").status_code == 404
+    response = api.get(f"/api/patients/{y}/merge-preview", params={"other": x})
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert "SECRET-NEW" not in response.text
+    assert "1881" not in response.text
+    assert preview["conflicts"]["card"] is True
+    row = {"key": "hospitalizations", "label": "Hospitalizations and programs"}
+    if granted_older:
+        assert preview["cards"] == {x: {"brand": "visa", "last4": "4242"}}
+        assert preview["conflicts"]["chart_history"] == [{**row, "survivor": "SECRET-OLD"}]
+    else:
+        assert preview["cards"] == {}
+        assert preview["conflicts"]["chart_history"] == [row]
 
 
 def test_undo_preview_names_a_field_edited_since(
@@ -340,6 +379,26 @@ def test_undo_preview_names_a_field_edited_since(
     preview = api.get(f"/api/patient-merges/{body['merge_id']}/undo-preview")
     assert preview.status_code == 200, preview.text
     assert preview.json()["kept_edits"] == ["pronouns"]
+
+
+def test_undo_until_is_null_once_the_window_has_passed(
+    api: TestClient,
+    acting: dict[str, str],
+    engine: Engine,
+    tenant_schema: str,
+    pair: tuple[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acting["id"] = _OWNER
+    status, body = _merge(api, *pair)
+    assert status == 200, body
+    [open_merge] = api.get(f"/api/patients/{pair[0]}/merges").json()
+    assert open_merge["undo_until"] is not None
+    later = datetime.now(UTC) + timedelta(days=31)
+    monkeypatch.setattr("app.routes.client_merge.utc_now", lambda: later)
+    [closed] = api.get(f"/api/patients/{pair[0]}/merges").json()
+    assert closed["state"] == "done"
+    assert closed["undo_until"] is None
 
 
 def _audit(engine: Engine, schema: str, action: str, pid: str) -> list[dict]:
