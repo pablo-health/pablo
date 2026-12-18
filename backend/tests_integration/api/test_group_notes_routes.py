@@ -493,12 +493,38 @@ class TestNameCheck:
         _save(api, notes, rae, _lines("Quiet"))
         assert _sign(api, notes, rae).status_code == 200
         acting["id"] = _OWNER
-        assert api.delete(f"/api/groups/{notes.split('/')[3]}/members/{rae}").status_code == 200
+        removed = api.delete(f"/api/groups/{notes.split('/')[3]}/members/{rae}")
+        assert removed.status_code == 200, removed.text
         assert groups._grant(engine, tenant_schema, _C, rae) == ("co_treating", first["id"])
 
         left = api.delete(f"/api/groups/{first['id']}/members/{rae}")
         assert left.status_code == 200, left.text
         assert groups._grant(engine, tenant_schema, _C, rae) is None
+
+    def test_a_group_the_leader_does_not_lead_never_takes_the_grant(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        # Row security shows the owner every meeting, so only the led-by filter keeps this out.
+        kai = _client(engine, tenant_schema, "Kai", "Lund")
+        first = groups._create(
+            api,
+            acting,
+            _A,
+            leader_ids=[_A, _OWNER],
+            start_time="05:00",
+            starts_on=groups._NEXT_WEEK.isoformat(),
+        )
+        groups._add(api, first["id"], kai)
+        assert groups._grant(engine, tenant_schema, _OWNER, kai) == ("co_treating", first["id"])
+        notes = _ended(api, acting, 16, {kai: "present"})
+        removed = api.delete(f"/api/groups/{notes.split('/')[3]}/members/{kai}")
+        assert removed.json()["notes_to_sign"] == [
+            {"patient_id": kai, "name": "Kai Lund", "meetings": 1}
+        ]
+
+        left = api.delete(f"/api/groups/{first['id']}/members/{kai}")
+        assert left.status_code == 200, left.text
+        assert groups._grant(engine, tenant_schema, _OWNER, kai) is None
 
 
 class _Recorder:
