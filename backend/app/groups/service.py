@@ -283,13 +283,18 @@ class GroupService:
     def _take(
         self, group_id: str, leaders: Iterable[str], patient: str, now: datetime
     ) -> list[tuple[str, str]]:
-        """End the group's own grant for each leader, or hand it to another group they lead."""
+        """End the group's grant for each leader, or hand it on to another group they lead."""
         ended: list[tuple[str, str]] = []
         for leader in leaders:
             if not self._holds_group_grant(leader, patient, group_id):
                 continue
-            others = self.repo.other_groups_with(leader, patient, group_id)
+            others = self.repo.other_groups_with(leader, patient, group_id) or [
+                g
+                for g in self.repo.other_groups_came_to(leader, patient, group_id)
+                if patient in self.notes_to_sign(g, self.repo.leaders(g))
+            ]
             if others:
+                # Live groups first; a group holding a leaver ends it once its notes are signed.
                 grant(self.session, leader, [patient], ClinicianRole.CO_TREATING, others[0], now)
             elif expire(self.session, patient, leader, now):
                 ended.append((leader, patient))
