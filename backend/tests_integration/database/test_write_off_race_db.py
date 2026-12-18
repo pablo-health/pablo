@@ -29,10 +29,12 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session as OrmSession
 
+from tests_integration.database.armed_conn import armed
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from sqlalchemy.engine import Connection, Engine
+    from sqlalchemy.engine import Engine
 
 _db_url = os.environ.get("DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -63,29 +65,13 @@ def tenant_schema(engine: Engine) -> Iterator[str]:
         conn.commit()
 
 
-def _armed(engine: Engine, schema: str) -> Connection:
-    """A connection in ``schema`` with the RLS principal armed. Caller closes it.
-
-    Committed before it is handed back: a ``Session`` bound to a connection
-    that is already mid-transaction will not commit that transaction, and a
-    write-off whose commit never reaches the server holds its lock until the
-    connection closes — which would make the second thread wait, see a rolled
-    back ledger, and write a second row the test should never see.
-    """
-    conn = engine.connect()
-    conn.execute(text(f"SET search_path = {schema}, platform, public"))
-    conn.execute(text("SELECT set_config('app.current_user_id', :u, false)"), {"u": _CLINICIAN})
-    conn.commit()
-    return conn
-
-
 @pytest.fixture
 def patient_owing_1000(engine: Engine, tenant_schema: str) -> str:
     """One client, granted to the clinician, owing exactly ``_BALANCE_CENTS``."""
     from tests_integration.database.test_patient_charges_db import _seed_patient
 
     pid = _seed_patient(engine, tenant_schema, _CLINICIAN, "Raceworth")
-    conn = _armed(engine, tenant_schema)
+    conn = armed(engine, tenant_schema, _CLINICIAN)
     try:
         conn.execute(
             text(
@@ -122,7 +108,7 @@ def test_two_concurrent_write_offs_cannot_together_exceed_the_balance(
         # Bound to one connection so ``search_path`` and the RLS principal
         # survive the commit inside ``add_ledger_row``; a pooled session
         # could come back on a different, unarmed connection.
-        conn = _armed(engine, tenant_schema)
+        conn = armed(engine, tenant_schema, _CLINICIAN)
         session = OrmSession(bind=conn)
         try:
             barrier.wait()
@@ -156,7 +142,7 @@ def test_two_concurrent_write_offs_cannot_together_exceed_the_balance(
     assert errors == [], f"add_write_off raised under concurrency: {errors!r}"
     assert sorted(results) == ["refused", "written_off"]
 
-    conn = _armed(engine, tenant_schema)
+    conn = armed(engine, tenant_schema, _CLINICIAN)
     try:
         ledger = PostgresPatientPaymentRepository(OrmSession(bind=conn)).list_charges(
             patient_owing_1000

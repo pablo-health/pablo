@@ -25,10 +25,12 @@ from app.scheduling_engine.models.availability import AvailabilityRule, RuleType
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tests_integration.database.armed_conn import armed
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from sqlalchemy.engine import Connection, Engine
+    from sqlalchemy.engine import Engine
 
 _db_url = os.environ.get("DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -53,15 +55,6 @@ def schema(engine: Engine) -> Iterator[str]:
         conn.commit()
 
 
-def _armed(engine: Engine, schema: str) -> Connection:
-    """A connection in ``schema`` as the clinician, committed so a Session can own the next one."""
-    conn = engine.connect()
-    conn.execute(text(f"SET search_path = {schema}, platform, public"))
-    conn.execute(text("SELECT set_config('app.current_user_id', :u, false)"), {"u": _CLINICIAN})
-    conn.commit()
-    return conn
-
-
 def _hours(label: str) -> AvailabilityRule:
     return AvailabilityRule(
         id=str(uuid.uuid4()),
@@ -75,7 +68,7 @@ def _hours(label: str) -> AvailabilityRule:
 
 
 def test_two_saves_at_once_leave_one_week(engine: Engine, schema: str) -> None:
-    seed = _armed(engine, schema)
+    seed = armed(engine, schema, _CLINICIAN)
     with Session(bind=seed) as session:
         PostgresAvailabilityRuleRepository(session).create(_hours("before"))
         session.commit()
@@ -85,7 +78,7 @@ def test_two_saves_at_once_leave_one_week(engine: Engine, schema: str) -> None:
     errors: list[BaseException] = []
 
     def save(label: str) -> None:
-        conn = _armed(engine, schema)
+        conn = armed(engine, schema, _CLINICIAN)
         session = Session(bind=conn)
         try:
             repo = PostgresAvailabilityRuleRepository(session)
@@ -113,7 +106,7 @@ def test_two_saves_at_once_leave_one_week(engine: Engine, schema: str) -> None:
         thread.join()
 
     assert errors == []
-    check = _armed(engine, schema)
+    check = armed(engine, schema, _CLINICIAN)
     with Session(bind=check) as session:
         after = PostgresAvailabilityRuleRepository(session).list_by_user(_CLINICIAN)
     check.close()
