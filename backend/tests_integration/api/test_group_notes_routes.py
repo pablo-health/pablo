@@ -431,6 +431,101 @@ class TestNameCheck:
         ended = practice._audit(engine, tenant_schema, _A, "group_access_ended", pia)
         assert [r["changes"] for r in ended] == [{"group_id": gid, "user_id": _C}]
 
+    def test_a_leaver_held_in_one_group_keeps_the_grant_when_leaving_another(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pat = _client(engine, tenant_schema, "Pat", "Shaw")
+        first = groups._create(
+            api,
+            acting,
+            _A,
+            leader_ids=[_A, _C],
+            start_time="03:00",
+            starts_on=groups._NEXT_WEEK.isoformat(),
+        )
+        groups._add(api, first["id"], pat)
+        (meeting,) = _led_by_c(api, acting, 4, [pat])
+        notes = _held(api, meeting, {pat: "present"})
+        gid = notes.split("/")[3]
+        # C already held a grant when Pat joined, so it stays the first group's.
+        assert groups._grant(engine, tenant_schema, _C, pat) == ("co_treating", first["id"])
+        acting["id"] = _OWNER
+        # Ended, the group still holds Pat for the unsigned note, and still takes the grant.
+        assert api.post(f"/api/groups/{gid}/end").status_code == 200
+        removed = api.delete(f"/api/groups/{gid}/members/{pat}")
+        assert removed.json()["notes_to_sign"] == [
+            {"patient_id": pat, "name": "Pat Shaw", "meetings": 1}
+        ]
+        left = api.delete(f"/api/groups/{first['id']}/members/{pat}")
+        assert left.status_code == 200, left.text
+        assert groups._grant(engine, tenant_schema, _C, pat) == ("co_treating", gid)
+
+        acting["id"] = _C
+        assert api.get(f"/api/patients/{pat}").status_code == 200
+        assert api.get(f"/api/groups/{gid}").json()["notes_to_sign"] == [
+            {"patient_id": pat, "name": "Pat Shaw", "meetings": 1}
+        ]
+        assert pat in {m["patient_id"] for m in api.get(notes).json()["members"]}
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        _save(api, notes, pat, _lines("Said goodbye"))
+        assert _sign(api, notes, pat).status_code == 200
+        assert groups._grant(engine, tenant_schema, _C, pat) is None
+        assert api.get(f"/api/patients/{pat}").status_code == 404
+        ended = practice._audit(engine, tenant_schema, _C, "group_access_ended", pat)
+        assert [r["changes"] for r in ended] == [{"group_id": gid, "user_id": _C}]
+
+    def test_a_group_with_every_note_signed_does_not_take_the_grant(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        rae = _client(engine, tenant_schema, "Rae", "Kemp")
+        first = groups._create(
+            api,
+            acting,
+            _A,
+            leader_ids=[_A, _C],
+            start_time="01:00",
+            starts_on=groups._NEXT_WEEK.isoformat(),
+        )
+        groups._add(api, first["id"], rae)
+        (meeting,) = _led_by_c(api, acting, 2, [rae])
+        notes = _held(api, meeting, {rae: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        _save(api, notes, rae, _lines("Quiet"))
+        assert _sign(api, notes, rae).status_code == 200
+        acting["id"] = _OWNER
+        removed = api.delete(f"/api/groups/{notes.split('/')[3]}/members/{rae}")
+        assert removed.status_code == 200, removed.text
+        assert groups._grant(engine, tenant_schema, _C, rae) == ("co_treating", first["id"])
+
+        left = api.delete(f"/api/groups/{first['id']}/members/{rae}")
+        assert left.status_code == 200, left.text
+        assert groups._grant(engine, tenant_schema, _C, rae) is None
+
+    def test_a_group_the_leader_does_not_lead_never_takes_the_grant(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        # Row security shows the owner every meeting, so only the led-by filter keeps this out.
+        kai = _client(engine, tenant_schema, "Kai", "Lund")
+        first = groups._create(
+            api,
+            acting,
+            _A,
+            leader_ids=[_A, _OWNER],
+            start_time="05:00",
+            starts_on=groups._NEXT_WEEK.isoformat(),
+        )
+        groups._add(api, first["id"], kai)
+        assert groups._grant(engine, tenant_schema, _OWNER, kai) == ("co_treating", first["id"])
+        notes = _ended(api, acting, 16, {kai: "present"})
+        removed = api.delete(f"/api/groups/{notes.split('/')[3]}/members/{kai}")
+        assert removed.json()["notes_to_sign"] == [
+            {"patient_id": kai, "name": "Kai Lund", "meetings": 1}
+        ]
+
+        left = api.delete(f"/api/groups/{first['id']}/members/{kai}")
+        assert left.status_code == 200, left.text
+        assert groups._grant(engine, tenant_schema, _OWNER, kai) is None
+
 
 class _Recorder:
     def __init__(self, answer: MemberLines | None) -> None:
