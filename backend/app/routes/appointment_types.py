@@ -49,6 +49,7 @@ def _appointment_type_to_response(appointment_type: AppointmentType) -> Appointm
         horizon_unit=appointment_type.horizon_unit,
         self_bookable=appointment_type.self_bookable,
         offerable=appointment_type.offerable,
+        where_offered=appointment_type.where_offered,
         modality=appointment_type.modality,
         created_at=appointment_type.created_at,
         updated_at=appointment_type.updated_at,
@@ -106,6 +107,7 @@ def create_appointment_type(
         horizon_unit=request.horizon_unit,
         self_bookable=request.self_bookable,
         offerable=request.offerable,
+        where_offered=request.where_offered,
         created_at=now,
         updated_at=now,
     )
