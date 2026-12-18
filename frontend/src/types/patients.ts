@@ -174,3 +174,4 @@ export type PatientAbility =
   | "transfer"
   | "grant_access"
   | "code_visit"
+  | "merge"

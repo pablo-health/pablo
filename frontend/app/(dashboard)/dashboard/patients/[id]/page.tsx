@@ -2,7 +2,8 @@
 
 "use client"
 
-import { use } from "react"
+import { use, useEffect } from "react"
+import { useRouter } from "next/navigation"
 import { ChartClinicians } from "@/components/patients/ChartClinicians"
 import { ChartGroups } from "@/components/patients/ChartGroups"
 import { ClientTasks } from "@/components/patients/ClientTasks"
@@ -14,7 +15,10 @@ import { PatientChartSection } from "@/components/patients/PatientChartSection"
 import { PatientChatDialog } from "@/components/patients/PatientChatDialog"
 import { RecordActivity } from "@/components/patients/RecordActivity"
 import { NewNoteButton } from "@/components/notes/NewNoteButton"
+import { ClientMergeBanner } from "@/components/patients/merge/ClientMergeBanner"
+import { useSettingsUserStatus } from "@/components/settings/useSettingsPreferences"
 import { ClientWaitlistAction } from "@/components/waitlist/ClientWaitlistAction"
+import { ApiError } from "@/lib/api/client"
 import { usePatient } from "@/hooks/usePatients"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 
@@ -22,8 +26,11 @@ interface PatientDetailPageProps {
   params: Promise<{
     id: string
   }>
-  /** `?tab=intake` opens that section of the chart, so a link can land on the part it is about. */
-  searchParams?: Promise<{ tab?: string }>
+  /**
+   * `?tab=intake` opens that section of the chart, so a link can land on the part it is about.
+   * `?merged=1` marks arriving from a record that was merged into this one.
+   */
+  searchParams?: Promise<{ tab?: string; merged?: string }>
 }
 
 const NO_SEARCH = Promise.resolve({})
@@ -31,8 +38,17 @@ const NO_SEARCH = Promise.resolve({})
 export default function PatientDetailPage({ params, searchParams }: PatientDetailPageProps) {
   const people = usePeopleTerm()
   const { id } = use(params)
-  const { tab } = use<{ tab?: string }>(searchParams ?? NO_SEARCH)
+  const { tab, merged } = use<{ tab?: string; merged?: string }>(searchParams ?? NO_SEARCH)
   const { data: patient, isLoading, error } = usePatient(id)
+  const { data: userStatus } = useSettingsUserStatus()
+  const router = useRouter()
+  const mergedInto =
+    error instanceof ApiError && typeof error.details?.merged_into_id === "string"
+      ? error.details.merged_into_id
+      : null
+  useEffect(() => {
+    if (mergedInto) router.replace(`/dashboard/patients/${mergedInto}?merged=1`)
+  }, [mergedInto, router])
 
   if (isLoading) {
     return (
@@ -40,6 +56,14 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
         <div className="card text-center py-12">
           <p className="text-neutral-500">Loading {people.one} details...</p>
         </div>
+      </div>
+    )
+  }
+
+  if (mergedInto) {
+    return (
+      <div className="card text-center py-12">
+        <p className="text-neutral-500">This record was merged. Opening the merged chart...</p>
       </div>
     )
   }
@@ -59,6 +83,11 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
   const fullName = `${patient.first_name} ${patient.last_name}`
   return (
     <div className="space-y-6">
+      <ClientMergeBanner
+        patientId={patient.id}
+        isOwner={userStatus?.is_practice_owner === true}
+        arrivedFromMerged={merged === "1"}
+      />
       {/* One overview strip over whichever section is open; the sidebar's chart menu picks it. */}
       <PatientSummary
         patient={patient}
