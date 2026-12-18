@@ -64,13 +64,14 @@ def _engine(
     *blocks: dict[str, Any],
     windows: tuple[tuple[str, str, str], ...] = (),
     closed: frozenset[str] = frozenset(),
+    window_day: int = 0,
 ) -> AvailabilityEngine:
     rules = InMemoryAvailabilityRuleRepository()
     rules.facts = PlaceFacts(where_offered=WHERE, closed_location_ids=closed)
     for params in blocks:
         rules.create(_rule(params))
     for type_id, start, end in windows:
-        rules.create(_rule({"day_of_week": 0, "start": start, "end": end}, type_id))
+        rules.create(_rule({"day_of_week": window_day, "start": start, "end": end}, type_id))
     return AvailabilityEngine(rules, InMemoryAppointmentRepository())
 
 
@@ -141,6 +142,21 @@ def test_the_block_the_place_and_the_window_all_agree() -> None:
     result = video_morning.get_free_slots(USER, DAY, 60, appointment_type_id=IN_PERSON)
     assert result.configured
     assert result.slots == []
+
+
+def test_a_window_on_another_weekday_leaves_the_day_whole() -> None:
+    tuesday = ((IN_PERSON, "08:00", "10:00"),)
+    engine = _engine(_office("09:00", "17:00"), windows=tuesday, window_day=1)
+    day = [f"{hour:02d}:00" for hour in range(9, 17)]
+    assert _offered(engine, IN_PERSON) == _each(day, [AT_A])
+
+
+def test_slots_run_in_time_order_whatever_order_the_blocks_were_stored() -> None:
+    engine = _engine(_video("17:00", "20:00"), _office("09:00", "12:00"))
+    assert _offered(engine, EITHER) == [
+        *_each(MORNING, [AT_A, VIDEO]),
+        *_each(EVENING, [VIDEO]),
+    ]
 
 
 def test_asking_for_one_place() -> None:
