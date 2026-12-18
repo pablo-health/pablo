@@ -5,7 +5,7 @@
  * holds, which one each row takes by default, and the choices to send.
  */
 
-import { formatDate, NUMERIC_DATE } from "@/lib/dates"
+import { formatCivilDate, NUMERIC_DATE } from "@/lib/dates"
 import { formatCard } from "@/lib/paymentDisplay"
 import type {
   MergeChoices,
@@ -48,7 +48,7 @@ const FIELD_ROWS: { key: string; label: string; fields: MergeField[] }[] = [
 const SEX = { M: "Male", F: "Female", U: "Unknown" } as Record<string, string>
 
 function shown(row: MergeDemographics, key: string, fields: MergeField[]): string {
-  if (key === "date_of_birth") return row.date_of_birth ? formatDate(row.date_of_birth, NUMERIC_DATE) : ""
+  if (key === "date_of_birth") return row.date_of_birth ? formatCivilDate(row.date_of_birth, NUMERIC_DATE) : ""
   if (key === "sex") return row.sex ? (SEX[row.sex] ?? row.sex) : ""
   if (key === "address") {
     const cityLine = [row.city, [row.state, row.postal_code].filter(Boolean).join(" ")]
@@ -157,7 +157,7 @@ export function chosenLastName(preview: MergePreview, picks: Record<string, Merg
 export function identity(row: MergeDemographics): { name: string; dob: string } {
   return {
     name: [row.first_name, row.last_name].filter(Boolean).join(" "),
-    dob: row.date_of_birth ? formatDate(row.date_of_birth, NUMERIC_DATE) : "No date of birth",
+    dob: row.date_of_birth ? formatCivilDate(row.date_of_birth, NUMERIC_DATE) : "No date of birth",
   }
 }
 

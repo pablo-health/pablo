@@ -65,7 +65,7 @@ export function ClientMergeCompare({ preview, picks, onPick, canViewRates }: Cli
                       <input
                         type="radio"
                         name={`merge-${row.key}`}
-                        className="mt-1"
+                        className="mt-1 accent-primary"
                         checked={(picks[row.key] ?? "survivor") === side}
                         onChange={() => onPick(row.key, side)}
                         aria-label={`${row.label} from the ${column[side].toLowerCase()}`}

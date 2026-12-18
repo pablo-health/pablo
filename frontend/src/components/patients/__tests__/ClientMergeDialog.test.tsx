@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -9,7 +9,7 @@ import * as mergeApi from "@/lib/api/clientMerge"
 import type { MergePreview } from "@/lib/api/clientMerge"
 import { ApiError } from "@/lib/api/client"
 import { mergePreview } from "./clientMergeFixture"
-import { foldedName } from "../merge/mergeRows"
+import { foldedName, identity } from "../merge/mergeRows"
 
 const mockPush = vi.fn()
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }))
@@ -152,6 +152,28 @@ describe("ClientMergeDialog compare screen", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "You need to be the primary clinician on both records to merge them.",
     )
+  })
+})
+
+describe("a date of birth west of UTC", () => {
+  // A stored "1990-05-02" read as UTC midnight is May 1 in New York.
+  const ORIGINAL_TZ = process.env.TZ
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env.TZ = "America/New_York"
+  })
+  afterEach(() => {
+    process.env.TZ = ORIGINAL_TZ
+  })
+
+  it("shows the stored date on the compare screen", async () => {
+    renderDialog()
+    await screen.findByTestId("merge-compare")
+    expect(within(row("date_of_birth")).getByText("5/2/1990")).toBeInTheDocument()
+  })
+
+  it("confirms each record by the stored date", () => {
+    expect(identity(mergePreview().survivor).dob).toBe("5/2/1990")
   })
 })
 

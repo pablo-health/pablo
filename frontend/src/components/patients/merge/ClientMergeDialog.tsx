@@ -26,7 +26,7 @@ import { useAuthQuery } from "@/hooks/useAuthQuery"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { fetchMergePreview, mergeClients, type MergeSide } from "@/lib/api/clientMerge"
 import { listPatients } from "@/lib/api/patients"
-import { formatDate, NUMERIC_DATE } from "@/lib/dates"
+import { formatCivilDate, NUMERIC_DATE } from "@/lib/dates"
 import { queryKeys } from "@/lib/api/queryKeys"
 import { ClientMergeCompare } from "./ClientMergeCompare"
 import { isLastNameRefusal, mergeErrorText } from "./mergeErrors"
@@ -284,7 +284,7 @@ function PickRecord({
                 </span>
                 {p.date_of_birth && (
                   <span className="ml-2 text-sm text-neutral-500">
-                    {formatDate(p.date_of_birth, NUMERIC_DATE)}
+                    {formatCivilDate(p.date_of_birth, NUMERIC_DATE)}
                   </span>
                 )}
                 {p.archived && <span className="ml-2 text-sm text-neutral-500">Archived</span>}
