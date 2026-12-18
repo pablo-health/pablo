@@ -11,34 +11,29 @@ from __future__ import annotations
 
 import copy
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 from zoneinfo import ZoneInfo
 
 import pytest
 from app.main import app
-from app.practice_locations.model import PracticeLocation
 from app.routes.scheduling import get_appointment_repository, get_availability_rule_repository
 from app.scheduling_engine.models.appointment import Appointment, AppointmentStatus
 from app.scheduling_engine.models.availability import AvailabilityRule
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
-from app.scheduling_engine.repositories.availability_rule import InMemoryAvailabilityRuleRepository
+
+from tests.test_block_place_on_write import NOW, _office, _StoredRules
 
 if TYPE_CHECKING:
     from app.practice_locations.repository import InMemoryPracticeLocationRepository
+    from app.scheduling_engine.repositories.availability_rule import (
+        InMemoryAvailabilityRuleRepository,
+    )
     from fastapi.testclient import TestClient
 
 WEEK = "/api/availability/week"
 ME = "test-user-123"
 MONDAY = "2027-01-04"
-NOW = datetime(2026, 12, 1, tzinfo=UTC)
-
-
-class _StoredRules(InMemoryAvailabilityRuleRepository):
-    """Reads hand back copies, as rows from a database would."""
-
-    def list_by_user(self, user_id: str) -> list[AvailabilityRule]:
-        return copy.deepcopy(super().list_by_user(user_id))
 
 
 @pytest.fixture(autouse=True)
@@ -46,21 +41,6 @@ def rules(client: TestClient) -> InMemoryAvailabilityRuleRepository:
     repo = _StoredRules()
     app.dependency_overrides[get_availability_rule_repository] = lambda: repo
     return repo
-
-
-def _office(
-    offices: InMemoryPracticeLocationRepository, name: str, *, archived: bool = False
-) -> str:
-    office = PracticeLocation(
-        id=str(uuid.uuid4()),
-        name=name,
-        position=len(offices.list(include_archived=True)) + 1,
-        created_at=NOW,
-        updated_at=NOW,
-        archived_at=NOW if archived else None,
-    )
-    offices.save(office)
-    return office.id
 
 
 def _rule(rules: InMemoryAvailabilityRuleRepository, rule_type: str, **fields: Any) -> None:
