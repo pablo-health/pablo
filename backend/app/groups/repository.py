@@ -125,7 +125,7 @@ class GroupRepository:
         self.session.flush()
 
     def other_groups_with(self, leader_id: str, patient_id: str, group_id: str) -> list[str]:
-        """Other live groups *leader_id* leads where the client is a live member."""
+        """Other live groups *leader_id* leads where the client is a live member, by id."""
         statement = (
             select(GroupMembershipRow.group_id)
             .join(GroupRow, GroupRow.id == GroupMembershipRow.group_id)
@@ -140,7 +140,26 @@ class GroupRepository:
         rows = read_once_as(
             self.session, principal="app.current_user_id", value=leader_id, statement=statement
         )
-        return [str(row[0]) for row in rows]
+        return sorted(str(row[0]) for row in rows)
+
+    def other_groups_came_to(self, leader_id: str, patient_id: str, group_id: str) -> list[str]:
+        """Other groups *leader_id* leads, ended or not, with a meeting the client came to."""
+        statement = (
+            select(GroupSessionRow.group_id)
+            .join(GroupAttendanceRow, GroupAttendanceRow.group_session_id == GroupSessionRow.id)
+            .where(
+                GroupAttendanceRow.patient_id == patient_id,
+                GroupAttendanceRow.status.in_(ATTENDED),
+                GroupSessionRow.status != "cancelled",
+                GroupSessionRow.group_id != group_id,
+                GroupSessionRow.group_id.in_(self._led_by(leader_id)),
+            )
+            .distinct()
+        )
+        rows = read_once_as(
+            self.session, principal="app.current_user_id", value=leader_id, statement=statement
+        )
+        return sorted(str(row[0]) for row in rows)
 
     def members(self, group_id: str, leader_ids: Iterable[str]) -> list[Member]:
         """The group's live members, as its leaders see them: active by join, then the waitlist."""
