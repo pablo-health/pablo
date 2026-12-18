@@ -79,7 +79,7 @@ describe("ClientMergeDialog compare screen", () => {
   it("says what moves, by kind", async () => {
     renderDialog()
     expect(await screen.findByTestId("merge-moves")).toHaveTextContent(
-      "Moving to the older record: 12 notes, 3 appointments, 1 claim, and the rest",
+      "Moving to the older record: 12 notes, 3 appointments, 1 claim, and everything else on the newer record.",
     )
   })
 
