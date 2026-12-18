@@ -10,9 +10,11 @@ type Violation = {
   targets: unknown[]
 }
 
-/** Fail with a compact, actionable list instead of Axe's full result payload. */
-export async function expectNoAccessibilityViolations(page: Page): Promise<void> {
-  const { violations } = await new AxeBuilder({ page }).analyze()
+/** Fail with a compact, actionable list instead of Axe's full result payload; `within` narrows to one selector. */
+export async function expectNoAccessibilityViolations(page: Page, within?: string): Promise<void> {
+  await settleAnimations(page)
+  const builder = new AxeBuilder({ page })
+  const { violations } = await (within === undefined ? builder : builder.include(within)).analyze()
   const summary: Violation[] = violations.map(({ id, impact, nodes }) => ({
     id,
     impact,
@@ -24,8 +26,17 @@ export async function expectNoAccessibilityViolations(page: Page): Promise<void>
 
 /** Fail on any text below AA contrast, listing the elements that fall short; `within` narrows to one selector. */
 export async function expectReadableContrast(page: Page, within?: string): Promise<void> {
-  // Axe reads colours through opacity, so a dialog still fading in fails on correct colours.
-  // Infinite ones (spinners) never finish; a cancelled one rejects, which is also done.
+  await settleAnimations(page)
+  const builder = new AxeBuilder({ page }).withRules(["color-contrast"])
+  const { violations } = await (within === undefined ? builder : builder.include(within)).analyze()
+  expect(violations.flatMap(({ nodes }) => nodes.map(({ target }) => target))).toEqual([])
+}
+
+/**
+ * Axe reads colours through opacity, so a dialog still fading in fails on correct colours.
+ * Infinite animations (spinners) never finish; a cancelled one rejects, which is also done.
+ */
+async function settleAnimations(page: Page): Promise<void> {
   await page.evaluate(() =>
     Promise.all(
       document
@@ -34,7 +45,4 @@ export async function expectReadableContrast(page: Page, within?: string): Promi
         .map((a) => a.finished.catch(() => undefined)),
     ),
   )
-  const builder = new AxeBuilder({ page }).withRules(["color-contrast"])
-  const { violations } = await (within === undefined ? builder : builder.include(within)).analyze()
-  expect(violations.flatMap(({ nodes }) => nodes.map(({ target }) => target))).toEqual([])
 }
