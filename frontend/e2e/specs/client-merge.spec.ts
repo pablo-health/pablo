@@ -288,8 +288,8 @@ for (const theme of ["warm-paper", "dark"] as const) {
     })
 
     const page = owner.page
-    // Before the next load, so the page reads it at startup; the later test's script runs last.
-    await page.addInitScript((id) => localStorage.setItem("pablo-theme", id), theme)
+    // The signed-in account's saved theme wins over the browser's, so set it there.
+    await owner.api.patch("/api/users/me/preferences", { theme })
     const dialog = await openCompare(page, newer.id, `Axe${run}`, new RegExp(`Axe${run}`))
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme)
     await expectNoAccessibilityViolations(page, DIALOG)
