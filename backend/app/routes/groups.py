@@ -48,6 +48,7 @@ from ..models.groups import (
     GroupList,
     GroupSession,
     GroupSessions,
+    LeftMember,
     MarkRequest,
     RosterMember,
     RunSession,
@@ -120,6 +121,7 @@ def _group(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> G
 
 def _detail(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> GroupDetail:
     members = service.repo.members(group.id, leaders)
+    live = {m.patient_id for m in members}
     past = [s for s in service.repo.sessions([group.id], None, utc_now()) if s.end_at <= utc_now()]
     marks: dict[str, list[AttendanceMark]] = defaultdict(list)
     for mark in service.repo.marks([s.id for s in past], leaders):
@@ -140,6 +142,11 @@ def _detail(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> 
             WaitingMember(patient_id=m.patient_id, name=m.name, position=i)
             for i, m in enumerate((m for m in members if m.status == "waitlisted"), start=1)
         ],
+        notes_to_sign=[
+            LeftMember(patient_id=pid, name=came[0].name, meetings=len(came))
+            for pid, came in service.notes_to_sign(group.id, leaders).items()
+            if pid not in live
+        ],
         past_sessions=[
             GroupSession(
                 id=s.id, group_id=s.group_id, start_at=s.start_at, end_at=s.end_at, status=s.status
@@ -149,7 +156,7 @@ def _detail(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> 
     )
 
 
-def _audit_access(
+def audit_access(
     audit: AuditService, user: User, request: Request, group_id: str, access: Access
 ) -> None:
     for action, pairs in (
@@ -336,7 +343,7 @@ def update_group(
         resource_id=group.id,
         changes={"fields": sorted(body.model_fields_set)},
     )
-    _audit_access(audit, service.user, http_request, group.id, access)
+    audit_access(audit, service.user, http_request, group.id, access)
     return _detail(service, group, service.repo.leaders(group.id))
 
 
@@ -385,7 +392,7 @@ def add_group_member(
         patient_id=patient.id,
         changes={"group_id": group.id, "status": status},
     )
-    _audit_access(audit, service.user, http_request, group.id, access)
+    audit_access(audit, service.user, http_request, group.id, access)
     return _detail(service, group, leaders)
 
 
@@ -408,7 +415,7 @@ def remove_group_member(
         patient_id=str(patient_id),
         changes={"group_id": str(group_id)},
     )
-    _audit_access(audit, service.user, http_request, str(group_id), access)
+    audit_access(audit, service.user, http_request, str(group_id), access)
     group, leaders = service.open(str(group_id))
     return _detail(service, group, leaders)
 

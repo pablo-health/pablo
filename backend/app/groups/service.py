@@ -7,13 +7,16 @@ admins; anyone else gets "not found". A live member gives each leader a
 co-treating grant, written by the one grant writer with the group's id as
 ``granted_by``, so the grant can be told apart later: a member leaving, or a
 leader stepping down, ends only grants the group made, and a leader who
-already treated the client keeps their own. Changes come back for the route
+already treated the client keeps their own. A member who leaves keeps the
+group's grant until every meeting they came to is signed, so the names in
+those notes are still checked against them. Changes come back for the route
 to audit.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -30,7 +33,7 @@ from ..permissions.clinician_roles import ClinicianAction, caller_is_owner_or_ad
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.patient_clinicians import expire, grant, live_grants
-from .repository import Attendance, GroupRepository
+from .repository import Attendance, Came, GroupRepository
 from .schedule import Meeting, Weekly, meetings
 
 if TYPE_CHECKING:
@@ -150,9 +153,11 @@ class GroupService:
         group.updated_at = now
         access = Access(granted=self._give(group.id, new_access, now))
         if leaders != before:
+            # A leader who steps down loses the grant on held leavers too: they sign nothing now.
+            held = self.notes_to_sign(group.id, before).keys() - set(patients)
             self.repo.set_leaders(group.id, leaders)
             for leader in before.keys() - leaders.keys():
-                for patient in patients:
+                for patient in [*patients, *sorted(held)]:
                     access.ended += self._take(group.id, [leader], patient, now)
         if "capacity" in changes:
             self._fill(group, leaders)
@@ -196,9 +201,31 @@ class GroupService:
         if member is None:
             raise NotFoundError("This client is not in the group", code="NOT_A_MEMBER")
         self.repo.set_member(member.id, leaders, status="left", left_at=now, waitlist_position=None)
-        access = Access(ended=self._take(group.id, leaders, patient_id, now))
+        access = Access(ended=self.release(group.id, leaders, [patient_id], now))
         self._fill(group, leaders)
         return access
+
+    def notes_to_sign(self, group_id: str, leaders: dict[str, str]) -> dict[str, list[Came]]:
+        """Each client who came to a meeting with a note not yet signed, and those meetings."""
+        came = self.repo.came(group_id, leaders)
+        unsigned = {c.session_id for c in came if not c.signed}
+        held: dict[str, list[Came]] = defaultdict(list)
+        for c in came:
+            if c.session_id in unsigned:
+                held[c.patient_id].append(c)
+        return held
+
+    def release(
+        self, group_id: str, leaders: dict[str, str], patient_ids: Iterable[str], now: datetime
+    ) -> list[tuple[str, str]]:
+        """End the group's grants on clients who left once every meeting they came to is signed."""
+        live = {m.patient_id for m in self.repo.members(group_id, leaders)}
+        held = self.notes_to_sign(group_id, leaders)
+        ended: list[tuple[str, str]] = []
+        for patient_id in patient_ids:
+            if patient_id not in live and patient_id not in held:
+                ended += self._take(group_id, leaders, patient_id, now)
+        return ended
 
     def _fill(self, group: GroupRow, leaders: dict[str, str]) -> None:
         members = self.repo.members(group.id, leaders)

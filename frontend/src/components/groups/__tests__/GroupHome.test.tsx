@@ -80,6 +80,7 @@ function detail(overrides: Partial<GroupDetail> = {}): GroupDetail {
       },
     ],
     waitlist: [{ patient_id: "c3", name: "Cy Moss", position: 1 }],
+    notes_to_sign: [],
     past_sessions: [],
     ...overrides,
   }
@@ -150,6 +151,29 @@ describe("GroupHome", () => {
     expect(names[1]).toContain("Cy Moss")
     expect(screen.queryByTestId("waitlist-member")).not.toBeInTheDocument()
     expect(getGroup).toHaveBeenCalledTimes(1)
+  })
+
+  it("says why leaders keep access to a client who left before the notes were signed", async () => {
+    getGroup.mockResolvedValue(
+      detail({
+        notes_to_sign: [
+          { patient_id: "c4", name: "Dee Park", meetings: 1 },
+          { patient_id: "c5", name: "Eli Shaw", meetings: 2 },
+        ],
+      }),
+    )
+    renderWithProviders(<Home />)
+    const rows = await screen.findAllByTestId("left-member")
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "Dee ParkThe group's leaders keep access to this chart until the notes from 1 session are signed.",
+      "Eli ShawThe group's leaders keep access to this chart until the notes from 2 sessions are signed.",
+    ])
+  })
+
+  it("shows no one as left when every note is signed", async () => {
+    renderWithProviders(<Home />)
+    await screen.findByText("Ben Okafor")
+    expect(screen.queryByText("Left, with notes to sign")).not.toBeInTheDocument()
   })
 
   it("offers the edit form with the group's own values", async () => {

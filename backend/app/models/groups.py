@@ -112,6 +112,13 @@ class WaitingMember(BaseModel):
     position: int
 
 
+class LeftMember(BaseModel):
+    patient_id: str
+    name: str
+    #: Meetings they came to whose notes are not all signed.
+    meetings: int
+
+
 class GroupSession(BaseModel):
     id: str
     group_id: str
@@ -123,6 +130,8 @@ class GroupSession(BaseModel):
 class GroupDetail(Group):
     roster: list[RosterMember]
     waitlist: list[WaitingMember]
+    #: Clients who left whose leaders keep the group's access until these notes are signed.
+    notes_to_sign: list[LeftMember]
     past_sessions: list[GroupSession]
 
 
