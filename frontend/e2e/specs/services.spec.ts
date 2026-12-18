@@ -50,9 +50,14 @@ async function slotCount(api: ApiClient, date: string, serviceId: string): Promi
   return slots.total
 }
 
+// Anchored past the name: other specs leave services such as "Intake call x" on the worker.
+async function expandIntake(page: Page): Promise<void> {
+  await page.getByRole("button", { name: /^Intake \d+ min/, expanded: false }).click()
+}
+
 async function openIntake(page: Page): Promise<void> {
   await page.goto("/dashboard/settings/services")
-  await page.getByRole("button", { name: /^Intake/, expanded: false }).click()
+  await expandIntake(page)
 }
 
 async function chooseWhere(page: Page, label: string, value: WhereOffered): Promise<void> {
@@ -120,7 +125,7 @@ test.describe("Services", () => {
 
     await chooseWhere(page, "Video", "video")
     await page.reload()
-    await page.getByRole("button", { name: /^Intake/, expanded: false }).click()
+    await expandIntake(page)
     await expect(
       page.getByRole("radiogroup", { name: "Where it happens" }).getByRole("radio", { name: "Video" }),
     ).toHaveAttribute("aria-checked", "true")
