@@ -151,10 +151,12 @@ def _note(
         _close_session(session, tokens)
 
 
-def _last_seen(engine: Engine, schema: str, reader: str, patient: str) -> date | None:
+def _last_seen(
+    engine: Engine, schema: str, reader: str, patient: str, service_date: date = _SERVICE_DATE
+) -> date | None:
     session, tokens = _open_session(engine, schema, reader)
     try:
-        return last_seen_before(session, patient, _SERVICE_DATE, UTC)
+        return last_seen_before(session, patient, service_date, UTC)
     finally:
         _close_session(session, tokens)
 
@@ -186,11 +188,49 @@ def test_the_window_is_three_years_back_and_stops_before_the_date_of_service(
     assert _last_seen(engine, tenant_schema, _AVERY, patient) == date(2023, 6, 15)
 
 
-def test_only_a_completed_visit_counts(engine: Engine, tenant_schema: str) -> None:
+def test_a_cancelled_no_show_or_pending_visit_does_not_count(
+    engine: Engine, tenant_schema: str
+) -> None:
     patient = _client_of_averys(engine, tenant_schema)
-    for hour, status in enumerate(("cancelled", "no_show", "confirmed", "pending"), start=8):
+    for hour, status in enumerate(("cancelled", "no_show", "pending"), start=8):
         _visit(engine, tenant_schema, _AVERY, patient, _at(date(2026, 1, 5), hour), status=status)
     assert _last_seen(engine, tenant_schema, _AVERY, patient) is None
+
+
+def test_a_confirmed_visit_that_has_happened_counts_on_its_date(
+    engine: Engine, tenant_schema: str
+) -> None:
+    """Nothing marks a visit completed by itself, so a confirmed past one stands in."""
+    patient = _client_of_averys(engine, tenant_schema)
+    _visit(engine, tenant_schema, _AVERY, patient, _at(_SERVICE_DATE, hour=3), status="confirmed")
+    assert _last_seen(engine, tenant_schema, _AVERY, patient) is None
+    _visit(engine, tenant_schema, _BLAKE, patient, _at(date(2025, 9, 3)), status="confirmed")
+    assert _last_seen(engine, tenant_schema, _AVERY, patient) == date(2025, 9, 3)
+
+
+def test_a_confirmed_visit_still_to_come_does_not_count(engine: Engine, tenant_schema: str) -> None:
+    """A date of service a month out: a confirmed visit before it, but after today, is not one."""
+    patient = _client_of_averys(engine, tenant_schema)
+    today = datetime.now(UTC).date()
+    later = today + timedelta(days=30)
+    _visit(
+        engine,
+        tenant_schema,
+        _AVERY,
+        patient,
+        _at(today + timedelta(days=10), 11),
+        status="confirmed",
+    )
+    assert _last_seen(engine, tenant_schema, _AVERY, patient, later) is None
+    _visit(
+        engine,
+        tenant_schema,
+        _AVERY,
+        patient,
+        _at(today - timedelta(days=11), 11),
+        status="confirmed",
+    )
+    assert _last_seen(engine, tenant_schema, _AVERY, patient, later) == today - timedelta(days=11)
 
 
 def test_a_signed_note_counts_on_its_sessions_date(engine: Engine, tenant_schema: str) -> None:
