@@ -69,11 +69,15 @@ class LedGroup:
     alone: bool
 
 
-def led_groups(session: Session, leaver_id: str) -> list[LedGroup]:
-    """The active groups *leaver_id* leads. An ended group keeps its leaders as its record."""
+def led_groups(session: Session, schema: str, leaver_id: str) -> list[LedGroup]:
+    """The active groups *leaver_id* leads. An ended group keeps its leaders as its record.
+
+    A leader no longer in the practice leads nothing, so counts for nobody here.
+    """
     repo = GroupRepository(session)
+    in_practice = set(practice_clinicians(session, schema))
     return [
-        LedGroup(group.id, group.name, set(repo.leaders(group.id)) == {leaver_id})
+        LedGroup(group.id, group.name, set(repo.leaders(group.id)) & in_practice == {leaver_id})
         for group in repo.list_groups(leaver_id)
         if group.status == "active"
     ]

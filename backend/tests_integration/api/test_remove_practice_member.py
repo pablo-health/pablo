@@ -795,6 +795,44 @@ class TestGroups:
         assert {m["patient_id"] for m in seen["roster"]} == {x, y}
         assert [(leader["user_id"], leader["role"]) for leader in seen["leaders"]] == [(_D, "lead")]
 
+    def test_a_leader_already_gone_from_the_practice_counts_for_nobody(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        b = leavers["clinician"]
+        x, y, _z = b.clients
+        alone = _group(api, acting, [b.id], [x])
+        co_led = _group(api, acting, [b.id, _D], [y])
+        gone = str(uuid.uuid4())
+        with engine.begin() as conn:
+            _scoped(conn, practice[1], _OWNER)
+            for gid in (alone, co_led):
+                conn.execute(
+                    text(
+                        "INSERT INTO group_leaders (group_id, user_id, role)"
+                        " VALUES (CAST(:g AS uuid), CAST(:u AS uuid), 'co_lead')"
+                    ),
+                    {"g": gid, "u": gone},
+                )
+        acting["id"] = _OWNER
+        listed = api.get(f"/api/practice/members/{b.id}/clients")
+        assert [g["group_id"] for g in listed.json()["groups"]] == [alone]
+
+        removed = _remove(
+            api, acting, _OWNER, b.id, {"default_receiver_id": _D, "group_leaders": {alone: _C}}
+        )
+        assert removed.status_code == 200, removed.text
+        seen = _seen_by(api, acting, _C, alone)
+        assert {m["patient_id"] for m in seen["roster"]} == {x}
+        assert [(leader["user_id"], leader["role"]) for leader in seen["leaders"]] == [(_C, "lead")]
+        seen = _seen_by(api, acting, _D, co_led)
+        assert {m["patient_id"] for m in seen["roster"]} == {y}
+        assert [(leader["user_id"], leader["role"]) for leader in seen["leaders"]] == [(_D, "lead")]
+
     def test_a_leader_for_a_group_they_do_not_lead_alone_is_refused(
         self,
         api: TestClient,
@@ -895,7 +933,8 @@ class TestGroups:
         assert api.post(f"{path}/start").status_code == 200
         assert api.post(f"{path}/everyone-here").status_code == 200
         assert api.post(f"{path}/end").status_code == 200
-        assert api.delete(f"/api/groups/{gid}/members/{y}").status_code == 200
+        left = api.delete(f"/api/groups/{gid}/members/{y}")
+        assert left.status_code == 200, left.text
 
         removed = _remove(
             api, acting, _OWNER, b.id, {"default_receiver_id": _D, "group_leaders": {gid: _C}}

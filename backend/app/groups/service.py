@@ -170,9 +170,11 @@ class GroupService:
         """Take a departing clinician off the leaders, *replacement_id* in their place.
 
         Grants come before the caller ends the leaver's: they are read through the leaver's.
+        A leader already gone from the practice is dropped too.
         """
         group, before = self.open(group_id, lock=True)
-        ids = [replacement_id if uid == leaver_id else uid for uid in before]
+        in_practice = set(practice_clinicians(self.session, self.schema))
+        ids = [replacement_id if uid == leaver_id else uid for uid in before if uid in in_practice]
         leaders = self._leaders(uuid.UUID(uid) for uid in ids if uid is not None)
         live = [m.patient_id for m in self.repo.members(group.id, before)]
         held = sorted(self.notes_to_sign(group.id, before).keys() - set(live))

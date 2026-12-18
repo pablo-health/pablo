@@ -109,7 +109,7 @@ def list_leaver_clients(
         ],
         groups=[
             LeaverGroup(group_id=g.group_id, name=g.name)
-            for g in removal.led_groups(session, leaver.user.id)
+            for g in removal.led_groups(session, practice.schema_name, leaver.user.id)
             if g.alone
         ],
         receivers=options,
@@ -143,7 +143,7 @@ def remove_member(
         allowed,
         user.id,
     )
-    led = removal.led_groups(session, leaver.user.id)
+    led = removal.led_groups(session, practice.schema_name, leaver.user.id)
     group_leaders = {str(gid): str(leader) for gid, leader in body.group_leaders.items()}
     removal.check_group_leaders(led, group_leaders, allowed)
     now = utc_now()
