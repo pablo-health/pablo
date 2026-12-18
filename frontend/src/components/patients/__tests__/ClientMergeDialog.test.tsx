@@ -245,7 +245,7 @@ describe("ClientMergeDialog confirmations", () => {
     )
   })
 
-  it("says the kept name has no last name and does not offer the merge", async () => {
+  it("says the kept name has no last name, and a click on Merge shows it there without merging", async () => {
     const preview = mergePreview()
     const user = userEvent.setup()
     renderDialog({ preview: { ...preview, survivor: { ...preview.survivor, last_name: null } } })
@@ -255,7 +255,20 @@ describe("ClientMergeDialog confirmations", () => {
         "The record you're keeping the name from has no last name. Add one, then merge.",
       ),
     ).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Merge records" })).toBeDisabled()
+    const merge = screen.getByRole("button", { name: "Merge records" })
+    expect(merge).toBeEnabled()
+
+    await user.click(merge)
+    const line = screen.getByRole("alert")
+    expect(line).toHaveTextContent(
+      "The record you're keeping the name from has no last name. Add one, then merge.",
+    )
+    expect(line).toHaveFocus()
+    expect(screen.getAllByText(/has no last name/)).toHaveLength(1)
+
+    await user.click(merge)
+    expect(screen.getByRole("alert")).toHaveFocus()
+    expect(mergeApi.mergeClients).not.toHaveBeenCalled()
     expect(screen.queryByText(/Type\s+to merge/)).toBeNull()
   })
 

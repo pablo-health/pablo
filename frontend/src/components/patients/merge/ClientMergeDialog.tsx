@@ -8,7 +8,7 @@
  * person?", then the typed last name). The older record keeps its id.
  */
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
@@ -34,6 +34,8 @@ import { choicesFrom, chosenLastName, defaultPicks, foldedName, identity } from 
 
 type Step = "pick" | "compare" | "same" | "type"
 
+const NO_LAST_NAME = "The record you're keeping the name from has no last name. Add one, then merge."
+
 interface ClientMergeDialogProps {
   patientId: string
   open: boolean
@@ -58,6 +60,12 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
   const [picked, setPicked] = useState<Record<string, MergeSide>>({})
   const [typed, setTyped] = useState("")
   const [problem, setProblem] = useState<string | null>(null)
+  // Bumped on each refused click so the same line takes focus again.
+  const [refusals, setRefusals] = useState(0)
+  const problemRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (refusals > 0) problemRef.current?.focus()
+  }, [refusals])
 
   const preview = useAuthQuery({
     queryKey: queryKeys.clientMergePreview(patientId, otherId ?? ""),
@@ -80,7 +88,12 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
 
   const submit = async () => {
     const data = preview.data
-    if (!data || !keptLastName || merge.isPending) return
+    if (!data || merge.isPending) return
+    if (!keptLastName) {
+      setProblem(NO_LAST_NAME)
+      setRefusals((n) => n + 1)
+      return
+    }
     if (foldedName(typed) !== foldedName(keptLastName) || !typed.trim()) {
       setProblem(typed.trim() ? `That doesn't match. Type ${keptLastName}.` : `Type ${keptLastName} to merge.`)
       return
@@ -180,7 +193,7 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
                     The last name will be <strong>{keptLastName}</strong>.
                   </>
                 ) : (
-                  "The record you're keeping the name from has no last name. Add one, then merge."
+                  !problem && NO_LAST_NAME
                 )}
               </DialogDescription>
             </DialogHeader>
@@ -194,7 +207,13 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
                 aria-describedby={problem ? "merge-confirm-problem" : undefined}
               />
               {problem && (
-                <p id="merge-confirm-problem" role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+                <p
+                  id="merge-confirm-problem"
+                  ref={problemRef}
+                  tabIndex={-1}
+                  role="alert"
+                  className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700"
+                >
                   {problem}
                 </p>
               )}
@@ -203,7 +222,7 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
               <Button variant="outline" onClick={() => setStep("same")}>
                 Go back
               </Button>
-              <Button onClick={submit} disabled={!keptLastName}>
+              <Button onClick={submit} disabled={merge.isPending}>
                 {merge.isPending ? "Merging..." : "Merge records"}
               </Button>
             </DialogFooter>
