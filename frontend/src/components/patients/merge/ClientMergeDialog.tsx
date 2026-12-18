@@ -155,9 +155,9 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
             </DialogHeader>
             <div className="grid grid-cols-2 gap-4" data-testid="merge-same-person">
               {[older, newer].map((who, i) => (
-                <div key={i} className="rounded-md border border-neutral-200 p-3 dark:border-neutral-700">
+                <div key={i} className="rounded-md border border-neutral-200 p-3">
                   <p className="font-medium">{who.name || `Unnamed ${people.one}`}</p>
-                  <p className="text-sm text-neutral-600 dark:text-neutral-300">{who.dob}</p>
+                  <p className="text-sm text-neutral-600">{who.dob}</p>
                 </div>
               ))}
             </div>
@@ -242,7 +242,7 @@ function PickRecord({
         />
       </div>
       {term.length >= 2 && found.data && (
-        <ul className="max-h-64 divide-y overflow-y-auto rounded-md border border-neutral-200 dark:border-neutral-700">
+        <ul className="max-h-64 divide-y overflow-y-auto rounded-md border border-neutral-200">
           {others.length === 0 && (
             <li className="p-3 text-sm text-neutral-500">No other records match.</li>
           )}
@@ -250,7 +250,7 @@ function PickRecord({
             <li key={p.id}>
               <button
                 type="button"
-                className="w-full p-3 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                className="w-full p-3 text-left hover:bg-neutral-50"
                 onClick={() => onPick(p.id)}
               >
                 <span className="font-medium">

@@ -35,7 +35,7 @@ export function ClientMergeCompare({ preview, picks, onPick, canViewRates }: Cli
             </th>
             <th scope="col" className="pb-2 font-medium">
               {column.survivor}
-              <span className="block text-xs font-normal text-neutral-600 dark:text-neutral-300">
+              <span className="block text-xs font-normal text-neutral-600">
                 Created {formatDate(preview.survivor.created_at, MEDIUM_DATE)}. Keeps this
                 record&apos;s history.
                 {preview.survivor.deleted_at && " Archived; merging makes it active again."}
@@ -43,13 +43,13 @@ export function ClientMergeCompare({ preview, picks, onPick, canViewRates }: Cli
             </th>
             <th scope="col" className="pb-2 font-medium">
               {column.merged}
-              <span className="block text-xs font-normal text-neutral-600 dark:text-neutral-300">
+              <span className="block text-xs font-normal text-neutral-600">
                 Created {formatDate(preview.merged.created_at, MEDIUM_DATE)}
               </span>
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700">
+        <tbody className="divide-y divide-neutral-200">
           {rows.map((row) => (
             <tr key={row.key} className="align-top" data-testid={`merge-row-${row.key}`}>
               <th scope="row" className="py-2 pr-3 text-left font-medium">
@@ -81,13 +81,13 @@ export function ClientMergeCompare({ preview, picks, onPick, canViewRates }: Cli
         </tbody>
       </table>
 
-      <ul className="space-y-1 text-sm text-neutral-700 dark:text-neutral-200" data-testid="merge-rules">
+      <ul className="space-y-1 text-sm text-neutral-700" data-testid="merge-rules">
         <li>Allergies from both records are kept.</li>
         <li>Consent to email goes with the email address you keep.</li>
         {canViewRates && <li>The older record&apos;s rate is kept.</li>}
       </ul>
 
-      <p className="text-sm text-neutral-700 dark:text-neutral-200" data-testid="merge-moves">
+      <p className="text-sm text-neutral-700" data-testid="merge-moves">
         {moving
           ? `Moving to the older record: ${moving}, and the rest of the newer record's history.`
           : "Everything on the newer record moves to the older one."}

@@ -48,7 +48,7 @@ export function ClientMergeBanner({ patientId, isOwner, arrivedFromMerged }: Cli
     <div
       role="status"
       data-testid="client-merge-banner"
-      className="flex flex-wrap items-center gap-3 rounded-md border border-neutral-200 bg-neutral-50 p-3 text-sm dark:border-neutral-700 dark:bg-neutral-800"
+      className="flex flex-wrap items-center gap-3 rounded-md border border-neutral-200 bg-neutral-50 p-3 text-sm"
     >
       <p className="flex-1">
         {arrivedFromMerged && "This record was merged into this chart. "}
