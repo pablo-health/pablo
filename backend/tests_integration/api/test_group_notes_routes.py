@@ -369,7 +369,8 @@ class TestNameCheck:
         notes = [_held(api, path, {zed: "present"}) for path in (first, second)]
         gid = first.split("/")[3]
         acting["id"] = _OWNER
-        assert api.delete(f"/api/groups/{gid}/members/{zed}").status_code == 200
+        removed = api.delete(f"/api/groups/{gid}/members/{zed}")
+        assert removed.status_code == 200, removed.text
 
         acting["id"] = _C
         api.put(f"{notes[0]}/summary", json=_SUMMARY)
@@ -392,6 +393,43 @@ class TestNameCheck:
         left = api.delete(f"/api/groups/{gid}/members/{zed}")
         assert left.json()["notes_to_sign"] == []
         assert groups._grant(engine, tenant_schema, _C, zed) is None
+
+    def test_a_leaver_marked_absent_is_not_held(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        uma = _client(engine, tenant_schema, "Uma", "Reyes")
+        vic = _client(engine, tenant_schema, "Vic", "Lowe")
+        (meeting,) = _led_by_c(api, acting, 8, [uma, vic])
+        notes = _held(api, meeting, {uma: "absent", vic: "present"})
+        gid = notes.split("/")[3]
+        acting["id"] = _OWNER
+        left = api.delete(f"/api/groups/{gid}/members/{uma}")
+        assert left.status_code == 200, left.text
+        assert left.json()["notes_to_sign"] == []
+        assert groups._grant(engine, tenant_schema, _C, uma) is None
+        assert groups._grant(engine, tenant_schema, _C, vic) == ("co_treating", gid)
+
+    def test_a_leader_who_steps_down_loses_the_grant_on_a_held_leaver(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pia = _client(engine, tenant_schema, "Pia", "Hart")
+        quin = _client(engine, tenant_schema, "Quin", "Moss")
+        notes = _ended(api, acting, 9, {pia: "present", quin: "present"}, leader_ids=[_A, _C])
+        gid = notes.split("/")[3]
+        removed = api.delete(f"/api/groups/{gid}/members/{pia}")
+        assert removed.json()["notes_to_sign"] == [
+            {"patient_id": pia, "name": "Pia Hart", "meetings": 1}
+        ]
+        assert groups._grant(engine, tenant_schema, _C, pia) == ("co_treating", gid)
+
+        stepped = api.patch(f"/api/groups/{gid}", json={"leader_ids": [_A]})
+        assert stepped.status_code == 200, stepped.text
+        assert groups._grant(engine, tenant_schema, _C, pia) is None
+        assert groups._grant(engine, tenant_schema, _C, quin) is None
+        acting["id"] = _C
+        assert api.get(f"/api/patients/{pia}").status_code == 404
+        ended = practice._audit(engine, tenant_schema, _A, "group_access_ended", pia)
+        assert [r["changes"] for r in ended] == [{"group_id": gid, "user_id": _C}]
 
 
 class _Recorder:

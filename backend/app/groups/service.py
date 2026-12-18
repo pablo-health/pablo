@@ -153,9 +153,11 @@ class GroupService:
         group.updated_at = now
         access = Access(granted=self._give(group.id, new_access, now))
         if leaders != before:
+            # A leader who steps down loses the grant on held leavers too: they sign nothing now.
+            held = self.notes_to_sign(group.id, before).keys() - set(patients)
             self.repo.set_leaders(group.id, leaders)
             for leader in before.keys() - leaders.keys():
-                for patient in patients:
+                for patient in [*patients, *sorted(held)]:
                     access.ended += self._take(group.id, [leader], patient, now)
         if "capacity" in changes:
             self._fill(group, leaders)
