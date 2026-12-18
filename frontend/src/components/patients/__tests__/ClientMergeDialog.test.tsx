@@ -241,7 +241,27 @@ describe("ClientMergeDialog confirmations", () => {
     await user.type(screen.getByLabelText("Last name"), "Ames")
     await user.click(screen.getByRole("button", { name: "Merge records" }))
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "A payment is still processing. Try again once it settles.",
+      "A card payment is still processing. Try again when it's done.",
     )
   })
+
+  it("says the kept name has no last name and does not offer the merge", async () => {
+    const preview = mergePreview()
+    const user = userEvent.setup()
+    renderDialog({ preview: { ...preview, survivor: { ...preview.survivor, last_name: null } } })
+    await toTypingNoName(user)
+    expect(
+      screen.getByText(
+        "The record you're keeping the name from has no last name. Add one, then merge.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Merge records" })).toBeDisabled()
+    expect(screen.queryByText(/Type\s+to merge/)).toBeNull()
+  })
+
+  async function toTypingNoName(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByTestId("merge-compare")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await user.click(screen.getByRole("button", { name: "Yes, same person" }))
+  }
 })

@@ -36,15 +36,14 @@ export function ClientMergeCompare({ preview, picks, onPick, canViewRates }: Cli
             <th scope="col" className="pb-2 font-medium">
               {column.survivor}
               <span className="block text-xs font-normal text-neutral-600">
-                Created {formatDate(preview.survivor.created_at, MEDIUM_DATE)}. Keeps this
-                record&apos;s history.
-                {preview.survivor.deleted_at && " Archived; merging makes it active again."}
+                Created {formatDate(preview.survivor.created_at, MEDIUM_DATE)}. This record stays.
+                {preview.survivor.deleted_at && " Archived. Merging makes it active again."}
               </span>
             </th>
             <th scope="col" className="pb-2 font-medium">
               {column.merged}
               <span className="block text-xs font-normal text-neutral-600">
-                Created {formatDate(preview.merged.created_at, MEDIUM_DATE)}
+                Created {formatDate(preview.merged.created_at, MEDIUM_DATE)}.
               </span>
             </th>
           </tr>
@@ -93,7 +92,7 @@ export function ClientMergeCompare({ preview, picks, onPick, canViewRates }: Cli
 
       <p className="text-sm text-neutral-700" data-testid="merge-moves">
         {moving
-          ? `Moving to the older record: ${moving}, and the rest of the newer record's history.`
+          ? `Moving to the older record: ${moving}, and everything else on the newer record.`
           : "Everything on the newer record moves to the older one."}
       </p>
     </div>

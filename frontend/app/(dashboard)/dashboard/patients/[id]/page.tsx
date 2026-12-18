@@ -63,7 +63,7 @@ export default function PatientDetailPage({ params, searchParams }: PatientDetai
   if (mergedInto) {
     return (
       <div className="card text-center py-12">
-        <p className="text-neutral-500">This record was merged. Opening the merged chart...</p>
+        <p className="text-neutral-500">This record was merged into another. Opening it...</p>
       </div>
     )
   }

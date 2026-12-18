@@ -51,8 +51,9 @@ export function ClientMergeBanner({ patientId, isOwner, arrivedFromMerged }: Cli
       className="flex flex-wrap items-center gap-3 rounded-md border border-neutral-200 bg-neutral-50 p-3 text-sm"
     >
       <p className="flex-1">
-        {arrivedFromMerged && "This record was merged into this chart. "}
-        Merged {merged}.
+        {arrivedFromMerged
+          ? `The record you opened was merged into this one on ${merged}.`
+          : `Another record was merged into this one on ${merged}.`}
         {undoOpen && ` You can undo this until ${formatDate(latest.undo_until!, LONG_DATE)}.`}
       </p>
       {undoOpen && (
@@ -91,25 +92,23 @@ function UndoDialog({ merge, onClose }: { merge: MergeRecord; onClose: () => voi
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.patients.all })
     } catch (error) {
-      setProblem(mergeErrorText(error))
+      setProblem(mergeErrorText(error, { undo: true }))
     }
   }
 
   const added = preview.data ? countsByKind(preview.data.added_since) : ""
   const edited = preview.data ? editedFieldNames(preview.data.kept_edits) : ""
-  const refused = problem ?? (preview.error ? mergeErrorText(preview.error) : null)
+  const refused = problem ?? (preview.error ? mergeErrorText(preview.error, { undo: true }) : null)
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent data-testid="client-merge-undo">
         <DialogHeader>
           <DialogTitle>Undo this merge?</DialogTitle>
-          <DialogDescription>
-            The two records go back to how they were before the merge.
-          </DialogDescription>
+          <DialogDescription>This separates the two records again.</DialogDescription>
         </DialogHeader>
-        {preview.isLoading && <p className="text-sm text-neutral-500">Checking the merge...</p>}
-        {added && <p className="text-sm">Added since the merge, staying on this chart: {added}.</p>}
-        {edited && <p className="text-sm">Changed since the merge, and kept as changed: {edited}.</p>}
+        {preview.isLoading && <p className="text-sm text-neutral-500">Loading...</p>}
+        {added && <p className="text-sm">Added since the merge, staying here: {added}.</p>}
+        {edited && <p className="text-sm">Edited since the merge, keeping the edits: {edited}.</p>}
         {refused && (
           <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
             {refused}

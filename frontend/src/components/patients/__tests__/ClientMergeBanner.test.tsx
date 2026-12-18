@@ -8,6 +8,7 @@ import { ClientMergeBanner } from "../merge/ClientMergeBanner"
 import { ToastProvider } from "@/components/ui/Toast"
 import * as mergeApi from "@/lib/api/clientMerge"
 import type { MergeRecord } from "@/lib/api/clientMerge"
+import { ApiError } from "@/lib/api/client"
 
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ loading: false }) }))
 vi.mock("@/lib/api/clientMerge")
@@ -43,28 +44,28 @@ describe("ClientMergeBanner", () => {
   it("tells the owner until when the merge can be undone, and offers the undo", async () => {
     renderBanner(true)
     const banner = await screen.findByTestId("client-merge-banner")
-    expect(banner).toHaveTextContent(/^Merged December 1, 2026\. You can undo this until December 31, 2026\./)
+    expect(banner).toHaveTextContent(/^Another record was merged into this one on December 1, 2026\. You can undo this until December 31, 2026\./)
     expect(screen.getByRole("button", { name: "Undo merge" })).toBeInTheDocument()
   })
 
   it("shows anyone but the owner only when it was merged", async () => {
     renderBanner(false)
     const banner = await screen.findByTestId("client-merge-banner")
-    expect(banner).toHaveTextContent(/^Merged December 1, 2026\.$/)
+    expect(banner).toHaveTextContent(/^Another record was merged into this one on December 1, 2026\.$/)
     expect(screen.queryByRole("button", { name: "Undo merge" })).toBeNull()
   })
 
   it("drops the undo once it has closed", async () => {
     renderBanner(true, [{ ...OPEN, undo_until: null }])
     const banner = await screen.findByTestId("client-merge-banner")
-    expect(banner).toHaveTextContent(/^Merged December 1, 2026\.$/)
+    expect(banner).toHaveTextContent(/^Another record was merged into this one on December 1, 2026\.$/)
     expect(screen.queryByRole("button", { name: "Undo merge" })).toBeNull()
   })
 
   it("shows only the date once the 30 days are over", async () => {
     renderBanner(true, [{ ...OPEN, merged_at: "2026-10-01T15:00:00Z", undo_until: null }])
     const banner = await screen.findByTestId("client-merge-banner")
-    expect(banner).toHaveTextContent(/^Merged October 1, 2026\.$/)
+    expect(banner).toHaveTextContent(/^Another record was merged into this one on October 1, 2026\.$/)
     expect(screen.queryByRole("button", { name: "Undo merge" })).toBeNull()
   })
 
@@ -77,7 +78,7 @@ describe("ClientMergeBanner", () => {
   it("says so when the viewer came from the merged-away record", async () => {
     renderBanner(false, [OPEN], true)
     expect(await screen.findByTestId("client-merge-banner")).toHaveTextContent(
-      /^This record was merged into this chart\. Merged December 1, 2026\.$/,
+      /^The record you opened was merged into this one on December 1, 2026\.$/,
     )
   })
 
@@ -94,17 +95,35 @@ describe("ClientMergeBanner", () => {
     await user.click(await screen.findByRole("button", { name: "Undo merge" }))
 
     const dialog = await screen.findByTestId("client-merge-undo")
-    expect(dialog).toHaveTextContent("The two records go back to how they were before the merge.")
+    expect(dialog).toHaveTextContent("This separates the two records again.")
     expect(
-      await screen.findByText("Added since the merge, staying on this chart: 2 notes, 1 appointment."),
+      await screen.findByText("Added since the merge, staying here: 2 notes, 1 appointment."),
     ).toBeInTheDocument()
     expect(
-      screen.getByText("Changed since the merge, and kept as changed: phone, address."),
+      screen.getByText("Edited since the merge, keeping the edits: phone, address."),
     ).toBeInTheDocument()
 
     const undo = screen.getAllByRole("button", { name: "Undo merge" }).at(-1)!
     await user.click(undo)
     expect(mergeApi.undoMerge).toHaveBeenCalledWith("m1")
     expect(await screen.findByText("Merge undone.")).toBeInTheDocument()
+  })
+
+  it("names the owner when the server refuses the undo as forbidden", async () => {
+    vi.mocked(mergeApi.fetchUndoPreview).mockResolvedValue({
+      merge_id: "m1",
+      added_since: {},
+      carried: {},
+      kept_edits: [],
+    })
+    vi.mocked(mergeApi.undoMerge).mockRejectedValue(new ApiError("FORBIDDEN", "x", {}, 403))
+    const user = userEvent.setup()
+    renderBanner(true)
+    await user.click(await screen.findByRole("button", { name: "Undo merge" }))
+    await screen.findByTestId("client-merge-undo")
+    await user.click(screen.getAllByRole("button", { name: "Undo merge" }).at(-1)!)
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only the practice owner can undo a merge.",
+    )
   })
 })

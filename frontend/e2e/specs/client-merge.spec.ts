@@ -218,14 +218,14 @@ test("the owner merges a booked duplicate into the colleague's chart, then undoe
     await page.goto(`/dashboard/patients/${b.patientId}`)
     await page.waitForURL(`**/dashboard/patients/${a.id}?merged=1`)
     await expect(page.getByTestId("client-merge-banner")).toContainText(
-      "This record was merged into this chart.",
+      "The record you opened was merged into this one on",
     )
   })
 
   await test.step("the owner undoes it", async () => {
     await page.getByTestId("client-merge-banner").getByRole("button", { name: "Undo merge" }).click()
     const undo = page.getByTestId("client-merge-undo")
-    await expect(undo).toContainText("The two records go back to how they were before the merge.")
+    await expect(undo).toContainText("This separates the two records again.")
     await undo.getByRole("button", { name: "Undo merge" }).click()
     await expect(page.getByText("Merge undone.")).toBeVisible()
     await expect(page.getByTestId("client-merge-banner")).toHaveCount(0)

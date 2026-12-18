@@ -67,6 +67,7 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
     retry: false,
   })
   const picks = preview.data ? { ...defaultPicks(preview.data), ...picked } : picked
+  const keptLastName = preview.data ? chosenLastName(preview.data, picks) : ""
 
   const merge = useMutation({
     mutationFn: () => {
@@ -79,10 +80,9 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
 
   const submit = async () => {
     const data = preview.data
-    if (!data || merge.isPending) return
-    const lastName = chosenLastName(data, picks)
-    if (foldedName(typed) !== foldedName(lastName) || !typed.trim()) {
-      setProblem(typed.trim() ? `That doesn't match. Type ${lastName}.` : `Type ${lastName} to merge.`)
+    if (!data || !keptLastName || merge.isPending) return
+    if (foldedName(typed) !== foldedName(keptLastName) || !typed.trim()) {
+      setProblem(typed.trim() ? `That doesn't match. Type ${keptLastName}.` : `Type ${keptLastName} to merge.`)
       return
     }
     setProblem(null)
@@ -94,7 +94,7 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
       void queryClient.invalidateQueries({ queryKey: queryKeys.clientMerges(result.survivor_id) })
     } catch (error) {
       setProblem(
-        isLastNameRefusal(error) ? `That doesn't match. Type ${lastName}.` : mergeErrorText(error),
+        isLastNameRefusal(error) ? `That doesn't match. Type ${keptLastName}.` : mergeErrorText(error),
       )
     }
   }
@@ -121,7 +121,7 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
             <DialogHeader>
               <DialogTitle>Merge two records</DialogTitle>
               <DialogDescription>
-                Choose what the merged record keeps where the two differ.
+                Where the two differ, choose which to keep.
               </DialogDescription>
             </DialogHeader>
             {preview.isLoading && <p className="text-sm text-neutral-500">Loading both records...</p>}
@@ -175,8 +175,13 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
             <DialogHeader>
               <DialogTitle>Type the last name to merge</DialogTitle>
               <DialogDescription>
-                The merged record&apos;s last name will be{" "}
-                <strong>{chosenLastName(preview.data, picks)}</strong>.
+                {keptLastName ? (
+                  <>
+                    The last name will be <strong>{keptLastName}</strong>.
+                  </>
+                ) : (
+                  "The record you're keeping the name from has no last name. Add one, then merge."
+                )}
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-2">
@@ -198,7 +203,9 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
               <Button variant="outline" onClick={() => setStep("same")}>
                 Go back
               </Button>
-              <Button onClick={submit}>{merge.isPending ? "Merging..." : "Merge records"}</Button>
+              <Button onClick={submit} disabled={!keptLastName}>
+                {merge.isPending ? "Merging..." : "Merge records"}
+              </Button>
             </DialogFooter>
           </>
         )}
@@ -230,7 +237,7 @@ function PickRecord({
     <>
       <DialogHeader>
         <DialogTitle>Merge with another record</DialogTitle>
-        <DialogDescription>Find the other record of this {people.one}.</DialogDescription>
+        <DialogDescription>Find this {people.one}&apos;s other record.</DialogDescription>
       </DialogHeader>
       <div className="space-y-2">
         <Label htmlFor="merge-search">Search by name</Label>
