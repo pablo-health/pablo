@@ -8,11 +8,12 @@ before it is stored. Only practice-wide ``working_hours`` rules carry a place.
 
 from __future__ import annotations
 
-from datetime import date, time, timedelta
+from datetime import time
 from typing import TYPE_CHECKING, Any
 
 from ..api_errors import ConflictError, UnprocessableEntityError
 from ..scheduling_engine.models.availability import RuleType
+from ..scheduling_engine.services.block_places import week_letter
 
 if TYPE_CHECKING:
     from ..scheduling_engine.models.availability import AvailabilityRule
@@ -88,17 +89,14 @@ def _first_office_id(offices: PracticeLocationRepository) -> str:
     return active[0].id
 
 
-def _monday(value: str) -> date:
-    day = date.fromisoformat(value)
-    return day - timedelta(days=day.weekday())
-
-
 def _refuse_week_out_of_step(params: dict[str, Any], others: list[dict[str, Any]]) -> None:
     if "week_a_start" not in params:
         return
-    anchor = _monday(params["week_a_start"])
     for other in others:
-        if "week_a_start" in other and (_monday(other["week_a_start"]) - anchor).days // 7 % 2:
+        if (
+            "week_a_start" in other
+            and week_letter(other["week_a_start"], params["week_a_start"]) == "b"
+        ):
             raise UnprocessableEntityError(WEEK_OUT_OF_STEP)
 
 

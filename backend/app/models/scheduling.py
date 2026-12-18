@@ -455,6 +455,25 @@ class FreeSlotsResponse(BaseModel):
     configured: bool
 
 
+class SlotPlaceResponse(BaseModel):
+    """One way a slot can be held: ``office`` (with its id) or ``video``."""
+
+    kind: Literal["office", "video"]
+    location_id: str | None = None
+
+
+class PlacedTimeSlotResponse(TimeSlotResponse):
+    """A slot the practice lists for itself, with where it can be held."""
+
+    places: list[SlotPlaceResponse] = []
+
+
+class PlacedFreeSlotsResponse(FreeSlotsResponse):
+    """Free slots for the practice's own calendar; public lists keep the plain shape."""
+
+    slots: list[PlacedTimeSlotResponse]  # type: ignore[assignment]  # narrows the slot type; list is invariant to mypy
+
+
 class FloatingBlockResponse(BaseModel):
     """Where one floating block sits on a date.
 

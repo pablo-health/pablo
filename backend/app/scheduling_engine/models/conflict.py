@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .availability import AvailabilityRule
+    from .slot_place import SlotPlace
 
 
 @dataclass
@@ -22,11 +23,14 @@ class TimeSlot:
     rather than hidden, and a surface that cannot exercise that judgement
     (a public booking page) drops it. A HARD rule never produces one of
     these; it removes the slot outright.
+
+    ``places`` are the ways the slot can be held, office first, then video.
     """
 
     start: str  # ISO 8601 UTC
     end: str  # ISO 8601 UTC
     over_cap: bool = False
+    places: list[SlotPlace] = field(default_factory=list)
 
 
 #: ``Conflict.rule_type`` for an overlap with busy time rather than a rule.

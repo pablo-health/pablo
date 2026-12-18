@@ -7,6 +7,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
+from ..models.slot_place import PlaceFacts
+
 if TYPE_CHECKING:
     from ..models.availability import AvailabilityRule
 
@@ -34,12 +36,17 @@ class AvailabilityRuleRepository(ABC):
     def delete(self, rule_id: str, user_id: str) -> bool:
         """Delete a rule. Returns True if deleted."""
 
+    def place_facts(self, user_id: str) -> PlaceFacts:  # noqa: ARG002 - storage-backed repos read it
+        """Where each of the user's services may be held, and which offices are archived."""
+        return PlaceFacts()
+
 
 class InMemoryAvailabilityRuleRepository(AvailabilityRuleRepository):
     """In-memory implementation for testing."""
 
     def __init__(self) -> None:
         self._rules: dict[str, AvailabilityRule] = {}
+        self.facts = PlaceFacts()
 
     def get(self, rule_id: str, user_id: str) -> AvailabilityRule | None:
         rule = self._rules.get(rule_id)
@@ -64,3 +71,6 @@ class InMemoryAvailabilityRuleRepository(AvailabilityRuleRepository):
             return False
         del self._rules[rule_id]
         return True
+
+    def place_facts(self, user_id: str) -> PlaceFacts:  # noqa: ARG002 - one set of facts for all
+        return self.facts
