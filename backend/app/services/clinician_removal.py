@@ -25,6 +25,7 @@ from ..db import read_once_as
 from ..db.models import PatientClinicianRow, PatientRow
 from ..db.platform_models import BookingLinkRow, PracticeMemberRow
 from ..db.practice_owner import is_owner, is_owner_or_admin
+from ..groups.repository import GroupRepository
 from ..models.enums import ClinicianRole
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres._grants import grant_in_force
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from ..db.platform_models import PracticeRow
+    from ..groups.service import Access, GroupService
     from ..models import User
     from ..repositories import PracticeAdminRepository, UserRepository
 
@@ -57,6 +59,66 @@ class Leaver:
     user: User
     email: str
     is_admin: bool
+
+
+@dataclass(frozen=True)
+class LedGroup:
+    group_id: str
+    name: str
+    #: Nobody leads it with the leaver, so it needs a new leader.
+    alone: bool
+
+
+def led_groups(session: Session, schema: str, leaver_id: str) -> list[LedGroup]:
+    """The active groups *leaver_id* leads. An ended group keeps its leaders as its record.
+
+    A leader no longer in the practice leads nothing, so counts for nobody here.
+    """
+    repo = GroupRepository(session)
+    in_practice = set(practice_clinicians(session, schema))
+    return [
+        LedGroup(group.id, group.name, set(repo.leaders(group.id)) & in_practice == {leaver_id})
+        for group in repo.list_groups(leaver_id)
+        if group.status == "active"
+    ]
+
+
+def check_group_leaders(
+    groups: list[LedGroup], replacements: dict[str, str], allowed: list[str]
+) -> None:
+    """Refuse a removal that leaves a group nobody leads, or names a leader who can't lead it."""
+    alone = [group for group in groups if group.alone]
+    if set(replacements) - {group.group_id for group in alone}:
+        raise UnprocessableEntityError(
+            "One of those groups isn't one this clinician leads alone", code="NOT_THEIR_GROUP"
+        )
+    if set(replacements.values()) - set(allowed):
+        raise UnprocessableEntityError(
+            "A group can only go to another clinician in this practice", code="NOT_A_CLINICIAN"
+        )
+    missing = [group for group in alone if group.group_id not in replacements]
+    if missing:
+        raise BadRequestError(
+            "Choose who leads " + ", ".join(group.name for group in missing),
+            {"groups": [{"group_id": group.group_id, "name": group.name} for group in missing]},
+            code="GROUP_WITHOUT_LEADER",
+        )
+
+
+def hand_over_groups(
+    groups: GroupService,
+    led: list[LedGroup],
+    leaver_id: str,
+    replacements: dict[str, str],
+    now: datetime,
+) -> dict[str, Access]:
+    """Take the leaver off each group they lead; returns the access each change gave."""
+    return {
+        group.group_id: groups.replace_leader(
+            group.group_id, leaver_id, replacements.get(group.group_id), now
+        )
+        for group in led
+    }
 
 
 def primary_charts(session: Session, clinician_id: str) -> list[PrimaryChart]:
