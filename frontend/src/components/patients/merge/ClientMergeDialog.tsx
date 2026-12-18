@@ -126,7 +126,7 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
             </DialogHeader>
             {preview.isLoading && <p className="text-sm text-neutral-500">Loading both records...</p>}
             {preview.error && (
-              <p role="alert" className="text-sm text-red-600">
+              <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
                 {mergeErrorText(preview.error)}
               </p>
             )}
@@ -189,7 +189,7 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
                 aria-describedby={problem ? "merge-confirm-problem" : undefined}
               />
               {problem && (
-                <p id="merge-confirm-problem" role="alert" className="text-sm text-red-600">
+                <p id="merge-confirm-problem" role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
                   {problem}
                 </p>
               )}

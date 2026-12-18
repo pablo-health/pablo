@@ -111,7 +111,7 @@ function UndoDialog({ merge, onClose }: { merge: MergeRecord; onClose: () => voi
         {added && <p className="text-sm">Added since the merge, staying on this chart: {added}.</p>}
         {edited && <p className="text-sm">Changed since the merge, and kept as changed: {edited}.</p>}
         {refused && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
             {refused}
           </p>
         )}
