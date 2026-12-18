@@ -121,7 +121,7 @@ describe("AppointmentTypesCard — booking controls", () => {
     mockPolicy.mockResolvedValue(policy(false))
     renderWithProviders(<AppointmentTypesCard />)
 
-    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all types/ }))
+    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all services/ }))
 
     expect(await screen.findByText("How much warning before any new booking")).toBeInTheDocument()
     expect(screen.queryByText("Clients may cancel until")).not.toBeInTheDocument()
@@ -132,7 +132,7 @@ describe("AppointmentTypesCard — booking controls", () => {
     mockPolicy.mockResolvedValue(policy(false))
     renderWithProviders(<AppointmentTypesCard />)
 
-    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all types/ }))
+    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all services/ }))
     const notice = await screen.findByRole("spinbutton", { name: "Default notice: number" })
     await userEvent.clear(notice)
     await userEvent.type(notice, "366")
@@ -147,7 +147,7 @@ describe("AppointmentTypesCard — booking controls", () => {
     mockPolicy.mockResolvedValue(policy(true))
     renderWithProviders(<AppointmentTypesCard />)
 
-    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all types/ }))
+    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all services/ }))
 
     expect(await screen.findByText("Clients may cancel until")).toBeInTheDocument()
     expect(screen.getByText("Clients may reschedule until")).toBeInTheDocument()
@@ -158,7 +158,7 @@ describe("AppointmentTypesCard — booking controls", () => {
     mockPolicy.mockResolvedValue(policy(true))
     renderWithProviders(<AppointmentTypesCard />)
 
-    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all types/ }))
+    await userEvent.click(await screen.findByRole("button", { name: /Defaults for all services/ }))
 
     expect(await screen.findByTestId("practice-admin-only")).toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Default notice: unit" })).toBeDisabled()
@@ -173,7 +173,7 @@ describe("AppointmentTypesCard — booking controls", () => {
       mockPolicy.mockResolvedValue(policy(true))
       renderWithProviders(<AppointmentTypesCard />)
 
-      await userEvent.click(await screen.findByRole("button", { name: /Defaults for all types/ }))
+      await userEvent.click(await screen.findByRole("button", { name: /Defaults for all services/ }))
 
       expect(await screen.findByText("Patients may cancel until")).toBeInTheDocument()
       expect(screen.getByText("Patients may reschedule until")).toBeInTheDocument()
@@ -190,7 +190,7 @@ describe("AppointmentTypesCard — booking controls", () => {
     await waitFor(() => expect(mockPolicy).toHaveBeenCalled())
     expect(screen.queryByTestId("appointment-type-offering")).not.toBeInTheDocument()
     expect(screen.queryByRole("switch", { name: "Session self-book" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /Defaults for all types/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Defaults for all services/ })).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole("button", { name: "Expand" }))
     expect(screen.getByLabelText(/service code/i)).toBeInTheDocument()

@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Appointment type names are unique per clinician, and the server answers a
+ * Service names are unique per clinician, and the server answers a
  * collision with 409. The card has to say so rather than drop the change
- * silently, and its own "Add a type" button must not walk into the
- * collision by creating a second "New type".
+ * silently, and its own "Add a service" button must not walk into the
+ * collision by creating a second "New service".
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
@@ -52,7 +52,7 @@ function type(id: string, name: string) {
   }
 }
 
-const NAME_TAKEN = "An appointment type with that name already exists."
+const NAME_TAKEN = "A service with that name already exists."
 
 describe("AppointmentTypesCard — names already in use", () => {
   beforeEach(() => {
@@ -92,20 +92,33 @@ describe("AppointmentTypesCard — names already in use", () => {
     await waitFor(() => expect(mockUpdateType).toHaveBeenCalledTimes(2))
   })
 
-  it("gives a new type a name that is not taken yet", async () => {
+  it("gives a new service a name that is not taken yet", async () => {
     mockTypes.mockResolvedValue({
-      data: [type("t1", "New type"), type("t2", "New type 2")],
+      data: [type("t1", "New service"), type("t2", "New service 2")],
       migrated: false,
     })
-    mockCreateType.mockResolvedValue(type("t3", "New type 3"))
+    mockCreateType.mockResolvedValue(type("t3", "New service 3"))
     const user = userEvent.setup()
     renderWithProviders(<AppointmentTypesCard />)
 
-    await screen.findByText("New type 2")
-    await user.click(screen.getByRole("button", { name: "Add a type" }))
+    await screen.findByText("New service 2")
+    await user.click(screen.getByRole("button", { name: "Add a service" }))
 
     await waitFor(() => expect(mockCreateType).toHaveBeenCalled())
-    expect(mockCreateType.mock.calls[0][0]).toMatchObject({ name: "New type 3" })
+    expect(mockCreateType.mock.calls[0][0]).toMatchObject({ name: "New service 3" })
     expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("calls the first new service New service", async () => {
+    mockTypes.mockResolvedValue({ data: [type("t1", "Session")], migrated: false })
+    mockCreateType.mockResolvedValue(type("t2", "New service"))
+    const user = userEvent.setup()
+    renderWithProviders(<AppointmentTypesCard />)
+
+    await screen.findByText("Session")
+    await user.click(screen.getByRole("button", { name: "Add a service" }))
+
+    await waitFor(() => expect(mockCreateType).toHaveBeenCalled())
+    expect(mockCreateType.mock.calls[0][0]).toMatchObject({ name: "New service" })
   })
 })
