@@ -49,6 +49,7 @@ export interface MergeCard {
 export interface SharedHistoryField {
   key: string
   label: string
+  /** Each side's text; absent for a record the caller holds no role on. */
   survivor?: string | null
   merged?: string | null
 }
@@ -62,7 +63,7 @@ export interface MergePreview {
   default_sources: Record<MergeField, MergeSide>
   /** Keyed by record id. */
   coverage: Record<string, MergeCoverage[]>
-  /** Keyed by record id; null when the record has no saved card. */
+  /** Keyed by record id; null when the record has no saved card, absent when the caller holds no role on it. */
   cards: Record<string, MergeCard | null>
   /** Table -> rows on the merged record that move to the survivor. */
   counts: Record<string, number>
@@ -95,7 +96,7 @@ export interface MergeRecord {
   merged_at: string
   state: "done" | "undone"
   undone_at: string | null
-  /** Null once undo has closed: a claim went out, the window ended, or it was undone. */
+  /** Null once undo has closed: a claim went out, the 30 days passed, or it was undone. */
   undo_until: string | null
 }
 

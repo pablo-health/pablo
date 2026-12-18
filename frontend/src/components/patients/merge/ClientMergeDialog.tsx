@@ -30,7 +30,7 @@ import { formatDate, NUMERIC_DATE } from "@/lib/dates"
 import { queryKeys } from "@/lib/api/queryKeys"
 import { ClientMergeCompare } from "./ClientMergeCompare"
 import { isLastNameRefusal, mergeErrorText } from "./mergeErrors"
-import { choicesFrom, chosenLastName, defaultPicks, identity } from "./mergeRows"
+import { choicesFrom, chosenLastName, defaultPicks, foldedName, identity } from "./mergeRows"
 
 type Step = "pick" | "compare" | "same" | "type"
 
@@ -81,7 +81,7 @@ function MergeFlow({ patientId, onOpenChange, canViewRates, otherId: given }: Cl
     const data = preview.data
     if (!data || merge.isPending) return
     const lastName = chosenLastName(data, picks)
-    if (typed.trim().toLowerCase() !== lastName.toLowerCase() || !typed.trim()) {
+    if (foldedName(typed) !== foldedName(lastName) || !typed.trim()) {
       setProblem(typed.trim() ? `That doesn't match. Type ${lastName}.` : `Type ${lastName} to merge.`)
       return
     }

@@ -18,6 +18,7 @@ export function mergeErrorText(error: unknown): string {
   if (error instanceof ApiError) {
     const reason = error.details?.reason
     if (typeof reason === "string" && REASONS[reason]) return REASONS[reason]
+    if (error.status === 403) return "You need to be the primary clinician on both records to merge them."
     if (error.status === 409 && error.message) return error.message
   }
   return "Something went wrong. Try again."

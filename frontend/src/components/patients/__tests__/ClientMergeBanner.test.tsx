@@ -61,6 +61,13 @@ describe("ClientMergeBanner", () => {
     expect(screen.queryByRole("button", { name: "Undo merge" })).toBeNull()
   })
 
+  it("shows only the date once the 30 days are over", async () => {
+    renderBanner(true, [{ ...OPEN, merged_at: "2026-10-01T15:00:00Z", undo_until: null }])
+    const banner = await screen.findByTestId("client-merge-banner")
+    expect(banner).toHaveTextContent(/^Merged October 1, 2026\.$/)
+    expect(screen.queryByRole("button", { name: "Undo merge" })).toBeNull()
+  })
+
   it("shows nothing for an undone merge or on the record merged away", async () => {
     renderBanner(true, [{ ...OPEN, state: "undone", undo_until: null }, { ...OPEN, survivor_id: "x" }])
     await vi.waitFor(() => expect(mergeApi.fetchMerges).toHaveBeenCalled())

@@ -55,7 +55,11 @@ export function ClientMergeCompare({ preview, picks, onPick, canViewRates }: Cli
               <th scope="row" className="py-2 pr-3 text-left font-medium">
                 {row.label}
               </th>
-              {row.choosable ? (
+              {row.rule ? (
+                <td colSpan={2} className="py-2 pr-3 text-neutral-700">
+                  {row.rule}
+                </td>
+              ) : row.choosable ? (
                 SIDES.map((side) => (
                   <td key={side} className="py-2 pr-3">
                     <label className="flex cursor-pointer items-start gap-2">

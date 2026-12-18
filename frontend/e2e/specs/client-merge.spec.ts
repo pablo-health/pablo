@@ -173,6 +173,7 @@ test("the owner merges a booked duplicate into the colleague's chart, then undoe
     title: "Session",
     start_at: start.toISOString(),
     end_at: new Date(start.getTime() + 50 * 60_000).toISOString(),
+    duration_minutes: 50,
   })
 
   // B: the same person, booked under a new email, with the same member ID.
@@ -241,7 +242,7 @@ test("the owner merges a booked duplicate into the colleague's chart, then undoe
   })
 })
 
-test("a clinician primary on only one of two records gets no merge, and the server refuses it", async () => {
+test("a clinician co-treating on a chart gets no merge entry there, and the server refuses the pair", async () => {
   const run = Date.now().toString(36)
   const mine = await givePatient(colleague.api, { first_name: "Sole", last_name: `Mine${run}` })
   const theirs = await givePatient(owner.api, { first_name: "Sole", last_name: `Theirs${run}` })
@@ -251,7 +252,7 @@ test("a clinician primary on only one of two records gets no merge, and the serv
   })
 
   const page = colleague.page
-  await page.goto(`/dashboard/patients/${mine.id}`)
+  await page.goto(`/dashboard/patients/${theirs.id}`)
   await page.getByRole("button", { name: "Edit", exact: true }).click()
   await expect(page.getByRole("button", { name: /^Archive / })).toBeVisible()
   await expect(page.getByRole("button", { name: "Merge with another record" })).toHaveCount(0)
@@ -287,7 +288,8 @@ for (const theme of ["warm-paper", "dark"] as const) {
     })
 
     const page = owner.page
-    await page.evaluate((id) => localStorage.setItem("pablo-theme", id), theme)
+    // Before the next load, so the page reads it at startup; the later test's script runs last.
+    await page.addInitScript((id) => localStorage.setItem("pablo-theme", id), theme)
     const dialog = await openCompare(page, newer.id, `Axe${run}`, new RegExp(`Axe${run}`))
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme)
     await expectNoAccessibilityViolations(page, DIALOG)

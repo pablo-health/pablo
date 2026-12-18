@@ -6,6 +6,7 @@
  */
 
 import { formatDate, NUMERIC_DATE } from "@/lib/dates"
+import { formatCard } from "@/lib/paymentDisplay"
 import type {
   MergeChoices,
   MergeCoverage,
@@ -23,6 +24,8 @@ export interface CompareRow {
   merged: string
   /** False when both records read the same, so the row shows once with no choice. */
   choosable: boolean
+  /** In place of both values: what the merge keeps, for a row the viewer may not read. */
+  rule?: string
 }
 
 /** Rows of demographic fields; a row of several fields is one choice. */
@@ -67,10 +70,10 @@ function coverageText(list: MergeCoverage[] | undefined): string {
 }
 
 function cardText(card: { brand: string | null; last4: string | null } | null | undefined): string {
-  if (!card) return ""
-  const brand = card.brand ? card.brand.charAt(0).toUpperCase() + card.brand.slice(1) : "Card"
-  return card.last4 ? `${brand} ending ${card.last4}` : brand
+  return card ? formatCard(card) : ""
 }
+
+const OLDER_KEPT = "The older record's entry is kept."
 
 export function compareRows(preview: MergePreview): CompareRow[] {
   const rows: CompareRow[] = FIELD_ROWS.map(({ key, label, fields }) => {
@@ -86,14 +89,17 @@ export function compareRows(preview: MergePreview): CompareRow[] {
     merged: coverageText(preview.coverage[m]),
     choosable: preview.conflicts.coverage,
   })
+  const cardsShown = s in preview.cards && m in preview.cards
   rows.push({
     key: "card",
     label: "Saved card",
     survivor: cardText(preview.cards[s]),
     merged: cardText(preview.cards[m]),
-    choosable: preview.conflicts.card,
+    choosable: preview.conflicts.card && cardsShown,
+    rule: preview.conflicts.card && !cardsShown ? "The older record's card is kept." : undefined,
   })
   for (const field of preview.conflicts.chart_history) {
+    const shownBoth = "survivor" in field && "merged" in field
     const survivor = field.survivor ?? ""
     const merged = field.merged ?? ""
     rows.push({
@@ -101,11 +107,12 @@ export function compareRows(preview: MergePreview): CompareRow[] {
       label: field.label,
       survivor,
       merged,
-      choosable: survivor !== merged,
+      choosable: shownBoth && survivor !== merged,
+      rule: shownBoth ? undefined : OLDER_KEPT,
     })
   }
   // A row neither record has anything in says nothing.
-  return rows.filter((row) => row.survivor || row.merged)
+  return rows.filter((row) => row.rule || row.survivor || row.merged)
 }
 
 /**
@@ -133,6 +140,11 @@ export function choicesFrom(picks: Record<string, MergeSide>): MergeChoices {
     if (key.startsWith("history:")) choices.chart_history[key.slice("history:".length)] = side
   }
   return choices
+}
+
+/** A name as the server compares it: inner spaces collapsed, case folded (ß matches ss). */
+export function foldedName(name: string): string {
+  return name.split(/\s+/).filter(Boolean).join(" ").toUpperCase().toLowerCase()
 }
 
 /** The last name the merged record will carry, which the person merging types. */

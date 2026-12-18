@@ -6,16 +6,22 @@ import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ClientMergeDialog } from "../merge/ClientMergeDialog"
 import * as mergeApi from "@/lib/api/clientMerge"
+import type { MergePreview } from "@/lib/api/clientMerge"
 import { ApiError } from "@/lib/api/client"
 import { mergePreview } from "./clientMergeFixture"
+import { foldedName } from "../merge/mergeRows"
 
 const mockPush = vi.fn()
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mockPush }) }))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ loading: false }) }))
 vi.mock("@/lib/api/clientMerge")
 
-function renderDialog({ canViewRates = true, preview = mergePreview() } = {}) {
-  vi.mocked(mergeApi.fetchMergePreview).mockResolvedValue(preview)
+/** A null preview leaves fetchMergePreview as the test mocked it. */
+function renderDialog({
+  canViewRates = true,
+  preview = mergePreview() as MergePreview | null,
+} = {}) {
+  if (preview) vi.mocked(mergeApi.fetchMergePreview).mockResolvedValue(preview)
   const onOpenChange = vi.fn()
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -89,10 +95,71 @@ describe("ClientMergeDialog compare screen", () => {
       }),
     })
     await screen.findByTestId("merge-compare")
-    expect(within(row("card")).getByText("Visa ending 1881")).toBeInTheDocument()
+    expect(within(row("card")).getByText("Visa •••• 1881")).toBeInTheDocument()
     expect(within(row("card")).getAllByRole("radio")).toHaveLength(2)
     expect(within(row("coverage")).queryAllByRole("radio")).toHaveLength(0)
     expect(within(row("coverage")).getByText("Aetna, member ID M1")).toBeInTheDocument()
+  })
+
+  it("takes a row empty on the older record from the newer one", async () => {
+    const base = mergePreview()
+    renderDialog({ preview: { ...base, merged: { ...base.merged, pronouns: "they/them" } } })
+    await screen.findByTestId("merge-compare")
+    expect(within(row("pronouns")).getByRole("radio", { name: /newer record/ })).toBeChecked()
+  })
+
+  it("offers a choice of chart history only where both texts came back", async () => {
+    renderDialog({
+      preview: mergePreview({
+        conflicts: {
+          card: false,
+          coverage: false,
+          chart_history: [
+            { key: "hospitalizations", label: "Hospitalizations", survivor: "Older", merged: "Newer" },
+            { key: "substance_use", label: "Substance use" },
+            { key: "family_history", label: "Family history", survivor: "Only mine" },
+          ],
+        },
+      }),
+    })
+    await screen.findByTestId("merge-compare")
+    expect(within(row("history:hospitalizations")).getAllByRole("radio")).toHaveLength(2)
+    for (const key of ["substance_use", "family_history"]) {
+      expect(within(row(`history:${key}`)).queryAllByRole("radio")).toHaveLength(0)
+      expect(row(`history:${key}`)).toHaveTextContent("The older record's entry is kept.")
+    }
+    expect(row("history:family_history")).not.toHaveTextContent("Only mine")
+  })
+
+  it("states the card rule when the viewer may not see both cards", async () => {
+    renderDialog({
+      preview: mergePreview({
+        cards: { older: { brand: "visa", last4: "4242" } },
+        conflicts: { card: true, coverage: false, chart_history: [] },
+      }),
+    })
+    await screen.findByTestId("merge-compare")
+    expect(within(row("card")).queryAllByRole("radio")).toHaveLength(0)
+    expect(row("card")).toHaveTextContent("The older record's card is kept.")
+    expect(row("card")).not.toHaveTextContent("4242")
+  })
+
+  it("says who may merge when the server refuses the pair", async () => {
+    vi.mocked(mergeApi.fetchMergePreview).mockRejectedValue(
+      new ApiError("CLINICIAN_ROLE_FORBIDS", "x", {}, 403),
+    )
+    renderDialog({ preview: null })
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You need to be the primary clinician on both records to merge them.",
+    )
+  })
+})
+
+describe("foldedName", () => {
+  it("compares a name as the server does", () => {
+    expect(foldedName(" Van  der Berg ")).toBe(foldedName("van der berg"))
+    expect(foldedName("STRAUSS")).toBe(foldedName("Strauß"))
+    expect(foldedName("Ames")).not.toBe(foldedName("Amos"))
   })
 })
 
