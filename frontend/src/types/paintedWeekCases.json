@@ -1,0 +1,633 @@
+[
+  {
+    "name": "one range a day",
+    "ranges": {
+      "0": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "1": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "2": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "3": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "4": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "5": [],
+      "6": []
+    },
+    "rules": [
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-0",
+        "params": {
+          "day_of_week": 0,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-1",
+        "params": {
+          "day_of_week": 1,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-2",
+        "params": {
+          "day_of_week": 2,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-3",
+        "params": {
+          "day_of_week": 3,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-4",
+        "params": {
+          "day_of_week": 4,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      }
+    ]
+  },
+  {
+    "name": "a split day",
+    "ranges": {
+      "0": [
+        {
+          "endMin": 720,
+          "startMin": 540
+        },
+        {
+          "endMin": 1020,
+          "startMin": 780
+        }
+      ],
+      "1": [],
+      "2": [],
+      "3": [],
+      "4": [],
+      "5": [],
+      "6": []
+    },
+    "rules": [
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-0",
+        "params": {
+          "day_of_week": 0,
+          "end": "12:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-1",
+        "params": {
+          "day_of_week": 0,
+          "end": "17:00",
+          "start": "13:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      }
+    ]
+  },
+  {
+    "name": "a lunch block",
+    "ranges": {
+      "0": [
+        {
+          "endMin": 720,
+          "startMin": 540
+        },
+        {
+          "endMin": 1020,
+          "startMin": 780
+        }
+      ],
+      "1": [
+        {
+          "endMin": 720,
+          "startMin": 540
+        },
+        {
+          "endMin": 1020,
+          "startMin": 780
+        }
+      ],
+      "2": [
+        {
+          "endMin": 720,
+          "startMin": 540
+        },
+        {
+          "endMin": 1020,
+          "startMin": 780
+        }
+      ],
+      "3": [
+        {
+          "endMin": 720,
+          "startMin": 540
+        },
+        {
+          "endMin": 1020,
+          "startMin": 780
+        }
+      ],
+      "4": [
+        {
+          "endMin": 720,
+          "startMin": 540
+        },
+        {
+          "endMin": 1020,
+          "startMin": 780
+        }
+      ],
+      "5": [],
+      "6": []
+    },
+    "rules": [
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-0",
+        "params": {
+          "day_of_week": 0,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-1",
+        "params": {
+          "day_of_week": 1,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-2",
+        "params": {
+          "day_of_week": 2,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-3",
+        "params": {
+          "day_of_week": 3,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-4",
+        "params": {
+          "day_of_week": 4,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-5",
+        "params": {
+          "end": "13:00",
+          "start": "12:00"
+        },
+        "rule_type": "block_time_range",
+        "user_id": "clinician-1"
+      }
+    ]
+  },
+  {
+    "name": "a blocked weekday",
+    "ranges": {
+      "0": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "1": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "2": [],
+      "3": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "4": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "5": [],
+      "6": []
+    },
+    "rules": [
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-0",
+        "params": {
+          "day_of_week": 0,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-1",
+        "params": {
+          "day_of_week": 1,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-2",
+        "params": {
+          "day_of_week": 2,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-3",
+        "params": {
+          "day_of_week": 3,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-4",
+        "params": {
+          "day_of_week": 4,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-5",
+        "params": {
+          "day_of_week": 2
+        },
+        "rule_type": "block_day_of_week",
+        "user_id": "clinician-1"
+      }
+    ]
+  },
+  {
+    "name": "overlapping hours rules",
+    "ranges": {
+      "0": [],
+      "1": [
+        {
+          "endMin": 1080,
+          "startMin": 540
+        }
+      ],
+      "2": [],
+      "3": [],
+      "4": [],
+      "5": [],
+      "6": []
+    },
+    "rules": [
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-0",
+        "params": {
+          "day_of_week": 1,
+          "end": "13:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-1",
+        "params": {
+          "day_of_week": 1,
+          "end": "18:00",
+          "start": "12:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      }
+    ]
+  },
+  {
+    "name": "a type-scoped window",
+    "ranges": {
+      "0": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "1": [],
+      "2": [],
+      "3": [],
+      "4": [],
+      "5": [],
+      "6": []
+    },
+    "rules": [
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-0",
+        "params": {
+          "day_of_week": 0,
+          "end": "17:00",
+          "start": "09:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": "type-intake",
+        "enforcement": "hard",
+        "id": "rule-1",
+        "params": {
+          "day_of_week": 0,
+          "end": "12:00",
+          "start": "10:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": "type-intake",
+        "enforcement": "hard",
+        "id": "rule-2",
+        "params": {
+          "end": "15:00",
+          "start": "14:00"
+        },
+        "rule_type": "block_time_range",
+        "user_id": "clinician-1"
+      }
+    ]
+  },
+  {
+    "name": "two places in one day",
+    "ranges": {
+      "0": [
+        {
+          "endMin": 1020,
+          "startMin": 540
+        }
+      ],
+      "1": [],
+      "2": [],
+      "3": [
+        {
+          "endMin": 705,
+          "startMin": 495
+        }
+      ],
+      "4": [],
+      "5": [],
+      "6": []
+    },
+    "rules": [
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-0",
+        "params": {
+          "day_of_week": 0,
+          "end": "12:00",
+          "location_id": "0c6a1f6e-0000-4000-8000-00000000000a",
+          "place": "office",
+          "start": "09:00",
+          "video_from_office": true
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-1",
+        "params": {
+          "day_of_week": 0,
+          "end": "17:00",
+          "location_id": "0c6a1f6e-0000-4000-8000-00000000000b",
+          "place": "office",
+          "start": "12:00",
+          "video_from_office": false
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-2",
+        "params": {
+          "day_of_week": 3,
+          "end": "11:45",
+          "place": "video",
+          "start": "08:15"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      }
+    ]
+  },
+  {
+    "name": "a break that splits a day off-grid",
+    "ranges": {
+      "0": [],
+      "1": [],
+      "2": [],
+      "3": [],
+      "4": [
+        {
+          "endMin": 675,
+          "startMin": 480
+        },
+        {
+          "endMin": 1050,
+          "startMin": 760
+        }
+      ],
+      "5": [],
+      "6": []
+    },
+    "rules": [
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-0",
+        "params": {
+          "day_of_week": 4,
+          "end": "18:00",
+          "start": "08:00"
+        },
+        "rule_type": "working_hours",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-1",
+        "params": {
+          "end": "12:40",
+          "start": "11:15"
+        },
+        "rule_type": "block_time_range",
+        "user_id": "clinician-1"
+      },
+      {
+        "allow_other_types": true,
+        "appointment_type_id": null,
+        "enforcement": "hard",
+        "id": "rule-2",
+        "params": {
+          "end": "19:00",
+          "start": "17:30"
+        },
+        "rule_type": "block_time_range",
+        "user_id": "clinician-1"
+      }
+    ]
+  }
+]

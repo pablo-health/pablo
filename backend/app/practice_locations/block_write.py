@@ -40,14 +40,17 @@ def check_block_write(
     rules: AvailabilityRuleRepository,
     offices: PracticeLocationRepository,
     kept_location_id: str | None = None,
+    siblings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The params to store for ``rule``, with its place filled in.
 
     An office block with no office goes to the practice's first active one,
     and takes video unless it says not. ``kept_location_id`` is the office the
     block named before this write: an archived office may stay, not be chosen.
-    Raises 422 for a place the rule cannot have, 409 for hours that overlap
-    the same clinician's hours in another place.
+    ``siblings`` are the params of the week's other blocks when a whole week is
+    written; by default, the clinician's stored blocks. Raises 422 for a place
+    the rule cannot have, 409 for hours that overlap the same clinician's hours
+    in another place.
     """
     params = dict(rule.params)
     if rule.rule_type != RuleType.WORKING_HOURS:
@@ -69,13 +72,17 @@ def check_block_write(
                 raise UnprocessableEntityError(ARCHIVED_OFFICE)
         params.setdefault("video_from_office", True)
 
-    others = [
-        other.params
-        for other in rules.list_by_user(rule.user_id)
-        if other.id != rule.id
-        and other.rule_type == RuleType.WORKING_HOURS
-        and other.appointment_type_id is None
-    ]
+    others = (
+        siblings
+        if siblings is not None
+        else [
+            other.params
+            for other in rules.list_by_user(rule.user_id)
+            if other.id != rule.id
+            and other.rule_type == RuleType.WORKING_HOURS
+            and other.appointment_type_id is None
+        ]
+    )
     _refuse_week_out_of_step(params, others)
     _refuse_two_places_at_once(params, others, offices)
     return params
