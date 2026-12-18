@@ -43,7 +43,7 @@ describe("settings registry merge", () => {
     expect(practice?.items.map((item) => item.id)).toEqual([
       "team",
       "availability",
-      "scheduling",
+      "services",
       "waitlist",
       "calendars",
       "sessions",
@@ -147,5 +147,18 @@ describe("settings registry merge", () => {
     const { settingsItems } = await load()
 
     expect(settingsItems.every((item) => typeof item.page === "function")).toBe(true)
+  })
+})
+
+describe("the old Scheduling address", () => {
+  it("moves to Services, keeping its query", async () => {
+    vi.resetModules()
+    const { findSettingsItem, movedSettingsHref } = await import("../registry")
+
+    expect(findSettingsItem("services")?.label).toBe("Services")
+    expect(findSettingsItem("scheduling")).toBeUndefined()
+    expect(movedSettingsHref("scheduling", new URLSearchParams("open=abc"))).toBe(
+      "/dashboard/settings/services?open=abc",
+    )
   })
 })

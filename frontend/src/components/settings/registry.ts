@@ -37,7 +37,7 @@ import { NoteTypesPage } from "./pages/NoteTypesPage"
 import { PatientPortalPage } from "./pages/PatientPortalPage"
 import { PracticeExportPage } from "./pages/PracticeExportPage"
 import { ProfilePage } from "./pages/ProfilePage"
-import { SchedulingPage } from "./pages/SchedulingPage"
+import { ServicesPage } from "./pages/ServicesPage"
 import { SecurityPage } from "./pages/SecurityPage"
 import { SessionsPage } from "./pages/SessionsPage"
 import { SuperbillsPage } from "./pages/SuperbillsPage"
@@ -185,12 +185,12 @@ const baseGroups: SettingsGroup[] = [
         keywords: "timezone time zone",
       },
       {
-        id: "scheduling",
-        label: "Scheduling",
+        id: "services",
+        label: "Services",
         icon: CalendarClock,
-        page: SchedulingPage,
-        desc: "Which appointments exist, how new {people} start, and what Pablo may offer versus what {people} may book. {Session} fees are set here too.",
-        keywords: "rates prices",
+        page: ServicesPage,
+        desc: "The services you offer: length, fee, where and when each happens, and what {people} may book.",
+        keywords: "rates prices appointment types scheduling",
       },
       {
         id: WAITLIST_SETTINGS_ID,
@@ -374,6 +374,7 @@ const MOVED_SECTIONS: Record<string, { to: string; query?: Record<string, string
   [INSURANCE_PAYERS_SETTINGS_ID]: { to: INSURANCE_PAYERS_SETTINGS_PATH },
   [CREDENTIALING_SETTINGS_ID]: { to: CREDENTIALING_SETTINGS_PATH },
   "refresh-eligibility": { to: REFRESH_ELIGIBILITY_PATH },
+  scheduling: { to: "/dashboard/settings/services" },
 }
 
 /**

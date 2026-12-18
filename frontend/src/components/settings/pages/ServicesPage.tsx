@@ -10,13 +10,10 @@ import { useConfig } from "@/lib/config"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 
 /**
- * Practice > Scheduling.
- *
- * The new-patient flow and the self-booking split are still the public
- * booking pages, re-housed from the old settings list, until their own cards
- * land (THERAPY-9zgyw.19, .20).
+ * Practice > Services: the services a practice offers, then the public
+ * booking pages until the one booking flow replaces them.
  */
-export function SchedulingPage() {
+export function ServicesPage() {
   const { publicBookingEnabled } = useConfig()
   const people = usePeopleTerm()
 

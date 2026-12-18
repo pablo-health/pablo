@@ -31,7 +31,7 @@ router = APIRouter(tags=["scheduling"], dependencies=[Depends(require_active_sub
 
 #: Shown on the settings page when a create or rename collides with a name
 #: the clinician already uses.
-APPOINTMENT_TYPE_NAME_TAKEN = "An appointment type with that name already exists."
+APPOINTMENT_TYPE_NAME_TAKEN = "A service with that name already exists."
 
 
 def _appointment_type_to_response(appointment_type: AppointmentType) -> AppointmentTypeResponse:

@@ -228,7 +228,7 @@ function BookingLine() {
   return (
     <span data-testid="portal-booking-line">
       {sentence}{" "}
-      <Link href="/dashboard/settings/scheduling" className="font-medium underline">
+      <Link href="/dashboard/settings/services" className="font-medium underline">
         Booking settings
       </Link>
     </span>
