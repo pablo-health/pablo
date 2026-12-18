@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..models.availability import AvailabilityRule, EnforcementLevel, RuleType
+from .local_day import hhmm_to_minutes as minutes
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -65,11 +66,6 @@ class PaintedWeek:
     bands: tuple[Band, ...]
 
 
-def minutes(hhmm: str) -> int:
-    hours, mins = hhmm.split(":")
-    return int(hours) * 60 + int(mins)
-
-
 def hhmm(total: int) -> str:
     return f"{total // 60:02d}:{total % 60:02d}"
 
@@ -113,9 +109,9 @@ def _cut(block: Block, breaks: list[tuple[int, int]]) -> list[Block]:
 
 
 def merge(blocks: Iterable[Block]) -> list[Block]:
-    """Join blocks of one day, place and week that touch or overlap.
+    """Join blocks of one day, place and week that overlap, or touch at one level.
 
-    The joined block is ``hard`` if any part was: a looser level would let a
+    A joined overlap is ``hard`` if any part was: a looser level would let a
     booking through that one of its parts refused.
     """
 
@@ -128,7 +124,10 @@ def merge(blocks: Iterable[Block]) -> list[Block]:
         if (
             last is not None
             and (last.day_of_week, last.where) == (block.day_of_week, block.where)
-            and minutes(block.start) <= minutes(last.end)
+            and (
+                minutes(block.start) < minutes(last.end)
+                or (block.start == last.end and block.enforcement == last.enforcement)
+            )
         ):
             hard = EnforcementLevel.HARD in (last.enforcement, block.enforcement)
             merged[-1] = replace(

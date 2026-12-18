@@ -10,6 +10,7 @@ week's, so it is left out of both.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, timedelta
 
 import pytest
@@ -20,7 +21,8 @@ from app.scheduling_engine.repositories.availability_rule import InMemoryAvailab
 from app.scheduling_engine.services import block_places
 from app.scheduling_engine.services.availability import AvailabilityEngine
 from app.scheduling_engine.services.local_day import LocalDay
-from app.scheduling_engine.services.painted_week import Block, minutes, painted_week
+from app.scheduling_engine.services.local_day import hhmm_to_minutes as minutes
+from app.scheduling_engine.services.painted_week import Block, painted_week
 
 from tests.painted_week_sets import rule_sets
 
@@ -69,12 +71,13 @@ def test_the_week_covers_what_the_engine_offers(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", sorted(SETS))
-def test_blocks_of_one_place_never_touch(name: str) -> None:
+def test_blocks_of_one_place_touch_only_at_two_levels(name: str) -> None:
     blocks = painted_week(SETS[name]).blocks
     for a in blocks:
         for b in blocks:
             if a is not b and (a.day_of_week, a.where) == (b.day_of_week, b.where):
-                assert minutes(a.end) < minutes(b.start) or minutes(b.end) < minutes(a.start)
+                apart = minutes(a.end) < minutes(b.start) or minutes(b.end) < minutes(a.start)
+                assert apart or (a.end == b.start and a.enforcement != b.enforcement)
 
 
 def _hours(**params: object) -> AvailabilityRule:
@@ -110,6 +113,20 @@ def test_a_joined_block_takes_the_stricter_level(levels: tuple[str, str]) -> Non
     )  # fmt: skip
     (block,) = painted_week([first, second]).blocks
     assert (block.start, block.end, block.enforcement) == ("09:00", "14:00", "hard")
+
+
+def test_touching_blocks_of_one_place_and_level_are_one() -> None:
+    week = painted_week([_hours(end="12:00"), _hours(start="12:00")])
+    assert [(b.start, b.end) for b in week.blocks] == [("09:00", "17:00")]
+
+
+def test_touching_blocks_at_two_levels_keep_their_own() -> None:
+    soft = _hours(end="12:00")
+    hard = replace(_hours(start="12:00"), enforcement="hard")
+    assert [(b.start, b.end, b.enforcement) for b in painted_week([soft, hard]).blocks] == [
+        ("09:00", "12:00", "soft"),
+        ("12:00", "17:00", "hard"),
+    ]
 
 
 def test_two_places_side_by_side_stay_two_blocks() -> None:

@@ -230,6 +230,22 @@ class TestAllOrNothing:
         resp = _put(client, [_block(0, "09:00", "12:00", west), _block(1, "09:00", "12:00")])
         assert resp.status_code == 200, resp.text
 
+    def test_a_week_from_before_offices_saves_back_unchanged_when_office_1_is_archived(
+        self,
+        client: TestClient,
+        rules: InMemoryAvailabilityRuleRepository,
+        practice_locations: InMemoryPracticeLocationRepository,
+    ) -> None:
+        old = _office(practice_locations, "Old", archived=True)
+        _office(practice_locations, "New")
+        _rule(rules, "working_hours", params={"day_of_week": 0, "start": "09:00", "end": "17:00"})
+        got = client.get(WEEK).json()
+        assert [b["location_id"] for b in got["blocks"]] == [old]
+
+        resp = _put(client, got["blocks"])
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["blocks"] == got["blocks"]
+
 
 class TestRepeats:
     def test_every_week_with_a_week_tagged_block_is_422(
@@ -386,3 +402,23 @@ class TestFlexibleBreak:
         starts = [s["start"] for s in _slots(client, duration=30)]
         assert "12:30" not in starts  # it would leave no 30 minutes free between 11 and 1
         assert "13:00" in starts
+
+
+class _Recorded(_StoredRules):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[str] = []
+
+    def lock_week(self, user_id: str) -> None:
+        self.calls.append(f"lock {user_id}")
+
+    def list_by_user(self, user_id: str) -> list[AvailabilityRule]:
+        self.calls.append("read")
+        return super().list_by_user(user_id)
+
+
+def test_a_save_locks_the_clinicians_week_before_it_reads_it(client: TestClient, west: str) -> None:
+    repo = _Recorded()
+    app.dependency_overrides[get_availability_rule_repository] = lambda: repo
+    assert _put(client, [_block(0, "09:00", "12:00", west)]).status_code == 200
+    assert repo.calls[:2] == [f"lock {ME}", "read"]

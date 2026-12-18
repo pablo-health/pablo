@@ -25,7 +25,7 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 DAY_MINUTES = 24 * 60
 
 
-def _hhmm_to_minutes(hhmm: str) -> int:
+def hhmm_to_minutes(hhmm: str) -> int:
     hours, mins = hhmm.split(":")
     return int(hours) * 60 + int(mins)
 
@@ -79,7 +79,7 @@ class LocalDay:
         ``wall`` is ``HH:MM`` or minutes past local midnight; 24:00 is the
         next midnight, the end of the day.
         """
-        wall_minute = _hhmm_to_minutes(wall) if isinstance(wall, str) else wall
+        wall_minute = hhmm_to_minutes(wall) if isinstance(wall, str) else wall
         extra_days, minute_of_day = divmod(wall_minute, DAY_MINUTES)
         local = datetime.combine(
             self.day + timedelta(days=extra_days), time(*divmod(minute_of_day, 60))

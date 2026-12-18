@@ -21,7 +21,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.scheduling_engine.models.availability import AvailabilityRule
-from app.scheduling_engine.services.painted_week import minutes, painted_week
+from app.scheduling_engine.services.local_day import hhmm_to_minutes as minutes
+from app.scheduling_engine.services.painted_week import painted_week
 
 CASES_PATH = (
     Path(__file__).resolve().parents[2] / "frontend" / "src" / "types" / "paintedWeekCases.json"

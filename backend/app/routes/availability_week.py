@@ -90,14 +90,17 @@ def save_week(
     """Replace the caller's week, all or nothing.
 
     422 for an office that does not exist or is archived (one already on the
-    week may stay), 409 for two places at once. Blocks of one place that touch
-    or overlap are stored as one.
+    week may stay), 409 for two places at once. Blocks of one place that
+    overlap, or touch at one level, are stored as one.
     """
+    rule_repo.lock_week(ctx.user_id)
     stored = rule_repo.list_by_user(ctx.user_id)
+    # As the week reads, so a block with no office id that reads as an
+    # archived first office can be saved back unchanged.
     kept = {
-        r.params.get("location_id")
-        for r in stored
-        if r.rule_type == RuleType.WORKING_HOURS and r.appointment_type_id is None
+        block.location_id
+        for block in painted_week(stored, _first_office_id(offices)).blocks
+        if block.place == "office"
     }
     delete_ids, blocks = plan_week_write(
         stored, (Block(**block.model_dump()) for block in request.blocks)
