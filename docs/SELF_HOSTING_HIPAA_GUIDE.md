@@ -242,6 +242,11 @@ What the code does today, not what is planned.
   VM (four weekly full backups and their differentials; disk snapshots are
   kept 14 days), 30 days on a local install.
 - **Audit rows** are kept 2555 days (7 years), then deleted (above).
+- **Coverage list uploads** (the file as imported, with client names, birth
+  dates and member ids) are deleted once their keep-until date has passed:
+  30 days after the import, or `COVERAGE_UPLOAD_RETENTION_DAYS`.
+  `coverage_upload_expiry` does this daily at 04:30 UTC on the VM, and
+  nightly before the backup on a local install.
 
 ## A client's right of access
 
