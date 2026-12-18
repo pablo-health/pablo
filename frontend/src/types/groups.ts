@@ -81,9 +81,18 @@ export interface GroupSessions {
   sessions: CalendarGroupSession[]
 }
 
+/** A client who left while notes from meetings they came to were still unsigned. */
+export interface LeftMember {
+  patient_id: string
+  name: string
+  meetings: number
+}
+
 export interface GroupDetail extends Group {
   roster: RosterMember[]
   waitlist: WaitingMember[]
+  /** Leaders keep the group's access to these clients until the notes are signed. */
+  notes_to_sign: LeftMember[]
   past_sessions: GroupSession[]
 }
 

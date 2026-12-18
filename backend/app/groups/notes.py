@@ -33,6 +33,8 @@ from ..services.group_note_hooks import (
     get_group_note_drafter_registry,
 )
 from .names import NameHit, Person, name_hits, replace_name
+from .repository import ATTENDED
+from .service import Access
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -46,7 +48,6 @@ if TYPE_CHECKING:
     from .service import GroupService
 
 GROUP_NOTE_TYPE = GROUP_PROGRESS_DEFINITION.key
-ATTENDED = ("present", "late")
 ATTENDANCE_LINE = {"present": "Attended the group session.", "late": "Arrived late."}
 LINE_KEYS = ("participation", "response", "plan")
 _GROUP_SESSION = "group_session_id"
@@ -376,6 +377,12 @@ class GroupNotesService:
             row.signed_at = now
             self.db.flush()
         return signed
+
+    def release(self, group_id: str, session_id: str, now: datetime) -> Access:
+        """After signing: end the group's grant on whoever came and left, once nothing is due."""
+        group, leaders, row = self._open(group_id, session_id)
+        came = [a.patient_id for a in self.groups.repo.attendance(row.id, leaders).values()]
+        return Access(ended=self.groups.release(group.id, leaders, came, now))
 
     @staticmethod
     def _check_summary(review: GroupNotes, summary: str) -> None:

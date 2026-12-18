@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from ..db import read_once_as
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from .schedule import Meeting
 
 LIVE = ("active", "waitlisted")
+ATTENDED = ("present", "late")
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,14 @@ class MemberMark:
     start_at: datetime
     end_at: datetime
     status: str
+
+
+@dataclass(frozen=True)
+class Came:
+    session_id: str
+    patient_id: str
+    name: str
+    signed: bool
 
 
 @dataclass(frozen=True)
@@ -313,6 +322,37 @@ class GroupRepository:
             )
         ).scalars()
         return set(rows)
+
+    def came(self, group_id: str, leader_ids: Iterable[str]) -> list[Came]:
+        """Who came to each meeting not cancelled, and whether their note is signed."""
+        signed = exists().where(
+            TherapySessionRow.group_session_id == GroupAttendanceRow.group_session_id,
+            TherapySessionRow.patient_id == GroupAttendanceRow.patient_id,
+        )
+        statement = (
+            select(
+                GroupAttendanceRow.group_session_id,
+                GroupAttendanceRow.patient_id,
+                PatientRow.preferred_name,
+                PatientRow.first_name,
+                PatientRow.last_name,
+                signed,
+            )
+            .join(GroupSessionRow, GroupSessionRow.id == GroupAttendanceRow.group_session_id)
+            .join(PatientRow, PatientRow.id == GroupAttendanceRow.patient_id)
+            .where(
+                GroupSessionRow.group_id == group_id,
+                GroupSessionRow.status != "cancelled",
+                GroupAttendanceRow.status.in_(ATTENDED),
+            )
+        )
+        found = {
+            (str(row[0]), str(row[1])): Came(
+                str(row[0]), str(row[1]), f"{row[2] or row[3]} {row[4]}", row[5]
+            )
+            for row in self._read_as(leader_ids, statement)
+        }
+        return list(found.values())
 
     def marks(self, session_ids: Sequence[str], leader_ids: Iterable[str]) -> list[Mark]:
         """Attendance on these sessions, as the leaders see it, oldest first."""
