@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from ..chart_history.fields import field_label, is_history_key
 from ..db.practice_directory_definitions import DIRECTORY_READ_TABLES
 from ..portal.clinicians import practice_clinicians
 from .merge import (
@@ -84,6 +85,7 @@ def preview_merge(
             "merged": _demographics(pair.merged),
             "default_sources": sources,
             "coverage": {pid: _coverage(ledger, pid, holders[pid]) for pid in (pair.s, pair.a)},
+            "cards": {pid: _card(ledger, pid) for pid in (pair.s, pair.a)},
             "counts": _counts(ledger, pair.a, holders[pair.a]),
             "conflicts": _conflicts(ledger, pair.s, pair.a, holders),
         }
@@ -133,12 +135,36 @@ def _conflicts(ledger: Ledger, survivor: str, away: str, holders: dict[str, str]
         params,
     )
     active = [bool(_coverage_active(ledger, pid, holders[pid])) for pid in (survivor, away)]
-    shared = ledger.run(
-        f"SELECT to_jsonb(t.field_key) FROM patient_chart_history t WHERE {both}"  # noqa: S608
-        " GROUP BY t.field_key HAVING count(DISTINCT t.patient_id) = 2 ORDER BY t.field_key",
+    entries = ledger.run(
+        "SELECT jsonb_build_object('key', t.field_key, 'side', CASE WHEN t.patient_id ="  # noqa: S608
+        " CAST(:s AS uuid) THEN 'survivor' ELSE 'merged' END, 'text', t.text)"
+        f" FROM patient_chart_history t WHERE {both} AND t.field_key IN (SELECT k.field_key"
+        " FROM patient_chart_history k WHERE k.patient_id IN (CAST(:s AS uuid), CAST(:a AS uuid))"
+        " GROUP BY k.field_key"
+        " HAVING count(DISTINCT k.patient_id) = 2) ORDER BY t.field_key",
         params,
     )
-    return {"card": bool(card and card[0]), "coverage": all(active), "chart_history": shared}
+    shared: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        label = field_label(entry["key"]) if is_history_key(entry["key"]) else entry["key"]
+        shared.setdefault(entry["key"], {"key": entry["key"], "label": label})
+        shared[entry["key"]][entry["side"]] = entry["text"]
+    return {
+        "card": bool(card and card[0]),
+        "coverage": all(active),
+        "chart_history": list(shared.values()),
+    }
+
+
+def _card(ledger: Ledger, patient_id: str) -> dict[str, Any] | None:
+    """The saved card's brand and last four, the most recent where there are several."""
+    found = ledger.run(
+        "SELECT jsonb_build_object('brand', t.card_brand, 'last4', t.card_last4)"
+        " FROM patient_payment_methods t WHERE t.patient_id = CAST(:p AS uuid)"
+        " ORDER BY t.created_at DESC LIMIT 1",
+        {"p": patient_id},
+    )
+    return found[0] if found else None
 
 
 def _coverage_active(ledger: Ledger, patient_id: str, holder: str) -> list[dict]:

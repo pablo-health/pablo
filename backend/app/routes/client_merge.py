@@ -277,7 +277,12 @@ def get_undo_preview(
             request,
             **_audit_row(audited, {"merge_id": merge_id, "undo": True}),
         )
-    return {"merge_id": merge_id, "added_since": result.added_since, "carried": result.carried}
+    return {
+        "merge_id": merge_id,
+        "added_since": result.added_since,
+        "carried": result.carried,
+        "kept_edits": result.kept_edits,
+    }
 
 
 @router.post("/api/patient-merges/{merge_id}/undo")

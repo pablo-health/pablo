@@ -276,6 +276,72 @@ def test_merged_away_chart_points_at_the_survivor_and_undo_is_owner_only(
             assert "Xan" not in flat
 
 
+def test_preview_shows_both_cards_and_both_texts_of_a_shared_history_field(
+    api: TestClient,
+    acting: dict[str, str],
+    engine: Engine,
+    tenant_schema: str,
+    pair: tuple[str, str],
+) -> None:
+    for pid, user, last4, story in ((pair[0], _A, "4242", "Older"), (pair[1], _B, "1881", "Newer")):
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, user)
+            conn.execute(
+                text(
+                    "INSERT INTO patient_payment_methods (id, patient_id, stripe_customer_id,"
+                    " card_brand, card_last4, created_by_user_id, created_at)"
+                    " VALUES (:id, CAST(:p AS uuid), 'cus_x', 'visa', :l4, :u, now())"
+                ),
+                {"id": f"pm_{uuid.uuid4().hex}", "p": pid, "l4": last4, "u": user},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO patient_chart_history (id, patient_id, field_key, text,"
+                    " updated_at) VALUES (gen_random_uuid(), CAST(:p AS uuid),"
+                    " 'hospitalizations', :t, now())"
+                ),
+                {"p": pid, "t": story},
+            )
+    acting["id"] = _OWNER
+    response = api.get(f"/api/patients/{pair[1]}/merge-preview", params={"other": pair[0]})
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["cards"] == {
+        pair[0]: {"brand": "visa", "last4": "4242"},
+        pair[1]: {"brand": "visa", "last4": "1881"},
+    }
+    assert preview["conflicts"]["card"] is True
+    assert preview["conflicts"]["chart_history"] == [
+        {
+            "key": "hospitalizations",
+            "label": "Hospitalizations and programs",
+            "survivor": "Older",
+            "merged": "Newer",
+        }
+    ]
+
+
+def test_undo_preview_names_a_field_edited_since(
+    api: TestClient,
+    acting: dict[str, str],
+    engine: Engine,
+    tenant_schema: str,
+    pair: tuple[str, str],
+) -> None:
+    acting["id"] = _OWNER
+    status, body = _merge(api, *pair)
+    assert status == 200, body
+    with engine.begin() as conn:
+        _scoped(conn, tenant_schema, _A)
+        conn.execute(
+            text("UPDATE patients SET pronouns = 'they/them' WHERE id = CAST(:p AS uuid)"),
+            {"p": pair[0]},
+        )
+    preview = api.get(f"/api/patient-merges/{body['merge_id']}/undo-preview")
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["kept_edits"] == ["pronouns"]
+
+
 def _audit(engine: Engine, schema: str, action: str, pid: str) -> list[dict]:
     with engine.begin() as conn:
         _scoped(conn, schema, _OWNER)
