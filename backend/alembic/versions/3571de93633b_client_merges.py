@@ -31,8 +31,6 @@ from typing import TYPE_CHECKING
 import sqlalchemy as sa
 from alembic import op
 
-from app.db.rls_inference.client_merge import merge_guard_statements
-
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -136,6 +134,11 @@ def upgrade() -> None:
             op.execute(
                 f"ALTER TABLE {table} ALTER CONSTRAINT {constraint} DEFERRABLE INITIALLY IMMEDIATE"
             )
+    # Imported here, not at the top: the revision files are also loaded without
+    # env.py (stamping a new schema at head reads the whole script directory),
+    # and only env.py puts backend/ on sys.path.
+    from app.db.rls_inference.client_merge import merge_guard_statements  # noqa: PLC0415
+
     schema = bind.execute(sa.text("SELECT current_schema()")).scalar_one()
     for statement in merge_guard_statements(schema):
         op.execute(statement)
