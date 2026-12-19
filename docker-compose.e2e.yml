@@ -62,6 +62,8 @@ services:
       - "${E2E_STORAGE_PORT:-9000}:${E2E_STORAGE_PORT:-9000}"
       # And fake-google, for the reason the Google block gives.
       - "${E2E_GOOGLE_PORT:-8090}:${E2E_GOOGLE_PORT:-8090}"
+      # And fake-google-drive, for the same reason.
+      - "${E2E_GOOGLE_DRIVE_PORT:-8091}:${E2E_GOOGLE_DRIVE_PORT:-8091}"
     environment:
       - DEBUG=true
       - LOG_LEVEL=INFO
@@ -170,6 +172,12 @@ services:
       - GOOGLE_CALENDAR_BASE_URL=http://localhost:${E2E_GOOGLE_PORT:-8090}
       - GOOGLE_CALENDAR_CLIENT_ID=e2e-google-client-id
       - GOOGLE_CALENDAR_CLIENT_SECRET=e2e-google-client-secret
+      # The weekly Drive copy, answered by its own stand-in
+      # (scripts/e2e/fake_google_drive.py) on its own address, for the
+      # reasons Calendar's gives. Its client is a separate one.
+      - GOOGLE_DRIVE_BASE_URL=http://localhost:${E2E_GOOGLE_DRIVE_PORT:-8091}
+      - GOOGLE_DRIVE_CLIENT_ID=e2e-google-drive-client-id
+      - GOOGLE_DRIVE_CLIENT_SECRET=e2e-google-drive-client-secret
       # Where the OAuth round trip keeps its PKCE verifier (see the redis
       # service). Without a store the connect is refused, not weakened.
       # Redis also backs everything else USE_REDIS covers: the idle-session
@@ -564,6 +572,8 @@ services:
       # suite's readiness here rather than to the backend's boot.
       fake-google:
         condition: service_healthy
+      fake-google-drive:
+        condition: service_healthy
 
   # Google Calendar: a stand-in for its OAuth and Calendar v3 endpoints
   # (scripts/e2e/fake_google.py). In the backend's network namespace for the
@@ -597,6 +607,45 @@ services:
           "python",
           "-c",
           "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:${E2E_GOOGLE_PORT:-8090}/_fake/health').getcode() == 200 else 1)",
+        ]
+      interval: 3s
+      timeout: 5s
+      start_period: 5s
+      retries: 20
+    depends_on:
+      backend:
+        condition: service_started
+
+  # Google Drive for the weekly copy (scripts/e2e/fake_google_drive.py), in
+  # the backend's namespace like fake-google. A spec picks the account and
+  # reads what landed through /_fake/; see frontend/e2e/fixtures/googleDrive.ts.
+  fake-google-drive:
+    build:
+      context: .
+      dockerfile: scripts/e2e/fake-google.Dockerfile
+    network_mode: "service:backend"
+    command:
+      [
+        "uvicorn",
+        "fake_google_drive:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "${E2E_GOOGLE_DRIVE_PORT:-8091}",
+        "--log-level",
+        "warning",
+      ]
+    environment:
+      # What the backend's GOOGLE_DRIVE_CLIENT_ID / _SECRET must match.
+      - FAKE_GOOGLE_DRIVE_CLIENT_ID=e2e-google-drive-client-id
+      - FAKE_GOOGLE_DRIVE_CLIENT_SECRET=e2e-google-drive-client-secret
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://localhost:${E2E_GOOGLE_DRIVE_PORT:-8091}/_fake/health').getcode() == 200 else 1)",
         ]
       interval: 3s
       timeout: 5s
