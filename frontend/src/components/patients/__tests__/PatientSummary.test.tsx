@@ -13,7 +13,7 @@
  * matters.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest"
 import { fireEvent, render, screen, within } from "@testing-library/react"
 
 import { PatientSummary } from "../PatientSummary"
@@ -272,6 +272,23 @@ describe("PatientSummary", () => {
     mockUsePatientBalance.mockReturnValue({ data: undefined })
     mockUseImportOrigin.mockReturnValue({ data: undefined })
     mockUseAiConsent.mockReturnValue({ data: { current: null, history: [] } })
+  })
+
+  describe("a date of birth west of UTC", () => {
+    // A stored "1990-05-02" read as UTC midnight is May 1 in New York.
+    const ORIGINAL_TZ = process.env.TZ
+    beforeEach(() => {
+      process.env.TZ = "America/New_York"
+    })
+    afterEach(() => {
+      process.env.TZ = ORIGINAL_TZ
+    })
+
+    it("shows the stored date", () => {
+      render(<PatientSummary patient={{ ...PATIENT, date_of_birth: "1990-05-02" }} />)
+
+      expect(screen.getByTestId("chart-details")).toHaveTextContent("DOB: 5/2/1990")
+    })
   })
 
   describe("where the client came from", () => {
