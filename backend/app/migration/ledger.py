@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from sqlalchemy import select
 
-from ..db.models import ImportRecordRow, ImportRunRow
+from ..db.import_models import ImportRecordRow, ImportRunRow
 from ..utcnow import utc_now
 
 if TYPE_CHECKING:

@@ -138,6 +138,7 @@ describe("reportFrontendError", () => {
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
     Object.defineProperty(global, "fetch", {
       value: origFetch,
       writable: true,
@@ -168,6 +169,23 @@ describe("reportFrontendError", () => {
     expect(body.stack_top_frame).toContain("{id}")
     expect(body.error_class).toBe("TypeError")
     expect(body.user_agent).toBe("Mozilla/5.0 (Test)")
+  })
+
+  function sentBody(): Record<string, string> {
+    const fetchMock = global.fetch as ReturnType<typeof vi.fn>
+    return JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
+  }
+
+  it("names the build the deploy recorded, so the frame maps to its source", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CLIENT_BUILD", "bb4166e112c8")
+    await reportFrontendError(new Error("x"), { routeTemplate: "/", userAgent: "ua" })
+    expect(sentBody().build_sha).toBe("bb4166e112c8")
+  })
+
+  it("says unknown when the build recorded none", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CLIENT_BUILD", "")
+    await reportFrontendError(new Error("x"), { routeTemplate: "/", userAgent: "ua" })
+    expect(sentBody().build_sha).toBe("unknown")
   })
 
   it("does not throw when fetch rejects", async () => {

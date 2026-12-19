@@ -397,18 +397,18 @@ files = [
 
 [[package]]
 name = "boto3"
-version = "1.44.22"
+version = "1.45.2"
 description = "The AWS SDK for Python (Boto3)"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "boto3-1.44.22-py3-none-any.whl", hash = "sha256:f73f5901153695f79837f01ba36e2f59e7289bf55da489e752805940c8648278"},
-    {file = "boto3-1.44.22.tar.gz", hash = "sha256:935fa4ec62e5dba5dda81175694249275b1c06a978d510de07670051428aff1d"},
+    {file = "boto3-1.45.2-py3-none-any.whl", hash = "sha256:d657bb4ad994863fe4887b0be689d1c68f269d8c5794a5c18dca8994eca1b350"},
+    {file = "boto3-1.45.2.tar.gz", hash = "sha256:a9d1eca32d65f654be98d89f4713c402ae663dd0687b229e4ac98b0de9ce1106"},
 ]
 
 [package.dependencies]
-botocore = ">=1.44.22,<1.45.0"
+botocore = ">=1.45.2,<1.46.0"
 jmespath = ">=0.7.1,<2.0.0"
 s3transfer = ">=0.19.0,<0.20.0"
 
@@ -417,19 +417,19 @@ crt = ["botocore[crt] (>=1.21.0,<2.0a0)"]
 
 [[package]]
 name = "botocore"
-version = "1.44.22"
+version = "1.45.2"
 description = "Low-level, data-driven core of boto 3."
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "botocore-1.44.22-py3-none-any.whl", hash = "sha256:fa327eefd8859c23fd0c0bc9868044f7ae60c180044c88fca077f54d37679d54"},
-    {file = "botocore-1.44.22.tar.gz", hash = "sha256:4a453149555deadb4a75ec8f40147f89b1e71c5d8260a66a7f8fd0f81a7fa7b2"},
+    {file = "botocore-1.45.2-py3-none-any.whl", hash = "sha256:6c9f7b49c613e695b5f1be5616b58f109978acbe3b6d9deba7ca073c02846e76"},
+    {file = "botocore-1.45.2.tar.gz", hash = "sha256:5e4592401f31ea60f9bca621af15c6d1bf51e15c014ddef5f906e93298b4a8c6"},
 ]
 
 [package.dependencies]
 jmespath = ">=0.7.1,<2.0.0"
-python-dateutil = ">=2.1,<3.0.0"
+python-dateutil = ">=2.1,<5"
 urllib3 = ">=1.25.4,!=2.2.0,<3"
 
 [package.extras]
@@ -437,14 +437,14 @@ crt = ["awscrt (==0.38.0)"]
 
 [[package]]
 name = "braintrust"
-version = "0.55.2"
+version = "0.58.0"
 description = "SDK for integrating Braintrust"
 optional = false
 python-versions = ">=3.10.0"
 groups = ["evals"]
 files = [
-    {file = "braintrust-0.55.2-py3-none-any.whl", hash = "sha256:00a210aa11763ee33087d7fbc15d770aee4300337b72c5c698945ffae9b49168"},
-    {file = "braintrust-0.55.2.tar.gz", hash = "sha256:4f74434f50df7d3d9035915167137e521dd8d34ed740070cce2370d8e93ceef8"},
+    {file = "braintrust-0.58.0-py3-none-any.whl", hash = "sha256:d5ff7ccf2a23f9c87948526ed4f447074521b91c1f13f8f11908fb12625b3023"},
+    {file = "braintrust-0.58.0.tar.gz", hash = "sha256:a82f57f3e4f9781149e692a14fa254005ea36ea57dd6f3e7c45e85521683d08d"},
 ]
 
 [package.dependencies]
@@ -453,7 +453,6 @@ chevron = "*"
 exceptiongroup = ">=1.2.0"
 jsonschema = "*"
 packaging = "*"
-python-slugify = "*"
 requests = "*"
 sseclient-py = "*"
 tqdm = "*"
@@ -461,12 +460,13 @@ typing_extensions = ">=4.1.0"
 wrapt = "*"
 
 [package.extras]
-all = ["av (==19.0.2) ; python_version >= \"3.12\"", "openai-agents", "opentelemetry-api", "opentelemetry-exporter-otlp-proto-http", "opentelemetry-sdk", "orjson ; platform_python_implementation != \"PyPy\"", "python-dotenv", "starlette", "temporalio (>=1.19.0) ; python_version >= \"3.10\"", "uv (>=0.13.4)", "uvicorn"]
+all = ["aiohttp (>=3.10,<4)", "av (==19.0.2) ; python_version >= \"3.12\"", "jiter ; platform_python_implementation != \"PyPy\"", "openai-agents", "opentelemetry-api", "opentelemetry-exporter-otlp-proto-http", "opentelemetry-sdk", "python-dotenv", "starlette", "temporalio (>=1.19.0) ; python_version >= \"3.10\"", "uv (>=0.13.4)", "uvicorn"]
 audio = ["av (==19.0.2) ; python_version >= \"3.12\""]
 cli = ["python-dotenv", "starlette", "uv (>=0.13.4)", "uvicorn"]
 openai-agents = ["openai-agents"]
 otel = ["opentelemetry-api", "opentelemetry-exporter-otlp-proto-http", "opentelemetry-sdk"]
-performance = ["orjson ; platform_python_implementation != \"PyPy\""]
+performance = ["jiter ; platform_python_implementation != \"PyPy\""]
+simulation = ["aiohttp (>=3.10,<4)"]
 temporal = ["temporalio (>=1.19.0) ; python_version >= \"3.10\""]
 
 [[package]]
@@ -1133,14 +1133,14 @@ test = ["pytest (>=6)"]
 
 [[package]]
 name = "fastapi"
-version = "0.166.0"
+version = "0.168.1"
 description = "FastAPI framework, high performance, easy to learn, fast to code, ready for production"
 optional = false
 python-versions = ">=3.11"
 groups = ["main"]
 files = [
-    {file = "fastapi-0.166.0-py3-none-any.whl", hash = "sha256:1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011"},
-    {file = "fastapi-0.166.0.tar.gz", hash = "sha256:187beb3fa5a749e0644fe90fd4b4cd9f0569e67dc04901b04da9a941a19c2db7"},
+    {file = "fastapi-0.168.1-py3-none-any.whl", hash = "sha256:8d1c9698383b146ec270dbe27d117371d899e0976f703e2b4c404eadc0308e3e"},
+    {file = "fastapi-0.168.1.tar.gz", hash = "sha256:d1fb01eb0cd91bb28f9363dd7b5f836e51d38df9d03361fe936d968354cb3d28"},
 ]
 
 [package.dependencies]
@@ -1149,7 +1149,7 @@ anyio = ">=4.1.0"
 opentelemetry-api = ">=1.44.0"
 pydantic = ">=2.9.0"
 starlette = ">=1.6.0"
-typing-extensions = ">=4.8.0"
+typing-extensions = ">=4.13.0"
 typing-inspection = ">=0.4.2"
 
 [package.extras]
@@ -1367,14 +1367,14 @@ tracing = ["opentelemetry-instrumentation-grpc (>=0.65b0,<1.0.0)"]
 
 [[package]]
 name = "google-api-python-client"
-version = "2.204.0"
+version = "2.204.1"
 description = "Google API Client Library for Python"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "google_api_python_client-2.204.0-py3-none-any.whl", hash = "sha256:761695192bc44ae7709cfe81fe198ffb586183419357d44488a16d735cd3f3da"},
-    {file = "google_api_python_client-2.204.0.tar.gz", hash = "sha256:383e30162a18d39854ef119163b624cf31ae40473842ccc5baed2375c67abafd"},
+    {file = "google_api_python_client-2.204.1-py3-none-any.whl", hash = "sha256:26012074fbe9191b93f910d57083be17dfa9ba9a7da6382466058a3e175873a1"},
+    {file = "google_api_python_client-2.204.1.tar.gz", hash = "sha256:3ceead4353da46a8f9ee8b72e8685a548e9def14ccb4bb98b53d5f869c2f2391"},
 ]
 
 [package.dependencies]
@@ -1492,14 +1492,14 @@ protobuf = ">=4.25.8,<8.0.0"
 
 [[package]]
 name = "google-cloud-batch"
-version = "0.22.7"
+version = "0.22.8"
 description = "Google Cloud Batch API client library"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "google_cloud_batch-0.22.7-py3-none-any.whl", hash = "sha256:36cff1a6014991b5f614b24cde7b2ce81783736150a169c3a243746a6de71e12"},
-    {file = "google_cloud_batch-0.22.7.tar.gz", hash = "sha256:6d1028a563de3313e008dbbd94ffe9a509dc0d0f759c894703ac3210068ea48e"},
+    {file = "google_cloud_batch-0.22.8-py3-none-any.whl", hash = "sha256:28b09b0110f82d6b425c97e178213fe25008f3aa2127bdc440375abc000457be"},
+    {file = "google_cloud_batch-0.22.8.tar.gz", hash = "sha256:6a90ebd90c53f86f4ce66c2361ef827d3715670e658d1400553dbec2ace0d2a3"},
 ]
 
 [package.dependencies]
@@ -1646,14 +1646,14 @@ protobuf = ">=6.33.5,<8.0.0"
 
 [[package]]
 name = "google-cloud-logging"
-version = "3.17.2"
+version = "3.17.3"
 description = "Google Cloud Logging API client library"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "google_cloud_logging-3.17.2-py3-none-any.whl", hash = "sha256:89fc9d898e984aa22b90e4c628e2fade038f4d6bbe80516f18255114edc9df98"},
-    {file = "google_cloud_logging-3.17.2.tar.gz", hash = "sha256:523b940b52d5f2b884b5a18998168eadc0a02c0855a9be580f60d824d1ca1735"},
+    {file = "google_cloud_logging-3.17.3-py3-none-any.whl", hash = "sha256:9c7cf3efa3c9edb5512c106c75852e4259495e6ac6ce00a9c69fd7f9af1c92c7"},
+    {file = "google_cloud_logging-3.17.3.tar.gz", hash = "sha256:94039290d3922709c6ca219279c05e8c1bb0b1fa7f509c9f021cd8abd5dc8c44"},
 ]
 
 [package.dependencies]
@@ -1718,14 +1718,14 @@ protobuf = ">=6.33.5,<8.0.0"
 
 [[package]]
 name = "google-cloud-storage"
-version = "3.18.0"
+version = "3.18.1"
 description = "Google Cloud Storage API client library"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "google_cloud_storage-3.18.0-py3-none-any.whl", hash = "sha256:db1e3978b83976d63a1185a35ec337961cd71f0588c008cc0ae6afab574a4173"},
-    {file = "google_cloud_storage-3.18.0.tar.gz", hash = "sha256:995c8becf762b7b97e689f88d847f19c2a68dac61d38d93d10837c944add01f5"},
+    {file = "google_cloud_storage-3.18.1-py3-none-any.whl", hash = "sha256:8183cf425375554640bfa42e5af2017f416cabf04998d79603ca892bbea31eb4"},
+    {file = "google_cloud_storage-3.18.1.tar.gz", hash = "sha256:d75c8222b753427ee46e9d57277e0fea27be2934b6e6be2ebd90600c98a43401"},
 ]
 
 [package.dependencies]
@@ -2334,14 +2334,14 @@ files = [
 
 [[package]]
 name = "icalendar"
-version = "7.3.2"
+version = "7.3.3"
 description = "RFC 5545 compatible parser and generator of iCalendar files"
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "icalendar-7.3.2-py3-none-any.whl", hash = "sha256:f95ce4ff8f41d8ad9ca253a676ef40c672abd3774458d197c215055a0d805cc4"},
-    {file = "icalendar-7.3.2.tar.gz", hash = "sha256:f15380927aed4318860e001c03b543c48578c73aec46e2d384c5d0802082b808"},
+    {file = "icalendar-7.3.3-py3-none-any.whl", hash = "sha256:8bc797aab033668a20228951b8106f01cdc5f4ceb44f48df9f3a303c5ad4a278"},
+    {file = "icalendar-7.3.3.tar.gz", hash = "sha256:816a74360ad679c93d2c1db00a44d30cef490f4c3d8d62e4d0e40bd5d1cd5082"},
 ]
 
 [package.dependencies]
@@ -3564,14 +3564,14 @@ signedtoken = ["cryptography (>=3.0.0)", "pyjwt (>=2.0.0,<3)"]
 
 [[package]]
 name = "openai"
-version = "3.66.0"
+version = "3.72.0"
 description = "The official Python library for the openai API"
 optional = false
 python-versions = ">=3.10"
 groups = ["evals"]
 files = [
-    {file = "openai-3.66.0-py3-none-any.whl", hash = "sha256:8c7436cd737cc08dc33f6154f284065ebed17643ece9558982efa908fb76e794"},
-    {file = "openai-3.66.0.tar.gz", hash = "sha256:2764e304af68a61827c3f27f9e6aaf613fbdcad7c37a34b098f5a51e5fe4c934"},
+    {file = "openai-3.72.0-py3-none-any.whl", hash = "sha256:81a0b6989d73d526a3ea44db9cb2567655c84d137f94019e4eafdc2361790c1b"},
+    {file = "openai-3.72.0.tar.gz", hash = "sha256:f61827ddd51b8bbbe9f889633630f26a0faad93cd3e1aeac6db43578b53d68dd"},
 ]
 
 [package.dependencies]
@@ -4457,14 +4457,14 @@ test = ["pretend", "pytest (>=3.0.1)", "pytest-rerunfailures"]
 
 [[package]]
 name = "pyotp"
-version = "2.12.4"
+version = "2.12.5"
 description = "Python One Time Password Library"
 optional = false
 python-versions = ">=3.10"
 groups = ["pentest"]
 files = [
-    {file = "pyotp-2.12.4-py3-none-any.whl", hash = "sha256:1b7e4acda5f95b0bec4909fa0e49312f794f43578ff7ba91a930e63ad3a113e0"},
-    {file = "pyotp-2.12.4.tar.gz", hash = "sha256:3ec3b8eca50dbd6d62318f12449ea27fb289c6f38dc4b9f69e2eaaee17b7e215"},
+    {file = "pyotp-2.12.5-py3-none-any.whl", hash = "sha256:c1048a63b47a22bf59baa322f7799f0cac8fcf509d411fd1ca92dce0b087c827"},
+    {file = "pyotp-2.12.5.tar.gz", hash = "sha256:523736bbde58bfed2dc08876dbd58fceca051bf8f48ca553063b73f033cda54c"},
 ]
 
 [package.extras]
@@ -4617,24 +4617,6 @@ files = [
     {file = "python_multipart-0.0.34-py3-none-any.whl", hash = "sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91"},
     {file = "python_multipart-0.0.34.tar.gz", hash = "sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a"},
 ]
-
-[[package]]
-name = "python-slugify"
-version = "8.0.4"
-description = "A Python slugify application that also handles Unicode"
-optional = false
-python-versions = ">=3.7"
-groups = ["evals"]
-files = [
-    {file = "python-slugify-8.0.4.tar.gz", hash = "sha256:59202371d1d05b54a9e7720c5e038f928f45daaffe41dd10822f3907b937c856"},
-    {file = "python_slugify-8.0.4-py2.py3-none-any.whl", hash = "sha256:276540b79961052b66b7d116620b36518847f52d5fd9e3a70164fc8c50faa6b8"},
-]
-
-[package.dependencies]
-text-unidecode = ">=1.3"
-
-[package.extras]
-unidecode = ["Unidecode (>=1.1.1)"]
 
 [[package]]
 name = "pywin32"
@@ -5370,18 +5352,6 @@ sftp = ["cryptography"]
 test-module-import = ["httpx"]
 trino = ["trino"]
 weaviate = ["weaviate-client (>=4)"]
-
-[[package]]
-name = "text-unidecode"
-version = "1.3"
-description = "The most basic Text::Unidecode port"
-optional = false
-python-versions = "*"
-groups = ["evals"]
-files = [
-    {file = "text-unidecode-1.3.tar.gz", hash = "sha256:bad6603bb14d279193107714b288be206cac565dfa49aa5b105294dd5c4aab93"},
-    {file = "text_unidecode-1.3-py2.py3-none-any.whl", hash = "sha256:1311f10e8b895935241623731c2ba64f4c455287888b18189350b67134a822e8"},
-]
 
 [[package]]
 name = "tldextract"

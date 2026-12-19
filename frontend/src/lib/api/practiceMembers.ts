@@ -5,7 +5,7 @@
  * admins; only the owner removes an admin.
  *
  * `GET /api/practice/members/{user_id}/clients` — whom they are primary for,
- * and who may take them over,
+ * the groups they lead alone, and who may take them over,
  * `POST /api/practice/members/{user_id}/remove` — hand them over and remove.
  */
 
@@ -22,8 +22,15 @@ export interface ClientReceiver {
   name: string
 }
 
+/** An active group nobody else leads, so it needs a new leader. */
+export interface LeaverGroup {
+  group_id: string
+  name: string
+}
+
 export interface LeaverClientsResponse {
   clients: LeaverClient[]
+  groups: LeaverGroup[]
   receivers: ClientReceiver[]
 }
 
@@ -32,6 +39,8 @@ export interface RemovePracticeMemberRequest {
   default_receiver_id: string | null
   /** patient_id -> the clinician who takes that client instead. */
   overrides: Record<string, string>
+  /** group_id -> its new leader, for every group in `groups`. */
+  group_leaders: Record<string, string>
 }
 
 export async function fetchLeaverClients(

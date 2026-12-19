@@ -23,7 +23,7 @@ import {
 } from "../fixtures/scenarios"
 import { BACKEND_URL } from "../fixtures/stack"
 
-const SETTINGS_URL = "/dashboard/settings/scheduling"
+const SETTINGS_URL = "/dashboard/settings/services"
 
 const PRACTICE_CLOSED = "Your practice does not let new clients book themselves."
 const NOT_SELF_BOOKABLE = "This appointment type is not marked as bookable by clients."

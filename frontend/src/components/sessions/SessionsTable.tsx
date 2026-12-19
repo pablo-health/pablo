@@ -16,14 +16,14 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useSessionList } from "@/hooks/useSessions"
 import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
-import type { SessionResponse } from "@/types/sessions"
+import type { SessionListItem } from "@/types/sessions"
 import { QualityRating } from "./QualityRating"
 import { SessionStatusBadge } from "./SessionStatusBadge"
 
 export interface SessionsTableProps {
   className?: string
   /** Optional predicate to narrow which sessions are shown (e.g. the review worklist). */
-  filter?: (session: SessionResponse) => boolean
+  filter?: (session: SessionListItem) => boolean
   /** Rendered in place of the default copy when no sessions match. */
   emptyState?: ReactNode
 }

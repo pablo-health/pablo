@@ -8,7 +8,7 @@ import uuid
 from datetime import date, datetime, time
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from .notes import NoteSignerFields
 
@@ -112,6 +112,13 @@ class WaitingMember(BaseModel):
     position: int
 
 
+class LeftMember(BaseModel):
+    patient_id: str
+    name: str
+    #: Meetings they came to whose notes are not all signed.
+    meetings: int
+
+
 class GroupSession(BaseModel):
     id: str
     group_id: str
@@ -123,6 +130,8 @@ class GroupSession(BaseModel):
 class GroupDetail(Group):
     roster: list[RosterMember]
     waitlist: list[WaitingMember]
+    #: Clients who left whose leaders keep the group's access until these notes are signed.
+    notes_to_sign: list[LeftMember]
     past_sessions: list[GroupSession]
 
 
@@ -226,3 +235,56 @@ class GroupNotesView(BaseModel):
     summary: GroupSummaryView
     #: Present and late members, by name.
     members: list[MemberNoteView]
+
+
+class ClientGroup(BaseModel):
+    """One group on a client's chart: which, since when, and their last 8 marks."""
+
+    group_id: str
+    name: str
+    group_status: str
+    #: ``active`` or ``waitlisted``.
+    membership: str
+    joined_at: datetime
+    recent: list[AttendanceMark]
+
+
+class ClientGroups(BaseModel):
+    groups: list[ClientGroup]
+
+
+# The portal's view. Fields are listed rather than inherited: a client sees the
+# group's name, time, place and leaders, and never the roster or a count.
+
+
+class PortalGroupMeeting(BaseModel):
+    start_at: datetime
+    end_at: datetime
+    excused: bool
+    #: False once the meeting has started or the client is already marked.
+    can_excuse: bool
+
+
+class PortalGroupMark(BaseModel):
+    start_at: datetime
+    status: str
+
+
+class PortalGroup(BaseModel):
+    group_id: str
+    name: str
+    place: str
+    room: str | None
+    video_link: str | None
+    leaders: list[str]
+    upcoming: list[PortalGroupMeeting]
+    #: The client's own last 8 marks, oldest first.
+    attendance: list[PortalGroupMark]
+
+
+class PortalGroups(BaseModel):
+    groups: list[PortalGroup]
+
+
+class ExcuseRequest(BaseModel):
+    start_at: AwareDatetime

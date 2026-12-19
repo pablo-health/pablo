@@ -171,8 +171,8 @@ class MedicationService:
         except PatientMedicationAccessDeniedError as exc:
             raise MedicationNotFoundError(med_id) from exc
 
-    def soft_delete(self, med_id: str, user_id: str) -> None:
-        """Soft-delete a medication record (sets ``deleted_at``).
+    def soft_delete(self, med_id: str, user_id: str) -> str:
+        """Soft-delete a medication record (sets ``deleted_at``); returns its patient id.
 
         Raises :class:`MedicationNotFoundError` if not found or inaccessible.
         """
@@ -183,6 +183,7 @@ class MedicationService:
             self._repo.soft_delete(med_id, user_id)
         except PatientMedicationAccessDeniedError as exc:
             raise MedicationNotFoundError(med_id) from exc
+        return str(existing["patient_id"])
 
     # ------------------------------------------------------------------
     # Read operations

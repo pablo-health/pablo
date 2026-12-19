@@ -27,8 +27,8 @@ if TYPE_CHECKING:
 
 pytestmark = practice.pytestmark
 tenant_schema = practice.tenant_schema
-acting = practice.acting
 _OWNER, _A, _B, _C = practice._OWNER, practice._A, practice._B, practice._C
+_CLINICIANS = practice._CLINICIANS  # read by the api conftest's acting
 
 
 def _meeting(api: TestClient, acting: dict[str, str], hour: int, members: list[str]) -> str:

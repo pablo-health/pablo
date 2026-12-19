@@ -51,6 +51,7 @@ class ClinicianAction(StrEnum):
     TRANSFER = "transfer"
     GRANT_ACCESS = "grant_access"
     CODE_VISIT = "code_visit"
+    MERGE = "merge"
 
 
 _P = ClinicianRole.PRIMARY
@@ -70,6 +71,8 @@ ALLOWED: Mapping[ClinicianAction, frozenset[ClinicianRole]] = MappingProxyType(
         ClinicianAction.TRANSFER: frozenset({_P}),
         ClinicianAction.GRANT_ACCESS: frozenset({_P}),
         ClinicianAction.CODE_VISIT: frozenset({_P, _CT, _C}),
+        # Merging needs this on both records: primary on both, or the owner or an admin.
+        ClinicianAction.MERGE: frozenset({_P}),
     }
 )
 
@@ -80,6 +83,7 @@ OWNER_OR_ADMIN: frozenset[ClinicianAction] = frozenset(
         ClinicianAction.TRANSFER,
         ClinicianAction.GRANT_ACCESS,
         ClinicianAction.CODE_VISIT,
+        ClinicianAction.MERGE,
     }
 )
 

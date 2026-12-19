@@ -479,24 +479,29 @@ def practice_drafts(
     request: Request,
     user: CurrentUser,
     users: UsersRepo,
+    patients: PatientsRepo,
     audit: AuditService = Depends(get_audit_service),
 ) -> GoodFaithEstimateListResponse:
-    """Every draft this clinician's clients have, with its due-by date and whether it is late."""
+    """Every draft this clinician's clients have, named, with its due-by date and lateness."""
     today = local_date(utc_now(), _practice_timezone(users, user.id))
     rows = list(only_rate_visible(user.id, list_drafts(get_db_session()), attrgetter("patient_id")))
+    patient_ids = sorted({r.patient_id for r in rows})
     audit.log(
         AuditAction.GOOD_FAITH_ESTIMATE_VIEWED,
         user,
         request,
         resource_type=ResourceType.PATIENT,
         resource_id="good_faith_estimate_drafts",
-        changes={
-            "estimate_ids": [r.id for r in rows],
-            "patient_ids": sorted({r.patient_id for r in rows}),
-        },
+        changes={"estimate_ids": [r.id for r in rows], "patient_ids": patient_ids},
     )
+    names = {pid: p.display_name for pid, p in patients.get_multiple(patient_ids, user.id).items()}
     return GoodFaithEstimateListResponse(
-        data=[GoodFaithEstimateResponse.from_row(r, today) for r in rows]
+        data=[
+            GoodFaithEstimateResponse.from_row(r, today).model_copy(
+                update={"patient_name": names.get(r.patient_id)}
+            )
+            for r in rows
+        ]
     )
 
 

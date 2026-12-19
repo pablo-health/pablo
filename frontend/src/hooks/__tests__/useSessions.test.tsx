@@ -20,7 +20,7 @@ import {
 } from "../useSessions"
 import * as sessionsApi from "@/lib/api/sessions"
 import type { SessionResponse } from "@/types/sessions"
-import { createMockNote, createMockSession } from "@/test/factories"
+import { createMockNote, createMockSession, listItemOf } from "@/test/factories"
 
 vi.mock("@/lib/api/sessions")
 vi.mock("@/lib/config", () => ({
@@ -63,7 +63,7 @@ describe("useSessions hooks", () => {
   describe("useSessionList", () => {
     it("fetches session list successfully", async () => {
       const mockData = {
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -435,7 +435,7 @@ describe("useSessions hooks", () => {
       })
 
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [finishedSession],
+        data: [finishedSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -459,7 +459,7 @@ describe("useSessions hooks", () => {
       })
 
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [queuedSession],
+        data: [queuedSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -483,7 +483,7 @@ describe("useSessions hooks", () => {
       })
 
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [processingSession],
+        data: [processingSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -507,7 +507,7 @@ describe("useSessions hooks", () => {
       })
 
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [otherPatientSession],
+        data: [otherPatientSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -542,7 +542,7 @@ describe("useSessions hooks", () => {
         .mockResolvedValueOnce({ data: [], total: 0, page: 1, page_size: 50 })
         // Second call: session has appeared
         .mockResolvedValue({
-          data: [processingSession],
+          data: [processingSession].map(listItemOf),
           total: 1,
           page: 1,
           page_size: 50,

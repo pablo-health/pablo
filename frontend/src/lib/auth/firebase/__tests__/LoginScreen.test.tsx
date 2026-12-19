@@ -85,6 +85,17 @@ describe("FirebaseLoginScreen forced-logout arrival", () => {
     expect(getByText(/already linked to a different sign-in/)).toBeTruthy()
     expect(clearStaleSession).toHaveBeenCalledWith(FIREBASE_AUTH)
   })
+
+  it("says a removed passkey signed the user out", () => {
+    window.history.replaceState({}, "", "/login?reason=passkey_removed")
+    getFirebaseAuth.mockReturnValue(FIREBASE_AUTH)
+    authState.loading = false
+
+    const { getByText } = render(<FirebaseLoginScreen />)
+
+    expect(getByText("Passkey removed. Sign in again to continue.")).toBeTruthy()
+    expect(clearStaleSession).toHaveBeenCalledWith(FIREBASE_AUTH)
+  })
 })
 
 /** Stub `window.location` at the address it holds now, so `assign` can be observed. */

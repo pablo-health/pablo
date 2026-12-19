@@ -171,12 +171,26 @@ class ComplianceStorageBackend:
 
     def delete(self, uri: str) -> None:
         """Idempotent delete — an already-gone object is a success."""
+        located = self._locate(uri)
+        if located is not None:
+            provider, bucket, obj = located
+            provider.delete(bucket=bucket, object_name=obj)
+
+    def delete_all_versions(self, uri: str) -> None:
+        """Like :meth:`delete`, and also every older version the bucket keeps."""
+        located = self._locate(uri)
+        if located is not None:
+            provider, bucket, obj = located
+            provider.delete_all_versions(bucket=bucket, object_name=obj)
+
+    def _locate(self, uri: str) -> tuple[FileStorageProvider, str, str] | None:
+        """Return the provider, bucket and object for a delete; ``None`` to skip it."""
         parsed = self._parse_bucket_uri(uri)
         if parsed is not None:
             scheme, bucket, obj = parsed
-            self._provider(scheme).delete(bucket=bucket, object_name=obj)
-        elif uri.startswith(_FILE_SCHEME):
+            return self._provider(scheme), bucket, obj
+        if uri.startswith(_FILE_SCHEME):
             path = Path(uri[len(_FILE_SCHEME) :])
-            self._provider("file").delete(bucket=str(path.parent), object_name=path.name)
-        else:
-            logger.warning("unsupported storage_uri scheme on delete: %s", uri)
+            return self._provider("file"), str(path.parent), path.name
+        logger.warning("unsupported storage_uri scheme on delete: %s", uri)
+        return None

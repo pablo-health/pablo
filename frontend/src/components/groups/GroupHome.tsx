@@ -2,7 +2,7 @@
 
 /**
  * One group's home: its members with their last marks, the waitlist in order,
- * and past sessions. Every change answers with the whole group, so removing a
+ * anyone who left with notes still to sign, and past sessions. Every change answers with the whole group, so removing a
  * member shows the first waiting client moving up without a reload.
  */
 
@@ -190,6 +190,27 @@ export function GroupHome({ group }: { group: GroupDetail }) {
               </li>
             ))}
           </ol>
+        </section>
+      )}
+
+      {group.notes_to_sign.length > 0 && (
+        <section className="card space-y-3" aria-labelledby="group-left">
+          <h2 id="group-left" className="text-lg font-semibold text-neutral-900">
+            Left, with notes to sign
+          </h2>
+          <ul className="divide-y divide-border">
+            {group.notes_to_sign.map((m) => (
+              <li key={m.patient_id} data-testid="left-member" className="py-2 text-sm">
+                <Link href={`/dashboard/patients/${m.patient_id}`} className="font-semibold hover:underline">
+                  {m.name}
+                </Link>
+                <p className="text-neutral-600">
+                  The group&apos;s leaders keep access to this chart until the notes from{" "}
+                  {m.meetings === 1 ? `1 ${visit.one}` : `${m.meetings} ${visit.many}`} are signed.
+                </p>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

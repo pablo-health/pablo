@@ -180,6 +180,7 @@ def harness(
     from app.db import DEFAULT_PRACTICE_OWN_SCHEMA, middleware
     from app.models.user import User
     from app.rate_limit import require_rate_limit
+    from app.services import passkey_service
     from app.services import passkey_tokens as tokens
     from app.utcnow import utc_now
     from fastapi.testclient import TestClient
@@ -211,9 +212,13 @@ def harness(
 
     monkeypatch.setattr(tokens, "initialize_firebase_app", lambda: None)
     monkeypatch.setattr(tokens.firebase_auth, "create_custom_token", _mint)
+    revoked: list[str] = []
+    monkeypatch.setattr(passkey_service, "sign_out_everywhere", revoked.append)
 
     try:
-        yield SimpleNamespace(client=TestClient(fastapi_app), user=user, mint=captured)
+        yield SimpleNamespace(
+            client=TestClient(fastapi_app), user=user, mint=captured, revoked=revoked
+        )
     finally:
         fastapi_app.dependency_overrides.clear()
 
@@ -271,6 +276,8 @@ class TestRegistration:
         assert str(row["user_id"]) == seed_user["user_id"]
         assert row["device_label"] == "Test Key"
         assert row["revoked_at"] is None
+        # Enrolling signs the account out everywhere before the mint.
+        assert harness.revoked == [harness.mint["uid"]]
 
     def test_first_enrollment_issues_backup_codes_stored_hashed(
         self, harness: SimpleNamespace, engine: Engine, seed_user: dict[str, str]

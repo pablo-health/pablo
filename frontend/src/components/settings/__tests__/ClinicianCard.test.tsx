@@ -36,6 +36,7 @@ const LEAVER_CLIENTS = {
     { patient_id: "p1", first_name: "Xan", last_name: "Client" },
     { patient_id: "p2", first_name: "Yara", last_name: "Client" },
   ],
+  groups: [{ group_id: "g1", name: "Tuesday group" }],
   receivers: [
     { user_id: "owner", name: "Olive Owner" },
     { user_id: "d", name: "Devon Diaz" },
@@ -198,12 +199,18 @@ describe("ClinicianCard", () => {
     )
     expect(confirm).toBeDisabled()
     await userEvent.selectOptions(within(dialog).getByLabelText(/Hand their/), "owner")
+    // The group Casey leads alone still has nobody.
+    expect(confirm).toBeDisabled()
+    await userEvent.selectOptions(
+      within(dialog).getByRole("combobox", { name: "Who leads Tuesday group" }),
+      "d",
+    )
     expect(confirm).toBeEnabled()
     await userEvent.click(confirm)
 
     expect(api.post).toHaveBeenCalledWith(
       "/api/practice/members/c/remove",
-      { default_receiver_id: "owner", overrides: { p1: "d" } },
+      { default_receiver_id: "owner", overrides: { p1: "d" }, group_leaders: { g1: "d" } },
       undefined,
     )
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
@@ -221,11 +228,31 @@ describe("ClinicianCard", () => {
     const dialog = await screen.findByRole("dialog")
     await within(dialog).findByText("Xan Client")
     await userEvent.selectOptions(within(dialog).getByLabelText(/Hand their/), "d")
+    await userEvent.selectOptions(within(dialog).getByLabelText("Who leads Tuesday group"), "d")
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove Casey Colleague" }))
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Only the practice owner can remove a practice admin.",
     )
+  })
+
+  it("says when the new leader is booked over a meeting of the group", async () => {
+    const booked = "A leader has an appointment on Tuesday 5 January 2027 at 6:00 PM"
+    api.post.mockRejectedValueOnce(new ApiError("LEADER_BOOKED", booked, undefined, 409))
+    renderCard()
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove Casey Colleague from the practice" }),
+    )
+    const dialog = await screen.findByRole("dialog")
+    expect(dialog).toHaveTextContent(
+      "Choose who takes over their clients and the groups only they lead.",
+    )
+    await userEvent.selectOptions(within(dialog).getByLabelText(/Hand their/), "d")
+    await userEvent.selectOptions(within(dialog).getByLabelText("Who leads Tuesday group"), "d")
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Casey Colleague" }))
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(booked)
   })
 
   it("shows an admin the invitations but not the owner-only clinicians list", async () => {

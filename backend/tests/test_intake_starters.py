@@ -58,7 +58,7 @@ if TYPE_CHECKING:
 #: The digest of each starter's words. A change here is a change to what
 #: clients are asked to agree to, so it is made on purpose or not at all.
 _PINNED_DIGESTS = {
-    "ai_tools_consent": "74cb25d38d5ec6b64aa3d07cbe8cc3dcd3ffce7ce897014495e8e7714336a40b",
+    "ai_tools_consent": "b63dbe6630be8b096a2393e370b5ec544ceae34915d1d648778bc42809777b06",
     "email_consent": "a8d3c2fb1b7762cd179edff101b60820602e21e07406180b31e5b44f04afa608",
 }
 

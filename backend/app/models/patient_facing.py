@@ -203,6 +203,8 @@ PATIENT_COLUMN_DECISIONS: Final[Mapping[str, str | None]] = {
     "created_at": "When the chart row was written — record bookkeeping.",
     "updated_at": "When the chart row was last edited — record bookkeeping.",
     "deleted_at": "A soft-delete marker; a read that reaches this row has already filtered on it.",
+    "merged_into_id": "Which record this duplicate was merged into; record bookkeeping.",
+    "merged_at": "When this duplicate was merged into another record.",
     "chart_closed_at": "Whether the care episode ended — news that should come from a person.",
     "chart_closure_reason": "Staff-authored, and a reason that should come from a person.",
     "phi_email_consent": "The email decision as the practice holds it; the portal asks for it.",

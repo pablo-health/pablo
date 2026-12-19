@@ -1,0 +1,254 @@
+{
+  "source": "Captured 2026-12-18 from availability_rules on the dev environment (read-only, one row set per clinician), then scrubbed: ids, user ids, appointment type and office ids replaced, break labels replaced with \"Break\".",
+  "sets": [
+    {
+      "name": "dev practice 1: one type's weekday hours, a blocked weekday, a soft daily limit",
+      "rules": [
+        {
+          "id": "rule-1",
+          "user_id": "clinician-1",
+          "rule_type": "block_day_of_week",
+          "enforcement": "hard",
+          "params": {
+            "day_of_week": 4
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-2",
+          "user_id": "clinician-1",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "17:00",
+            "start": "09:00",
+            "day_of_week": 2
+          },
+          "appointment_type_id": "type-1",
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-3",
+          "user_id": "clinician-1",
+          "rule_type": "max_per_day",
+          "enforcement": "soft",
+          "params": {
+            "max": 3
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        }
+      ]
+    },
+    {
+      "name": "dev practice 2: 8 to 6 every day at an office, a flexible hour kept free at midday",
+      "rules": [
+        {
+          "id": "rule-4",
+          "user_id": "clinician-2",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "18:00",
+            "place": "office",
+            "start": "08:00",
+            "day_of_week": 0,
+            "location_id": "office-1",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-5",
+          "user_id": "clinician-2",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "18:00",
+            "place": "office",
+            "start": "08:00",
+            "day_of_week": 1,
+            "location_id": "office-1",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-6",
+          "user_id": "clinician-2",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "18:00",
+            "place": "office",
+            "start": "08:00",
+            "day_of_week": 2,
+            "location_id": "office-1",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-7",
+          "user_id": "clinician-2",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "18:00",
+            "place": "office",
+            "start": "08:00",
+            "day_of_week": 3,
+            "location_id": "office-1",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-8",
+          "user_id": "clinician-2",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "18:00",
+            "place": "office",
+            "start": "08:00",
+            "day_of_week": 4,
+            "location_id": "office-1",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-9",
+          "user_id": "clinician-2",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "18:00",
+            "place": "office",
+            "start": "08:00",
+            "day_of_week": 5,
+            "location_id": "office-1",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-10",
+          "user_id": "clinician-2",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "18:00",
+            "place": "office",
+            "start": "08:00",
+            "day_of_week": 6,
+            "location_id": "office-1",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-11",
+          "user_id": "clinician-2",
+          "rule_type": "floating_block",
+          "enforcement": "hard",
+          "params": {
+            "label": "Break",
+            "window_end": "13:00",
+            "days_of_week": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "window_start": "12:00",
+            "duration_minutes": 60
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        }
+      ]
+    },
+    {
+      "name": "dev practice 3: 9 to 5 four days at an office",
+      "rules": [
+        {
+          "id": "rule-12",
+          "user_id": "clinician-3",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "17:00",
+            "place": "office",
+            "start": "09:00",
+            "day_of_week": 0,
+            "location_id": "office-2",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-13",
+          "user_id": "clinician-3",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "17:00",
+            "place": "office",
+            "start": "09:00",
+            "day_of_week": 1,
+            "location_id": "office-2",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-14",
+          "user_id": "clinician-3",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "17:00",
+            "place": "office",
+            "start": "09:00",
+            "day_of_week": 2,
+            "location_id": "office-2",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        },
+        {
+          "id": "rule-15",
+          "user_id": "clinician-3",
+          "rule_type": "working_hours",
+          "enforcement": "hard",
+          "params": {
+            "end": "17:00",
+            "place": "office",
+            "start": "09:00",
+            "day_of_week": 3,
+            "location_id": "office-2",
+            "video_from_office": true
+          },
+          "appointment_type_id": null,
+          "allow_other_types": true
+        }
+      ]
+    }
+  ]
+}

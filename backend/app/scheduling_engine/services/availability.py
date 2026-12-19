@@ -13,13 +13,14 @@ from ..models.availability import EnforcementLevel, RuleType
 from ..models.busy import BusyKind
 from ..models.conflict import Conflict, ConflictCheckResult, FreeSlotsResult, TimeSlot
 from ..models.floating_block import ResolvedFloatingBlock
-from . import floating_block
+from . import block_places, floating_block
 from .local_day import LocalDay
 
 if TYPE_CHECKING:
     from ..models.appointment import Appointment
     from ..models.availability import AvailabilityRule
     from ..models.busy import BusyInterval, BusyTimeSource
+    from ..models.slot_place import SlotPlace
     from ..repositories.appointment import AppointmentRepository
     from ..repositories.availability_rule import AvailabilityRuleRepository
 
@@ -133,17 +134,6 @@ def _breaks_a_floating_block(
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     return False
-
-
-def _intersect_ranges(a: list[tuple[int, int]], b: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """Every span present in both lists of half-open minute ranges."""
-    overlaps = [
-        (max(a_start, b_start), min(a_end, b_end))
-        for a_start, a_end in a
-        for b_start, b_end in b
-        if _ranges_overlap(a_start, a_end, b_start, b_end)
-    ]
-    return sorted(overlaps)
 
 
 def _window_minutes(rule: AvailabilityRule, day: LocalDay | None = None) -> set[int]:
@@ -309,7 +299,7 @@ class AvailabilityEngine:
             for kind in sorted(kinds)
         ]
 
-    def get_free_slots(
+    def get_free_slots(  # noqa: PLR0913 - every keyword narrows one listing
         self,
         user_id: str,
         date_str: str,
@@ -317,6 +307,7 @@ class AvailabilityEngine:
         *,
         tz: tzinfo = UTC,
         appointment_type_id: str | None = None,
+        at: SlotPlace | None = None,
     ) -> FreeSlotsResult:
         """Compute available time slots for a given date, duration and type.
 
@@ -334,6 +325,12 @@ class AvailabilityEngine:
         practice-wide rule) or equals this one; rules scoped to a different
         type are skipped. Passing None therefore lists exactly what a
         practice-wide rule set has always produced.
+
+        PLACES. A time is offered only where the clinician's block applies
+        that week, the block can hold the service where it is offered
+        (``where_offered``, from the repository's ``place_facts``), and the
+        service's own window allows it. Each slot lists its ``places``;
+        ``at`` keeps only slots that can be held there (see ``block_places``).
 
         WHEN A PRACTICE-WIDE AND A TYPE-SCOPED RULE OF THE SAME TYPE BOTH
         APPLY, the answer is fixed per rule type and never left to whichever
@@ -396,7 +393,8 @@ class AvailabilityEngine:
         # Every minute below is a real minute since the date began in ``tz``
         # (see ``local_day``), so a daylight-saving day is 23 or 25 hours.
         day = LocalDay.of(date.fromisoformat(date_str), tz)
-        working_ranges = self._get_working_hours(rules, day, appointment_type_id)
+        facts = self._rule_repo.place_facts(user_id)
+        working_ranges = block_places.working_ranges(rules, day, appointment_type_id, facts, at)
         if not working_ranges:
             return FreeSlotsResult(configured=True, slots=[], duration_minutes=resolved_duration)
 
@@ -451,7 +449,7 @@ class AvailabilityEngine:
 
         slots: list[TimeSlot] = []
 
-        for work_start, work_end in working_ranges:
+        for work_start, work_end, places in working_ranges:
             minute = (
                 _next_aligned_minute(work_start, alignment_step) if alignment_step else work_start
             )
@@ -464,6 +462,7 @@ class AvailabilityEngine:
                         start=day.iso(minute),
                         end=day.iso(minute + resolved_duration),
                         over_cap=over_cap or bool(slot_range & soft_claimed),
+                        places=list(places),
                     )
                     slots.append(slot)
                     minute += resolved_duration + buffer_before + buffer_after
@@ -535,8 +534,10 @@ class AvailabilityEngine:
         working hours when any one of them holds all of it, which is how
         :meth:`get_free_slots` lists slots, range by range. Checking each
         range on its own would put every time on a split day outside one of
-        them. With no range for the weekday there is nothing to check, as
-        before. A rule whose params cannot be read is skipped.
+        them. With no range for the day there is nothing to check, as before;
+        a block for the other week of a two-week pattern is not one. Place is
+        not checked here (see :meth:`_check_rule`). A rule whose params cannot
+        be read is skipped.
         """
         prop_start_min = proposed_start.hour * 60 + proposed_start.minute
         prop_end_min = proposed_end.hour * 60 + proposed_end.minute
@@ -545,7 +546,7 @@ class AvailabilityEngine:
             if rule.rule_type != RuleType.WORKING_HOURS or rule.appointment_type_id is not None:
                 continue
             try:
-                if rule.params["day_of_week"] != proposed_start.weekday():
+                if not block_places.applies_on(rule.params, proposed_start.date()):
                     continue
                 span = (
                     _time_to_minutes(rule.params["start"]),
@@ -816,37 +817,6 @@ class AvailabilityEngine:
         return resolved
 
     # --- Free slots helpers ---
-
-    def _get_working_hours(
-        self,
-        rules: list[AvailabilityRule],
-        day: LocalDay,
-        appointment_type_id: str | None = None,
-    ) -> list[tuple[int, int]]:
-        """Get working hour ranges (in ``day``'s axis minutes) for a date and type.
-
-        A type-scoped window NARROWS the practice's own hours rather than
-        adding to them — see :meth:`get_free_slots` for why the intersection
-        is the defensible reading. With no type-scoped window for the day,
-        the practice's hours stand as they always have.
-        """
-        day_of_week = day.day.weekday()
-        practice: list[tuple[int, int]] = []
-        scoped: list[tuple[int, int]] = []
-        for rule in rules:
-            if (
-                rule.rule_type != RuleType.WORKING_HOURS
-                or rule.params.get("day_of_week") != day_of_week
-            ):
-                continue
-            span = day.span(rule.params["start"], rule.params["end"])
-            if rule.appointment_type_id is None:
-                practice.append(span)
-            elif rule.appointment_type_id == appointment_type_id:
-                scoped.append(span)
-        if not scoped:
-            return sorted(practice)
-        return _intersect_ranges(practice, scoped)
 
     def _is_date_blocked(self, rules: list[AvailabilityRule], date_str: str) -> bool:
         day_of_week = date.fromisoformat(date_str).weekday()

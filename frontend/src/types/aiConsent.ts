@@ -45,11 +45,18 @@ export interface AiConsentRecord {
  */
 export interface AiNotesConsentSetting {
   ask_clients_about_ai_notes: boolean
+  /** Whether a spoken answer at the start of a session is enough to record; off, recording waits for the signed form. */
+  accept_verbal_ai_notes_consent: boolean
   /** How long the practice keeps session audio. Read aloud in the script. */
   audio_retention_days: number
   /** Whether the caller may change the setting (the practice owner). */
   can_change: boolean
 }
+
+/** Either setting, or both; one left out is unchanged. */
+export type AiNotesConsentChange = Partial<
+  Pick<AiNotesConsentSetting, "ask_clients_about_ai_notes" | "accept_verbal_ai_notes_consent">
+>
 
 export interface RecordAiConsentRequest {
   decision: AiConsentDecision

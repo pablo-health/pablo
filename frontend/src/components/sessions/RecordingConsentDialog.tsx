@@ -22,9 +22,13 @@ import type { AiConsentRecord, AiNotesConsentSetting } from "@/types/aiConsent"
 
 /**
  * What the client's answer about AI-assisted notes means for starting a
- * recording: go ahead, ask once recording starts (nobody has asked yet), or
- * stop (declined). Only a practice that asks its clients is ever anything but
- * `clear`.
+ * recording: go ahead, ask once recording starts (nobody has asked yet), wait
+ * for the signed form, or stop (declined). Only a practice that asks its
+ * clients is ever anything but `clear`.
+ *
+ * A practice that does not take a spoken answer records only once a signed
+ * form's yes is on the record with no decline after it (`needs_signed_form`
+ * otherwise); the server refuses the same.
  *
  * With nothing on file, in the room or over telehealth, the only way to record
  * is to ask once recording starts, so the answer is on the recording
@@ -35,6 +39,7 @@ import type { AiConsentRecord, AiNotesConsentSetting } from "@/types/aiConsent"
 export type RecordingConsent =
   | { kind: "clear" }
   | { kind: "ask_on_recording" }
+  | { kind: "needs_signed_form" }
   | { kind: "declined"; declinedOn: string }
 
 export function recordingConsent(
@@ -43,9 +48,22 @@ export function recordingConsent(
 ): RecordingConsent {
   if (!setting.ask_clients_about_ai_notes) return { kind: "clear" }
   const current = record.current
+  if (current?.decision === "declined") return { kind: "declined", declinedOn: current.effective_on }
+  if (!setting.accept_verbal_ai_notes_consent && !signedYesStands(record)) {
+    return { kind: "needs_signed_form" }
+  }
   if (!current) return { kind: "ask_on_recording" }
-  if (current.decision === "declined") return { kind: "declined", declinedOn: current.effective_on }
   return { kind: "clear" }
+}
+
+/** A signed form's yes with no decline after it; a later spoken yes does not undo it. */
+function signedYesStands(record: AiConsentRecord): boolean {
+  let stands = false
+  for (const entry of record.history) {
+    if (entry.decision === "declined") stands = false
+    else if (entry.source === "intake_form") stands = true
+  }
+  return stands
 }
 
 /**
@@ -84,8 +102,9 @@ interface RecordingConsentDialogProps {
 
 /**
  * Shown before a recording starts. A declined client: say so, with the way to
- * the chart where the answer can be changed. Nobody has asked yet: start
- * recording and ask then, or don't record.
+ * the chart where the answer can be changed. No signed form on file: the way
+ * to the chart, where the form is sent or a handed-in one reviewed. Nobody has asked yet: start recording and ask
+ * then, or don't record.
  */
 export function RecordingConsentDialog({
   patientId,
@@ -106,6 +125,25 @@ export function RecordingConsentDialog({
               <DialogDescription>
                 This {people.one} declined AI-assisted notes on{" "}
                 {formatConsentDate(consent.declinedOn)}.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" asChild>
+                <Link href={`/dashboard/patients/${patientId}`}>Open chart</Link>
+              </Button>
+              <Button onClick={onCancel}>Close</Button>
+            </DialogFooter>
+          </>
+        ) : consent?.kind === "needs_signed_form" ? (
+          <>
+            <DialogHeader>
+              {/* A handed-in form reaches the record only once it is accepted, so
+                  this says what is on file, never that the form is unsigned. */}
+              <DialogTitle>No signed consent on file yet</DialogTitle>
+              <DialogDescription>
+                Recording starts once this {people.one}&apos;s signed AI notes consent form is
+                accepted on their chart. From the chart, you can send the form or review one
+                that&apos;s waiting.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>

@@ -83,6 +83,7 @@ from app.routes.public_booking import (
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.scheduling_engine.models.availability import AvailabilityRule, RuleType
+from app.scheduling_engine.models.slot_place import PlaceFacts
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.scheduling_engine.repositories.appointment_type import (
     InMemoryAppointmentTypeRepository,
@@ -509,6 +510,30 @@ def test_slots_reflect_owner_availability(
         f"{date_str}T10:00:00Z",
         f"{date_str}T10:30:00Z",
     ]
+
+
+def test_slots_offer_a_service_only_where_it_is_held(
+    public_client: Any, link_repo: InMemoryBookingLinkRepository
+) -> None:
+    """The engine's place judgement reaches the public list, which keeps its shape."""
+    link_repo.create(_link())
+    date_str = _bookable_date()
+    block = _working_hours_rule(date_str)
+    block.params |= {"place": "office", "location_id": str(uuid.uuid4())}
+    public_client.rule_repo.create(block)
+    public_client.rule_repo.facts = PlaceFacts(where_offered={TYPE_ID: "video"})
+
+    def slots() -> list[dict[str, Any]]:
+        resp = public_client.get(f"/api/public/booking-links/intro-call/slots?date={date_str}")
+        assert resp.status_code == 200
+        return list(resp.json()["slots"])
+
+    block.params["video_from_office"] = False
+    assert slots() == []
+    block.params["video_from_office"] = True
+    offered = slots()
+    assert len(offered) == 4
+    assert all(set(slot) == {"start", "end"} for slot in offered)
 
 
 def test_slots_reject_out_of_window_dates(

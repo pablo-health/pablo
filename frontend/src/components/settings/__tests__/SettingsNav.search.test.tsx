@@ -20,11 +20,11 @@ describe("settings search", () => {
     expect(screen.getByRole("link", { name: "Team" })).toBeInTheDocument()
   })
 
-  it.each(["fee", "rates"])("finds Scheduling for %s", (query) => {
+  it.each(["fee", "rates", "scheduling", "appointment types"])("finds Services for %s", (query) => {
     render(<SettingsNav />)
     fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: query } })
 
-    expect(screen.getByRole("link", { name: "Scheduling" })).toHaveAttribute("href", "/dashboard/settings/scheduling")
+    expect(screen.getByRole("link", { name: "Services" })).toHaveAttribute("href", "/dashboard/settings/services")
   })
 
   it.each(["timezone", "time zone"])("finds Availability, where the time zone is set, for %s", (query) => {

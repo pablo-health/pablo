@@ -82,13 +82,15 @@ export function FirebaseLoginScreen() {
   const cameFromForcedLogout =
     forcedLogoutReason === "idle_timeout" ||
     forcedLogoutReason === "session_expired" ||
-    forcedLogoutReason === "account_conflict"
+    forcedLogoutReason === "account_conflict" ||
+    forcedLogoutReason === "passkey_removed"
 
   // Message surfaced in the credential block's error slot. Seeded with the
   // forced-logout notice, which is knowable at first render.
   const [notice, setNotice] = useState(() => {
     if (!cameFromForcedLogout) return ""
     if (forcedLogoutReason === "idle_timeout") return "You were signed out due to inactivity."
+    if (forcedLogoutReason === "passkey_removed") return "Passkey removed. Sign in again to continue."
     if (forcedLogoutReason === "account_conflict") {
       return "This email is already linked to a different sign-in. Contact your administrator to restore access."
     }

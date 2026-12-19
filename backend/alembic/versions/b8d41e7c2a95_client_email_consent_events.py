@@ -15,7 +15,7 @@ The reconcile pass that follows every migration gives the table the
 Additive only, and idempotent: it is fanned out once per practice schema.
 
 Revision ID: b8d41e7c2a95
-Revises: a4aa8864ef29
+Revises: c5d2e8a1f3b7
 Create Date: 2026-12-14
 """
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "b8d41e7c2a95"
-down_revision: str | Sequence[str] | None = "a4aa8864ef29"
+down_revision: str | Sequence[str] | None = "c5d2e8a1f3b7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

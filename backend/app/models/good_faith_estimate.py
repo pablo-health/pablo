@@ -52,6 +52,8 @@ class GoodFaithEstimateResponse(BaseModel):
     #: On an issued estimate read by the clinician: charges posted inside its period.
     billed_cents: int | None = None
     over_by_300: bool = False
+    #: On the practice's drafts list only, so a dashboard can name the client.
+    patient_name: str | None = None
 
     @classmethod
     def from_row(

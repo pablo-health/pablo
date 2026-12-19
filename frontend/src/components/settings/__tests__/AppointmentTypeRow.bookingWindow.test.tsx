@@ -27,6 +27,7 @@ function makeType(overrides: Partial<AppointmentTypeResponse> = {}): Appointment
     horizon_unit: "days",
     self_bookable: false,
     offerable: true,
+    where_offered: "either",
     created_at: null,
     updated_at: null,
     ...overrides,

@@ -172,7 +172,7 @@ describe("PortalOfferingCard", () => {
     await waitFor(() => expect(line).toHaveTextContent(sentence))
     expect(screen.getByRole("link", { name: "Booking settings" })).toHaveAttribute(
       "href",
-      "/dashboard/settings/scheduling",
+      "/dashboard/settings/services",
     )
   })
 

@@ -37,6 +37,14 @@ class PaymentAlreadyInFlightError(Exception):
     """
 
 
+class VisitChargeInFlightError(Exception):
+    """A card charge on this visit is already on its way to the processor.
+
+    Raised by :meth:`PatientPaymentRepository.stage_charge` when the database
+    refuses a second pending ``session`` or ``copay`` row on one visit.
+    """
+
+
 class WriteOffExceedsBalanceError(Exception):
     """The write-off asked for more than the client owes.
 

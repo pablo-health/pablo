@@ -191,6 +191,7 @@ async function patientFetch<T>(
     body: args.body !== undefined ? JSON.stringify(args.body) : undefined,
   })
   if (!response.ok) return failureFrom(response)
+  if (response.status === 204) return { ok: true, data: undefined as T }
   return { ok: true, data: (await response.json()) as T }
 }
 
@@ -316,5 +317,54 @@ export async function cancelPatientAppointment(args: {
       method: "POST",
       body: { acknowledge_late_change: args.acknowledgeLateChange ?? false },
     },
+  )
+}
+
+/** One of the client's next group meetings. */
+export interface PortalGroupMeeting {
+  start_at: string
+  end_at: string
+  excused: boolean
+  /** False once the meeting has started or the practice has marked the client. */
+  can_excuse: boolean
+}
+
+export interface PortalGroupMark {
+  start_at: string
+  status: "present" | "late" | "absent" | "excused"
+}
+
+/**
+ * A group the client is in, as the client sees it: its name, place and
+ * leaders, their next meetings and their own marks. Never the roster or a count.
+ */
+export interface PortalGroup {
+  group_id: string
+  name: string
+  place: "in_person" | "video"
+  room: string | null
+  video_link: string | null
+  leaders: string[]
+  upcoming: PortalGroupMeeting[]
+  /** The client's own last 8 marks, oldest first. */
+  attendance: PortalGroupMark[]
+}
+
+export async function getPatientGroups(token: string): Promise<PatientApiResult<PortalGroup[]>> {
+  const result = await patientFetch<{ groups: PortalGroup[] }>("/api/patient/group-sessions", {
+    token,
+  })
+  return result.ok ? { ok: true, data: result.data.groups } : result
+}
+
+/** "I can't make it": the client is marked Excused for the meeting at `startAt`. */
+export async function excuseFromGroupSession(args: {
+  token: string
+  groupId: string
+  startAt: string
+}): Promise<PatientApiResult<void>> {
+  return patientFetch<void>(
+    `/api/patient/group-sessions/${encodeURIComponent(args.groupId)}/excuse`,
+    { token: args.token, method: "POST", body: { start_at: args.startAt } },
   )
 }

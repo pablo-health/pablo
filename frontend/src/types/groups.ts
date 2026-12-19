@@ -81,9 +81,18 @@ export interface GroupSessions {
   sessions: CalendarGroupSession[]
 }
 
+/** A client who left while notes from meetings they came to were still unsigned. */
+export interface LeftMember {
+  patient_id: string
+  name: string
+  meetings: number
+}
+
 export interface GroupDetail extends Group {
   roster: RosterMember[]
   waitlist: WaitingMember[]
+  /** Leaders keep the group's access to these clients until the notes are signed. */
+  notes_to_sign: LeftMember[]
   past_sessions: GroupSession[]
 }
 
@@ -106,3 +115,18 @@ export interface GroupFields {
 
 export type CreateGroupRequest = GroupFields
 export type UpdateGroupRequest = Partial<GroupFields>
+
+/** One group on a client's chart (`GET /api/groups/clients/{patient_id}`): no roster, no other member. */
+export interface ClientGroup {
+  group_id: string
+  name: string
+  group_status: "active" | "ended"
+  membership: "active" | "waitlisted"
+  joined_at: string
+  /** The client's last 8 marks, oldest first. */
+  recent: AttendanceMark[]
+}
+
+export interface ClientGroups {
+  groups: ClientGroup[]
+}

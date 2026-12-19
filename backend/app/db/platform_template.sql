@@ -666,6 +666,7 @@ CREATE TABLE platform.practices (
     people_term character varying(10),
     ask_clients_about_ai_notes boolean DEFAULT true NOT NULL,
     send_clients_video_link boolean DEFAULT true NOT NULL,
+    accept_verbal_ai_notes_consent boolean DEFAULT false NOT NULL,
     CONSTRAINT ck_practices_audio_retention_days_range CHECK (((audio_retention_days >= 0) AND (audio_retention_days <= 2555))),
     CONSTRAINT ck_practices_edition CHECK (((edition)::text = ANY (ARRAY[('therapist'::character varying)::text, ('personal'::character varying)::text]))),
     CONSTRAINT ck_practices_people_term CHECK (((people_term)::text = ANY (ARRAY[('clients'::character varying)::text, ('patients'::character varying)::text]))),

@@ -17,6 +17,10 @@ Both start paths — ``POST /api/appointments/{id}/start-session`` and
 * a client the caller cannot see is 404 before the consent record is read.
 
 With the practice not asking, a decline on the chart stops nothing.
+
+Everything above is a practice that also takes verbal consent. One that does
+not refuses a start with ``CLIENT_SIGNED_AI_CONSENT_NEEDED`` until a signed
+form's yes is on the record with no decline after it (``TestSignedFormRequired``).
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from app.main import app
@@ -45,6 +49,7 @@ from app.services.client_ai_consent import record_ai_consent
 from app.services.recording_consent import (
     CLIENT_AI_CONSENT_NEEDED,
     CLIENT_DECLINED_AI_NOTES,
+    CLIENT_SIGNED_AI_CONSENT_NEEDED,
     RecordingConsentGate,
     get_recording_consent_gate,
 )
@@ -88,10 +93,14 @@ def patient(mock_repo: InMemoryPatientRepository, mock_user_id: str) -> Patient:
 
 
 def _ask_clients(
-    consents: InMemoryClientAiConsentRepository, audit: AuditService, *, asks: bool = True
+    consents: InMemoryClientAiConsentRepository,
+    audit: AuditService,
+    *,
+    asks: bool = True,
+    verbal: bool = True,
 ) -> None:
     app.dependency_overrides[get_recording_consent_gate] = lambda: RecordingConsentGate(
-        asks_clients=asks, consents=consents
+        asks_clients=asks, accepts_verbal=verbal, consents=consents
     )
     app.dependency_overrides[get_client_ai_consent_repository] = lambda: consents
     app.dependency_overrides[get_audit_service] = lambda: audit
@@ -540,3 +549,193 @@ class TestScheduleSession:
 
         assert response.status_code == 404, response.text
         assert response.json()["error"]["code"] == "PATIENT_NOT_FOUND"
+
+
+# --- A practice that does not take verbal consent ----------------------------
+
+
+def _sign_form(consents: InMemoryClientAiConsentRepository, patient_id: str, decision: Any) -> None:
+    record_ai_consent(
+        patient_id, decision, _DECLINED_ON, "intake_form", None, "submission-1", repo=consents
+    )
+
+
+def _assert_form_needed(response: Any) -> None:
+    assert response.status_code == 403, response.text
+    error = response.json()["error"]
+    assert error["code"] == CLIENT_SIGNED_AI_CONSENT_NEEDED
+    # A handed-in form may be waiting for review; the gate only knows none is on file.
+    assert "on file" in error["message"]
+    assert "hasn't signed" not in error["message"]
+
+
+class TestSignedFormRequired:
+    _URL = "/api/appointments/appt-1/start-session"
+
+    def test_nothing_on_file_is_refused_audited_and_creates_nothing(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        scheduling_svc, session_svc = _wire_start_session(patient, patient.id, mock_user_id)
+
+        _assert_form_needed(client.post(self._URL, json={}))
+
+        session_svc.schedule_session.assert_not_called()
+        scheduling_svc.update_appointment.assert_not_called()
+        refusals = _audited(audit, mock_user_id, AuditAction.PATIENT_AI_CONSENT_VIEWED)
+        assert [r.changes for r in refusals] == [{"recording_refused": True}]
+
+    def test_asking_on_the_recording_does_not_stand_in_for_the_form(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        _, session_svc = _wire_start_session(
+            patient, patient.id, mock_user_id, video_link="https://video.example/room"
+        )
+
+        _assert_form_needed(client.post(self._URL, json={"asking_consent_on_recording": True}))
+        session_svc.schedule_session.assert_not_called()
+
+    def test_a_spoken_yes_on_the_chart_is_not_a_signed_form(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        record_ai_consent(
+            patient.id, "consented", _DECLINED_ON, "clinician", mock_user_id, repo=consents
+        )
+        _, session_svc = _wire_start_session(patient, patient.id, mock_user_id)
+
+        _assert_form_needed(client.post(self._URL, json={}))
+        session_svc.schedule_session.assert_not_called()
+
+    def test_a_signed_form_starts(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        _sign_form(consents, patient.id, "consented")
+        _, session_svc = _wire_start_session(
+            patient, patient.id, mock_user_id, video_link="https://video.example/room"
+        )
+
+        response = client.post(self._URL, json={})
+
+        assert response.status_code == 201, response.text
+        session_svc.schedule_session.assert_called_once()
+
+    def test_a_spoken_yes_after_the_signed_form_still_starts(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        _sign_form(consents, patient.id, "consented")
+        record_ai_consent(
+            patient.id, "consented", _DECLINED_ON, "clinician", mock_user_id, repo=consents
+        )
+        _, session_svc = _wire_start_session(patient, patient.id, mock_user_id)
+
+        assert client.post(self._URL, json={}).status_code == 201
+        session_svc.schedule_session.assert_called_once()
+
+    def test_a_decline_after_the_signed_form_needs_a_new_one(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        _sign_form(consents, patient.id, "consented")
+        _decline(consents, patient.id, mock_user_id)
+        record_ai_consent(
+            patient.id, "consented", _DECLINED_ON, "clinician", mock_user_id, repo=consents
+        )
+        _, session_svc = _wire_start_session(patient, patient.id, mock_user_id)
+
+        _assert_form_needed(client.post(self._URL, json={}))
+        session_svc.schedule_session.assert_not_called()
+
+    @pytest.mark.parametrize("source", ["clinician", "intake_form"])
+    def test_a_decline_is_still_named_as_one(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+        source: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        if source == "clinician":
+            _decline(consents, patient.id, mock_user_id)
+        else:
+            _sign_form(consents, patient.id, "declined")
+        _wire_start_session(patient, patient.id, mock_user_id)
+
+        _assert_declined(client.post(self._URL, json={}))
+
+    def test_a_practice_not_asking_checks_nothing(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, asks=False, verbal=False)
+        _wire_start_session(patient, patient.id, mock_user_id)
+
+        assert client.post(self._URL, json={}).status_code == 201
+
+    def test_the_schedule_path_waits_for_the_form_too(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+
+        _assert_form_needed(_schedule(client, patient.id))
+        assert client.get("/api/sessions").json()["data"] == []
+
+        _sign_form(consents, patient.id, "consented")
+        assert _schedule(client, patient.id).status_code == 201
+
+
+class TestTheGateReadsThePractice:
+    """``get_recording_consent_gate`` passes both practice settings through."""
+
+    @pytest.mark.parametrize("verbal", [True, False])
+    def test_both_settings_reach_the_gate(self, verbal: bool) -> None:
+        practice = MagicMock(ask_clients_about_ai_notes=True, accept_verbal_ai_notes_consent=verbal)
+        session = MagicMock()
+        session.get.return_value = practice
+        ctx = MagicMock(practice_id="practice-1")
+        with patch("app.db.get_db_session", return_value=session):
+            gate = get_recording_consent_gate(ctx)
+        assert (gate.asks_clients, gate.accepts_verbal) == (True, verbal)

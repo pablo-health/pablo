@@ -4,16 +4,20 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
-from ...db.models import AvailabilityRuleRow
+from ...db.models import AppointmentTypeRow, AvailabilityRuleRow
+from ...db.practice_location_models import PracticeLocationRow
 from ...scheduling_engine.models.availability import AvailabilityRule
+from ...scheduling_engine.models.slot_place import PlaceFacts
 from ...scheduling_engine.repositories.availability_rule import AvailabilityRuleRepository
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
+
+    from ...scheduling_engine.models.appointment_type import WhereOffered
 
 
 class PostgresAvailabilityRuleRepository(AvailabilityRuleRepository):
@@ -61,6 +65,28 @@ class PostgresAvailabilityRuleRepository(AvailabilityRuleRepository):
         self._session.delete(row)
         self._session.flush()
         return True
+
+    def lock_week(self, user_id: str) -> None:
+        # An advisory lock, not a row lock: a clinician with no rules yet has
+        # no row to lock, and two first saves would both insert.
+        self._session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": f"availability-week:{user_id}"},
+        )
+
+    def place_facts(self, user_id: str) -> PlaceFacts:
+        where_offered = self._session.execute(
+            select(AppointmentTypeRow.id, AppointmentTypeRow.where_offered).where(
+                AppointmentTypeRow.user_id == user_id
+            )
+        ).tuples()
+        closed = self._session.scalars(
+            select(PracticeLocationRow.id).where(PracticeLocationRow.archived_at.is_not(None))
+        )
+        return PlaceFacts(
+            where_offered=cast("dict[str, WhereOffered]", dict(where_offered.all())),
+            closed_location_ids=frozenset(closed),
+        )
 
 
 def _row_to_rule(row: AvailabilityRuleRow) -> AvailabilityRule:

@@ -27,6 +27,8 @@ import {
   revokePasskey,
   type PasskeyCredentialSummary,
 } from "@/lib/api/passkey"
+import { hardSignOut } from "@/lib/auth/hardSignOut"
+import { upgradeSessionWithFactorToken } from "@/components/auth/upgradeSessionWithFactorToken"
 import { ListRow } from "./ui"
 import { formatDate } from "@/lib/dates"
 
@@ -63,7 +65,8 @@ export function PasskeySettings() {
     mutationFn: async (deviceLabel: string) => {
       const options = await beginRegistration()
       const response = await startRegistration({ optionsJSON: options })
-      await finishRegistration(response, deviceLabel.trim() || null)
+      const result = await finishRegistration(response, deviceLabel.trim() || null)
+      await upgradeSessionWithFactorToken(result.custom_token)
     },
     onSuccess: () => {
       setLabel("")
@@ -78,10 +81,8 @@ export function PasskeySettings() {
 
   const revokeMutation = useMutation({
     mutationFn: (credentialId: string) => revokePasskey(credentialId),
-    onSuccess: () => {
-      setError(null)
-      void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
-    },
+    // Removing a passkey has signed the account out everywhere, this device included.
+    onSuccess: () => hardSignOut({ reason: "passkey_removed", signOutOtherDevices: false }),
     onError: (err) => {
       setError(
         err instanceof ApiError && err.code === "MFA_REQUIRED"
@@ -145,7 +146,8 @@ export function PasskeySettings() {
       </div>
 
       <p className="text-[12.5px] text-muted-foreground">
-        Adding or removing a passkey asks you to verify an existing one first.
+        Adding or removing a passkey asks you to verify an existing one first, and signs you
+        out on your other devices. Removing one signs you out here too.
       </p>
 
       {error && (

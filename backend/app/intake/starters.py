@@ -74,7 +74,8 @@ class Starter:
 #
 # * Addressed to the client in the second person, with no pronoun for the
 #   provider, per docs/reference/copy-style.md.
-# * "Draft notes" is the one AI use the client's sessions feed. The office
+# * Notes from the recording and writing help on typed notes are named
+#   apart, so a "no" to the recording is not read as declining both. The office
 #   tasks are "may", because which of them a practice uses varies; reminders
 #   are not on the list because nothing AI-driven sends them.
 # * The provider reviews every note and answers for it: the clinician signs
@@ -96,12 +97,16 @@ class Starter:
 _AI_TOOLS_BODY = """\
 # Consent for the use of AI tools
 
-Your provider uses software with artificial intelligence (AI) features. This \
-explains how they are used and asks one question about your sessions.
+Your provider uses software with artificial intelligence (AI) features in \
+your care. This explains how they are used and asks one question about your \
+sessions.
 
 ## How AI is used
 
-- It helps your provider draft notes from your sessions.
+- If you agree below, it drafts your provider's notes from a recording of \
+your session.
+- It may also help your provider turn notes they typed themselves into full \
+sentences.
 - It may also help with office tasks such as scheduling and billing paperwork.
 
 Your provider reviews every note and is responsible for what it says. AI does \

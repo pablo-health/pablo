@@ -7,6 +7,7 @@ import {
   addGroupMember,
   createGroup,
   endGroup,
+  getClientGroups,
   getGroup,
   listGroupSessions,
   listGroups,
@@ -15,6 +16,7 @@ import {
 } from "@/lib/api/groups"
 import { queryKeys } from "@/lib/api/queryKeys"
 import type {
+  ClientGroups,
   CreateGroupRequest,
   GroupDetail,
   GroupList,
@@ -24,8 +26,12 @@ import { withCalendarFreshness } from "./calendarFreshness"
 import { withDashboard } from "./dashboardFreshness"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
 
-// The list, every range of meetings on the calendar, and Today.
-const afterWrite = withDashboard([queryKeys.groups.list(), queryKeys.groups.allSessions()])
+// The list, every range of meetings on the calendar, the clients' charts, and Today.
+const afterWrite = withDashboard([
+  queryKeys.groups.list(),
+  queryKeys.groups.allSessions(),
+  queryKeys.groups.clients(),
+])
 
 // Every write answers with the whole group, so the home page shows it at once.
 function keep(data: GroupDetail, _vars: unknown, queryClient: QueryClient) {
@@ -36,6 +42,14 @@ export function useGroups() {
   return useAuthQuery<GroupList>({
     queryKey: queryKeys.groups.list(),
     queryFn: () => listGroups(),
+  })
+}
+
+/** One client's groups, for the Groups card on their chart. */
+export function useClientGroups(patientId: string) {
+  return useAuthQuery<ClientGroups>({
+    queryKey: queryKeys.groups.client(patientId),
+    queryFn: () => getClientGroups(patientId),
   })
 }
 

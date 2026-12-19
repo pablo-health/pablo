@@ -136,9 +136,9 @@ export function SuperbillsPage() {
           </div>
         </form>
         <p className="mt-4 text-sm text-muted-foreground">
-          {visit.One} fees are set on each appointment type, in{" "}
-          <Link href="/dashboard/settings/scheduling" className="underline">
-            Scheduling
+          {visit.One} fees are set on each service, in{" "}
+          <Link href="/dashboard/settings/services" className="underline">
+            Services
           </Link>
           .
         </p>

@@ -807,10 +807,9 @@ class TestIDOR:
 
 
 class TestListPatientNotesAudit:
-    """The patient-notes list returns every note's full SOAP body, so it must
-    audit a per-note view (resource_type=session, the clinical-artifact family)
-    for each note returned — the same audit-of-record as the single-note read,
-    kept affordable by read-coalescing.
+    """Each patient-notes row names a note on the chart, so the list audits a
+    per-note view (resource_type=session, the clinical-artifact family) for
+    each note returned, kept affordable by read-coalescing.
     """
 
     def test_list_emits_per_note_view_audit(

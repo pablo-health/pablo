@@ -69,6 +69,9 @@ export async function listPatients(
   if (params?.include_deleted) {
     queryParams.append("include_deleted", params.include_deleted)
   }
+  if (params?.include_archived) {
+    queryParams.append("include_archived", "true")
+  }
 
   const endpoint = queryParams.toString()
     ? `/api/patients?${queryParams.toString()}`
