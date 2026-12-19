@@ -214,8 +214,8 @@ def _a_week_later(engine: Engine, schema: str) -> None:
 
 
 def _audit(engine: Engine, schema: str) -> list[dict[str, Any]]:
-    with engine.connect() as conn:
-        conn.execute(text("SELECT set_config('app.current_user_id', :u, false)"), {"u": _AVERY})
+    with engine.begin() as conn:
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": _AVERY})
         rows = conn.execute(
             text(f'SELECT action, user_id, changes FROM {schema}.audit_logs ORDER BY "timestamp"')  # noqa: S608 — the fixture's own schema
         )
