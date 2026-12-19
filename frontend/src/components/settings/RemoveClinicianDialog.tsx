@@ -37,7 +37,7 @@ function removeErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.code === "NOT_REMOVABLE") {
     return "This clinician's sign-in isn't managed by the practice, so it can't be removed here."
   }
-  if (error instanceof ApiError && error.code === "LEADER_BOOKED") {
+  if (error instanceof ApiError && (error.code === "LEADER_BOOKED" || error.code === "CLIENTS_CHANGED")) {
     return error.message
   }
   return "That didn't go through. Try again."
@@ -51,7 +51,7 @@ export function RemoveClinicianDialog({
   onClose: () => void
 }) {
   const people = usePeopleTerm()
-  const { data, error: loadError } = useLeaverClients(clinician.user_id)
+  const { data, error: loadError, refetch } = useLeaverClients(clinician.user_id)
   const remove = useRemovePracticeMember()
   const [receiver, setReceiver] = useState("")
   const [overrides, setOverrides] = useState<Record<string, string>>({})
@@ -79,7 +79,13 @@ export function RemoveClinicianDialog({
           group_leaders: picked(groupLeaders),
         },
       },
-      { onSuccess: onClose },
+      {
+        onSuccess: onClose,
+        // A client added since the list loaded: show it, so the owner picks who takes it.
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === "CLIENTS_CHANGED") void refetch()
+        },
+      },
     )
   }
 

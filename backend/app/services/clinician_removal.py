@@ -268,7 +268,7 @@ def remove(
         ):
             # A chart made for the leaver after the plan was read would be left with no primary.
             raise ConflictError(
-                "This clinician's clients changed. Reload to choose who takes each one",
+                "This clinician's clients changed. Check who takes each one and try again",
                 code="CLIENTS_CHANGED",
             )
         by_receiver: dict[str, list[str]] = {}
