@@ -34,12 +34,17 @@ from ..services.note_generation_factory import note_generation_service
 from ..services.note_service import NoteService
 from ..settings import get_settings
 from ..utcnow import utc_now
-from .apply import ArchiveApplier, edited_since
+from .apply import ApplyReport, ArchiveApplier
+from .apply_pablo import PabloExportApplier
 from .archive_store import ArchiveStore, archive_store_from_settings
 from .chart_seed import ChartSeeder, SeedReport
+from .edits import edited_since
 from .ledger import get_run, ledger_snapshot
 from .preview import ExistingPatient, PreviewInputs, build_preview
-from .readers.simplepractice import SOURCE_SYSTEM, read_simplepractice_archive
+from .preview_pablo import build_pablo_preview
+from .readers.pablo_export import SOURCE_SYSTEM as PABLO_EXPORT
+from .readers.pablo_export import PabloExportError, read_pablo_export
+from .readers.simplepractice import read_simplepractice_archive
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -71,10 +76,10 @@ def _existing_patients(user_id: str) -> list[ExistingPatient]:
         page += 1
 
 
-def _edited_targets(session: Session) -> set[tuple[str, str]]:
+def _edited_targets(session: Session, source_system: str) -> set[tuple[str, str]]:
     rows = session.execute(
         select(ImportRecordRow).where(
-            ImportRecordRow.source_system == SOURCE_SYSTEM, ImportRecordRow.state != "undone"
+            ImportRecordRow.source_system == source_system, ImportRecordRow.state != "undone"
         )
     ).scalars()
     return {
@@ -103,19 +108,25 @@ def run_preview(schema: str, user_id: str, run_id: str) -> None:
             _fail(run, "The uploaded archive is no longer available. Upload it again.")
             return
         try:
-            archive = read_simplepractice_archive(path)
-            if not archive.contacts and not archive.notes:
-                _fail(run, "This does not look like a SimplePractice export.")
-                return
             inputs = PreviewInputs(
-                ledger=ledger_snapshot(session, SOURCE_SYSTEM),
+                ledger=ledger_snapshot(session, run.source_system),
                 existing_patients=_existing_patients(user_id),
-                edited_targets=_edited_targets(session),
+                edited_targets=_edited_targets(session, run.source_system),
                 scope=run.scope,
             )
-            run.preview = build_preview(archive, inputs)
+            if run.source_system == PABLO_EXPORT:
+                run.preview = build_pablo_preview(read_pablo_export(path), inputs)
+            else:
+                archive = read_simplepractice_archive(path)
+                if not archive.contacts and not archive.notes:
+                    _fail(run, "This does not look like a SimplePractice export.")
+                    return
+                run.preview = build_preview(archive, inputs)
             run.counts = run.preview["counts"]
             run.state = "previewed"
+        except PabloExportError as exc:
+            # Names a file and what is wrong with it, never what it holds.
+            _fail(run, str(exc))
         except Exception:  # a preview must end in a state, whatever the archive held
             logger.exception("import preview failed", extra={"import_run_id": run_id})
             _fail(run, "The archive could not be read.")
@@ -133,20 +144,7 @@ def run_apply(schema: str, user_id: str, run_id: str, practice_id: str | None) -
             _fail(run, "The uploaded archive is no longer available. Upload it again.")
             return
         try:
-            archive = read_simplepractice_archive(path)
-            applier = ArchiveApplier(
-                session=session,
-                settings=get_settings(),
-                user_id=user_id,
-                practice_id=practice_id,
-                archive_dir=path,
-            )
-            report = applier.apply(
-                run_id=run.id,
-                archive=archive,
-                preview=run.preview,
-                decisions=run.decisions or {},
-            )
+            report = _apply(session, run, user_id, practice_id, path)
             run.report = report.as_dict()
             run.counts = run.report["counts"]
             run.state = "applied"
@@ -163,15 +161,41 @@ def run_apply(schema: str, user_id: str, run_id: str, practice_id: str | None) -
         run.archive_ref = None
         run.archive_expires_at = None
         landed = sorted(set(report.patients.values()))
+        pablo = run.source_system == PABLO_EXPORT
     # The import is applied and committed. What its notes say about each
     # client's chart is proposed afterwards, one client per transaction, so
     # a model call never holds the import open and a failure costs nothing
     # already landed.
-    seeded = _seed_charts(schema, user_id, run_id, landed)
+    # A Pablo export already carries each chart's diagnoses; nothing to propose.
+    seeded = SeedReport() if pablo else _seed_charts(schema, user_id, run_id, landed)
     with tenant_db_session(schema, user_id) as session:
         run = get_run(session, run_id)
         if run is not None:
             run.report = {**(run.report or {}), "chart_updates": seeded.as_dict()}
+
+
+def _apply(
+    session: Session, run: Any, user_id: str, practice_id: str | None, path: Path
+) -> ApplyReport:
+    pablo = run.source_system == PABLO_EXPORT
+    applier = (PabloExportApplier if pablo else ArchiveApplier)(
+        session=session,
+        settings=get_settings(),
+        user_id=user_id,
+        practice_id=practice_id,
+        archive_dir=path,
+    )
+    decisions = run.decisions or {}
+    if isinstance(applier, PabloExportApplier):
+        return applier.apply_export(
+            run_id=run.id, archive=read_pablo_export(path), preview=run.preview, decisions=decisions
+        )
+    return applier.apply(
+        run_id=run.id,
+        archive=read_simplepractice_archive(path),
+        preview=run.preview,
+        decisions=decisions,
+    )
 
 
 def _seed_charts(schema: str, user_id: str, run_id: str, patient_ids: list[str]) -> SeedReport:
