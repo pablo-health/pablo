@@ -162,6 +162,12 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       // to remember to, and none of them turns it off under the others
       // (portal-offering.spec.ts does that on the second practice instead).
       await api.put("/api/portal/settings", { enabled: true })
+      // Specs here seed recorded sessions for clients with nothing on file, so
+      // the shared practice takes a spoken answer, as practices did before the
+      // signed form became the default (recording-consent.spec.ts covers that).
+      await api.put("/api/users/me/practice/ai-notes-consent", {
+        accept_verbal_ai_notes_consent: true,
+      })
 
       await provide({ email, password, uid, storageStatePath })
     },

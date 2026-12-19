@@ -46,6 +46,8 @@ test("the practice asks clients about AI-assisted notes, and can stop asking", a
   signedInPage: page,
   api,
 }) => {
+  // The shared practice takes a spoken answer (fixtures/auth.ts), so the
+  // script is offered.
   const setting = await api.put<Setting>(SETTING, { ask_clients_about_ai_notes: true })
   try {
     const patient = await givePatient(api)

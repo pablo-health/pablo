@@ -610,7 +610,7 @@ def client(
     # The practice setting lives on the platform practice row, which these
     # tests have no database for. Off unless a test turns it on.
     app.dependency_overrides[get_recording_consent_gate] = lambda: RecordingConsentGate(
-        asks_clients=False
+        asks_clients=False, accepts_verbal=True
     )
 
     # Create client
