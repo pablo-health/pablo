@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  useAdoptIntakeStarter,
   useCreateIntakeDocument,
   useIntakeDocuments,
   useNewIntakeDocumentVersion,
@@ -25,6 +26,7 @@ import {
 } from "../practiceAdminAccess";
 import {
   ADD_DOCUMENT,
+  ADD_EMAIL_CONSENT_DOCUMENT,
   DOCUMENTS_DESCRIPTION,
   DOCUMENTS_EMPTY,
   DOCUMENTS_TITLE,
@@ -192,6 +194,7 @@ export function IntakeDocumentsCard() {
   const { data: documents } = useIntakeDocuments();
   const { data: usage } = useDocumentUsage();
   const createDocument = useCreateIntakeDocument();
+  const adoptStarter = useAdoptIntakeStarter();
   const saveDocument = useSaveIntakeDocument();
   const publish = usePublishIntakeDocument();
   const newVersion = useNewIntakeDocumentVersion();
@@ -336,6 +339,30 @@ export function IntakeDocumentsCard() {
               <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
               {ADD_DOCUMENT}
             </Button>
+            {/* The portal asks about email in the practice's copy, or in the
+                built-in words until it has one. The server makes the copy the
+                first time and hands back the same one, renamed or not, after. */}
+            {documents !== undefined && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="ml-2"
+                onClick={() =>
+                  adoptStarter.mutate("email_consent", {
+                    onSuccess: ({ document }) =>
+                      setOpenId(
+                        list.find((d) => d.document_key === document?.document_key)?.id ??
+                          document?.id ??
+                          null,
+                      ),
+                  })
+                }
+                disabled={adoptStarter.isPending}
+              >
+                {ADD_EMAIL_CONSENT_DOCUMENT}
+              </Button>
+            )}
           </div>
           )}
         </div>

@@ -90,6 +90,20 @@ class IntakeDocumentService:
     def published_for_key(self, document_key: str) -> Row | None:
         return self._repo.published_for_key(document_key)
 
+    def published_titled(self, title: str) -> Row | None:
+        """The newest published version of the first document ever titled *title*.
+
+        Any version's title counts, so a practice that renames its copy keeps it.
+        """
+        for row in self._repo.latest_per_key():
+            key = str(row["document_key"])
+            if all(version["title"] != title for version in self._repo.versions_for_key(key)):
+                continue
+            published = self._repo.published_for_key(key)
+            if published is not None:
+                return published
+        return None
+
     # --- writes ---
 
     def create(
@@ -209,12 +223,9 @@ class IntakeDocumentService:
         """
         if starter.body_markdown is None:
             raise ValueError(f"{starter.key} has no document")
-        for row in self._repo.latest_per_key():
-            if row["title"] != starter.title:
-                continue
-            published = self._repo.published_for_key(str(row["document_key"]))
-            if published is not None:
-                return published, False
+        published = self.published_titled(starter.title)
+        if published is not None:
+            return published, False
 
         created = self.create(title=starter.title, body_markdown=starter.body_markdown)
         return self.publish(str(created["id"]), published_by), True

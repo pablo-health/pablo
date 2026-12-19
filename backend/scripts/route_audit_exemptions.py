@@ -112,6 +112,7 @@ AUDIT_EXEMPT_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
 # Keyed by (method, mounted-path) — i.e. router prefix + decorator arg.
 AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
+        ("get", "/api/patient/email-consent"),  # the practice's own wording; the POST audits
         # internal_transcription.py — Cloud Tasks worker that hands audio already
         # audited at upload (SESSION_AUDIO_UPLOADED) to the transcription
         # provider, with the chart's medication and allergy names as its

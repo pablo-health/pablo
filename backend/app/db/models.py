@@ -154,17 +154,15 @@ class PatientRow(Base):
     # ``deleted_at``, never off this.
     chart_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     chart_closure_reason: Mapped[str | None] = mapped_column(Text)
-    # Whether email is a consented PHI channel for this patient — anything
-    # clinical in an email is a disclosure over an external channel.
-    # Three states: NULL never asked, True consented, False declined. The
-    # current decision lives here; the grant/withdrawal history is in the
-    # audit trail, since recording a change is an audited event.
+    # Whether email is a consented PHI channel for this patient: NULL never
+    # asked, True consented, False declined. The current decision lives here;
+    # each answer is a ``client_email_consent_events`` row. ``_doc`` names the
+    # wording shown, ``_source`` who gave it (staff, portal, intake_form).
     phi_email_consent: Mapped[bool | None] = mapped_column(Boolean)
     phi_email_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # A signed consent document backing the attestation. NULL when consent was
-    # recorded as a clinician attestation with nothing attached.
     phi_email_consent_doc: Mapped[str | None] = mapped_column(Text)
     phi_email_consent_by: Mapped[str | None] = mapped_column(String(128))
+    phi_email_consent_source: Mapped[str | None] = mapped_column(String(20))
     # Per-patient rate override in cents. NULL falls through to the appointment
     # type's default (app.scheduling_engine.services.rate_resolver). A real
     # column because sliding-scale arrangements are per-person, not a note
@@ -5309,6 +5307,7 @@ class ClaimReminderRow(Base):
 
 # Tables kept in their own module, imported here so they are on ``Base``.
 from . import (  # noqa: E402, F401
+    client_email_consent_models,
     client_merge_models,
     coverage_upload_models,
     eligibility_refresh_models,

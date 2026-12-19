@@ -26,6 +26,7 @@ from app.intake.starters import (
     AI_TOOLS_CONSENT,
     AI_TOOLS_DOCUMENT_ITEM_KEY,
     AI_TRANSCRIPTION_ITEM_KEY,
+    EMAIL_CONSENT,
     STARTERS,
     TELEHEALTH_DOCUMENT_ITEM_KEY,
     TELEHEALTH_LOCATION_ITEM_KEY,
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
 #: clients are asked to agree to, so it is made on purpose or not at all.
 _PINNED_DIGESTS = {
     "ai_tools_consent": "b63dbe6630be8b096a2393e370b5ec544ceae34915d1d648778bc42809777b06",
+    "email_consent": "a8d3c2fb1b7762cd179edff101b60820602e21e07406180b31e5b44f04afa608",
 }
 
 _VALUES = {"audio_retention": retention_phrase(365), "audio_retention_days": "365"}
@@ -65,7 +67,7 @@ _VALUES = {"audio_retention": retention_phrase(365), "audio_retention_days": "36
 _AI_TOOLS_BODY = AI_TOOLS_CONSENT.body_markdown or ""
 
 
-_DOCUMENT_STARTERS = [s for s in STARTERS if s.body_markdown is not None]
+_DOCUMENT_STARTERS = [s for s in (*STARTERS, EMAIL_CONSENT) if s.body_markdown is not None]
 
 
 @pytest.mark.parametrize("chosen", _DOCUMENT_STARTERS, ids=lambda s: s.key)
@@ -95,7 +97,7 @@ class TestEveryDocumentStarter:
         validate_item_list(items, published_document=lambda _key: "version-1")
 
 
-@pytest.mark.parametrize("chosen", STARTERS, ids=lambda s: s.key)
+@pytest.mark.parametrize("chosen", [*STARTERS, EMAIL_CONSENT], ids=lambda s: s.key)
 class TestEveryStarter:
     def test_it_passes_the_check_a_registered_one_does(self, chosen: Starter) -> None:
         check_starter(chosen)
@@ -174,6 +176,15 @@ class TestRegisteringAStarter:
     def test_a_built_in_key_is_refused(self) -> None:
         with pytest.raises(ValueError, match="already a starter named"):
             register_intake_starter(replace(_POLICY, key=AI_TOOLS_CONSENT.key))
+
+    def test_the_email_wording_key_and_title_are_taken(self) -> None:
+        with pytest.raises(ValueError, match="already a starter named"):
+            register_intake_starter(replace(_POLICY, key=EMAIL_CONSENT.key))
+        with pytest.raises(ValueError, match="already a starter titled"):
+            register_intake_starter(replace(_POLICY, title=EMAIL_CONSENT.title))
+
+    def test_the_email_wording_is_not_offered_on_a_form(self) -> None:
+        assert EMAIL_CONSENT not in intake_starters()
 
     def test_a_title_already_taken_is_refused(self) -> None:
         """Adopting reuses the practice's document of the same title."""
