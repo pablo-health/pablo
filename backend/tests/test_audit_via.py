@@ -19,7 +19,7 @@ from app.models.audit_via import LIST_READ_IDS_PER_ROW
 from app.models.patient import Patient
 from app.repositories.audit import InMemoryAuditRepository
 from app.routes import tasks as tasks_routes
-from app.routes.patients import record_exported_files
+from app.routes.patient_export_audit import record_exported_files
 from app.services import recording_consent
 from app.services.audit_service import AuditService
 from app.settings import get_settings
