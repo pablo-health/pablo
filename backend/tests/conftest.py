@@ -169,7 +169,11 @@ from app.routes.sessions import (  # noqa: E402
     get_session_repository,
 )
 from app.routes.users import require_practice_admin  # noqa: E402
+from app.scheduling_engine.repositories.appointment import (  # noqa: E402
+    InMemoryAppointmentRepository,
+)
 from app.services import AuditService, MockEhrNavigationService, get_audit_service  # noqa: E402
+from app.services.next_visit import NextVisit, get_next_visit  # noqa: E402
 from app.services.recording_consent import (  # noqa: E402
     RecordingConsentGate,
     get_recording_consent_gate,
@@ -308,6 +312,12 @@ def mock_firebase_init() -> Any:
 def mock_session_repo() -> InMemoryTherapySessionRepository:
     """Create a fresh in-memory session repository for each test."""
     return InMemoryTherapySessionRepository()
+
+
+@pytest.fixture
+def mock_appointment_repo() -> InMemoryAppointmentRepository:
+    """The calendar the chart's next visit is read from."""
+    return InMemoryAppointmentRepository()
 
 
 @pytest.fixture
@@ -547,6 +557,7 @@ def client(
     mock_problem_repo: InMemoryPatientProblemRepository,
     mock_dictation_repo: InMemorySessionDictationRepository,
     mock_coverage_repo: InMemoryPatientCoverageRepository,
+    mock_appointment_repo: InMemoryAppointmentRepository,
 ) -> Any:
     """Create a TestClient with mocked dependencies."""
     # Override dependencies
@@ -555,6 +566,9 @@ def client(
     app.dependency_overrides[get_problem_repository] = lambda: mock_problem_repo
     app.dependency_overrides[get_sessions_patient_repository] = lambda: mock_repo
     app.dependency_overrides[get_therapy_session_repository] = lambda: mock_session_repo
+    app.dependency_overrides[get_next_visit] = lambda: NextVisit(
+        mock_session_repo, mock_appointment_repo
+    )
     app.dependency_overrides[get_session_repository] = lambda: mock_session_repo
     app.dependency_overrides[get_sessions_notes_repository] = lambda: mock_notes_repo
     app.dependency_overrides[get_dictation_repository] = lambda: mock_dictation_repo

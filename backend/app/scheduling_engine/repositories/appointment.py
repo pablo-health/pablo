@@ -134,6 +134,20 @@ class AppointmentRepository(ABC):
         """
         return [a.start_at for a in self.list_by_patient(user_id, patient_id)]
 
+    def next_confirmed_start(
+        self, user_id: str, patient_id: str, *, after: datetime
+    ) -> datetime | None:
+        """Earliest confirmed start later than ``after`` in the :meth:`list_by_patient` slice.
+
+        A pending request holds its slot but has not been agreed, so it is not the next visit.
+        """
+        starts = [
+            a.start_at
+            for a in self.list_by_patient(user_id, patient_id)
+            if a.status == AppointmentStatus.CONFIRMED and a.start_at > after
+        ]
+        return min(starts, default=None)
+
     @abstractmethod
     def get_by_session_ids(self, session_ids: list[str], user_id: str) -> dict[str, Appointment]:
         """The appointment each session started from, keyed by ``session_id``.

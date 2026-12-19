@@ -68,6 +68,7 @@ from ..services.export_archive import practitioner_from
 from ..services.export_billing import BillingRecordSource
 from ..services.export_clinical import ClinicalRecordSource
 from ..services.export_service import IntakeFormFiles
+from ..services.next_visit import NextVisit, get_next_visit
 from ..services.practice_billing_profile import load_billing_profile
 from ..undo_window import IncludeDeletedMode
 from ..utcnow import utc_now
@@ -445,13 +446,14 @@ def list_patients(
     )
 
 
-@router.get("/{patient_id}")
+@router.get("/{patient_id}", dependencies=[Depends(get_tenant_context)])
 def get_patient(
     patient_id: str,
     request: Request,
     user: User = Depends(require_baa_acceptance),
     repo: PatientRepository = Depends(get_patient_repository),
     coverage: PatientCoverageRepository = Depends(_coverage_repo_factory),
+    next_visit: NextVisit = Depends(get_next_visit),
     audit: AuditService = Depends(get_audit_service),
 ) -> PatientResponse:
     """
@@ -460,7 +462,7 @@ def get_patient(
     - **patient_id**: The patient's unique identifier
 
     Returns the patient if found and belongs to the current user.
-    next_session_date is denormalized on the patient document.
+    next_session_date is the earliest upcoming appointment, read now.
     """
     patient = repo.get(patient_id, user.id)
 
@@ -473,6 +475,9 @@ def get_patient(
     response.abilities = [a.value for a in permissions.abilities()]
     # The chart asks for coverage only when there is some; a 404 there is not an error.
     response.has_active_coverage = coverage.get_active(patient.id) is not None
+    # The stored date is recomputed only when a session is written, so it
+    # can name a visit that has passed and misses a calendar booking.
+    response.next_session_date = next_visit.at(patient.id, user.id)
     return response
 
 
