@@ -627,6 +627,64 @@ class TestWhoMayRemove:
             assert refused.json()["error"]["code"] == "PRACTICE_OWNER"
         assert hook_calls == []
 
+    def test_a_chart_made_for_the_leaver_after_the_plan_refuses_and_changes_nothing(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+        hook_calls: list[tuple[str, str, str]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.services import clinician_removal
+
+        practice_id, schema = practice
+        b = leavers["clinician"]
+        link = _booking_link(engine, practice_id, b.id)
+        planned = clinician_removal.hand_over
+
+        def _then_a_new_chart(*args: object, **kwargs: object) -> dict[str, str]:
+            plan = planned(*args, **kwargs)  # type: ignore[arg-type]
+            _chart(engine, schema, b.id, "Wren")
+            return plan
+
+        monkeypatch.setattr(clinician_removal, "hand_over", _then_a_new_chart)
+        refused = _remove(api, acting, _OWNER, b.id, {"default_receiver_id": _C})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["error"]["code"] == "CLIENTS_CHANGED"
+        assert _grants_in_force(engine, schema, b.id) == 5
+        assert _access_rows(engine, b) == (True, True, True)
+        assert _link_active(engine, link)
+        assert not _opens(api, acting, _C, b.clients[0])
+        assert hook_calls == []
+
+    def test_a_leaver_with_a_deleted_chart_is_still_removed(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+        hook_calls: list[tuple[str, str, str]],
+    ) -> None:
+        schema = practice[1]
+        b = leavers["clinician"]
+        x, y, z = b.clients
+        with engine.begin() as conn:
+            _scoped(conn, schema, b.id)
+            conn.execute(
+                text("UPDATE patients SET deleted_at = now() WHERE id = CAST(:p AS uuid)"),
+                {"p": z},
+            )
+        removed = _remove(api, acting, _OWNER, b.id, {"default_receiver_id": _C})
+        assert removed.status_code == 200, removed.text
+        assert removed.json() == {"clients_handed_over": 2}
+        assert _opens(api, acting, _C, x)
+        assert _opens(api, acting, _C, y)
+        assert _grants_in_force(engine, schema, b.id) == 0
+        assert hook_calls == [(practice[0], b.id, "left")]
+
 
 _NEXT_WEEK = datetime.now(UTC).date() + timedelta(days=7)
 

@@ -20,7 +20,13 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select, update
 
-from ..api_errors import BadRequestError, ForbiddenError, NotFoundError, UnprocessableEntityError
+from ..api_errors import (
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UnprocessableEntityError,
+)
 from ..db import read_once_as
 from ..db.models import PatientClinicianRow, PatientRow
 from ..db.platform_models import BookingLinkRow, PracticeMemberRow
@@ -30,7 +36,7 @@ from ..models.enums import ClinicianRole
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.allowlist import PostgresAllowlistRepository
-from ..repositories.postgres.patient_clinicians import as_clinician, grant
+from ..repositories.postgres.patient_clinicians import acting_as, grant
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -241,16 +247,30 @@ def remove(
     Returns the clients whose grants were ended. Runs in one savepoint.
     """
     leaver_id = leaver.user.id
+    # Read in the UPDATE's own snapshot, so it sees the chart while the leaver's grant still holds.
+    chart_live = (
+        select(PatientRow.deleted_at.is_(None))
+        .where(PatientRow.id == PatientClinicianRow.patient_id)
+        .scalar_subquery()
+    )
     with session.begin_nested():
         # The leaver's primary rows leave the one-live-primary index before the receivers enter it.
-        ended = as_clinician(
-            session,
-            leaver_id,
-            update(PatientClinicianRow)
-            .where(PatientClinicianRow.user_id == leaver_id, grant_in_force())
-            .values(expires_at=now)
-            .returning(PatientClinicianRow.patient_id),
-        )
+        with acting_as(session, leaver_id):
+            ended = session.execute(
+                update(PatientClinicianRow)
+                .where(PatientClinicianRow.user_id == leaver_id, grant_in_force())
+                .values(expires_at=now)
+                .returning(PatientClinicianRow.patient_id, PatientClinicianRow.role, chart_live)
+            ).all()
+        if any(
+            role == ClinicianRole.PRIMARY.value and live and str(patient_id) not in plan
+            for patient_id, role, live in ended
+        ):
+            # A chart made for the leaver after the plan was read would be left with no primary.
+            raise ConflictError(
+                "This clinician's clients changed. Reload to choose who takes each one",
+                code="CLIENTS_CHANGED",
+            )
         by_receiver: dict[str, list[str]] = {}
         for patient_id, receiver in plan.items():
             by_receiver.setdefault(receiver, []).append(patient_id)
