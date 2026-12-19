@@ -26,7 +26,7 @@ from app.db import (
     set_tenant_schema,
 )
 from app.repositories.postgres.appointment import PostgresAppointmentRepository
-from app.scheduling_engine.models.appointment import Appointment
+from app.scheduling_engine.models.appointment import Appointment, AppointmentStatus
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -257,3 +257,56 @@ def test_different_user_id_not_returned(session: Session) -> None:
         user_a, _NOW, _NOW + timedelta(hours=1)
     )
     assert result == []
+
+
+# ``next_confirmed_start``: the chart's next visit from the calendar.
+
+
+def test_next_confirmed_start_is_the_earliest_confirmed_booking_ahead(session: Session) -> None:
+    user_id = _user()
+    _arm(session, user_id)
+    patient_id = seed_patient_row(session, user_id)
+    kept = _NOW + timedelta(days=6)
+    for start, status in (
+        (kept, AppointmentStatus.CONFIRMED),
+        (kept + timedelta(days=7), AppointmentStatus.CONFIRMED),
+        (_NOW - timedelta(days=2), AppointmentStatus.CONFIRMED),
+        (_NOW + timedelta(days=1), AppointmentStatus.PENDING),
+        (_NOW + timedelta(days=2), AppointmentStatus.CANCELLED),
+        (_NOW + timedelta(days=3), AppointmentStatus.NO_SHOW),
+        (_NOW + timedelta(days=4), AppointmentStatus.COMPLETED),
+    ):
+        _seed_appointment(
+            session,
+            user_id=user_id,
+            patient_id=patient_id,
+            start=start,
+            end=start + timedelta(minutes=50),
+            status=status,
+        )
+
+    found = PostgresAppointmentRepository(session).next_confirmed_start(
+        user_id, patient_id, after=_NOW
+    )
+
+    assert found == kept
+
+
+def test_next_confirmed_start_needs_a_live_grant(session: Session) -> None:
+    user_id = _user()
+    _arm(session, user_id)
+    patient_id = seed_patient_row(session, user_id)
+    start = _NOW + timedelta(days=3)
+    _seed_appointment(
+        session, user_id=user_id, patient_id=patient_id, start=start, end=start + timedelta(hours=1)
+    )
+    session.execute(
+        text("UPDATE patient_clinicians SET expires_at = :past WHERE patient_id = :pid"),
+        {"past": _NOW - timedelta(days=1), "pid": patient_id},
+    )
+
+    found = PostgresAppointmentRepository(session).next_confirmed_start(
+        user_id, patient_id, after=_NOW
+    )
+
+    assert found is None

@@ -337,6 +337,24 @@ class PostgresAppointmentRepository(AppointmentRepository):
         ).all()
         return [r[0] for r in rows]
 
+    def next_confirmed_start(
+        self, user_id: str, patient_id: str, *, after: datetime
+    ) -> datetime | None:
+        next_start: datetime | None = self._session.scalar(
+            select(func.min(AppointmentRow.start_at))
+            .join(
+                PatientClinicianRow,
+                PatientClinicianRow.patient_id == AppointmentRow.patient_id,
+            )
+            .where(
+                AppointmentRow.patient_id == patient_id,
+                AppointmentRow.status == AppointmentStatus.CONFIRMED,
+                AppointmentRow.start_at > after,
+                *live_grant(user_id),
+            )
+        )
+        return next_start
+
     def _has_patient_access(self, patient_id: str, user_id: str) -> bool:
         result = self._session.execute(
             _HAS_PATIENT_ACCESS_SQL,
