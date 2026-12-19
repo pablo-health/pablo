@@ -144,6 +144,7 @@ from app.routes.notes import (  # noqa: E402
 from app.routes.notes import (  # noqa: E402
     get_patient_repository as get_notes_route_patient_repository,
 )
+from app.routes.notes import get_practice_roster  # noqa: E402
 from app.routes.patients import (  # noqa: E402
     get_notes_repository as get_patients_notes_repository,
 )
@@ -182,6 +183,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from tests.audit_fakes import RecordingAudit  # noqa: E402
 from tests.calendar_oauth_fakes import FakePkceRedis  # noqa: E402
+from tests.note_unlock_fakes import FakePracticeRoster  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -604,6 +606,9 @@ def client(
     # Nobody is away unless a test says so: the real acknowledger reads the
     # database, which these tests do not have.
     app.dependency_overrides[get_away_acknowledger] = NoAwayAcknowledgment
+    # No owner, so only a note's signer may unlock it unless a test says otherwise.
+    # A lambda: FastAPI would read the dataclass's fields as query parameters.
+    app.dependency_overrides[get_practice_roster] = lambda: FakePracticeRoster()  # noqa: PLW0108
     app.dependency_overrides[get_ehr_route_repository] = lambda: mock_ehr_route_repo
     app.dependency_overrides[get_ehr_prompt_repository] = lambda: mock_ehr_prompt_repo
     app.dependency_overrides[get_ehr_navigation_service] = lambda: mock_ehr_navigation_service
