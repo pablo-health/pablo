@@ -1,7 +1,7 @@
 # The stand-in Google (OAuth + Calendar v3) for the end-to-end stack
 # (docker-compose.e2e.yml). Build context is the repository root, matching
 # the other fakes.
-FROM python:3.13-slim
+FROM mirror.gcr.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # Same versions the backend resolves: dateutil expands a recurring series
 # here by the same rules the backend reads one with.
