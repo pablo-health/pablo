@@ -47,7 +47,7 @@ from ..drive_copy.google_drive import (
     folder_url,
     new_code_verifier,
 )
-from ..drive_copy.store import AlreadyConnectedError, DriveCopyStore
+from ..drive_copy.store import RECONNECT_ERROR_CODES, AlreadyConnectedError, DriveCopyStore
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
 from ..services import AuditService, get_audit_service
@@ -70,9 +70,6 @@ router = APIRouter(
 
 _STATE_PURPOSE = "google-drive-oauth-state"
 _RETURN_PATH = "/dashboard/settings/export"
-
-#: Run failures (recorded by the copy run) that only a new connect can fix.
-RECONNECT_ERROR_CODES = frozenset({"ACCESS_REVOKED"})
 
 DriveCopyState = Literal["ok", "never_run", "failing", "reconnect_needed", "off"]
 

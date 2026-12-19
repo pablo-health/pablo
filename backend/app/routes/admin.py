@@ -29,7 +29,12 @@ from ..repositories import (
 )
 from ..repositories.patient import PatientRepository
 from ..services import AuditService, ExportService, get_audit_service
-from ..services.practice_export_service import PracticeExportState, stream_practice_archive
+from ..services.practice_export_service import (
+    PatientArchiveBuilder,
+    PracticeExportState,
+    PracticeExportSummary,
+    stream_practice_archive,
+)
 from ..services.tenant_export_service import (
     TenantExportState,
     audit_log_csv,
@@ -308,6 +313,65 @@ def _every_patient(patients: PatientRepository, user_id: str) -> Iterator[Patien
         page += 1
 
 
+def chart_archive_builder(
+    export_service: ExportService, user_id: str, options: ExportOptions
+) -> PatientArchiveBuilder:
+    """Each chart's archive as the chart's own Export builds it for ``user_id``."""
+
+    def build(patient_id: str) -> dict[str, Any]:
+        return export_service.get_patient_export_data(
+            patient_id,
+            user_id,
+            "zip",
+            include_transcripts=options.include_transcripts,
+            include_psychotherapy_notes=options.include_psychotherapy_notes,
+        )
+
+    return build
+
+
+def record_practice_export(
+    audit: AuditService,
+    user: User,
+    request: Request | None,
+    state: PracticeExportState,
+    summary: PracticeExportSummary,
+    **extra: str | int,
+) -> None:
+    """One TENANT_EXPORTED row, then for each chart the rows the chart's own export writes."""
+    options = summary.options
+    audit.log(
+        AuditAction.TENANT_EXPORTED,
+        user,
+        request,
+        resource_type=ResourceType.TENANT_EXPORT,
+        resource_id="archive",
+        changes={
+            "format": "zip",
+            "size_bytes": summary.size_bytes,
+            "patients": summary.patients,
+            "files": summary.files,
+            "partial_possible": True,
+            "include_transcripts": options.include_transcripts,
+            "include_psychotherapy_notes": options.include_psychotherapy_notes,
+            **extra,
+        },
+    )
+    for patient, exported in state.exported:
+        audit.log_patient_action(
+            AuditAction.PATIENT_EXPORTED,
+            user,
+            request,
+            patient,
+            changes={
+                "export_format": "zip",
+                "include_transcripts": options.include_transcripts,
+                "include_psychotherapy_notes": options.include_psychotherapy_notes,
+            },
+        )
+        record_exported_files(audit, user, request, patient, exported)
+
+
 def _practice_archive(
     body: TenantExportRequest,
     request: Request,
@@ -367,19 +431,10 @@ def _archive_file(
     goes with the generator, whether the body is sent or the client leaves.
     """
 
-    def build(patient_id: str) -> dict[str, Any]:
-        return export_service.get_patient_export_data(
-            patient_id,
-            admin.id,
-            "zip",
-            include_transcripts=options.include_transcripts,
-            include_psychotherapy_notes=options.include_psychotherapy_notes,
-        )
-
     with tempfile.TemporaryFile() as spool:
         for chunk in stream_practice_archive(
             patients=_every_patient(patients, admin.id),
-            build=build,
+            build=chart_archive_builder(export_service, admin.id, options),
             audit_log=lambda: audit_log_csv(db),
             options=options,
             exported_at=utc_now(),
@@ -392,35 +447,7 @@ def _archive_file(
             raise RuntimeError(msg)
 
         # The export happened; it is recorded now, whatever becomes of the download.
-        audit.log(
-            AuditAction.TENANT_EXPORTED,
-            admin,
-            request,
-            resource_type=ResourceType.TENANT_EXPORT,
-            resource_id="archive",
-            changes={
-                "format": "zip",
-                "size_bytes": summary.size_bytes,
-                "patients": summary.patients,
-                "files": summary.files,
-                "partial_possible": True,
-                "include_transcripts": options.include_transcripts,
-                "include_psychotherapy_notes": options.include_psychotherapy_notes,
-            },
-        )
-        for patient, exported in state.exported:
-            audit.log_patient_action(
-                AuditAction.PATIENT_EXPORTED,
-                admin,
-                request,
-                patient,
-                changes={
-                    "export_format": "zip",
-                    "include_transcripts": options.include_transcripts,
-                    "include_psychotherapy_notes": options.include_psychotherapy_notes,
-                },
-            )
-            record_exported_files(audit, admin, request, patient, exported)
+        record_practice_export(audit, admin, request, state, summary)
         logger.info(
             "Practice export built by admin %s: patients=%d size_bytes=%d",
             admin.id,
