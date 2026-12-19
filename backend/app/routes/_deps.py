@@ -115,6 +115,24 @@ def visit_on_client(
     return appointment
 
 
+def fee_hidden(
+    patient: Patient, appointment_id: str | None, user_id: str, appointments: AppointmentRepository
+) -> bool:
+    """Whether the visit's rate falls to a type default ``user_id`` cannot read.
+
+    A type is readable by its own clinician only, so to a colleague a priced
+    type reads as no rate, though the visit has one.
+    """
+    if patient.rate_cents is not None or appointment_id is None:
+        return False
+    appointment = appointments.get(appointment_id, user_id)
+    return (
+        appointment is not None
+        and appointment.appointment_type_id is not None
+        and appointment.user_id != user_id
+    )
+
+
 def require_linked_visit(
     sessions: TherapySessionRepository,
     appointments: AppointmentRepository,
