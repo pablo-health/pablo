@@ -130,7 +130,8 @@ def remove_member(
 
     400 when a client or a group they lead alone would have nobody, or the target
     is the owner; 403 when an admin removes an admin; 422 for a receiver outside
-    the practice or a group they don't lead alone.
+    the practice or a group they don't lead alone; 409 when their clients changed
+    since the plan was read.
     """
     practice = _get_own_practice_as_admin(user)
     session = get_db_session()
