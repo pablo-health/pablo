@@ -122,6 +122,10 @@ class AuditAction(StrEnum):
     EXPORT_QUEUE_VIEWED = "export_queue_viewed"
     EXPORT_ACTION_TAKEN = "export_action_taken"
     TENANT_EXPORTED = "tenant_exported"
+    # The practice's Google Drive connected for its weekly copy (with the
+    # attestation's version and wording), and disconnected.
+    DRIVE_COPY_CONNECTED = "drive_copy_connected"
+    DRIVE_COPY_DISCONNECTED = "drive_copy_disconnected"
 
     # Tenant management
     TENANT_LISTED = "tenant_listed"

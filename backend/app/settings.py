@@ -253,10 +253,7 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
     )
 
     # API Settings
-    api_title: str = Field(
-        default="Pablo API",
-        description="API title",
-    )
+    api_title: str = Field(default="Pablo API", description="API title")
     api_description: str = Field(
         default="Backend API for therapy session management and SOAP note generation",
         description="API description",
@@ -364,10 +361,7 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
     )
 
     # CORS Settings
-    cors_origins: str = Field(
-        default="http://localhost:3000",
-        description="Allowed CORS origin",
-    )
+    cors_origins: str = Field(default="http://localhost:3000", description="Allowed CORS origin")
     cors_allow_credentials: bool = Field(
         default=True,
         description="Allow credentials in CORS requests",
@@ -613,6 +607,11 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
                 raise ValueError(
                     "GOOGLE_CALENDAR_BASE_URL must not be set outside ENVIRONMENT=development"
                 )
+            if self.google_drive_base_url:
+                # Same again: the OAuth exchange and the practice's archive.
+                raise ValueError(
+                    "GOOGLE_DRIVE_BASE_URL must not be set outside ENVIRONMENT=development"
+                )
             if self.availability_parse_base_url:
                 # Replaces the model with whatever answers at that address,
                 # and the sentence a clinician types goes there with it.
@@ -831,10 +830,7 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
     )
 
     # Google Cloud
-    gcp_project_id: str = Field(
-        default="",
-        description="GCP project ID",
-    )
+    gcp_project_id: str = Field(default="", description="GCP project ID")
 
     # Firebase Authentication
     firebase_project_id: str = Field(
@@ -885,10 +881,7 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
     )
 
     # Upload Settings
-    max_upload_mb: int = Field(
-        default=30,
-        description="Maximum file upload size in megabytes",
-    )
+    max_upload_mb: int = Field(default=30, description="Maximum file upload size in megabytes")
 
     # Redis Settings
     use_redis: bool = Field(
@@ -903,18 +896,12 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
     )
     redis_host: str = Field(default="localhost", description="Redis host")
     redis_port: int = Field(default=6379, description="Redis port")
-    redis_password: SecretStr = Field(
-        default=SecretStr(""),
-        description="Redis password",
-    )
+    redis_password: SecretStr = Field(default=SecretStr(""), description="Redis password")
     redis_db: int = Field(default=0, description="Redis database number")
     redis_ssl: bool = Field(default=False, description="Use SSL for Redis connection")
 
     # Cache Settings
-    cache_ttl_seconds: int = Field(
-        default=300,
-        description="Default cache TTL in seconds",
-    )
+    cache_ttl_seconds: int = Field(default=300, description="Default cache TTL in seconds")
 
     # Google Cloud Secret Manager (optional, for production)
     use_secret_manager: bool = Field(
@@ -2400,6 +2387,19 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
             "the process environment, which relaxes EVERY oauthlib flow in "
             "the process; neither belongs anywhere near a real deployment. "
             "Unset (the ordinary case) means Google itself."
+        ),
+    )
+    # Weekly practice copy to the practice's own Google Drive. Its own OAuth
+    # client, separate from the calendar's; no client id means the feature is off.
+    google_drive_client_id: str = Field(default="", description="Google OAuth client ID for Drive")
+    google_drive_client_secret: SecretStr = Field(
+        default=SecretStr(""), description="Google OAuth client secret for Drive"
+    )
+    google_drive_base_url: str | None = Field(
+        default=None,
+        description=(
+            "Origin that stands in for Google's OAuth and Drive endpoints, for "
+            "the end-to-end harness. Refused outside a development environment."
         ),
     )
     google_meet_link_wait_seconds: float = Field(
