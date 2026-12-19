@@ -31,6 +31,12 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 
 from tests_integration.database.export_wiring import export_service_for
+from tests_integration.database.test_practice_export_real_rows import (
+    _close_session as close_session,
+)
+from tests_integration.database.test_practice_export_real_rows import (
+    _open_session as open_session,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -52,35 +58,6 @@ class SeededPractice:
 
 def storage_root(schema: str) -> Path:
     return Path(tempfile.gettempdir()) / f"{schema}-documents"
-
-
-def open_session(engine: Engine, schema: str, user_id: str) -> tuple[Session, tuple[Any, ...]]:
-    from app.db import (
-        _current_patient_id,
-        _current_tenant_schema,
-        _current_user_id,
-        arm_current_user_id,
-    )
-    from sqlalchemy.orm import Session as OrmSession
-
-    tokens = (
-        _current_tenant_schema.set(schema),
-        _current_user_id.set(user_id),
-        _current_patient_id.set(None),
-    )
-    session = OrmSession(bind=engine)
-    session.execute(text(f"SET search_path = {schema}, platform, public"))
-    arm_current_user_id(session, user_id)
-    return session, tokens
-
-
-def close_session(session: Session, tokens: tuple[Any, ...]) -> None:
-    from app.db import _current_patient_id, _current_tenant_schema, _current_user_id
-
-    session.close()
-    _current_tenant_schema.reset(tokens[0])
-    _current_user_id.reset(tokens[1])
-    _current_patient_id.reset(tokens[2])
 
 
 _CLIENTS = {

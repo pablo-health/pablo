@@ -38,7 +38,6 @@ from __future__ import annotations
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -47,12 +46,9 @@ from sqlalchemy import delete, select
 from ..db.models import (
     AppointmentRow,
     NoteRow,
-    OutcomeMeasureRow,
     PatientMessageRow,
     PatientMessageThreadRow,
     PatientProblemRow,
-    PatientRow,
-    TherapySessionRow,
 )
 from ..models.enums import OutcomeMeasureSource, SessionSource, SessionStatus, TranscriptFormat
 from ..models.patient import Patient
@@ -86,11 +82,14 @@ from ..services.note_service import NoteService
 from ..services.patient_documents_service import PatientDocumentError, PatientDocumentsService
 from ..utcnow import utc_now
 from .attribution import SYSTEM_SENDER
+from .edits import edited_since
 from .ledger import Landed, record_landed, records_for_run
 from .preview import STORED_UPLOAD_TYPES
 from .readers.simplepractice import SOURCE_SYSTEM
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.orm import Session
 
     from ..settings import Settings
@@ -120,14 +119,6 @@ _UNDO_ORDER = {
     "appointment": 5,
     "appointment_type": 6,
     "contact": 7,
-}
-_EDITABLE_TABLES: dict[str, Any] = {
-    "patient_problems": PatientProblemRow,
-    "notes": NoteRow,
-    "patients": PatientRow,
-    "therapy_sessions": TherapySessionRow,
-    "appointments": AppointmentRow,
-    "outcome_measures": OutcomeMeasureRow,
 }
 
 
@@ -841,39 +832,9 @@ class ArchiveApplier:
         return True
 
 
-#: Seconds after the line within which a row's own ``updated_at`` is the
-#: landing itself, not a later edit.
-_EDIT_GRACE_SECONDS = 5
-
-
-def edited_since(session: Session, table: str, target_id: str, line: datetime) -> bool:
-    """Whether a landed row was changed here after ``line``.
-
-    Used twice: by undo, to keep what the clinician has since edited, and by
-    the preview, to mark a record that changed in the source *and* here as a
-    conflict rather than overwrite it.
-    """
-    model = _EDITABLE_TABLES.get(table)
-    if model is None:
-        return False
-    updated: datetime | None = session.execute(
-        select(model.updated_at).where(model.id == target_id)
-    ).scalar_one_or_none()
-    if updated is None:
-        return False
-    if updated.tzinfo is None:
-        updated = updated.replace(tzinfo=UTC)
-    if line.tzinfo is None:
-        line = line.replace(tzinfo=UTC)
-    # The landing's own write sits a moment before ``line``; only an edit
-    # beyond this grace counts as the clinician's.
-    return (updated - line).total_seconds() > _EDIT_GRACE_SECONDS
-
-
 __all__ = [
     "PATIENT_ORIGIN",
     "ApplyRefusedError",
     "ApplyReport",
     "ArchiveApplier",
-    "edited_since",
 ]
