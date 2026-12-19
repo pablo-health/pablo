@@ -33,6 +33,8 @@ from ..services.group_note_hooks import (
     get_group_note_drafter_registry,
 )
 from .names import NameHit, Person, name_hits, replace_name
+from .repository import ATTENDED
+from .service import Access
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -46,7 +48,6 @@ if TYPE_CHECKING:
     from .service import GroupService
 
 GROUP_NOTE_TYPE = GROUP_PROGRESS_DEFINITION.key
-ATTENDED = ("present", "late")
 ATTENDANCE_LINE = {"present": "Attended the group session.", "late": "Arrived late."}
 LINE_KEYS = ("participation", "response", "plan")
 _GROUP_SESSION = "group_session_id"
@@ -130,6 +131,13 @@ def _content(summary: str, lines: MemberLines) -> dict[str, Any]:
         "group": {"group_summary": summary},
         "member": {key: getattr(lines, key) for key in LINE_KEYS},
     }
+
+
+def _version(note: Note | None) -> tuple[Any, ...] | None:
+    """What a save would overwrite: a note that differs was written by someone else."""
+    if note is None:
+        return None
+    return (note.id, note.content, note.content_edited, note.note_inputs, note.finalized_at)
 
 
 def _cleared(note: Note | None) -> list[str]:
@@ -223,12 +231,12 @@ class GroupNotesService:
         """Draft (or keep as written) one member's note; *as_written* is the leader's own text.
 
         Lines with risk or crisis words are never drafted, and stay out of
-        signing until saved *as_written*.
+        signing until saved *as_written*. The draft is written with no lock
+        held, so the note is read again under the lock and the save refused if
+        it was signed or changed meanwhile.
         """
-        group, leaders, row = self._open(group_id, session_id, lock=True)
-        member = self._attending(group, leaders, row, patient_id)
-        if member.signed:
-            raise ConflictError("This member's note is signed", code="NOTE_ALREADY_SIGNED")
+        group, leaders, row = self._open(group_id, session_id)
+        before = self._unsigned(self._attending(group, leaders, row, patient_id))
         drafting = not as_written and get_group_note_drafter_registry().drafter is not None
         risky = drafting and is_risky(" ".join(vars(lines).values()))
         drafted = None
@@ -240,6 +248,17 @@ class GroupNotesService:
                     lines,
                     clinician_name(self.db, self.user.id) or "",
                 )
+            )
+        # The model gateway commits the request on entry, and the session keeps
+        # loaded rows as they were: drop them so the locked read sees the database.
+        self.db.expire_all()
+        group, leaders, row = self._open(group_id, session_id, lock=True)
+        member = self._unsigned(self._attending(group, leaders, row, patient_id))
+        if _version(member.note) != _version(before.note):
+            raise ConflictError(
+                "This note changed while yours was being drafted. "
+                "Your lines are still here; save again to keep them.",
+                code="NOTE_CHANGED",
             )
         inputs = {
             _GROUP_SESSION: row.id,
@@ -270,6 +289,12 @@ class GroupNotesService:
             inputs[_DIFFERENT_PERSON] = "\n".join([*_cleared(member.note), hit.name])
         note = self._write(member, _content("", MemberLines(**fields)), inputs)
         return note, self._review(group, leaders, row)
+
+    @staticmethod
+    def _unsigned(member: MemberNote) -> MemberNote:
+        if member.signed:
+            raise ConflictError("This member's note is signed", code="NOTE_ALREADY_SIGNED")
+        return member
 
     def _attending(
         self, group: GroupRow, leaders: dict[str, str], row: GroupSessionRow, patient_id: str
@@ -352,6 +377,12 @@ class GroupNotesService:
             row.signed_at = now
             self.db.flush()
         return signed
+
+    def release(self, group_id: str, session_id: str, now: datetime) -> Access:
+        """After signing: end the group's grant on whoever came and left, once nothing is due."""
+        group, leaders, row = self._open(group_id, session_id)
+        came = [a.patient_id for a in self.groups.repo.attendance(row.id, leaders).values()]
+        return Access(ended=self.groups.release(group.id, leaders, came, now))
 
     @staticmethod
     def _check_summary(review: GroupNotes, summary: str) -> None:

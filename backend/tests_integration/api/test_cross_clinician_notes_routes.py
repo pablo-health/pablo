@@ -41,7 +41,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -544,7 +544,7 @@ def _send(client: TestClient, route: _Route, path: str) -> Response:
     return resp
 
 
-def _assert_control(route: _Route, resp: Response) -> None:
+def _assert_control(route: _Route, resp: Response, notes: _Notes) -> None:
     """Avery's call did what the route is for, so Blake's 404 is not vacuous."""
     assert resp.status_code == route.ok, (route.name, resp.status_code, resp.text[:500])
     body = resp.json()
@@ -562,8 +562,9 @@ def _assert_control(route: _Route, resp: Response) -> None:
     elif route.name == "addendum":
         assert body["text"] == _B_TEXT
     elif route.name == "client_notes_list":
-        assert body["total"] >= 4
-        assert _X_BODY in resp.text
+        # A list row carries no body; the note's content is proved on "read".
+        assert set(astuple(notes)) <= {row["id"] for row in body["data"]}
+        assert _X_BODY not in resp.text
     elif route.name == "client_note_create":
         assert body["note_type"] == "soap"
     elif route.name == "client_note_create_restricted":
@@ -585,7 +586,7 @@ def test_blake_cannot_reach_averys_note(
     # Control: the route works for the clinician who holds the grant, on a
     # note in the same state as the one Blake is about to try.
     control = _send(client, route, route.path(twin, seed))
-    _assert_control(route, control)
+    _assert_control(route, control, notes)
 
     before = _footprint(engine, tenant_schema, seed)
     # Not vacuous: Avery's request was audited, so one by Blake would show.
@@ -596,6 +597,9 @@ def test_blake_cannot_reach_averys_note(
 
     assert denied.status_code == 404, (route.name, denied.status_code, denied.text[:500])
     _assert_nothing_of_xaviers(denied, seed)
+    if route.name == "client_notes_list":
+        # The rows carry no body now, so the ids are what a leak would show.
+        assert not [nid for nid in astuple(notes) if nid in denied.text]
     # Nothing written: same notes, same signed versions, same addenda, no
     # proposals, and no audit row of a read or a change by Blake.
     assert _footprint(engine, tenant_schema, seed) == before

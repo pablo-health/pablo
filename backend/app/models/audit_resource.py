@@ -41,3 +41,6 @@ class ResourceType(StrEnum):
     CREDENTIAL_RECORD = "credential_record"
     PAYER_PARTICIPATION = "payer_participation"
     COVERAGE_UPLOAD = "coverage_upload"
+    MEDICATION = "medication"
+    OUTCOME_MEASURE = "outcome_measure"
+    DIAGNOSTIC_ASSESSMENT = "diagnostic_assessment"

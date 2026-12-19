@@ -51,6 +51,12 @@ const gate = vi.hoisted(() => ({
   seen: [] as Array<{ slug: string; sessionToken: string }>,
 }))
 
+// The engine's estimates slot has no module to turn off; its gate stays shut here.
+vi.mock("@/components/portal/estimates/PortalEstimates", () => ({
+  PortalEstimates: () => null,
+  EstimatesGate: () => null,
+  EstimatesSummary: () => null,
+}))
 vi.mock("../modules.extensions", () => {
   function Gate({ children, slug, sessionToken }: PortalSlotProps & { children: ReactNode }) {
     gate.seen.push({ slug, sessionToken })
@@ -115,6 +121,7 @@ describe("a section the deployment adds", () => {
       "appointments",
       "homework",
       "refills",
+      "estimates",
       "added",
       "gated",
     ])

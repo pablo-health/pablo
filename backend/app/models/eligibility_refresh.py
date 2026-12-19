@@ -121,6 +121,8 @@ class CarveoutCount(BaseModel):
 class PayerProfile(BaseModel):
     """Counts for one payer id. ``answered`` is first checks it answered, the carve-out base.
 
+    ``responses`` is checks of any pass it answered without a rejection.
+
     ``follow_ups`` holds, per follow-up service type, whether it found
     benefits in each of the last runs that asked it. ``response_seconds`` is
     the latest submit-to-answer times.
@@ -128,6 +130,7 @@ class PayerProfile(BaseModel):
 
     payer_id: str
     answered: int = 0
+    responses: int = 0
     service_types: dict[str, ServiceTypeCount] = Field(default_factory=dict)
     carveouts: list[CarveoutCount] = Field(default_factory=list)
     pass_checks: dict[str, int] = Field(default_factory=dict)

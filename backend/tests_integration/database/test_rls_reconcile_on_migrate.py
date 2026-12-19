@@ -54,6 +54,8 @@ from app.db.migrate_tenants import fan_out
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
+from tests_integration.database.merge_arm import move_arm_policies
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -416,7 +418,7 @@ def test_an_author_only_note_policy_reaches_an_old_practice(
         "rls_practice_directory_read",
         "rls_patient_purge_read",
         "rls_patient_purge_delete",
-    }
+    } | move_arm_policies("notes")
     assert _rls_flags(engine, schema, "notes") == (True, True)
 
 

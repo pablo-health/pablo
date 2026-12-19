@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Appointments in the patient portal: the list, and booking when the practice
- * offers it.
+ * Appointments in the patient portal: the list, the client's groups, and
+ * booking when the practice offers it.
  *
  * The whole surface hangs off the session token it is handed. Nothing here
  * goes looking for a signed-in user, because on this surface there isn't one.
@@ -39,6 +39,7 @@ import {
 } from "@/lib/api/patientAppointments"
 import { AppointmentsList } from "./AppointmentsList"
 import { BookingFlow } from "./BookingFlow"
+import { PortalGroups } from "./PortalGroups"
 import {
   BOOKING_OFF,
   CONTACT_TO_BOOK,
@@ -148,6 +149,13 @@ export function PortalAppointments({ sessionToken, now }: PortalAppointmentsProp
         now={now}
         onReschedule={(appointment) => setBooking({ rescheduling: appointment })}
         onCancelled={refetchAll}
+      />
+
+      <PortalGroups
+        token={sessionToken}
+        timeZone={timeZone}
+        joinWindowMinutes={policy?.join_window_before_minutes}
+        now={now}
       />
 
       {canBook ? (

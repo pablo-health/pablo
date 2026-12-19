@@ -17,6 +17,9 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 9 * * 1          root  pablo-job pipeline_heartbeat
 0 5 1 1,4,7,10 *   root  pablo-job hipaa_attestation
 
+# Coverage list uploads past their keep-until date are deleted daily.
+30 4 * * *         root  pablo-job coverage_upload_expiry
+
 # The latest published release, for the update notice admins see in the app.
 30 8 * * 1   root  pablo-update --check
 

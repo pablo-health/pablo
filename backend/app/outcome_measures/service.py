@@ -218,8 +218,8 @@ class OutcomeMeasureService:
         }
         return self._build_response(self._repo.add_self_report(row))
 
-    def soft_delete(self, measure_id: str, user_id: str) -> None:
-        """Soft-delete a measure by setting ``deleted_at``.
+    def soft_delete(self, measure_id: str, user_id: str) -> str:
+        """Soft-delete a measure by setting ``deleted_at``; returns its patient id.
 
         Raises :class:`OutcomeMeasureNotFoundError` if not found or
         inaccessible.
@@ -231,6 +231,7 @@ class OutcomeMeasureService:
         existing["deleted_at"] = now
         existing["updated_at"] = now
         self._repo.update(existing, user_id)
+        return str(existing["patient_id"])
 
     # ------------------------------------------------------------------
     # Read operations

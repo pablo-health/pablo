@@ -18,7 +18,7 @@ import * as sessionsApi from "@/lib/api/sessions"
 import { resetWatchedDrafts, watchDraft } from "@/lib/draftWatch"
 import { draftSessionLabel, isWatchableDraft } from "@/lib/draftNotices"
 import { renderWithProviders } from "@/test/renderWithProviders"
-import { createMockSession } from "@/test/factories"
+import { createMockSession, listItemOf } from "@/test/factories"
 import type { SessionResponse, SessionStatus } from "@/types/sessions"
 
 vi.mock("@/lib/api/sessions")
@@ -41,7 +41,7 @@ function session(status: SessionStatus, id = "session-1"): SessionResponse {
 /** What the list shows, and what each session's detail shows now. */
 function serve(list: SessionResponse[], detail: Record<string, SessionStatus>) {
   vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-    data: list,
+    data: list.map(listItemOf),
     total: list.length,
     page: 1,
     page_size: 20,

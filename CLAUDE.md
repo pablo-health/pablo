@@ -118,10 +118,10 @@ Three that are easy to get wrong:
 **zero** approvals, so ordinary code lands without anyone clicking anything.
 
 The exception is every path in [`.github/CODEOWNERS`](.github/CODEOWNERS): the
-agent rules, CI and workflows, the audit-logging surface, the schema and
-migrations, and the deploy surface. A pull request touching any of them waits
-for `@kurtn-pablo`'s review ("Require review from Code Owners" is on, and a
-new push dismisses an earlier approval). Read that file's header for why the
+agent rules, CI and workflows, the audit-logging surface and the deploy
+surface. A pull request touching any of them waits for `@kurtn-pablo`'s review
+("Require review from Code Owners" is on, and a new push dismisses an earlier
+approval). Read that file's header for why the
 list is short and has no `*` fallback.
 
 For agents working in this repo:
@@ -133,6 +133,13 @@ For agents working in this repo:
 - On a pull request that touches a code-owned path: **never arm auto-merge,
   never merge with `--admin`, and never merge it yourself.** Open it, say so
   in the body, and leave the merge to the code owner.
+- A pull request that touches `backend/alembic/`, `backend/alembic_platform/`,
+  the models (`backend/app/db/models.py`, `platform_models.py`) or the schema
+  templates merges **one at a time**. Before it merges, re-point its
+  `down_revision` at the current head of `main` and let the checks rerun.
+  Never arm two at once, and never `alembic merge`: each PR passes the
+  single-head check against the `main` it was cut from, so two merged back to
+  back leave the chain with two heads.
 - On any other pull request, merge only once the required checks are green
   at the head commit. No `--admin` merges, ever: if a check will not report,
   that is a CI bug to fix, not a gate to step around.

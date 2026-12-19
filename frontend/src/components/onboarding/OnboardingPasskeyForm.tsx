@@ -23,15 +23,13 @@ import {
   browserSupportsWebAuthn,
   WebAuthnError,
 } from "@simplewebauthn/browser"
-import { signInWithCustomToken } from "firebase/auth"
 import { Fingerprint, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { getFirebaseAuth } from "@/lib/firebase"
 import { ApiError } from "@/lib/api/client"
 import { beginRegistration, finishRegistration } from "@/lib/api/passkey"
+import { upgradeSessionWithFactorToken } from "@/components/auth/upgradeSessionWithFactorToken"
 import { trackOnboardingStepCompleted } from "@/lib/analytics/onboarding"
 import { RecoveryCodesPanel } from "@/components/onboarding/RecoveryCodesPanel"
-import { errorCode } from "@/lib/errors/errorCode"
 
 const BENEFITS = [
   "Sign in with Face ID, Touch ID, or your security key",
@@ -49,20 +47,6 @@ function enrollErrorMessage(err: unknown): string | null {
     return "Verify an existing passkey before adding another."
   }
   return "Could not create the passkey. Please try again, or use an authenticator app."
-}
-
-// Exchange the attestation-minted factor token for a session whose ID token
-// carries the second-factor claim. Best-effort: a missing token (older
-// backend) or a failed exchange leaves the already-enrolled user to clear MFA
-// on their next sign-in, exactly as before the mint existed.
-async function upgradeSessionWithFactorToken(customToken: string | null | undefined): Promise<void> {
-  if (!customToken) return
-  try {
-    const credential = await signInWithCustomToken(getFirebaseAuth(), customToken)
-    await credential.user.getIdToken(true)
-  } catch (err) {
-    console.error("passkey factor-token exchange failed", errorCode(err))
-  }
 }
 
 export function OnboardingPasskeyForm({

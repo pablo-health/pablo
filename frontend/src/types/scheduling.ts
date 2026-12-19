@@ -217,6 +217,8 @@ export interface EditSeriesRequest {
 
 export type AppointmentAudience = "new" | "existing" | "both"
 export type HorizonUnit = "business" | "days"
+/** Where a service happens; the engine offers it only in blocks of that place. */
+export type WhereOffered = "in_person" | "video" | "either"
 
 export interface AppointmentTypeResponse {
   id: string
@@ -234,6 +236,7 @@ export interface AppointmentTypeResponse {
   horizon_unit: HorizonUnit
   self_bookable: boolean
   offerable: boolean
+  where_offered: WhereOffered
   created_at: string | null
   updated_at: string | null
 }
@@ -257,6 +260,7 @@ export interface CreateAppointmentTypeRequest {
   horizon_unit?: HorizonUnit
   self_bookable?: boolean
   offerable?: boolean
+  where_offered?: WhereOffered
 }
 
 export interface UpdateAppointmentTypeRequest {
@@ -271,6 +275,7 @@ export interface UpdateAppointmentTypeRequest {
   horizon_unit?: HorizonUnit
   self_bookable?: boolean
   offerable?: boolean
+  where_offered?: WhereOffered
 }
 
 // --- Scheduling policy models -------------------------------------------------

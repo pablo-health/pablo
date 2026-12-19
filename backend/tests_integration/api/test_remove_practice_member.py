@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -626,3 +626,378 @@ class TestWhoMayRemove:
             assert refused.status_code == 400, refused.text
             assert refused.json()["error"]["code"] == "PRACTICE_OWNER"
         assert hook_calls == []
+
+    def test_a_chart_made_for_the_leaver_after_the_plan_refuses_and_changes_nothing(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+        hook_calls: list[tuple[str, str, str]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.services import clinician_removal
+
+        practice_id, schema = practice
+        b = leavers["clinician"]
+        link = _booking_link(engine, practice_id, b.id)
+        planned = clinician_removal.hand_over
+
+        def _then_a_new_chart(*args: object, **kwargs: object) -> dict[str, str]:
+            plan = planned(*args, **kwargs)  # type: ignore[arg-type]
+            _chart(engine, schema, b.id, "Wren")
+            return plan
+
+        monkeypatch.setattr(clinician_removal, "hand_over", _then_a_new_chart)
+        refused = _remove(api, acting, _OWNER, b.id, {"default_receiver_id": _C})
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["error"]["code"] == "CLIENTS_CHANGED"
+        assert _grants_in_force(engine, schema, b.id) == 5
+        assert _access_rows(engine, b) == (True, True, True)
+        assert _link_active(engine, link)
+        assert not _opens(api, acting, _C, b.clients[0])
+        assert hook_calls == []
+
+    def test_a_leaver_with_a_deleted_chart_is_still_removed(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+        hook_calls: list[tuple[str, str, str]],
+    ) -> None:
+        schema = practice[1]
+        b = leavers["clinician"]
+        x, y, z = b.clients
+        with engine.begin() as conn:
+            _scoped(conn, schema, b.id)
+            conn.execute(
+                text("UPDATE patients SET deleted_at = now() WHERE id = CAST(:p AS uuid)"),
+                {"p": z},
+            )
+        removed = _remove(api, acting, _OWNER, b.id, {"default_receiver_id": _C})
+        assert removed.status_code == 200, removed.text
+        assert removed.json() == {"clients_handed_over": 2}
+        assert _opens(api, acting, _C, x)
+        assert _opens(api, acting, _C, y)
+        assert _grants_in_force(engine, schema, b.id) == 0
+        assert hook_calls == [(practice[0], b.id, "left")]
+
+
+_NEXT_WEEK = datetime.now(UTC).date() + timedelta(days=7)
+
+
+def _group(
+    api: TestClient, acting: dict[str, str], leaders: list[str], members: list[str], name: str = ""
+) -> str:
+    """A weekly group the first of *leaders* sets up, with *members* in it."""
+    acting["id"] = leaders[0]
+    created = api.post(
+        "/api/groups",
+        json={
+            "name": f"{name}Group {uuid.uuid4().hex[:6]}",
+            "weekday": _NEXT_WEEK.weekday(),
+            "start_time": "18:00",
+            "leader_ids": leaders,
+        },
+    )
+    assert created.status_code == 201, created.text
+    gid = created.json()["id"]
+    for pid in members:
+        added = api.post(f"/api/groups/{gid}/members", json={"patient_id": pid})
+        assert added.status_code == 200, added.text
+    return gid
+
+
+def _seen_by(api: TestClient, acting: dict[str, str], who: str, gid: str) -> dict:
+    acting["id"] = who
+    response = api.get(f"/api/groups/{gid}")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _roster(api: TestClient, acting: dict[str, str], who: str, gid: str) -> set[str]:
+    return {m["patient_id"] for m in _seen_by(api, acting, who, gid)["roster"]}
+
+
+def _book_around(engine: Engine, schema: str, user_id: str, day: date) -> None:
+    """An appointment for *user_id* over all of *day*, in any time zone the group meets in."""
+    pid = _chart(engine, schema, user_id, "Booked")
+    start = datetime.combine(day, time(0), tzinfo=UTC) - timedelta(hours=14)
+    with engine.begin() as conn:
+        _scoped(conn, schema, user_id)
+        conn.execute(
+            text(
+                "INSERT INTO appointments (id, user_id, patient_id, title, start_at, end_at, "
+                "duration_minutes, status, session_type, is_exception, reminder_24h_sent, "
+                "reminder_1h_sent, created_at) VALUES (gen_random_uuid(), CAST(:u AS uuid), "
+                "CAST(:p AS uuid), 'Session', :s, :e, 50, 'confirmed', 'individual', false, "
+                "false, false, now())"
+            ),
+            {"u": user_id, "p": pid, "s": start, "e": start + timedelta(hours=52)},
+        )
+
+
+def _role_of(engine: Engine, schema: str, reader: str, pid: str, user_id: str) -> str | None:
+    with engine.begin() as conn:
+        _scoped(conn, schema, reader)
+        return conn.execute(
+            text(
+                "SELECT role FROM patient_clinicians WHERE patient_id = CAST(:p AS uuid)"
+                " AND user_id = CAST(:u AS uuid) AND (expires_at IS NULL OR expires_at > now())"
+            ),
+            {"p": pid, "u": user_id},
+        ).scalar_one_or_none()
+
+
+class TestGroups:
+    """A group the leaver leads alone gets a new leader with its access; a co-led one keeps its."""
+
+    def test_a_group_led_alone_needs_a_new_leader_and_the_refusal_names_it(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+        hook_calls: list[tuple[str, str, str]],
+    ) -> None:
+        b = leavers["clinician"]
+        gid = _group(api, acting, [b.id], b.clients)
+        acting["id"] = _OWNER
+        listed = api.get(f"/api/practice/members/{b.id}/clients")
+        assert [g["group_id"] for g in listed.json()["groups"]] == [gid]
+
+        refused = _remove(api, acting, _OWNER, b.id, {"default_receiver_id": _C})
+        assert refused.status_code == 400, refused.text
+        error = refused.json()["error"]
+        assert error["code"] == "GROUP_WITHOUT_LEADER"
+        name = listed.json()["groups"][0]["name"]
+        assert name in error["message"]
+        assert error["details"]["groups"] == [{"group_id": gid, "name": name}]
+        assert _grants_in_force(engine, practice[1], b.id) == 4
+        assert _access_rows(engine, b) == (True, True, True)
+        assert hook_calls == []
+
+    def test_the_new_leader_sees_the_whole_roster(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        schema = practice[1]
+        b = leavers["clinician"]
+        x, y, z = b.clients
+        members = [x, y, z, b.co_treated]
+        gid = _group(api, acting, [b.id], members)
+        co_led = _group(api, acting, [b.id, _D], [x])
+        removed = _remove(
+            api,
+            acting,
+            _OWNER,
+            b.id,
+            {"default_receiver_id": _D, "overrides": {z: _E}, "group_leaders": {gid: _C}},
+        )
+        assert removed.status_code == 200, removed.text
+        assert _roster(api, acting, _D, co_led) == {x}
+
+        seen = _seen_by(api, acting, _C, gid)
+        assert {m["patient_id"] for m in seen["roster"]} == set(members)
+        assert [(leader["user_id"], leader["role"]) for leader in seen["leaders"]] == [(_C, "lead")]
+        # C was already primary on the co-treated client: the group gives no lesser grant.
+        assert _role_of(engine, schema, _C, b.co_treated, _C) == "primary"
+        assert _role_of(engine, schema, _C, x, _C) == "co_treating"
+        assert _role_of(engine, schema, _D, x, _D) == "primary"
+        assert _grants_in_force(engine, schema, b.id) == 0
+
+    def test_the_new_leader_who_also_takes_the_client_is_its_primary(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        b = leavers["clinician"]
+        gid = _group(api, acting, [b.id], b.clients)
+        removed = _remove(
+            api, acting, _OWNER, b.id, {"default_receiver_id": _D, "group_leaders": {gid: _D}}
+        )
+        assert removed.status_code == 200, removed.text
+        assert _roster(api, acting, _D, gid) == set(b.clients)
+        for pid in b.clients:
+            assert _role_of(engine, practice[1], _D, pid, _D) == "primary"
+
+    def test_a_co_led_group_keeps_its_roster_and_loses_the_leaver(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        b = leavers["clinician"]
+        x, y, _z = b.clients
+        gid = _group(api, acting, [b.id, _D], [x, y])
+        acting["id"] = _OWNER
+        listed = api.get(f"/api/practice/members/{b.id}/clients")
+        assert listed.json()["groups"] == []
+
+        removed = _remove(api, acting, _OWNER, b.id, {"default_receiver_id": _C})
+        assert removed.status_code == 200, removed.text
+        seen = _seen_by(api, acting, _D, gid)
+        assert {m["patient_id"] for m in seen["roster"]} == {x, y}
+        assert [(leader["user_id"], leader["role"]) for leader in seen["leaders"]] == [(_D, "lead")]
+
+    def test_a_leader_already_gone_from_the_practice_counts_for_nobody(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        b = leavers["clinician"]
+        x, y, _z = b.clients
+        alone = _group(api, acting, [b.id], [x])
+        co_led = _group(api, acting, [b.id, _D], [y])
+        gone = str(uuid.uuid4())
+        with engine.begin() as conn:
+            _scoped(conn, practice[1], _OWNER)
+            for gid in (alone, co_led):
+                conn.execute(
+                    text(
+                        "INSERT INTO group_leaders (group_id, user_id, role)"
+                        " VALUES (CAST(:g AS uuid), CAST(:u AS uuid), 'co_lead')"
+                    ),
+                    {"g": gid, "u": gone},
+                )
+        acting["id"] = _OWNER
+        listed = api.get(f"/api/practice/members/{b.id}/clients")
+        assert [g["group_id"] for g in listed.json()["groups"]] == [alone]
+
+        removed = _remove(
+            api, acting, _OWNER, b.id, {"default_receiver_id": _D, "group_leaders": {alone: _C}}
+        )
+        assert removed.status_code == 200, removed.text
+        seen = _seen_by(api, acting, _C, alone)
+        assert {m["patient_id"] for m in seen["roster"]} == {x}
+        assert [(leader["user_id"], leader["role"]) for leader in seen["leaders"]] == [(_C, "lead")]
+        seen = _seen_by(api, acting, _D, co_led)
+        assert {m["patient_id"] for m in seen["roster"]} == {y}
+        assert [(leader["user_id"], leader["role"]) for leader in seen["leaders"]] == [(_D, "lead")]
+
+    def test_a_leader_for_a_group_they_do_not_lead_alone_is_refused(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+        hook_calls: list[tuple[str, str, str]],
+    ) -> None:
+        b = leavers["clinician"]
+        alone = _group(api, acting, [b.id], b.clients[:1])
+        co_led = _group(api, acting, [b.id, _D], b.clients[1:2])
+        for group_leaders, code in (
+            ({alone: _C, co_led: _C}, "NOT_THEIR_GROUP"),
+            ({alone: _C, str(uuid.uuid4()): _C}, "NOT_THEIR_GROUP"),
+            ({alone: b.id}, "NOT_A_CLINICIAN"),
+            ({alone: str(uuid.uuid4())}, "NOT_A_CLINICIAN"),
+        ):
+            refused = _remove(
+                api,
+                acting,
+                _OWNER,
+                b.id,
+                {"default_receiver_id": _C, "group_leaders": group_leaders},
+            )
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["error"]["code"] == code
+        assert _grants_in_force(engine, practice[1], b.id) == 4
+        assert hook_calls == []
+
+    def test_an_ended_group_needs_no_new_leader_and_keeps_its_record(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        b = leavers["clinician"]
+        gid = _group(api, acting, [b.id], b.clients[:1])
+        assert api.post(f"/api/groups/{gid}/end").status_code == 200
+        acting["id"] = _OWNER
+        assert api.get(f"/api/practice/members/{b.id}/clients").json()["groups"] == []
+        removed = _remove(api, acting, _OWNER, b.id, {"default_receiver_id": _C})
+        assert removed.status_code == 200, removed.text
+        leaders = _seen_by(api, acting, _OWNER, gid)["leaders"]
+        assert [leader["user_id"] for leader in leaders] == [b.id]
+
+    def test_a_later_group_refused_undoes_the_earlier_handover(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+        hook_calls: list[tuple[str, str, str]],
+    ) -> None:
+        schema = practice[1]
+        b = leavers["clinician"]
+        x, y, _z = b.clients
+        first = _group(api, acting, [b.id], [x], name="A ")
+        second = _group(api, acting, [b.id], [y], name="B ")
+        _book_around(engine, schema, _D, _NEXT_WEEK + timedelta(days=14))
+        refused = _remove(
+            api,
+            acting,
+            _OWNER,
+            b.id,
+            {"default_receiver_id": _C, "group_leaders": {first: _E, second: _D}},
+        )
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["error"]["code"] == "LEADER_BOOKED"
+        assert _role_of(engine, schema, _E, x, _E) is None
+        assert _grants_in_force(engine, schema, b.id) == 4
+        for gid in (first, second):
+            leaders = _seen_by(api, acting, b.id, gid)["leaders"]
+            assert [leader["user_id"] for leader in leaders] == [b.id]
+        assert hook_calls == []
+
+    def test_the_new_leader_can_reach_who_left_with_notes_to_sign(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        b = leavers["clinician"]
+        x, y, _z = b.clients
+        gid = _group(api, acting, [b.id], [x, y])
+        start = datetime.combine(_NEXT_WEEK, time(0), tzinfo=UTC) - timedelta(days=1)
+        listed = api.get(
+            "/api/groups/sessions",
+            params={"start": start.isoformat(), "end": (start + timedelta(days=3)).isoformat()},
+        ).json()["sessions"]
+        (meeting,) = [s["id"] for s in listed if s["group_id"] == gid]
+        path = f"/api/groups/{gid}/sessions/{meeting}"
+        assert api.post(f"{path}/start").status_code == 200
+        assert api.post(f"{path}/everyone-here").status_code == 200
+        assert api.post(f"{path}/end").status_code == 200
+        left = api.delete(f"/api/groups/{gid}/members/{y}")
+        assert left.status_code == 200, left.text
+
+        removed = _remove(
+            api, acting, _OWNER, b.id, {"default_receiver_id": _D, "group_leaders": {gid: _C}}
+        )
+        assert removed.status_code == 200, removed.text
+        seen = _seen_by(api, acting, _C, gid)
+        assert [m["patient_id"] for m in seen["notes_to_sign"]] == [y]
+        assert _role_of(engine, practice[1], _C, y, _C) == "co_treating"

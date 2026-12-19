@@ -123,6 +123,7 @@ export const PORTAL_PAGES: ReadonlySet<string> = new Set([
   "appointments",
   "homework",
   "refills",
+  "estimates",
   "recover",
 ])
 

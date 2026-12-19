@@ -40,6 +40,7 @@ def merged(profile: PayerProfile, delta: PayerProfile) -> PayerProfile:
     """``profile`` with ``delta``'s counts added and its samples appended."""
     out = profile.model_copy(deep=True)
     out.answered += delta.answered
+    out.responses += delta.responses
     for code, count in delta.service_types.items():
         mine = out.service_types.setdefault(code, ServiceTypeCount())
         mine.checks += count.checks
@@ -80,12 +81,17 @@ def count_check(  # noqa: PLR0913 — one check's payer-level facts
     pass_kind: str,
     service_type: str,
     *,
+    responded: bool,
     found: bool,
     reject_codes: Collection[str],
     seconds: int | None,
 ) -> None:
-    """One check came back (or never will): what it was asked as, and what it found."""
+    """One check came back (or never will): what it was asked as, and what it found.
+
+    ``responded``: the payer answered it without a rejection, whatever it found.
+    """
     delta = _delta(deltas, payer_id)
+    delta.responses += int(responded)
     count = delta.service_types.setdefault(service_type, ServiceTypeCount())
     count.checks += 1
     count.answered += int(found)
@@ -173,7 +179,7 @@ class PayerProfileProvider(Protocol):
 
 
 def _answered(delta: PayerProfile) -> bool:
-    return delta.answered > 0 or any(c.answered for c in delta.service_types.values())
+    return delta.answered > 0 or delta.responses > 0
 
 
 def _stored(profile: PayerProfile) -> dict:

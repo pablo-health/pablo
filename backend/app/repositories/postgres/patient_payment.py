@@ -31,14 +31,16 @@ from ...utcnow import utc_now
 from ..patient_payment import (
     PatientPaymentRepository,
     PaymentAlreadyInFlightError,
+    VisitChargeInFlightError,
     WriteOffExceedsBalanceError,
 )
 
-#: The unique partial index that refuses a second pending balance payment for
-#: one client. Matched on the driver's message rather than assuming every
-#: IntegrityError from this insert is that one — a future constraint on this
-#: table must not be silently reported as "already collecting".
+#: The unique partial indexes that refuse a second pending balance payment for
+#: one client and a second pending card charge on one visit. Matched on the
+#: driver's message rather than assuming every IntegrityError from this insert
+#: is one of them — a future constraint must not be reported as "in flight".
 _ONE_PENDING_PAYMENT = "ux_patient_charges_one_pending_payment"
+_ONE_PENDING_VISIT_CHARGE = "ux_patient_charges_one_pending_visit_charge"
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -194,17 +196,20 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
             created_by_user_id=user_id,
             created_at=utc_now(),
         )
-        self._session.add(row)
         try:
             # Inside a savepoint so a refusal leaves the session usable: the
             # caller answers 409 and the request ends, but a poisoned session
             # would take the audit write and anything else on it down with a
-            # far less obvious error.
+            # far less obvious error. The add is inside too, or the refused row
+            # outlives the rollback and the request's own commit flushes it again.
             with self._session.begin_nested():
+                self._session.add(row)
                 self._session.flush()
         except IntegrityError as exc:
             if _ONE_PENDING_PAYMENT in str(exc.orig):
                 raise PaymentAlreadyInFlightError(patient_id) from exc
+            if _ONE_PENDING_VISIT_CHARGE in str(exc.orig):
+                raise VisitChargeInFlightError(patient_id) from exc
             raise
         return _to_charge(row)
 
