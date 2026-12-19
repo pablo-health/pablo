@@ -180,7 +180,12 @@ def build_pablo_preview(archive: PabloExportArchive, inputs: PreviewInputs) -> d
         "counts": {k: dict(v) for k, v in b.counts.items()},
         "cannot_land": b.not_landed_section(),
         "questions": {"same_name": [], "duplicates": duplicates, "providers": []},
-        "practice": {"proposals": {}, "not_in_export": []},
+        "practice": {
+            "proposals": dict.fromkeys(
+                ("provider_name", "visit_kind", "visit_minutes", "rate_cents")
+            ),
+            "not_in_export": [],
+        },
     }
 
 

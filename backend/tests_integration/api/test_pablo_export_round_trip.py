@@ -225,9 +225,7 @@ _CLIENTS = (
     "SELECT first_name, last_name, date_of_birth, email, phone, city, status FROM patients"
     " WHERE deleted_at IS NULL"
 )
-_NOTES = (
-    "SELECT note_type, content_edited, content FROM notes WHERE deleted_at IS NULL"
-)
+_NOTES = "SELECT note_type, content_edited, content FROM notes WHERE deleted_at IS NULL"
 _APPOINTMENTS = "SELECT start_at, end_at, status FROM appointments"
 # The source confirmed it on an assessment; here it is on the problem list.
 _DIAGNOSES = (
@@ -284,6 +282,8 @@ def test_a_practice_export_round_trips(
     assert counts["appointment"] == {"new": 4}
     assert counts["diagnosis"] == {"new": 1}
     assert counts["upload"] == {"new": 4}, done["report"]["not_landed"]
+    # Nothing to propose from the notes, said so the screen stops waiting for it.
+    assert done["report"]["chart_updates"]["checked"] == 0
 
     here = _chart(engine, target, _IMPORTER)
     assert here == _chart(engine, source.schema, ADMIN)

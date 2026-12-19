@@ -160,14 +160,13 @@ def run_apply(schema: str, user_id: str, run_id: str, practice_id: str | None) -
         run.archive_ref = None
         run.archive_expires_at = None
         landed = sorted(set(report.patients.values()))
-        if run.source_system == PABLO_EXPORT:
-            # The export already carries each chart's diagnoses; nothing to propose.
-            return
+        pablo = run.source_system == PABLO_EXPORT
     # The import is applied and committed. What its notes say about each
     # client's chart is proposed afterwards, one client per transaction, so
     # a model call never holds the import open and a failure costs nothing
     # already landed.
-    seeded = _seed_charts(schema, user_id, run_id, landed)
+    # A Pablo export already carries each chart's diagnoses; nothing to propose.
+    seeded = SeedReport() if pablo else _seed_charts(schema, user_id, run_id, landed)
     with tenant_db_session(schema, user_id) as session:
         run = get_run(session, run_id)
         if run is not None:
