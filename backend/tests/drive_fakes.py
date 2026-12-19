@@ -7,7 +7,8 @@ Resumable uploads follow Drive's protocol: ``Content-Range`` on every PUT,
 ``fail`` queues answers for the next upload PUTs, each optionally after
 keeping part of the body, the way a server that took some bytes then failed
 does. ``before_call`` runs on every request, for tests that check what the
-caller holds while Google is waiting.
+caller holds while Google is waiting. ``expire_token`` ends the current
+access token, as its hour running out does; the next refresh issues another.
 """
 
 from __future__ import annotations
@@ -39,6 +40,9 @@ class FakeDrive:
     files: dict[str, tuple[str, str, bytes]] = field(default_factory=dict)
     """id -> (name, parent folder, bytes)."""
     revoked: bool = False
+    token_refusal: tuple[int, str] | None = None
+    """(status, OAuth error) the token endpoint answers instead of a token."""
+    refreshes: int = 0
     fail: list[tuple[int, int]] = field(default_factory=list)
     """(status, bytes kept first) for the next upload PUTs that carry bytes."""
     delete_status: dict[str, int] = field(default_factory=dict)
@@ -50,6 +54,16 @@ class FakeDrive:
     chunk_multiple: int = 256 * 1024
     _sessions: dict[str, _Session] = field(default_factory=dict)
     _next: int = 0
+    _token_generation: int = 0
+
+    @property
+    def access_token(self) -> str:
+        """The one access token Drive accepts now; the first is ``ACCESS_TOKEN``."""
+        gen = self._token_generation
+        return ACCESS_TOKEN if gen == 0 else f"{ACCESS_TOKEN}.{gen}"
+
+    def expire_token(self) -> None:
+        self._token_generation += 1
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -65,9 +79,13 @@ class FakeDrive:
         if path == "/token":
             if self.revoked:
                 return httpx.Response(400, json={"error": "invalid_grant"})
-            return httpx.Response(200, json={"access_token": ACCESS_TOKEN, "expires_in": 3599})
-        if request.headers.get("Authorization") != f"Bearer {ACCESS_TOKEN}":
-            return httpx.Response(401)
+            if self.token_refusal is not None:
+                status_code, error = self.token_refusal
+                return httpx.Response(status_code, json={"error": error})
+            self.refreshes += 1
+            return httpx.Response(200, json={"access_token": self.access_token, "expires_in": 3599})
+        if request.headers.get("Authorization") != f"Bearer {self.access_token}":
+            return httpx.Response(401, json={"error": {"code": 401}})
         if path == "/upload/drive/v3/files" and request.method == "POST":
             return self._start(request)
         if path.startswith("/upload/session/") and request.method == "PUT":

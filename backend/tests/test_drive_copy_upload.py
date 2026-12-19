@@ -27,12 +27,21 @@ def _client(drive: FakeDrive) -> GoogleDriveClient:
     )
 
 
+def _uploader(client: GoogleDriveClient, uri: str, slept: list[float]) -> ResumableUpload:
+    return ResumableUpload(
+        uri,
+        ACCESS_TOKEN,
+        refresh=lambda: client.refresh_access_token("1//refresh"),
+        transport=client.transport,
+        sleep=slept.append,
+    )
+
+
 def _upload(drive: FakeDrive, pieces: list[bytes], slept: list[float] | None = None) -> str:
     """Upload the pieces as one file, written the way the run writes them."""
     client = _client(drive)
     uri = client.start_upload(ACCESS_TOKEN, name="copy.zip", folder_id="folder-1")
-    sleeps = slept if slept is not None else []
-    with ResumableUpload(uri, ACCESS_TOKEN, transport=client.transport, sleep=sleeps.append) as up:
+    with _uploader(client, uri, slept if slept is not None else []) as up:
         for piece in pieces:
             up.write(piece)
         return up.finish()
@@ -69,7 +78,7 @@ def test_a_503_mid_upload_resumes_from_the_offset_drive_reports() -> None:
     slept: list[float] = []
     client = _client(drive)
     uri = client.start_upload(ACCESS_TOKEN, name="copy.zip", folder_id="folder-1")
-    with ResumableUpload(uri, ACCESS_TOKEN, transport=client.transport, sleep=slept.append) as up:
+    with _uploader(client, uri, slept) as up:
         up.write(data[: CHUNK_BYTES + 1])  # sends the first chunk
         drive.fail = [(503, kept)]  # Drive keeps 768 KiB of the second chunk, then fails
         up.write(data[CHUNK_BYTES + 1 :])
@@ -107,15 +116,48 @@ def test_the_upload_gives_up_after_its_tries() -> None:
     assert not drive.files
 
 
-def test_a_401_mid_upload_is_a_withdrawn_grant_and_not_retried() -> None:
-    drive = FakeDrive(fail=[(401, 0)])
+def test_an_access_token_that_runs_out_mid_upload_is_refreshed_and_the_upload_resumes() -> None:
+    drive = FakeDrive()
+    data = os.urandom(2 * CHUNK_BYTES + 5)
+    slept: list[float] = []
+    client = _client(drive)
+    uri = client.start_upload(ACCESS_TOKEN, name="copy.zip", folder_id="folder-1")
+    with _uploader(client, uri, slept) as up:
+        up.write(data[: CHUNK_BYTES + 1])  # sends the first chunk
+        drive.expire_token()
+        up.write(data[CHUNK_BYTES + 1 :])
+        file_id = up.finish()
+        assert up.access_token == drive.access_token != ACCESS_TOKEN
+
+    assert drive.files[file_id][2] == data
+    assert drive.refreshes == 1
+    assert slept == []
+
+
+def test_a_401_with_a_fresh_token_is_a_refusal_not_a_withdrawn_grant() -> None:
+    drive = FakeDrive(fail=[(401, 0), (401, 0)])
     slept: list[float] = []
 
     with pytest.raises(DriveError) as caught:
         _upload(drive, [os.urandom(MIB)], slept)
 
-    assert caught.value.code == "TOKEN_REVOKED"
+    assert caught.value.code == "UPLOAD_REFUSED"
+    assert drive.refreshes == 1
     assert slept == []
+
+
+def test_a_grant_withdrawn_mid_upload_is_token_revoked() -> None:
+    drive = FakeDrive()
+    client = _client(drive)
+    uri = client.start_upload(ACCESS_TOKEN, name="copy.zip", folder_id="folder-1")
+    with _uploader(client, uri, []) as up:
+        up.write(os.urandom(CHUNK_BYTES + 1))
+        drive.expire_token()
+        drive.revoked = True
+        with pytest.raises(DriveError) as caught:
+            up.finish()
+
+    assert caught.value.code == "TOKEN_REVOKED"
 
 
 def test_refresh_returns_an_access_token_and_a_withdrawn_grant_is_token_revoked() -> None:
@@ -126,6 +168,30 @@ def test_refresh_returns_an_access_token_and_a_withdrawn_grant_is_token_revoked(
     with pytest.raises(DriveError) as caught:
         _client(drive).refresh_access_token("1//refresh")
     assert caught.value.code == "TOKEN_REVOKED"
+
+
+@pytest.mark.parametrize(
+    ("status", "error"), [(401, "invalid_client"), (400, "unauthorized_client"), (500, "x")]
+)
+def test_a_refresh_refused_for_another_reason_is_not_a_withdrawn_grant(
+    status: int, error: str
+) -> None:
+    drive = FakeDrive(token_refusal=(status, error))
+
+    with pytest.raises(DriveError) as caught:
+        _client(drive).refresh_access_token("1//refresh")
+
+    assert caught.value.code == "GOOGLE_REFUSED"
+
+
+def test_a_401_from_drive_outside_the_upload_is_not_a_withdrawn_grant() -> None:
+    drive = FakeDrive()
+    drive.expire_token()
+
+    with pytest.raises(DriveError) as caught:
+        _client(drive).start_upload(ACCESS_TOKEN, name="copy.zip", folder_id="folder-1")
+
+    assert caught.value.code == "GOOGLE_REFUSED"
 
 
 def test_an_upload_into_a_folder_that_is_gone_says_so() -> None:

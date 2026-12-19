@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import io
 import os
+import threading
+import time
 import uuid
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -293,6 +295,77 @@ def test_a_fifth_run_deletes_the_oldest_with_no_connection_held(
     assert run.email.sent == []
 
 
+def test_a_refused_delete_stays_listed_and_the_next_run_deletes_it(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    ids = []
+    for _ in range(4):
+        assert run().status == "copied"
+        ids.append(_row(engine, tenant_schema)["kept_file_ids"][0])
+
+    run.drive.delete_status[ids[0]] = 403
+    assert run().status == "copied"
+    fifth = _row(engine, tenant_schema)["kept_file_ids"]
+    assert fifth[1:] == list(reversed(ids))
+    assert ids[0] in run.drive.files
+
+    del run.drive.delete_status[ids[0]]
+    assert run().status == "copied"
+    assert run.drive.deleted == [ids[1], ids[0]]
+    sixth = _row(engine, tenant_schema)["kept_file_ids"]
+    assert sixth[1:] == fifth[:3]
+    assert sorted(run.drive.files) == sorted(sixth)
+
+
+def test_an_access_token_that_runs_out_mid_upload_does_not_fail_the_copy(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    ids = []
+    for _ in range(4):
+        assert run().status == "copied"
+        ids.append(_row(engine, tenant_schema)["kept_file_ids"][0])
+    check = run.drive.before_call
+    assert check is not None
+    puts, refreshes = len(run.drive.puts), run.drive.refreshes
+
+    def expire_on_the_second_put(request: httpx.Request) -> None:
+        check(request)
+        if (
+            request.method == "PUT"
+            and len(run.drive.puts) == puts + 1
+            and run.drive.refreshes == refreshes + 1
+        ):
+            run.drive.expire_token()  # this PUT is the first the old token cannot make
+
+    run.drive.before_call = expire_on_the_second_put
+
+    assert run().status == "copied"
+
+    assert run.drive.refreshes == refreshes + 2
+    assert run.drive.deleted == [ids[0]], "the delete uses the refreshed token"
+    row = _row(engine, tenant_schema)
+    assert (row["last_error_code"], row["consecutive_failures"]) == (None, 0)
+    assert run.email.sent == []
+    assert run.held == []
+
+
+def test_a_refused_client_secret_is_not_a_withdrawn_grant(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    run.drive.token_refusal = (401, "invalid_client")
+
+    assert run().code == "GOOGLE_REFUSED"
+
+    assert _row(engine, tenant_schema)["last_error_code"] == "GOOGLE_REFUSED"
+    assert run.email.sent == [], "a deployment fault: no reconnect email to every practice"
+
+
 def test_a_withdrawn_grant_needs_a_reconnect_and_tells_the_admins_once(
     run: _Run,
     engine: Engine,
@@ -359,6 +432,77 @@ def test_a_connector_who_is_no_longer_an_admin_stops_the_copy(
     assert run.calls == 0, "not even a token refresh"
     assert _row(engine, tenant_schema)["last_error_code"] == "CONNECTOR_NOT_ADMIN"
     assert run.email.sent == [], "Avery was the only admin, and is not one now"
+
+
+def test_a_connector_who_left_the_practice_stops_the_copy(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    from app.db.platform_models import EmailTenantMappingRow, PracticeRow
+    from sqlalchemy.orm import Session as OrmSession
+
+    with OrmSession(engine) as session:
+        practice = session.query(PracticeRow).filter_by(schema_name=tenant_schema).one()
+        assert str(practice.owner_user_id) != _AVERY, "the owner is always a clinician"
+        practice_id = practice.id
+        session.query(EmailTenantMappingRow).filter_by(email=_AVERY_EMAIL).delete()
+        session.commit()
+    try:
+        outcome = run()
+    finally:
+        with OrmSession(engine) as session:
+            session.add(
+                EmailTenantMappingRow(
+                    email=_AVERY_EMAIL,
+                    tenant_id=practice_id,
+                    practice_id=practice_id,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            session.commit()
+
+    assert outcome.code == "CONNECTOR_NOT_ADMIN"
+    assert run.calls == 0
+
+
+def test_a_run_waits_for_one_claiming_the_row_and_then_skips(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    outcomes: list[RunOutcome] = []
+    with engine.connect() as other:
+        other.execute(
+            text(f"SELECT 1 FROM {tenant_schema}.practice_drive_copy FOR UPDATE")  # noqa: S608 — the fixture's own schema
+        )
+        other.execute(
+            text(f"UPDATE {tenant_schema}.practice_drive_copy SET last_run_at = :t"),  # noqa: S608 — the fixture's own schema
+            {"t": _T - timedelta(minutes=1)},
+        )
+        racer = threading.Thread(target=lambda: outcomes.append(run()))
+        racer.start()
+        waited = _until_a_backend_waits_on_a_lock(engine)
+        other.commit()
+        racer.join(timeout=60)
+
+    assert waited, "the second run never waited on the row lock"
+    assert [o.status for o in outcomes] == ["skipped"]
+    assert run.calls == 0
+
+
+def _until_a_backend_waits_on_a_lock(engine: Engine) -> bool:
+    """Polled from its own connection: pg_stat_activity is a snapshot within a transaction."""
+    deadline = time.monotonic() + 2  # inside the run's lock_timeout
+    while time.monotonic() < deadline:
+        with engine.connect() as conn:
+            waiting = conn.execute(
+                text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+            ).scalar_one()
+        if waiting:
+            return True
+        time.sleep(0.02)
+    return False
 
 
 def test_a_run_in_progress_holds_the_practice(

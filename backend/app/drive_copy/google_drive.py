@@ -195,7 +195,11 @@ class GoogleDriveClient:
             raise DriveError("GOOGLE_ANSWER_UNREADABLE") from exc
 
     def refresh_access_token(self, refresh_token: str) -> str:
-        """A fresh access token for the stored grant. A withdrawn grant raises TOKEN_REVOKED."""
+        """A fresh access token for the stored grant.
+
+        Only ``invalid_grant`` is a withdrawn grant (TOKEN_REVOKED). Google answers a wrong
+        client secret with 401 ``invalid_client``, a deployment fault no reconnect fixes.
+        """
         response = self._post(
             self._url(_GOOGLE_TOKEN, "/token"),
             data={
@@ -205,13 +209,14 @@ class GoogleDriveClient:
                 "client_secret": self.client_secret,
             },
         )
-        if (
-            response.status_code == httpx.codes.UNAUTHORIZED
-            or _error_of(response) == "invalid_grant"
-        ):
+        if _error_of(response) == "invalid_grant":
             raise DriveError(TOKEN_REVOKED)
         if response.status_code != httpx.codes.OK:
-            logger.warning("drive_copy_refresh_refused status=%d", response.status_code)
+            logger.warning(
+                "drive_copy_refresh_refused status=%d error=%s",
+                response.status_code,
+                _error_of(response),
+            )
             raise DriveError("GOOGLE_REFUSED")
         try:
             return str(response.json()["access_token"])
@@ -270,12 +275,13 @@ def _error_of(response: httpx.Response) -> str | None:
 
 
 def _raise_for_refusal(response: httpx.Response, event: str) -> None:
-    """Map a non-2xx Drive answer to a code: 401 is a withdrawn grant, 404 a missing folder."""
+    """Map a non-2xx Drive answer to a code: 404 is a missing folder.
+
+    A 401 is not a withdrawn grant: only the token endpoint's ``invalid_grant`` says that.
+    """
     if response.is_success:
         return
     logger.warning("%s status=%d", event, response.status_code)
-    if response.status_code == httpx.codes.UNAUTHORIZED:
-        raise DriveError(TOKEN_REVOKED)
     if response.status_code == httpx.codes.NOT_FOUND:
         raise DriveError(FOLDER_NOT_FOUND)
     raise DriveError("GOOGLE_REFUSED")

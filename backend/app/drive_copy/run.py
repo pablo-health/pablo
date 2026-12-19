@@ -255,7 +255,13 @@ def _copy(  # noqa: PLR0913 — one run's inputs, passed once
         with tenant_db_session(_schema(ctx), admin.id) as session:
             return audit_log_csv(session)
 
-    with ResumableUpload(session_uri, access, transport=client.transport, sleep=sleep) as upload:
+    with ResumableUpload(
+        session_uri,
+        access,
+        refresh=lambda: client.refresh_access_token(claimed.refresh_token),
+        transport=client.transport,
+        sleep=sleep,
+    ) as upload:
         for chunk in stream_practice_archive(
             patients=_patients(ctx),
             build=build,
@@ -269,14 +275,13 @@ def _copy(  # noqa: PLR0913 — one run's inputs, passed once
             if state.exported:
                 state.exported[-1][1].pop("content", None)
         file_id = upload.finish()
+        access = upload.access_token
     summary = state.summary
     if summary is None:  # pragma: no cover - the stream sets it once it has run out
         raise DriveError("COPY_FAILED")
 
+    # Every copy is listed before any is deleted, so a failed write strands none in Drive.
     kept = [file_id, *claimed.kept_file_ids]
-    kept = kept[:KEEP_COPIES] + [
-        old for old in kept[KEEP_COPIES:] if not _delete(client, access, old)
-    ]
     with tenant_db_session(_schema(ctx), admin.id) as session:
         _set(
             session,
@@ -295,16 +300,27 @@ def _copy(  # noqa: PLR0913 — one run's inputs, passed once
             destination="google_drive",
             file_id=file_id,
         )
-    logger.info(
-        "drive_copy_copied patients=%d size_bytes=%d kept=%d",
-        summary.patients,
-        summary.size_bytes,
-        len(kept),
-    )
+    logger.info("drive_copy_copied patients=%d size_bytes=%d", summary.patients, summary.size_bytes)
+    _delete_beyond_newest(ctx, claimed.row_id, client, access, kept)
+
+
+def _delete_beyond_newest(
+    ctx: TenantContext, row_id: str, client: GoogleDriveClient, access: str, kept: list[str]
+) -> None:
+    """Delete the copies past the newest four; one Google would not delete stays listed."""
+    if len(kept) <= KEEP_COPIES:
+        return
+    left = kept[:KEEP_COPIES] + [
+        old for old in kept[KEEP_COPIES:] if not _delete(client, access, old)
+    ]
+    try:
+        _update_row(_schema(ctx), ctx.user_id, row_id, kept_file_ids=left)
+    except Exception as exc:
+        # The copy is saved; the next run deletes again, and Drive's 404 counts as deleted.
+        logger.warning("drive_copy_trim_failed error=%s", type(exc).__name__)
 
 
 def _delete(client: GoogleDriveClient, access: str, file_id: str) -> bool:
-    """Delete an old copy; one Google would not delete stays listed for the next run."""
     try:
         client.delete_file(access, file_id)
     except DriveError as exc:

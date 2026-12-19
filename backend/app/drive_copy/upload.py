@@ -4,8 +4,9 @@
 
 Bytes go out in 8 MiB chunks; the total is named only on the last one. A
 chunk that fails with a 5xx, a 429 or a dropped connection is retried with
-backoff from the offset Google reports it holds. Memory holds what one
-``write`` hands in plus one chunk.
+backoff from the offset Google reports it holds. A 401 means the access token
+ran out (a large archive outlives its hour): the upload refreshes it once and
+resumes. Memory holds what one ``write`` hands in plus one chunk.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 
-from .google_drive import TOKEN_REVOKED, DriveError
+from .google_drive import DriveError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,11 +44,13 @@ class ResumableUpload:
         session_uri: str,
         access_token: str,
         *,
+        refresh: Callable[[], str],
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._uri = session_uri
-        self._auth = {"Authorization": f"Bearer {access_token}"}
+        self.access_token = access_token
+        self._refresh = refresh
         self._http = httpx.Client(transport=transport, timeout=_TIMEOUT_SECONDS)
         self._sleep = sleep
         self._buffer = bytearray()
@@ -77,7 +80,7 @@ class ResumableUpload:
     def _put_chunk(self, data: bytes, *, final: bool) -> str | None:
         start, end = self._sent, self._sent + len(data)
         total = str(end) if final else "*"
-        offset, asking, tries = start, False, 0
+        offset, asking, tries, refreshed = start, False, 0, False
         while True:
             if asking:
                 response = self._put(b"", f"bytes */{total}")
@@ -97,9 +100,13 @@ class ResumableUpload:
                 if held < end and (asking or held != offset):
                     offset, asking = held, False
                     continue
+            elif status == httpx.codes.UNAUTHORIZED and not refreshed:
+                # A withdrawn grant makes the refresh raise TOKEN_REVOKED.
+                self.access_token, refreshed, asking = self._refresh(), True, True
+                continue
             elif not _retryable(status):
                 logger.warning("drive_copy_upload_refused status=%s", status)
-                raise DriveError(TOKEN_REVOKED if status == 401 else "UPLOAD_REFUSED")  # noqa: PLR2004
+                raise DriveError("UPLOAD_REFUSED")
             tries += 1
             if tries >= _MAX_TRIES:
                 logger.warning("drive_copy_upload_gave_up status=%s tries=%d", status, tries)
@@ -110,7 +117,12 @@ class ResumableUpload:
     def _put(self, body: bytes, content_range: str) -> httpx.Response | None:
         try:
             return self._http.put(
-                self._uri, content=body, headers={**self._auth, "Content-Range": content_range}
+                self._uri,
+                content=body,
+                headers={
+                    "Authorization": f"Bearer {self.access_token}",
+                    "Content-Range": content_range,
+                },
             )
         except httpx.TransportError as exc:
             logger.warning("drive_copy_upload_unreachable error=%s", type(exc).__name__)
