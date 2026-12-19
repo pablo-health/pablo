@@ -420,7 +420,8 @@ class TestStatus:
         [
             (0, None, "ok"),
             (2, "UPLOAD_FAILED", "failing"),
-            (1, "ACCESS_REVOKED", "reconnect_needed"),
+            (1, "TOKEN_REVOKED", "reconnect_needed"),
+            (1, "CONNECTOR_NOT_ADMIN", "reconnect_needed"),
         ],
     )
     def test_after_a_run(

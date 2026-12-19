@@ -14,9 +14,16 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from ..db.drive_copy_models import PracticeDriveCopyRow
+from .google_drive import TOKEN_REVOKED
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
+
+
+CONNECTOR_NOT_ADMIN = "CONNECTOR_NOT_ADMIN"
+
+#: Run failures that only an administrator's new connect can fix.
+RECONNECT_ERROR_CODES = frozenset({TOKEN_REVOKED, CONNECTOR_NOT_ADMIN})
 
 
 class AlreadyConnectedError(Exception):

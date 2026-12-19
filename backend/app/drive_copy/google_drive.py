@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""A thin Google client for the Drive copy: the OAuth round trip, one folder, revoke.
+"""A thin Google client for the Drive copy: the OAuth round trip, the folder, files, revoke.
 
 The grant is ``drive.file`` only, so Pablo sees the files it created and
 nothing else in the account. Failures raise :class:`DriveError` carrying a
@@ -36,7 +36,11 @@ _GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"  # noqa: S105 — an endpo
 _GOOGLE_REVOKE = "https://oauth2.googleapis.com/revoke"
 _GOOGLE_DRIVE_API = "https://www.googleapis.com/drive/v3"
 _GOOGLE_ISSUERS = frozenset({"https://accounts.google.com", "accounts.google.com"})
+_GOOGLE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 _TIMEOUT_SECONDS = 15.0
+
+TOKEN_REVOKED = "TOKEN_REVOKED"  # noqa: S105 — an error code, not a secret
+FOLDER_NOT_FOUND = "FOLDER_NOT_FOUND"
 
 
 def folder_url(folder_id: str) -> str:
@@ -102,12 +106,21 @@ class GoogleDriveClient:
         return f"{self.base_url.rstrip('/')}{stand_in_path}" if self.base_url else google
 
     def _post(self, url: str, **kwargs: Any) -> httpx.Response:
+        return self._send("POST", url, **kwargs)
+
+    def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         with httpx.Client(transport=self.transport, timeout=_TIMEOUT_SECONDS) as http:
             try:
-                return http.post(url, **kwargs)
+                return http.request(method, url, **kwargs)
             except httpx.HTTPError as exc:
                 logger.warning("drive_copy_google_unreachable error=%s", type(exc).__name__)
                 raise DriveError("GOOGLE_UNREACHABLE") from exc
+
+    def files_url(self) -> str:
+        return self._url(_GOOGLE_DRIVE_API, "/drive/v3") + "/files"
+
+    def upload_url(self) -> str:
+        return self._url(_GOOGLE_UPLOAD, "/upload/drive/v3/files")
 
     def authorization_url(self, *, redirect_uri: str, state: str, challenge: str) -> str:
         """Google's consent screen, asking for offline access so a refresh token comes back."""
@@ -168,7 +181,7 @@ class GoogleDriveClient:
     def create_folder(self, access_token: str) -> str:
         """Make the copies folder in the account's Drive and return its id."""
         response = self._post(
-            self._url(_GOOGLE_DRIVE_API, "/drive/v3") + "/files",
+            self.files_url(),
             params={"fields": "id"},
             json={"name": FOLDER_NAME, "mimeType": FOLDER_MIME_TYPE},
             headers={"Authorization": f"Bearer {access_token}"},
@@ -181,6 +194,66 @@ class GoogleDriveClient:
         except (KeyError, TypeError, ValueError) as exc:
             raise DriveError("GOOGLE_ANSWER_UNREADABLE") from exc
 
+    def refresh_access_token(self, refresh_token: str) -> str:
+        """A fresh access token for the stored grant.
+
+        Only ``invalid_grant`` is a withdrawn grant (TOKEN_REVOKED). Google answers a wrong
+        client secret with 401 ``invalid_client``, a deployment fault no reconnect fixes.
+        """
+        response = self._post(
+            self._url(_GOOGLE_TOKEN, "/token"),
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+            },
+        )
+        if _error_of(response) == "invalid_grant":
+            raise DriveError(TOKEN_REVOKED)
+        if response.status_code != httpx.codes.OK:
+            logger.warning(
+                "drive_copy_refresh_refused status=%d error=%s",
+                response.status_code,
+                _error_of(response),
+            )
+            raise DriveError("GOOGLE_REFUSED")
+        try:
+            return str(response.json()["access_token"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise DriveError("GOOGLE_ANSWER_UNREADABLE") from exc
+
+    def start_upload(self, access_token: str, *, name: str, folder_id: str) -> str:
+        """Open a resumable upload of a ZIP into the folder; returns the session URI.
+
+        A folder that is gone raises FOLDER_NOT_FOUND, so the caller can make a new one.
+        """
+        response = self._post(
+            self.upload_url(),
+            params={"uploadType": "resumable", "fields": "id"},
+            json={"name": name, "mimeType": "application/zip", "parents": [folder_id]},
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "X-Upload-Content-Type": "application/zip",
+            },
+        )
+        _raise_for_refusal(response, "drive_copy_upload_start_refused")
+        location: str | None = response.headers.get("Location")
+        if not location:
+            raise DriveError("GOOGLE_ANSWER_UNREADABLE")
+        return location
+
+    def delete_file(self, access_token: str, file_id: str) -> None:
+        """Delete a copy Pablo made. One already gone counts as deleted."""
+        response = self._send(
+            "DELETE",
+            f"{self.files_url()}/{file_id}",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return
+        _raise_for_refusal(response, "drive_copy_delete_refused")
+
     def revoke(self, token: str) -> bool:
         """Withdraw the grant at Google. Best effort: False when Google did not confirm."""
         try:
@@ -191,3 +264,24 @@ class GoogleDriveClient:
             logger.warning("drive_copy_revoke_refused status=%d", response.status_code)
             return False
         return True
+
+
+def _error_of(response: httpx.Response) -> str | None:
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    return str(body.get("error")) if isinstance(body, dict) else None
+
+
+def _raise_for_refusal(response: httpx.Response, event: str) -> None:
+    """Map a non-2xx Drive answer to a code: 404 is a missing folder.
+
+    A 401 is not a withdrawn grant: only the token endpoint's ``invalid_grant`` says that.
+    """
+    if response.is_success:
+        return
+    logger.warning("%s status=%d", event, response.status_code)
+    if response.status_code == httpx.codes.NOT_FOUND:
+        raise DriveError(FOLDER_NOT_FOUND)
+    raise DriveError("GOOGLE_REFUSED")
