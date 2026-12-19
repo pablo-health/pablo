@@ -387,7 +387,9 @@ test("without verbal consent, recording waits for the signed form", async () => 
         `/dashboard/patients/${patient.id}`,
       )
       await expect(page).not.toHaveURL(new RegExp(HANDOFF_PATH))
-      await dialog.getByRole("button", { name: "Close", exact: true }).click()
+      // The footer's Close, not the dialog's X (whose accessible name is also "Close").
+      const footer = dialog.locator('[data-slot="dialog-footer"]')
+      await footer.getByRole("button", { name: "Close" }).click()
 
       // Asking on the recording does not stand in for the form.
       const refused = await api
