@@ -144,6 +144,7 @@ class RecordingConsentGate:
             request,
             patient,
             changes={"recording_refused": True},
+            coalesce=False,
         )
 
 

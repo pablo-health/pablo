@@ -11,8 +11,9 @@ actually returns and never reads the patient list — so the audit trail
 records real disclosures, not dashboard-render noise.
 
 These tests pin that against a real Postgres-backed ``AuditService``:
-  - exactly one ``session_viewed`` per inline awaiting-review row (capped),
-  - and zero ``patient_viewed`` rows.
+  - one ``session_listed`` row (via list) naming the inline awaiting-review
+    rows (capped),
+  - and no ``session_viewed`` or ``patient_viewed`` rows.
 
 Requires:
   - ``DATABASE_URL`` + ``DATABASE_BACKEND=postgres``
@@ -242,8 +243,8 @@ class TestDashboardSummaryAuditBehavior:
         e2e_user: User,
     ) -> None:
         """Seed more awaiting-review sessions than fit inline. The summary must
-        persist exactly one ``session_viewed`` per inline row (capped) and zero
-        ``patient_viewed`` rows — the blind patient-list read is gone."""
+        persist one ``session_listed`` row naming the inline rows (capped) and
+        no chart read: the list shows no note content."""
         from app.models import (  # deferred — see module docstring
             Patient,
             SessionStatus,
@@ -284,8 +285,12 @@ class TestDashboardSummaryAuditBehavior:
         assert len(body["awaiting_review"]) == _AWAITING_REVIEW_LIMIT
 
         pg_session.expire_all()
-        rows = pg_session.execute(text("SELECT action FROM practice.audit_logs")).mappings().all()
-        actions = [r["action"] for r in rows]
-        # One session_viewed per inline row — and nothing else.
-        assert actions == ["session_viewed"] * _AWAITING_REVIEW_LIMIT
-        assert "patient_viewed" not in actions
+        rows = (
+            pg_session.execute(text("SELECT action, via, changes FROM practice.audit_logs"))
+            .mappings()
+            .all()
+        )
+        # One row naming the inline rows, and nothing else.
+        assert [(r["action"], r["via"]) for r in rows] == [("session_listed", "list")]
+        assert rows[0]["changes"]["screen"] == "dashboard"
+        assert len(rows[0]["changes"]["ids"]) == _AWAITING_REVIEW_LIMIT

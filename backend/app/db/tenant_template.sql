@@ -416,6 +416,7 @@ CREATE TABLE __TENANT_SCHEMA__.audit_logs (
     changes jsonb,
     actor_type character varying(20) DEFAULT 'clinician'::character varying NOT NULL,
     actor_component character varying(64),
+    via character varying(16),
     CONSTRAINT audit_logs_user_id_not_empty CHECK (((user_id)::text <> ''::text))
 );
 
