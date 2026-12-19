@@ -14,7 +14,7 @@
  *   that does not say so.
  *
  * - Without verbal consent (a new practice's default): recording waits for the
- *   signed form. "Start session" says the form is not signed and links to the
+ *   signed form. "Start session" says none is on file yet and links to the
  *   chart, and the server refuses a start with CLIENT_SIGNED_AI_CONSENT_NEEDED,
  *   with nothing on file or a spoken yes on the chart. The last test.
  *
@@ -377,9 +377,9 @@ test("without verbal consent, recording waits for the signed form", async () => 
     ] as const) {
       await startSessionFor(page, patient)
 
-      const dialog = page.getByRole("dialog", { name: "Consent form not signed" })
+      const dialog = page.getByRole("dialog", { name: "No signed consent on file yet" })
       await expect(dialog).toContainText(
-        "Recording starts once this client signs the AI notes consent form.",
+        "Recording starts once this client's signed AI notes consent form is accepted on their chart.",
       )
       await expect(dialog.getByRole("button", { name: "Start recording and ask" })).toHaveCount(0)
       await expect(dialog.getByRole("link", { name: "Open chart" })).toHaveAttribute(
@@ -387,7 +387,7 @@ test("without verbal consent, recording waits for the signed form", async () => 
         `/dashboard/patients/${patient.id}`,
       )
       await expect(page).not.toHaveURL(new RegExp(HANDOFF_PATH))
-      await dialog.getByRole("button", { name: "Close" }).click()
+      await dialog.getByRole("button", { name: "Close", exact: true }).click()
 
       // Asking on the recording does not stand in for the form.
       const refused = await api

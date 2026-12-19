@@ -52,6 +52,20 @@ function answerOnFile(
   return record
 }
 
+function historyOnFile(
+  answers: ReadonlyArray<readonly ["consented" | "declined", "clinician" | "intake_form"]>,
+): void {
+  const history = answers.map(([decision, source], i) => ({
+    id: `entry-${i + 1}`,
+    decision,
+    effective_on: "2026-09-14",
+    source,
+    recorded_by_name: "Sam Lee",
+    recorded_at: `2026-09-14T15:0${i}:00Z`,
+  }))
+  fetchAiConsent.mockResolvedValue({ current: history.at(-1) ?? null, history })
+}
+
 beforeEach(() => {
   practiceAsks(false)
   answerOnFile(null)
@@ -385,8 +399,11 @@ describe("StartSessionButton and the client's answer about AI-assisted notes", (
 
       await clickStart()
 
-      const dialog = await screen.findByRole("dialog", { name: "Consent form not signed" })
-      expect(dialog).toHaveTextContent("Recording starts once this client signs the AI notes consent form.")
+      const dialog = await screen.findByRole("dialog", { name: "No signed consent on file yet" })
+      expect(dialog).toHaveTextContent(
+        "Recording starts once this client's signed AI notes consent form is accepted on their chart.",
+      )
+      expect(dialog).not.toHaveTextContent(/not signed/i)
       expect(within(dialog).getByRole("link", { name: "Open chart" })).toHaveAttribute(
         "href",
         "/dashboard/patients/patient-1",
@@ -404,6 +421,35 @@ describe("StartSessionButton and the client's answer about AI-assisted notes", (
 
       await waitFor(() => expect(armNoHandoffFallback).toHaveBeenCalledTimes(1))
       expect(screen.queryByRole("dialog")).toBeNull()
+    })
+
+    it("hands off when a spoken yes on the chart follows the signed form's yes", async () => {
+      practiceAsks(true, { verbal: false })
+      historyOnFile([
+        ["consented", "intake_form"],
+        ["consented", "clinician"],
+      ])
+
+      await clickStart()
+
+      await waitFor(() => expect(armNoHandoffFallback).toHaveBeenCalledTimes(1))
+      expect(screen.queryByRole("dialog")).toBeNull()
+    })
+
+    it("waits for a new signed form once a decline follows the signed one", async () => {
+      practiceAsks(true, { verbal: false })
+      historyOnFile([
+        ["consented", "intake_form"],
+        ["declined", "clinician"],
+        ["consented", "clinician"],
+      ])
+
+      await clickStart()
+
+      expect(
+        await screen.findByRole("dialog", { name: "No signed consent on file yet" }),
+      ).toBeVisible()
+      expect(armNoHandoffFallback).not.toHaveBeenCalled()
     })
 
     it("still names a decline as one", async () => {

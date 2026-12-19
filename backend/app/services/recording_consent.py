@@ -24,9 +24,10 @@ has to stop the session before it begins.
 
 A practice can require the client's signed consent form before recording.
 Unless it also takes verbal consent (``accept_verbal_ai_notes_consent``), a
-start is refused with ``CLIENT_SIGNED_AI_CONSENT_NEEDED`` until the client's
-current answer is "consented" from a signed form; a clinician's chart entry of
-a spoken answer is not a signed form.
+start is refused with ``CLIENT_SIGNED_AI_CONSENT_NEEDED`` until a signed form's
+"consented" is on the record with no decline after it; a clinician's chart
+entry of a spoken answer is not a signed form, and a later spoken yes does not
+undo a signed one.
 
 This is not the deployment's recording entitlement (``_gate_recording`` in
 ``app.routes.sessions``). That one asks whether the practice may record at all;
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
     from fastapi import Request
 
     from ..models import Patient, User
+    from ..models.client_ai_consent import AiConsentRecord
     from ..repositories.client_ai_consent import ClientAiConsentRepository
     from .audit_service import AuditService
 
@@ -83,8 +85,8 @@ class RecordingConsentGate:
         """Raise when the client's answer does not allow recording this session.
 
         ``CLIENT_DECLINED_AI_NOTES`` when the client's current answer is no.
-        Without verbal consent, ``CLIENT_SIGNED_AI_CONSENT_NEEDED`` unless the
-        current answer is a signed form's yes. With it,
+        Without verbal consent, ``CLIENT_SIGNED_AI_CONSENT_NEEDED`` unless a
+        signed form's yes stands (no decline after it). With it,
         ``CLIENT_AI_CONSENT_NEEDED`` for a *telehealth* session with no answer
         on file, unless the clinician is *asking_on_recording*.
 
@@ -98,15 +100,18 @@ class RecordingConsentGate:
         """
         if not self.asks_clients:
             return
-        current = ai_consent_record(patient.id, repo=self._consents).current
-        if not self.accepts_verbal and (current is None or current.source != "intake_form"):
+        record = ai_consent_record(patient.id, repo=self._consents)
+        current = record.current
+        if not self.accepts_verbal and not _signed_yes_stands(record):
             if current is not None and current.decision == "declined":
                 self._refuse_declined(
                     current.effective_on.isoformat(), patient, user, request, audit
                 )
             self._audit_refusal(patient, user, request, audit)
+            # Only an accepted form reaches the record, so a handed-in form
+            # may be waiting for review: say what is on file, not "unsigned".
             raise ForbiddenError(
-                "This client hasn't signed the AI notes consent form.",
+                "No signed AI notes consent form is on file for this client yet.",
                 code=CLIENT_SIGNED_AI_CONSENT_NEEDED,
             )
         if current is None:
@@ -140,6 +145,17 @@ class RecordingConsentGate:
             patient,
             changes={"recording_refused": True},
         )
+
+
+def _signed_yes_stands(record: AiConsentRecord) -> bool:
+    """Whether a signed form's yes is on the record with no decline after it."""
+    stands = False
+    for entry in record.history:
+        if entry.decision == "declined":
+            stands = False
+        elif entry.source == "intake_form":
+            stands = True
+    return stands
 
 
 def get_recording_consent_gate(

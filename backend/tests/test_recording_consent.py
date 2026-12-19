@@ -19,8 +19,8 @@ Both start paths — ``POST /api/appointments/{id}/start-session`` and
 With the practice not asking, a decline on the chart stops nothing.
 
 Everything above is a practice that also takes verbal consent. One that does
-not refuses a start with ``CLIENT_SIGNED_AI_CONSENT_NEEDED`` until the client's
-current answer is a signed form's yes (``TestSignedFormRequired``).
+not refuses a start with ``CLIENT_SIGNED_AI_CONSENT_NEEDED`` until a signed
+form's yes is on the record with no decline after it (``TestSignedFormRequired``).
 """
 
 from __future__ import annotations
@@ -562,7 +562,11 @@ def _sign_form(consents: InMemoryClientAiConsentRepository, patient_id: str, dec
 
 def _assert_form_needed(response: Any) -> None:
     assert response.status_code == 403, response.text
-    assert response.json()["error"]["code"] == CLIENT_SIGNED_AI_CONSENT_NEEDED
+    error = response.json()["error"]
+    assert error["code"] == CLIENT_SIGNED_AI_CONSENT_NEEDED
+    # A handed-in form may be waiting for review; the gate only knows none is on file.
+    assert "on file" in error["message"]
+    assert "hasn't signed" not in error["message"]
 
 
 class TestSignedFormRequired:
@@ -637,6 +641,43 @@ class TestSignedFormRequired:
 
         assert response.status_code == 201, response.text
         session_svc.schedule_session.assert_called_once()
+
+    def test_a_spoken_yes_after_the_signed_form_still_starts(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        _sign_form(consents, patient.id, "consented")
+        record_ai_consent(
+            patient.id, "consented", _DECLINED_ON, "clinician", mock_user_id, repo=consents
+        )
+        _, session_svc = _wire_start_session(patient, patient.id, mock_user_id)
+
+        assert client.post(self._URL, json={}).status_code == 201
+        session_svc.schedule_session.assert_called_once()
+
+    def test_a_decline_after_the_signed_form_needs_a_new_one(
+        self,
+        client: TestClient,
+        patient: Patient,
+        consents: InMemoryClientAiConsentRepository,
+        audit: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        _ask_clients(consents, audit, verbal=False)
+        _sign_form(consents, patient.id, "consented")
+        _decline(consents, patient.id, mock_user_id)
+        record_ai_consent(
+            patient.id, "consented", _DECLINED_ON, "clinician", mock_user_id, repo=consents
+        )
+        _, session_svc = _wire_start_session(patient, patient.id, mock_user_id)
+
+        _assert_form_needed(client.post(self._URL, json={}))
+        session_svc.schedule_session.assert_not_called()
 
     @pytest.mark.parametrize("source", ["clinician", "intake_form"])
     def test_a_decline_is_still_named_as_one(
