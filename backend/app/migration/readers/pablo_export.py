@@ -19,7 +19,7 @@ import hashlib
 import io
 import json
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -27,6 +27,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from ...models.export import SCHEMA_VERSION, PatientExportDocument
+from ..ledger import MAX_ARCHIVE_BYTES
 
 SOURCE_SYSTEM = "pablo_export"
 MANIFEST = "manifest.json"
@@ -144,6 +145,8 @@ class PabloDocument:
 class PabloExportArchive:
     root: str
     schema_version: str
+    #: The verified files the records were read from; documents are read from these.
+    files: _Files = field(compare=False, repr=False)
     clients: tuple[PabloClient, ...] = ()
     notes: tuple[PabloNote, ...] = ()
     appointments: tuple[PabloAppointment, ...] = ()
@@ -176,6 +179,7 @@ class _Files:
                 f"{label}{MANIFEST} is missing or unreadable, so this is not a Pablo export."
             ) from exc
         self.kinds: dict[str, str] = {}
+        self.size = 0
         _check_version(self.manifest.get("schema_version"), f"{label}{MANIFEST}")
         for entry in self.manifest.get("files") or []:
             path = str(entry["path"])
@@ -186,6 +190,7 @@ class _Files:
                     "The file was changed after it was exported."
                 )
             self.kinds[path] = str(entry["kind"])
+            self.size += len(data)
 
     def _raw(self, path: str) -> bytes:
         try:
@@ -225,12 +230,17 @@ def _directory(root: Path) -> Any:
     return read
 
 
-def _zip(data: bytes, label: str) -> Any:
+def _zip(data: bytes, label: str, room: int) -> tuple[Any, int]:
+    """A ZIP's reader and its unpacked size, refused before any read past ``room`` bytes."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise PabloExportError(f"{label} is not a ZIP archive.") from exc
-    return archive.read
+    # A member never inflates past its declared size, so the sum bounds every read.
+    size = sum(info.file_size for info in archive.infolist())
+    if size > room:
+        raise PabloExportError(f"{label} unpacks to more than an export may hold.")
+    return archive.read, size
 
 
 def _check_version(value: Any, where: str) -> None:
@@ -423,7 +433,8 @@ def _not_landed(document: dict[str, Any]) -> dict[str, int]:
 def _open(source: Path) -> _Files:
     if source.is_dir():
         return _Files(_directory(source), "")
-    return _Files(_zip(source.read_bytes(), source.name), "")
+    read, _ = _zip(source.read_bytes(), source.name, MAX_ARCHIVE_BYTES)
+    return _Files(read, "")
 
 
 def read_pablo_export(source: Path) -> PabloExportArchive:
@@ -432,9 +443,11 @@ def read_pablo_export(source: Path) -> PabloExportArchive:
     charts: list[_Chart] = []
     archives = [p for p, kind in files.kinds.items() if kind == "archive"]
     if archives:
+        room = MAX_ARCHIVE_BYTES - files.size
         for path in archives:
-            inner = _Files(_zip(files.read(path), path), f"{path}: ")
-            charts.append(_read_chart(inner, path))
+            read, size = _zip(files.read(path), path, room)
+            room -= size
+            charts.append(_read_chart(_Files(read, f"{path}: "), path))
     elif "patient.json" in files.kinds:
         charts.append(_read_chart(files, ""))
     elif not any(kind == "csv" for kind in files.kinds.values()):
@@ -446,6 +459,7 @@ def read_pablo_export(source: Path) -> PabloExportArchive:
     return PabloExportArchive(
         root=str(source),
         schema_version=str(files.manifest["schema_version"]),
+        files=files,
         clients=tuple(c for chart in charts for c in chart.clients),
         notes=tuple(n for chart in charts for n in chart.notes),
         appointments=tuple(a for chart in charts for a in chart.appointments),
@@ -457,12 +471,13 @@ def read_pablo_export(source: Path) -> PabloExportArchive:
     )
 
 
-def read_document(source: Path, document: PabloDocument) -> bytes:
-    """One document's bytes, checked against the digest the read recorded."""
-    files = _open(Path(source))
+def read_document(archive: PabloExportArchive, document: PabloDocument) -> bytes:
+    """One document's bytes from the files the read verified, checked against its digest."""
     if document.archive:
-        files = _Files(_zip(files.read(document.archive), document.archive), "")
-    data = files.read(document.member)
+        read, _ = _zip(archive.files.read(document.archive), document.archive, MAX_ARCHIVE_BYTES)
+        data: bytes = read(document.member)
+    else:
+        data = archive.files.read(document.member)
     if _sha256(data) != document.digest:
         raise PabloExportError(f"{document.path} changed since the archive was read.")
     return data

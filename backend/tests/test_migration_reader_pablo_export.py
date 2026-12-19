@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import zipfile
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,6 +25,7 @@ import pytest
 from backend.app.migration.ledger import LedgerEntry
 from backend.app.migration.preview import ExistingPatient, PreviewInputs, decisions_complete
 from backend.app.migration.preview_pablo import build_pablo_preview
+from backend.app.migration.readers import pablo_export
 from backend.app.migration.readers.pablo_export import (
     PabloExportArchive,
     PabloExportError,
@@ -65,6 +67,37 @@ def _write(tmp_path: Path, members: dict[str, bytes], name: str = "export.zip") 
 
 def _flip(data: bytes) -> bytes:
     return bytes([data[0] ^ 1]) + data[1:]
+
+
+def _sealed(members: dict[str, bytes]) -> dict[str, bytes]:
+    """``members`` with every listed file's size and checksum set to what it now holds."""
+
+    def reseal(manifest: dict) -> None:
+        for entry in manifest["files"]:
+            if entry["path"] in members:
+                entry["bytes"] = len(members[entry["path"]])
+                entry["sha256"] = hashlib.sha256(members[entry["path"]]).hexdigest()
+
+    return _with_manifest(members, reseal)
+
+
+def _with_chart(
+    outer: dict[str, bytes], client_id: str, edit: Callable[[dict[str, bytes]], None]
+) -> dict[str, bytes]:
+    """The practice archive with one chart's files edited, both manifests resealed."""
+    chart = _chart_path(outer, client_id)
+    inner = _members(outer[chart])
+    edit(inner)
+    return _sealed({**outer, chart: _zip(_sealed(inner))})
+
+
+def _patient_json(edit: Callable[[dict], None]) -> Callable[[dict[str, bytes]], None]:
+    def apply(inner: dict[str, bytes]) -> None:
+        document = json.loads(inner["patient.json"])
+        edit(document)
+        inner["patient.json"] = json.dumps(document).encode()
+
+    return apply
 
 
 @pytest.fixture(scope="module")
@@ -131,7 +164,7 @@ def test_a_document_reads_back_as_its_exported_bytes(archive: PabloExportArchive
     (upload,) = [d for d in archive.documents if d.kind == "document"]
     assert upload.filename == "release-of-information.pdf"
     assert upload.category == "chart"
-    data = read_document(FIXTURE, upload)
+    data = read_document(archive, upload)
     assert hashlib.sha256(data).hexdigest() == upload.digest
     assert data.startswith(b"%PDF-")
 
@@ -158,7 +191,7 @@ def test_one_charts_own_export_reads_as_one_client(tmp_path: Path, outer: dict[s
         "billing/statement.pdf",
         next(d.member for d in chart.documents if d.kind == "document"),
     }
-    assert read_document(path, chart.documents[0])
+    assert read_document(chart, chart.documents[0])
 
 
 def test_an_archive_with_no_clients_reads_as_empty(tmp_path: Path, outer: dict[str, bytes]) -> None:
@@ -298,3 +331,90 @@ def test_a_client_already_here_is_matched_or_asked_about(archive: PabloExportArc
     assert by_id[GRACE]["existing_patient_id"] is None
     assert p["questions"]["duplicates"] == [{"card_id": GRACE, "possible_duplicates": ["p-2"]}]
     assert decisions_complete(p, {}) == [f"duplicate decision for client {GRACE}"]
+
+
+def test_a_manifest_path_outside_the_unpacked_upload_is_never_read(
+    tmp_path: Path, outer: dict[str, bytes]
+) -> None:
+    secret = b"a file beside the upload, not in it"
+    (tmp_path / "x").write_bytes(secret)
+    root = tmp_path / "upload"
+
+    def escape(manifest: dict) -> None:
+        sha = hashlib.sha256(secret).hexdigest()
+        manifest["files"].append({"path": "../x", "bytes": len(secret), "sha256": sha, "kind": "csv"})
+
+    for name, data in _with_manifest(outer, escape).items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(data)
+    with pytest.raises(PabloExportError, match=r"^\.\./x is listed but missing"):
+        read_pablo_export(root)
+
+
+def test_a_file_the_chart_manifest_does_not_list_is_refused(
+    tmp_path: Path, outer: dict[str, bytes]
+) -> None:
+    chart = _chart_path(outer, ADA)
+    inner = _members(outer[chart])
+
+    def unlist(manifest: dict) -> None:
+        manifest["files"] = [f for f in manifest["files"] if f["path"] != "schema.json"]
+
+    rebuilt = _zip(_with_manifest(inner, unlist))
+    with pytest.raises(PabloExportError, match=f"^{chart}: schema.json is not listed"):
+        read_pablo_export(_write(tmp_path, _sealed({**outer, chart: rebuilt})))
+
+
+def test_a_chart_written_in_a_newer_version_is_refused(
+    tmp_path: Path, outer: dict[str, bytes]
+) -> None:
+    def newer(document: dict) -> None:
+        document["schema_version"] = "1.5"
+
+    edited = _with_chart(outer, ADA, _patient_json(newer))
+    with pytest.raises(PabloExportError, match=r"written in version 1\.5, newer than"):
+        read_pablo_export(_write(tmp_path, edited))
+
+
+def test_a_chart_that_breaks_its_schema_is_refused(tmp_path: Path, outer: dict[str, bytes]) -> None:
+    def broken(document: dict) -> None:
+        document["patient"]["first_name"] = 123
+
+    edited = _with_chart(outer, ADA, _patient_json(broken))
+    with pytest.raises(PabloExportError, match="patient.json does not follow its schema"):
+        read_pablo_export(_write(tmp_path, edited))
+
+
+def test_a_document_that_no_longer_matches_the_read_is_refused(
+    archive: PabloExportArchive,
+) -> None:
+    (upload,) = [d for d in archive.documents if d.kind == "document"]
+    with pytest.raises(PabloExportError, match="changed since the archive was read"):
+        read_document(archive, replace(upload, digest="0" * 64))
+
+
+def test_a_chart_that_unpacks_past_the_size_cap_is_refused_before_it_is_read(
+    tmp_path: Path, outer: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pablo_export, "MAX_ARCHIVE_BYTES", 1_000_000)
+
+    def pad(inner: dict[str, bytes]) -> None:
+        inner["padding.bin"] = bytes(2_000_000)
+
+    padded = _with_chart(outer, ADA, pad)
+    chart = _chart_path(outer, ADA)
+    assert len(padded[chart]) < 100_000, "a small file on disk that inflates past the cap"
+    with pytest.raises(PabloExportError, match=f"^{chart} unpacks to more than an export may hold"):
+        read_pablo_export(_write(tmp_path, padded))
+
+
+def test_an_unsigned_draft_stays_in_the_export_file(archive: PabloExportArchive) -> None:
+    draft, *signed = archive.notes
+    drafted = replace(archive, notes=(replace(draft, finalized_at=None), *signed))
+    p = build_pablo_preview(drafted, PreviewInputs())
+    record = next(r for r in p["records"] if r["source_id"] == draft.source_id)
+    assert record["landable"] is False
+    assert record["reason"] == "unsigned drafts stay in the export file"
+    behind = {c["what"]: c for c in p["cannot_land"]}
+    assert behind["unsigned_drafts"]["count"] == 1
+    assert behind["unsigned_drafts"]["reason"] == "Unsigned drafts stay in the export file (1)."

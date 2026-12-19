@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 _NOT_LANDED = {
     "intake_forms": "submitted intake forms stay in the export file",
+    "unsigned_drafts": "unsigned drafts stay in the export file",
     "unconfirmed_diagnoses": "diagnoses without a confirmed code stay in the export file",
     "upload_type": "documents that aren't PDFs or images stay in the export file",
     "charges": "the payments ledger stays in the export file",
@@ -94,7 +95,8 @@ class _Builder:
         a = self.archive
         for n in a.notes:
             when = n.session_date or n.created_at
-            self.add("note", n, n.note_type, when.date().isoformat())
+            reason = None if n.finalized_at else _NOT_LANDED["unsigned_drafts"]
+            self.add("note", n, n.note_type, when.date().isoformat(), reason=reason)
         for ap in a.appointments:
             self.add("appointment", ap, ap.appointment_type, ap.start.date().isoformat())
         for d in a.diagnoses:
@@ -151,8 +153,10 @@ class _Builder:
         out: list[dict[str, Any]] = []
         unstored = sum(1 for r in self.records if r["reason"] == _NOT_LANDED["upload_type"])
         unconfirmed = sum(1 for d in a.diagnoses if not d.confirmed)
+        drafts = sum(1 for n in a.notes if n.finalized_at is None)
         for what, count in (
             ("intake_forms", a.intake_forms),
+            ("unsigned_drafts", drafts),
             ("unconfirmed_diagnoses", unconfirmed),
             ("upload_type", unstored),
             *a.not_landed,

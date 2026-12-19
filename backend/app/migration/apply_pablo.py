@@ -9,12 +9,16 @@
   key, plus its provenance under ``__source``. A note written without a
   session lands as a standalone note the same way; a restricted note stays
   restricted. Every note is filed under the importing clinician's account
-  and keeps who wrote it and when it was signed as provenance.
+  and keeps who wrote it and when it was signed as provenance. An unsigned
+  draft stays in the export file.
 * An appointment, past or upcoming, lands on the importing clinician's
   calendar with its status, linked to its imported session. One that
   overlaps the calendar is reported and left behind.
 * A confirmed diagnosis lands on the client's problem list, as a clinician adds one.
 * An uploaded file, the statement and the superbill land as chart documents.
+
+A record changed in the source since an earlier import is reported, not
+landed again; this version does not update what an import landed.
 
 Undo is :meth:`ArchiveApplier.undo`, unchanged: everything here is in the ledger.
 """
@@ -95,7 +99,17 @@ class PabloExportApplier(ArchiveApplier):
     def _due(self, run: _PabloRun, record_type: str, source_id: str) -> str | None:
         """The patient a record lands on when it should land now; else ``None``."""
         record = self._landable(run, record_type, source_id)
-        return self._target_for(run, record) if record is not None else None
+        if record is None:
+            return None
+        if record["state"] == "changed":
+            run.report.miss(
+                record_type,
+                _key(record_type, source_id),
+                "changed in the source; not updated in this version",
+                bucket="conflict",
+            )
+            return None
+        return self._target_for(run, record)
 
     def _landed(self, run: _PabloRun, landed: Landed) -> None:
         self._ledger(run, landed)
@@ -111,7 +125,8 @@ class PabloExportApplier(ArchiveApplier):
         existing = previewed.get("existing_patient_id")
         if previewed.get("match_evidence") == "ledger" and existing:
             run.report.patients[card_id] = existing
-            run.report.counts["contact"]["unchanged"] += 1
+            bucket = "unchanged" if previewed.get("state") == "unchanged" else "changed_not_updated"
+            run.report.counts["contact"][bucket] += 1
             return
         answer = (run.decisions.get("duplicates") or {}).get(card_id) or ""
         if existing is None and previewed.get("possible_duplicates"):
@@ -183,9 +198,9 @@ class PabloExportApplier(ArchiveApplier):
 
     def _land_export_note(self, run: _PabloRun, note: PabloNote, sessions: dict[str, str]) -> None:
         patient_id = self._due(run, "note", note.source_id)
-        if patient_id is None:
+        finalized_at = note.finalized_at
+        if patient_id is None or finalized_at is None:  # the preview keeps drafts behind
             return
-        finalized_at = note.finalized_at or note.created_at
         if note.session_id and note.session_date and not note.restricted:
             session_id = self._land_session(note, patient_id, note.session_date)
             sessions[note.session_id] = session_id
@@ -318,7 +333,7 @@ class PabloExportApplier(ArchiveApplier):
         patient_id = self._due(run, "upload", document.source_id)
         if patient_id is None:
             return
-        data = read_document(self._archive_dir, document)
+        data = read_document(run.archive, document)
         stored = self._store_document(
             patient_id,
             document.filename,
