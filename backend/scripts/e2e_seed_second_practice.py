@@ -311,6 +311,18 @@ FRESH_HOLD = SeededPractice(
     email="e2e-fresh-hold@example.com",
     name="Fresh Practice Hold",
 )
+# A practice with two clinicians, for the spec about merging two records of one
+# client (frontend/e2e/specs/client-merge.spec.ts): the owner merges two of the
+# colleague's records and undoes it, and the colleague, neither owner nor admin,
+# is refused. Its own, because a merge changes who sees which record.
+FRESH_MERGE = SeededPractice(
+    id="e2e-fresh-merge",
+    schema="practice_e2e_fresh_merge",
+    email="e2e-fresh-merge@example.com",
+    name="Fresh Practice Merge",
+    emptied=("practice_admins",),
+    colleagues=("e2e-fresh-merge-colleague@example.com",),
+)
 SEEDED = (
     SECOND_PRACTICE,
     FRESH_YES,
@@ -335,6 +347,7 @@ SEEDED = (
     FRESH_REFRESH,
     FRESH_PANELS,
     FRESH_HOLD,
+    FRESH_MERGE,
 )
 
 # Kept for anything that still reads the second practice by its old names.

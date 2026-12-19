@@ -56,9 +56,18 @@ interface PatientFormProps {
   onOpenChange: (open: boolean) => void
   /** Shown in edit mode only when given: the chart passes it, the client list does not. */
   onArchive?: () => void
+  /** As onArchive; the chart passes it only when the viewer may merge this record. */
+  onMerge?: () => void
 }
 
-export function PatientForm({ mode, patient, open, onOpenChange, onArchive }: PatientFormProps) {
+export function PatientForm({
+  mode,
+  patient,
+  open,
+  onOpenChange,
+  onArchive,
+  onMerge,
+}: PatientFormProps) {
   const people = usePeopleTerm()
   const createPatient = useCreatePatient()
   const updatePatient = useUpdatePatient()
@@ -349,16 +358,25 @@ export function PatientForm({ mode, patient, open, onOpenChange, onArchive }: Pa
           </div>
 
           <DialogFooter>
-            {mode === "edit" && onArchive && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="sm:mr-auto text-red-600"
-                onClick={onArchive}
-                disabled={isSubmitting}
-              >
-                Archive {people.one}
-              </Button>
+            {mode === "edit" && (onArchive || onMerge) && (
+              <div className="flex flex-col gap-2 sm:mr-auto sm:flex-row">
+                {onArchive && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="text-red-600"
+                    onClick={onArchive}
+                    disabled={isSubmitting}
+                  >
+                    Archive {people.one}
+                  </Button>
+                )}
+                {onMerge && (
+                  <Button type="button" variant="ghost" onClick={onMerge} disabled={isSubmitting}>
+                    Merge with another record
+                  </Button>
+                )}
+              </div>
             )}
             <Button
               type="button"

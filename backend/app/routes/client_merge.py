@@ -8,7 +8,7 @@ the practice owner or an admin). Undo is the practice owner's alone.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -31,8 +31,9 @@ from ..models.audit import AuditAction, ResourceType
 from ..patients.merge import UNDO_DAYS, MergeChoices, MergeRefused, merge_clients
 from ..patients.merge_preview import preview_merge
 from ..patients.merge_undo import move_stragglers, undo_merge, undo_preview
-from ..permissions.clinician_roles import ClinicianAction, for_client
+from ..permissions.clinician_roles import ClinicianAction, for_client, roles_held
 from ..services import AuditService, get_audit_service
+from ..utcnow import utc_now
 
 router = APIRouter(tags=["patients"])
 
@@ -136,9 +137,15 @@ def get_merge_preview(
 ) -> dict[str, Any]:
     """Both records side by side, which stays, what moves, and what needs a choice."""
     _require_merge(user, patient_id, other)
+    # The same grant GET /chart-history and the card on file read through.
+    readable = roles_held(user.id, (patient_id, other)).keys()
     try:
         preview = preview_merge(
-            get_db_session(), caller_id=user.id, first_id=patient_id, second_id=other
+            get_db_session(),
+            caller_id=user.id,
+            first_id=patient_id,
+            second_id=other,
+            readable=readable,
         )
     except MergeRefused as exc:
         raise _refused(exc) from exc
@@ -247,14 +254,16 @@ def list_merges(
             "merged_at": r.merged_at,
             "state": r.state,
             "undone_at": r.undone_at,
-            "undo_until": (
-                r.merged_at + timedelta(days=UNDO_DAYS)
-                if r.state == "done" and r.undo_closed_at is None
-                else None
-            ),
+            "undo_until": _undo_until(r.merged_at, r.state, r.undo_closed_at),
         }
         for r in rows
     ]
+
+
+def _undo_until(merged_at: datetime, state: str, closed_at: datetime | None) -> datetime | None:
+    """When undo closes, or None once it has (a claim went out, it was undone, 30 days passed)."""
+    until = merged_at + timedelta(days=UNDO_DAYS)
+    return until if state == "done" and closed_at is None and until > utc_now() else None
 
 
 @router.get("/api/patient-merges/{merge_id}/undo-preview")
@@ -277,7 +286,12 @@ def get_undo_preview(
             request,
             **_audit_row(audited, {"merge_id": merge_id, "undo": True}),
         )
-    return {"merge_id": merge_id, "added_since": result.added_since, "carried": result.carried}
+    return {
+        "merge_id": merge_id,
+        "added_since": result.added_since,
+        "carried": result.carried,
+        "kept_edits": result.kept_edits,
+    }
 
 
 @router.post("/api/patient-merges/{merge_id}/undo")

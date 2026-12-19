@@ -121,6 +121,12 @@ const baseQueryKeys = {
   // Who treats a client. Outside `patients` for the same reason: reading it is audited.
   patientClinicians: (patientId: string) => ["patient-clinicians", patientId] as const,
 
+  // A chart's merges, and what merging two records would do. Both reads are audited.
+  clientMerges: (patientId: string) => ["client-merges", patientId] as const,
+  clientMergePreview: (patientId: string, otherId: string) =>
+    ["client-merge-preview", patientId, otherId] as const,
+  clientMergeUndoPreview: (mergeId: string) => ["client-merge-undo-preview", mergeId] as const,
+
   // Session query keys
   sessions: {
     all: ["sessions"] as const,

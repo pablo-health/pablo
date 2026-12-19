@@ -24,7 +24,7 @@ export function formatCardBrand(brand: string | null): string {
 }
 
 /** `Visa •••• 4242` — the whole of what is knowable about a stored card. */
-export function formatCard(card: CardOnFileResponse): string {
+export function formatCard(card: Pick<CardOnFileResponse, "brand" | "last4">): string {
   return `${formatCardBrand(card.brand)} •••• ${card.last4 ?? "????"}`
 }
 
