@@ -46,6 +46,7 @@ from app.auth.service import (
 from app.claims.clearinghouse import ClearinghouseUnavailableError, ClearinghouseValidationError
 from app.claims.eligibility import BillingIdentity, EligibilityAutoCheck, get_eligibility_auto_check
 from app.models import User
+from app.models.coverage import UpdateCoverageRequest
 from app.models.eligibility_wire import EligibilityRequest, EligibilityResponse
 from app.models.patient import Patient
 from app.repositories import (
@@ -599,6 +600,12 @@ def _put_on_file(harness: dict[str, Any], **overrides: Any) -> dict[str, Any]:
     return resp.json()
 
 
+def _as_the_dialog_saves(created: dict[str, Any]) -> dict[str, Any]:
+    """Every field of the coverage dialog, as it stands on ``created``."""
+    sent = {k: created[k] for k in UpdateCoverageRequest.model_fields if k != "payer_id"}
+    return sent | {"payer_id": created["payer"]["id"]}
+
+
 class TestAutoCheck:
     def test_saving_coverage_queues_a_check_when_on(self, harness: dict[str, Any]) -> None:
         created = _put_on_file(harness)
@@ -638,6 +645,35 @@ class TestAutoCheck:
 
         assert resp.json()["eligibility"] is None
         assert resp.json()["verified_at"] is None
+
+    def test_a_resave_with_the_same_details_keeps_the_answer_and_asks_nothing(
+        self, harness: dict[str, Any]
+    ) -> None:
+        # The dialog sends every field on save, changed or not.
+        created = _put_on_file(harness)
+        harness["client"].post(_VERIFY)
+
+        resp = harness["client"].patch(
+            f"/api/patients/{_PATIENT_ID}/coverage", json=_as_the_dialog_saves(created)
+        )
+
+        assert resp.json()["eligibility"] is not None
+        assert resp.json()["verified_at"] is not None
+        assert harness["queued"] == [(created["id"], _USER_ID, "save")]
+
+    def test_a_resave_with_a_changed_member_id_asks_again(self, harness: dict[str, Any]) -> None:
+        created = _put_on_file(harness)
+        harness["client"].post(_VERIFY)
+        edited = _as_the_dialog_saves(created) | {"member_id": "CHANGED"}
+
+        resp = harness["client"].patch(f"/api/patients/{_PATIENT_ID}/coverage", json=edited)
+
+        assert resp.json()["member_id"] == "CHANGED"
+        assert resp.json()["eligibility"] is None
+        assert harness["queued"] == [
+            (created["id"], _USER_ID, "save"),
+            (created["id"], _USER_ID, "save"),
+        ]
 
     def test_editing_only_the_copay_keeps_the_answer(self, harness: dict[str, Any]) -> None:
         # The override says what this practice collects, not who the payer is
