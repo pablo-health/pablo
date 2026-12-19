@@ -6,6 +6,7 @@ import {
   createEstimate,
   getEstimate,
   issueEstimate,
+  listDraftEstimates,
   listEstimates,
   updateEstimate,
   voidEstimate,
@@ -21,12 +22,21 @@ import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
 
 const afterWrite = ({ patientId }: { patientId: string }) => [
   queryKeys.goodFaithEstimates.byPatient(patientId),
+  queryKeys.goodFaithEstimates.drafts(),
 ]
 
 export function usePatientEstimates(patientId: string) {
   return useAuthQuery<GoodFaithEstimateList>({
     queryKey: queryKeys.goodFaithEstimates.byPatient(patientId),
     queryFn: () => listEstimates(patientId),
+  })
+}
+
+/** The dashboard's read: every draft still to issue, across the caller's clients. */
+export function useDraftEstimates() {
+  return useAuthQuery<GoodFaithEstimateList>({
+    queryKey: queryKeys.goodFaithEstimates.drafts(),
+    queryFn: () => listDraftEstimates(),
   })
 }
 

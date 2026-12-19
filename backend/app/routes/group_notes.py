@@ -34,7 +34,7 @@ from ..services import AuditService, get_audit_service
 from ..services.group_note_hooks import GroupSummary, MemberLines
 from ..services.note_service import NoteService  # noqa: TC001 — fastapi resolves it
 from ..utcnow import utc_now
-from .groups import get_group_service
+from .groups import audit_access, get_group_service
 from .notes import get_note_service
 
 if TYPE_CHECKING:
@@ -224,4 +224,7 @@ def sign_group_notes(
                 "group_session_id": str(session_id),
             },
         )
-    return _view(service.review(str(group_id), str(session_id)))
+    view = _view(service.review(str(group_id), str(session_id)))
+    access = service.release(str(group_id), str(session_id), utc_now())
+    audit_access(audit, service.user, http_request, str(group_id), access)
+    return view

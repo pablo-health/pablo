@@ -2,9 +2,11 @@
 
 """When the practice last saw a client before a date of service.
 
-"Seen" is a completed appointment, or a signed note on a session, held by any
-clinician in the practice, in the three years before the date. A note with no
-session is not a visit, so it does not count. It is read through the
+"Seen" is a completed appointment, a confirmed one whose start has passed, or a
+signed note on a session, held by any clinician in the practice, in the three
+years before the date. Nothing marks a visit completed by itself, so a confirmed
+past appointment stands in for one. A note with no session is not a visit, so
+it does not count. It is read through the
 caller's row policies, which admit every visit and session of a client the
 caller holds a grant on, so a caller with no grant reads nothing.
 """
@@ -14,7 +16,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from ..db.models import AppointmentRow, NoteRow, TherapySessionRow
 from ..scheduling_engine.models.appointment import AppointmentStatus
@@ -53,7 +55,13 @@ def last_seen_before(
     since, before = lookback_window(service_date, timezone)
     visit = select(func.max(AppointmentRow.start_at)).where(
         AppointmentRow.patient_id == patient_id,
-        AppointmentRow.status == AppointmentStatus.COMPLETED.value,
+        or_(
+            AppointmentRow.status == AppointmentStatus.COMPLETED.value,
+            and_(
+                AppointmentRow.status == AppointmentStatus.CONFIRMED.value,
+                AppointmentRow.start_at < func.now(),
+            ),
+        ),
         AppointmentRow.start_at >= since,
         AppointmentRow.start_at < before,
     )

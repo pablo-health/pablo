@@ -68,10 +68,12 @@ from ..services.export_archive import practitioner_from
 from ..services.export_billing import BillingRecordSource
 from ..services.export_clinical import ClinicalRecordSource
 from ..services.export_service import IntakeFormFiles
+from ..services.next_visit import NextVisit, get_next_visit
 from ..services.practice_billing_profile import load_billing_profile
 from ..undo_window import IncludeDeletedMode
 from ..utcnow import utc_now
 from .claims import _practice_timezone
+from .client_merge import not_found_details, refuse_restore_if_merged
 from .patient_documents import download_action_for, get_patient_documents_service
 from .patient_intake_export import get_intake_form_files
 from .patient_statements import get_practice_block
@@ -373,6 +375,9 @@ def list_patients(
             "ones, paginated. Default lists only live patients."
         ),
     ),
+    include_archived: bool = Query(
+        False, description="With a search, match archived patients too, each flagged archived"
+    ),
     user: User = Depends(require_baa_acceptance),
     repo: PatientRepository = Depends(get_patient_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -387,6 +392,8 @@ def list_patients(
     - **include_deleted**: ``recent`` lists archived (soft-deleted)
       patients instead, paginated; search does not apply. Default lists
       only live patients.
+    - **include_archived**: with a non-empty search, archived matches are
+      listed alongside live ones; ignored without a search.
 
     Returns patients sorted by last name, then first name.
     next_session_date is denormalized on the patient document.
@@ -408,10 +415,16 @@ def list_patients(
             page_size=page_size,
         )
 
-    patients, total = repo.list_by_user(user.id, search=search, page=page, page_size=page_size)
+    pairs: list[tuple[Patient, datetime | None]]
+    if include_archived and search:
+        pairs, total = repo.search_with_archived(user.id, search, page=page, page_size=page_size)
+    else:
+        live, total = repo.list_by_user(user.id, search=search, page=page, page_size=page_size)
+        pairs = [(p, None) for p in live]
+    patients = [p for p, _stamp in pairs]
 
     shown = for_clients(user, [p.id for p in patients])
-    responses = [_as_seen_by(p, shown[p.id]) for p in patients]
+    responses = [_as_seen_by(p, shown[p.id], deleted_at=stamp) for p, stamp in pairs]
     # The list payload carries clinical PHI (diagnosis) plus identifiers
     # (DOB, email, phone) for every patient returned, so reading it is a
     # per-record content read on par with the GET /api/patients/{id} detail
@@ -433,13 +446,14 @@ def list_patients(
     )
 
 
-@router.get("/{patient_id}")
+@router.get("/{patient_id}", dependencies=[Depends(get_tenant_context)])
 def get_patient(
     patient_id: str,
     request: Request,
     user: User = Depends(require_baa_acceptance),
     repo: PatientRepository = Depends(get_patient_repository),
     coverage: PatientCoverageRepository = Depends(_coverage_repo_factory),
+    next_visit: NextVisit = Depends(get_next_visit),
     audit: AuditService = Depends(get_audit_service),
 ) -> PatientResponse:
     """
@@ -448,12 +462,12 @@ def get_patient(
     - **patient_id**: The patient's unique identifier
 
     Returns the patient if found and belongs to the current user.
-    next_session_date is denormalized on the patient document.
+    next_session_date is the earliest upcoming appointment, read now.
     """
     patient = repo.get(patient_id, user.id)
 
     if not patient:
-        raise NotFoundError("Patient not found", {"patient_id": patient_id})
+        raise NotFoundError("Patient not found", not_found_details(patient_id))
 
     audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, patient)
     permissions = for_client(user, patient.id)
@@ -461,6 +475,9 @@ def get_patient(
     response.abilities = [a.value for a in permissions.abilities()]
     # The chart asks for coverage only when there is some; a 404 there is not an error.
     response.has_active_coverage = coverage.get_active(patient.id) is not None
+    # The stored date is recomputed only when a session is written, so it
+    # can name a visit that has passed and misses a calendar booking.
+    response.next_session_date = next_visit.at(patient.id, user.id)
     return response
 
 
@@ -612,6 +629,7 @@ def restore_patient(
     come back with it; ones deleted on their own earlier stay deleted, and
     session numbers are kept.
     """
+    refuse_restore_if_merged(patient_id)
     restored = repo.restore(patient_id, user.id)
     if restored is None:
         raise NotFoundError("Patient not found", {"patient_id": patient_id})

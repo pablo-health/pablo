@@ -19,6 +19,8 @@ from app.services.compliance_storage import (
     ComplianceStorageNotConfiguredError,
 )
 
+from tests.versioned_gcs_fake import VersionedGcsClient
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -78,6 +80,16 @@ class TestGcsRoot:
         uri = backend.put("tenant/lic.pdf", b"x", "application/pdf")
         assert uri == "gs://bucket/some/prefix/tenant/lic.pdf"
 
+    def test_delete_all_versions_removes_every_generation_of_the_uri(self) -> None:
+        client = VersionedGcsClient()
+        client.write("tenant/lic.pdf", 1, 2)
+        client.write("tenant/lic.pdf.old", 3)
+        backend = ComplianceStorageBackend("gs://other-root", gcs_client_factory=lambda: client)
+
+        backend.delete_all_versions("gs://compliance-bucket/tenant/lic.pdf")
+
+        assert client.generations == {"tenant/lic.pdf": [], "tenant/lic.pdf.old": [3]}
+
 
 class TestS3Root:
     def test_put_get_delete_round_trip(self) -> None:
@@ -124,6 +136,11 @@ class TestLocalRoot:
         backend.delete(uri)
         assert not (tmp_path / "tenant" / "lic.pdf").exists()
 
+    def test_delete_all_versions_removes_the_file(self, tmp_path: Path) -> None:
+        (tmp_path / "lic.pdf").write_bytes(b"pdf bytes")
+        ComplianceStorageBackend(None).delete_all_versions(f"file://{tmp_path}/lic.pdf")
+        assert not (tmp_path / "lic.pdf").exists()
+
     def test_get_stream_missing_file_raises(self, tmp_path: Path) -> None:
         backend = ComplianceStorageBackend(str(tmp_path))
         with pytest.raises(FileNotFoundError):
@@ -143,3 +160,4 @@ class TestUnknownScheme:
     def test_delete_logs_and_ignores_unknown_scheme(self) -> None:
         backend = ComplianceStorageBackend("gs://bucket")
         backend.delete("ftp://weird/uri")  # no raise
+        backend.delete_all_versions("ftp://weird/uri")  # no raise

@@ -23,11 +23,16 @@ from app.main import app
 from app.medications.repository import InMemoryMedicationRepository
 from app.medications.router import get_medication_repository, get_medication_service
 from app.medications.service import MedicationService
+from app.models import AuditAction
+from app.models.audit import AuditLogEntry  # noqa: TC002 — runtime return type
 from app.repositories import InMemoryPatientRepository  # noqa: TC002 — runtime fixture type
+from app.services import AuditService  # noqa: TC002 — runtime fixture type
 from app.utcnow import utc_now
 from fastapi.testclient import TestClient  # noqa: TC002 — runtime fixture type
 
 from tests.patient_seeds import seed_patient
+
+from .conftest import audited_entries
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -486,3 +491,79 @@ class TestPatientAccessEnforcement:
         }
         resp = restricted_client.delete(f"/api/patients/{other_patient}/medications/seed-med-3")
         assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Audit
+# ---------------------------------------------------------------------------
+
+
+def _only_entry(audit: AuditService) -> AuditLogEntry:
+    entries = audited_entries(audit)
+    assert len(entries) == 1, [e.action for e in entries]
+    return entries[0]
+
+
+class TestAudit:
+    """Each route writes one row naming the client; a refused one writes none."""
+
+    def test_create(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        med = _create_med(client_with_repo)
+        entry = _only_entry(mock_audit_service)
+        assert (entry.action, entry.resource_type) == (AuditAction.MEDICATION_ADDED, "medication")
+        assert (entry.resource_id, entry.patient_id) == (med["id"], _PATIENT_ID)
+        assert entry.changes is None
+
+    def test_list(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        resp = client_with_repo.get(f"/api/patients/{_PATIENT_ID}/medications")
+        assert resp.status_code == 200
+        entry = _only_entry(mock_audit_service)
+        assert entry.action == AuditAction.MEDICATION_LISTED
+        assert (entry.resource_id, entry.patient_id) == (_PATIENT_ID, _PATIENT_ID)
+
+    def test_update_names_fields_not_values(
+        self, client_with_repo: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        med = _create_med(client_with_repo)
+        resp = client_with_repo.patch(
+            f"/api/patients/{_PATIENT_ID}/medications/{med['id']}",
+            json={"drug_name": "Fluoxetine", "dose": "20mg"},
+        )
+        assert resp.status_code == 200, resp.text
+        entry = audited_entries(mock_audit_service)[-1]
+        assert entry.action == AuditAction.MEDICATION_UPDATED
+        assert (entry.resource_id, entry.patient_id) == (med["id"], _PATIENT_ID)
+        assert entry.changes == {"changed_fields": ["dose", "drug_name"]}
+
+    def test_delete(self, client_with_repo: TestClient, mock_audit_service: AuditService) -> None:
+        med = _create_med(client_with_repo)
+        resp = client_with_repo.delete(f"/api/patients/{_PATIENT_ID}/medications/{med['id']}")
+        assert resp.status_code == 204
+        entry = audited_entries(mock_audit_service)[-1]
+        assert entry.action == AuditAction.MEDICATION_DELETED
+        assert (entry.resource_id, entry.patient_id) == (med["id"], _PATIENT_ID)
+
+    def test_delete_names_the_records_client_not_the_urls(
+        self, client_with_repo: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        med = _create_med(client_with_repo)
+        url = f"/api/patients/{_OTHER_PATIENT_ID}/medications/{med['id']}"
+        assert client_with_repo.delete(url).status_code == 204
+        assert audited_entries(mock_audit_service)[-1].patient_id == _PATIENT_ID
+
+    def test_refused_requests_write_nothing(
+        self, client_with_repo: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        unknown = str(uuid.uuid4())
+        base = f"/api/patients/{_PATIENT_ID}/medications"
+        assert client_with_repo.get(f"/api/patients/{unknown}/medications").status_code == 404
+        assert client_with_repo.patch(f"{base}/{unknown}", json={"dose": "1mg"}).status_code == 404
+        assert client_with_repo.delete(f"{base}/{unknown}").status_code == 404
+        assert audited_entries(mock_audit_service) == []
+
+    def test_refused_create_writes_nothing(
+        self, restricted_client: TestClient, mock_audit_service: AuditService
+    ) -> None:
+        resp = restricted_client.post(f"/api/patients/{_PATIENT_ID}/medications", json=_med_body())
+        assert resp.status_code == 404
+        assert audited_entries(mock_audit_service) == []

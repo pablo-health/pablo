@@ -118,12 +118,13 @@ def test_a_failed_lookup_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 #: Every patient-facing route prefix that belongs to a module, and the module.
-#: Booking is part of appointments.
+#: Booking and group sessions are part of appointments.
 MODULE_PREFIXES: tuple[tuple[str, str], ...] = (
     ("/api/patient/intake", "intake"),
     ("/api/patient/messages", "messaging"),
     ("/api/patient/appointments", "appointments"),
     ("/api/patient/booking", "appointments"),
+    ("/api/patient/group-sessions", "appointments"),
     ("/api/patient/refills", "refills"),
 )
 

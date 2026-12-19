@@ -796,13 +796,15 @@ _VISIT_CHARGE_IN_FLIGHT = "A charge for this visit is already being processed."
 
 
 def _visit_charge_in_flight(ledger: list[PatientCharge], appointment_id: str) -> bool:
-    """Is a session charge on this visit still waiting on the processor?
+    """Is a session or copay charge on this visit still waiting on the processor?
 
-    A ``failed`` row does not count, so a decline can be retried. A stuck row
-    blocks until the processor's webhook settles it, which is the safe way round.
+    A ``failed`` row does not count, so a decline can be retried. A pending row
+    has an intent id, and blocks until the processor's webhook settles it.
     """
     return any(
-        row.kind == "session" and row.status == "pending" and row.appointment_id == appointment_id
+        row.kind in ("session", "copay")
+        and row.status == "pending"
+        and row.appointment_id == appointment_id
         for row in ledger
     )
 

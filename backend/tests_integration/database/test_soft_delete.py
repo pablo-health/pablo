@@ -467,6 +467,70 @@ class TestArchivedListing:
         assert [len(first), len(second)] == [2, 1]
         assert {p.id for p, _ in first + second} == set(ids)
 
+    def test_pages_through_same_name_live_patients_without_repeats(
+        self, pg_session: Session
+    ) -> None:
+        # Six same-name charts straddle the 25-row page edge, among 300.
+        repo = PostgresPatientRepository(pg_session)
+        names = [f"a{n:03d}" for n in range(22)] + ["doe"] * 6 + [f"z{n:03d}" for n in range(272)]
+        ids = [f"{n:08x}-0000-4000-8000-000000000000" for n in range(1, len(names) + 1)]
+        for patient_id, last_name in zip(ids, names, strict=True):
+            repo.create(
+                Patient(
+                    id=patient_id,
+                    first_name="Jane",
+                    last_name=last_name,
+                    created_at=_NOW,
+                    updated_at=_NOW,
+                ),
+                _USER_ID,
+            )
+        pg_session.commit()
+
+        seen: list[str] = []
+        for page in range(1, 13):
+            rows, _ = repo.list_by_user(_USER_ID, page=page, page_size=25)
+            seen.extend(p.id for p in rows)
+        assert sorted(seen) == sorted(ids)
+
+
+class TestSearchWithArchived:
+    def test_finds_live_and_archived_matches_on_the_callers_grants_only(
+        self, pg_session: Session
+    ) -> None:
+        repo = PostgresPatientRepository(pg_session)
+        live = _seed_patient(pg_session, "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
+        archived = _seed_patient(pg_session, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee")
+        other_user = "88888888-8888-4888-8888-888888888888"
+        for other_id in (
+            "ffffffff-ffff-4fff-8fff-ffffffffffff",
+            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        ):
+            repo.create(
+                Patient(
+                    id=other_id,
+                    first_name="Jane",
+                    last_name="Doe",
+                    created_at=_NOW,
+                    updated_at=_NOW,
+                ),
+                other_user,
+            )
+        pg_session.commit()
+        repo.delete(archived.id, _USER_ID)
+        repo.delete("ffffffff-ffff-4fff-8fff-ffffffffffff", other_user)
+        pg_session.commit()
+
+        results, total = repo.search_with_archived(_USER_ID, "doe")
+
+        assert total == 2
+        assert {p.id: stamp is not None for p, stamp in results} == {
+            live.id: False,
+            archived.id: True,
+        }
+        live_only, live_total = repo.list_by_user(_USER_ID, search="doe")
+        assert ([p.id for p in live_only], live_total) == ([live.id], 1)
+
 
 class TestPatientRestore:
     def test_restore_clears_deleted_at_and_cascades(self, pg_session: Session) -> None:

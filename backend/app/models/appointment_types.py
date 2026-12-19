@@ -9,6 +9,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from ..scheduling_engine.models.appointment_type import (
+    WhereOffered,  # noqa: TC001 — pydantic resolves it at runtime
+)
 from .validators import normalize_service_code
 
 # Past these the booking-window arithmetic overflows a datetime or the column.
@@ -38,6 +41,8 @@ class CreateAppointmentTypeRequest(BaseModel):
     horizon_unit: Literal["business", "days"] = "days"
     self_bookable: bool = False
     offerable: bool = True
+    #: Where a session of this type may be held; the engine offers it only there.
+    where_offered: WhereOffered = "either"
 
     @field_validator("cpt")
     @classmethod
@@ -62,11 +67,19 @@ class UpdateAppointmentTypeRequest(BaseModel):
     horizon_unit: Literal["business", "days"] | None = None
     self_bookable: bool | None = None
     offerable: bool | None = None
+    where_offered: WhereOffered | None = None
 
     @field_validator("cpt")
     @classmethod
     def _normalize_cpt(cls, v: str | None) -> str | None:
         return normalize_service_code(v)
+
+    @field_validator("where_offered")
+    @classmethod
+    def _where_offered_not_null(cls, v: WhereOffered | None) -> WhereOffered:
+        if v is None:
+            raise ValueError("where_offered must be in_person, video or either")
+        return v
 
 
 class AppointmentTypeResponse(BaseModel):
@@ -85,6 +98,7 @@ class AppointmentTypeResponse(BaseModel):
     horizon_unit: str = "days"
     self_bookable: bool = False
     offerable: bool = True
+    where_offered: WhereOffered = "either"
     #: Where this type was last booked, ``in_person`` or ``video``, read from
     #: the place of service it remembers; ``None`` if never. Read-only: it is
     #: learned from bookings, not set here.

@@ -15,7 +15,7 @@ import { usePatientCoverage } from "@/hooks/useCoverage"
 import { usePatientBalance } from "@/hooks/usePayments"
 import { formatBalanceLine } from "@/lib/paymentDisplay"
 import type { PatientResponse } from "@/types/patients"
-import { NUMERIC_DATE, formatDate } from "@/lib/dates"
+import { NUMERIC_DATE, formatCivilDate, formatDate } from "@/lib/dates"
 import { useSessionWords } from "@/hooks/usePeopleTerm"
 
 interface PatientSummaryProps {
@@ -163,7 +163,9 @@ export function PatientSummary({ patient, actions, children }: PatientSummaryPro
               </div>
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4" />
-                <span>DOB: {formatSummaryDate(patient.date_of_birth)}</span>
+                <span>
+                  DOB: {patient.date_of_birth ? formatCivilDate(patient.date_of_birth, NUMERIC_DATE) : "N/A"}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4" />

@@ -362,7 +362,7 @@ def _submit(
         # The batch API takes no idempotency key: the marker is committed first, so a
         # retry never sends these checks again, and no transaction is held over the call.
         _mark_sent(run, pass_row, chunk, UNCONFIRMED, len(chunk))
-        session.commit()
+        _commit(ctx)
         try:
             batch_id = deps.client.submit_eligibility_batch([c for _, c, _ in chunk], name=name)
         except ClearinghouseBatchNotAcceptedError as exc:
@@ -383,7 +383,7 @@ def _submit(
         if batch_id != UNCONFIRMED:
             _mark_sent(run, pass_row, chunk, batch_id, 0)
             pass_row.vendor_batch_ids = [*pass_row.vendor_batch_ids, batch_id]
-        session.commit()
+        _commit(ctx)
     pass_row.status = "submitted"
     pass_row.poll_attempts = 0
     pass_row.next_poll_at = now + timedelta(seconds=poll_delay_seconds(0))
@@ -650,6 +650,7 @@ def _record(
             payer_id,
             pass_row.pass_kind,
             pass_row.service_type,
+            responded=bool(response and not response.errors),
             found=bool(response and not response.errors and summary and answers_better(summary)),
             reject_codes=[e.code for e in response.errors if e.code] if response else [],
             seconds=round((now - pass_row.started_at).total_seconds()),
@@ -722,8 +723,19 @@ def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this 
     try:
         return _collect(ctx, run, delivered_as)
     finally:
-        if ctx.learned:
-            ctx.profiles.record(ctx.learned, now)
+        _record_learned(ctx)
+
+
+def _record_learned(ctx: _Ctx) -> None:
+    if ctx.learned:
+        ctx.profiles.record(ctx.learned, ctx.now)
+        ctx.learned.clear()
+
+
+def _commit(ctx: _Ctx) -> None:
+    """Commit mid-step with the payer counts of what is committed, so a retry never loses them."""
+    _record_learned(ctx)
+    ctx.session.commit()
 
 
 def _collect(
@@ -743,7 +755,7 @@ def _collect(
     pending = {c.item_id: c for c in _checks(session, pass_row.id) if c.status == "pending"}
     batch_ids = list(pass_row.vendor_batch_ids)
     # A poll can page for longer than the database lets a transaction sit idle.
-    session.commit()
+    _commit(ctx)
     polls = [deps.client.poll_eligibility_batch(batch_id) for batch_id in batch_ids]
     finished = all(poll.finished for poll in polls)
     for poll in polls:
@@ -776,7 +788,7 @@ def _collect(
         pass_row.failed_count,
     )
     if pass_row.pass_kind == _PRIMARY:
-        resolve_carveout_payers(session, deps, items)
+        resolve_carveout_payers(deps, items, lambda: _commit(ctx))
     in_pass = {c.item_id for c in _checks(session, pass_row.id)}
     count_pass_end(ctx.learned, pass_row, (items[i] for i in in_pass), ctx.card)
     session.flush()

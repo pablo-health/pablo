@@ -1140,3 +1140,84 @@ def test_close_chart_other_user_returns_404(
 
     response = client.post(f"/api/patients/{patient_id}/close-chart", json={})
     assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+def _archive(client: TestClient, first: str, last: str) -> str:
+    patient_id: str = client.post(
+        "/api/patients", json={"first_name": first, "last_name": last}
+    ).json()["id"]
+    client.request(
+        "DELETE",
+        f"/api/patients/{patient_id}",
+        json={"acknowledged_retention_obligation": True},
+    )
+    return patient_id
+
+
+def test_include_archived_search_returns_live_and_archived_matches_flagged(
+    client: TestClient, mock_audit_service: AuditService
+) -> None:
+    live = client.post("/api/patients", json={"first_name": "Ada", "last_name": "Doe"}).json()["id"]
+    archived = _archive(client, "Bea", "Doe")
+    _archive(client, "Cy", "Other")
+
+    response = client.get("/api/patients?search=doe&include_archived=true")
+
+    assert response.status_code == status.HTTP_200_OK
+    data = response.json()
+    assert data["total"] == 2
+    flags = {p["id"]: (p["archived"], p["deleted_at"] is not None) for p in data["data"]}
+    assert flags == {live: (False, False), archived: (True, True)}
+    viewed = [
+        entry.resource_id
+        for entry in audited_entries(mock_audit_service)
+        if entry.action == AuditAction.PATIENT_VIEWED.value
+    ]
+    assert sorted(viewed) == sorted([live, archived])
+
+
+def test_include_archived_is_ignored_without_a_search(client: TestClient) -> None:
+    live = client.post("/api/patients", json={"first_name": "Ada", "last_name": "Doe"}).json()["id"]
+    _archive(client, "Bea", "Doe")
+
+    for query in ("include_archived=true", "include_archived=true&search="):
+        data = client.get(f"/api/patients?{query}").json()
+        assert [(p["id"], p["archived"]) for p in data["data"]] == [(live, False)]
+        assert data["total"] == 1
+
+
+def test_search_without_include_archived_lists_live_only(client: TestClient) -> None:
+    live = client.post("/api/patients", json={"first_name": "Ada", "last_name": "Doe"}).json()["id"]
+    _archive(client, "Bea", "Doe")
+
+    data = client.get("/api/patients?search=doe").json()
+    assert [(p["id"], p["archived"]) for p in data["data"]] == [(live, False)]
+
+
+def test_include_archived_search_is_paginated(client: TestClient) -> None:
+    client.post("/api/patients", json={"first_name": "Ada", "last_name": "Doe"})
+    archived = _archive(client, "Bea", "Doe")
+
+    data = client.get("/api/patients?search=doe&include_archived=true&page=2&page_size=1").json()
+    assert data["total"] == 2
+    assert [p["id"] for p in data["data"]] == [archived]
+
+
+def test_include_archived_search_leaves_out_other_clinicians_clients(
+    client: TestClient,
+) -> None:
+    _archive(client, "Bea", "Doe")
+
+    user2 = User(
+        id="user2",
+        email="user2@example.com",
+        name="Test User 2",
+        created_at=datetime.fromisoformat("2024-01-01T00:00:00+00:00"),
+        baa_accepted_at=datetime.fromisoformat("2024-01-01T00:00:00+00:00"),
+        baa_version="2024-01-01",
+    )
+    app.dependency_overrides[get_current_user_id] = lambda: "user2"
+    app.dependency_overrides[require_baa_acceptance] = lambda: user2
+    data = client.get("/api/patients?search=doe&include_archived=true").json()
+    assert data["data"] == []
+    assert data["total"] == 0

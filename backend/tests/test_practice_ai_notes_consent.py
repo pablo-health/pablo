@@ -27,6 +27,7 @@ def _practice(**overrides: Any) -> SimpleNamespace:
         "id": "practice-1",
         "owner_email": "test@example.com",
         "ask_clients_about_ai_notes": True,
+        "accept_verbal_ai_notes_consent": False,
         "audio_retention_days": 365,
     }
     values.update(overrides)
@@ -55,12 +56,22 @@ def test_the_model_defaults_to_asking() -> None:
     assert str(column.server_default.arg) == "true"
 
 
+def test_the_model_defaults_to_the_signed_form() -> None:
+    column = PracticeRow.__table__.c.accept_verbal_ai_notes_consent
+    assert column.nullable is False
+    assert column.default is not None
+    assert column.default.arg is False
+    assert column.server_default is not None
+    assert str(column.server_default.arg) == "false"
+
+
 class TestRoutes:
     def test_reads_the_setting_and_the_retention_window(self, client: Any) -> None:
         response = _call(client, "get", _practice(audio_retention_days=90))
         assert response.status_code == 200
         assert response.json() == {
             "ask_clients_about_ai_notes": True,
+            "accept_verbal_ai_notes_consent": False,
             "audio_retention_days": 90,
             "can_change": True,
         }
@@ -83,6 +94,18 @@ class TestRoutes:
         on = _call(client, "put", practice, json={"ask_clients_about_ai_notes": True})
         assert on.json()["ask_clients_about_ai_notes"] is True
         assert practice.ask_clients_about_ai_notes is True
+
+    def test_owner_turns_verbal_consent_on_without_touching_asking(self, client: Any) -> None:
+        practice = _practice()
+        on = _call(client, "put", practice, json={"accept_verbal_ai_notes_consent": True})
+        assert on.status_code == 200
+        assert on.json()["accept_verbal_ai_notes_consent"] is True
+        assert practice.accept_verbal_ai_notes_consent is True
+        assert practice.ask_clients_about_ai_notes is True
+
+        off = _call(client, "put", practice, json={"accept_verbal_ai_notes_consent": False})
+        assert off.json()["accept_verbal_ai_notes_consent"] is False
+        assert practice.accept_verbal_ai_notes_consent is False
 
     def test_non_owner_cannot_change_it(self, client: Any) -> None:
         practice = _practice(owner_email="someone-else@example.com")

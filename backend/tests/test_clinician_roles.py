@@ -46,6 +46,7 @@ EXPECTED: dict[ClinicianAction, set[object]] = {
     A.TRANSFER: {P, OWNER},
     A.GRANT_ACCESS: {P, OWNER},
     A.CODE_VISIT: {P, CT, C, OWNER},
+    A.MERGE: {P, OWNER},
 }
 
 

@@ -37,7 +37,7 @@ One Compute Engine VM in a Google Cloud project you own. Sources:
 | Secrets | Generated once into Secret Manager; the VM reads them at each update |
 | Audit sink | A separate Archive bucket `<project>-hipaa-audit-6y` with a 2255-day retention policy, fed by two log sinks: Google's admin activity log and Pablo's audit events |
 | Buckets | Session audio, patient documents, backups, compliance reports. Uniform access, public access prevented. The compliance bucket has a 7-year retention policy |
-| Scheduled jobs | `/etc/cron.d/pablo`: a daily and a monthly audit log review, a weekly heartbeat, a quarterly attestation |
+| Scheduled jobs | `/etc/cron.d/pablo`: a daily and a monthly audit log review, a daily deletion of expired coverage list uploads, a weekly heartbeat, a quarterly attestation |
 | Logs | Container output goes to Cloud Logging under the VM. The Ops Agent is installed |
 | OS updates | `unattended-upgrades` for Debian packages. Pablo itself updates with `sudo pablo-update vX.Y.Z` |
 
@@ -242,6 +242,11 @@ What the code does today, not what is planned.
   VM (four weekly full backups and their differentials; disk snapshots are
   kept 14 days), 30 days on a local install.
 - **Audit rows** are kept 2555 days (7 years), then deleted (above).
+- **Coverage list uploads** (the file as imported, with client names, birth
+  dates and member ids) are deleted once their keep-until date has passed:
+  30 days after the import, or `COVERAGE_UPLOAD_RETENTION_DAYS`.
+  `coverage_upload_expiry` does this daily at 04:30 UTC on the VM, and
+  nightly before the backup on a local install.
 
 ## A client's right of access
 

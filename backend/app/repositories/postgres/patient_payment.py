@@ -36,11 +36,11 @@ from ..patient_payment import (
 )
 
 #: The unique partial indexes that refuse a second pending balance payment for
-#: one client and a second pending session charge on one visit. Matched on the
+#: one client and a second pending card charge on one visit. Matched on the
 #: driver's message rather than assuming every IntegrityError from this insert
 #: is one of them — a future constraint must not be reported as "in flight".
 _ONE_PENDING_PAYMENT = "ux_patient_charges_one_pending_payment"
-_ONE_PENDING_SESSION = "ux_patient_charges_one_pending_session"
+_ONE_PENDING_VISIT_CHARGE = "ux_patient_charges_one_pending_visit_charge"
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -207,7 +207,7 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
         except IntegrityError as exc:
             if _ONE_PENDING_PAYMENT in str(exc.orig):
                 raise PaymentAlreadyInFlightError(patient_id) from exc
-            if _ONE_PENDING_SESSION in str(exc.orig):
+            if _ONE_PENDING_VISIT_CHARGE in str(exc.orig):
                 raise VisitChargeInFlightError(patient_id) from exc
             raise
         return _to_charge(row)

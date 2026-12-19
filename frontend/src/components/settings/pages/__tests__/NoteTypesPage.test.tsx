@@ -57,8 +57,12 @@ vi.mock("@/components/settings/useSettingsPreferences", () => ({
   useSettingsUserStatus: () => ({ data: { is_practice_admin: isPracticeAdmin } }),
 }))
 
+const mockOpenedSession = vi.fn()
 vi.mock("@/hooks/useSessions", () => ({
   useSessionList: () => ({ data: mockSessions() }),
+  useSession: (id: string, _token?: string, options?: { enabled?: boolean }) => ({
+    data: options?.enabled ? mockOpenedSession(id) : undefined,
+  }),
 }))
 
 const COACH_SPEC: PracticeNoteTypeSpec = {
@@ -457,10 +461,14 @@ describe("NoteTypesPage try it", () => {
   it("drafts from one of the clinician's recorded sessions", async () => {
     mockSessions.mockReturnValue({
       data: [
-        { id: "s-empty", patient_name: "Lee, Ana", session_date: "2026-09-01", transcript: { format: "txt", content: "" } },
-        { id: "s-1", patient_name: "Doe, Sam", session_date: "2026-09-02", transcript: { format: "vtt", content: "WEBVTT\n\nhi" } },
+        { id: "s-empty", patient_name: "Lee, Ana", session_date: "2026-09-01", has_transcript: false },
+        { id: "s-1", patient_name: "Doe, Sam", session_date: "2026-09-02", has_transcript: true },
       ],
     })
+    // The list carries no transcript: the chosen session is opened for it.
+    mockOpenedSession.mockImplementation((id: string) =>
+      id === "s-1" ? { id: "s-1", transcript: { format: "vtt", content: "WEBVTT\n\nhi" } } : undefined,
+    )
     mockPreview.mockResolvedValue({ key: "custom.preview", version: null, sections: {} })
     const user = userEvent.setup()
     renderWithProviders(<NoteTypesPage />)
@@ -475,6 +483,7 @@ describe("NoteTypesPage try it", () => {
 
     await waitFor(() => expect(mockPreview).toHaveBeenCalledTimes(1))
     expect(mockPreview.mock.calls[0][0].transcript).toEqual({ format: "vtt", content: "WEBVTT\n\nhi" })
+    expect(new Set(mockOpenedSession.mock.calls.map(([id]) => id))).toEqual(new Set(["s-1"]))
   })
 })
 

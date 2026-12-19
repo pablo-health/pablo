@@ -61,6 +61,7 @@ from .routes import (
     admin_pentest,
     appointment_types,
     auth,
+    availability_week,
     away_periods,
     billing_export,
     billing_queue,
@@ -73,6 +74,7 @@ from .routes import (
     claims,
     claims_export,
     client_ai_consent,
+    client_merge,
     companion_devices,
     compliance,
     coverage,
@@ -385,6 +387,7 @@ app.include_router(practice_hold.router)
 app.include_router(coverage_import.router)
 app.include_router(patients.router)
 app.include_router(patient_activity.router)
+app.include_router(client_merge.router)
 app.include_router(patient_allergies.router)
 app.include_router(patient_preferences.router)
 app.include_router(patient_problems.router)
@@ -428,6 +431,7 @@ app.include_router(practice_balances.router)
 app.include_router(billing_export.router)
 app.include_router(billing_report.router)
 app.include_router(scheduling.router)
+app.include_router(availability_week.router)
 app.include_router(appointment_types.router)
 
 

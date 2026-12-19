@@ -14,6 +14,9 @@ Three routers, mounted in ``main.py``:
 Patient access is enforced by ``require_baa_acceptance`` plus the repository's
 ``has_patient_access`` check — the same two-layer pattern as notes and outcome
 measures.
+
+Every assessment route writes an audit row. The definition routes do not: they
+serve the instrument catalog, which holds nothing about a client.
 """
 
 from __future__ import annotations
@@ -21,10 +24,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from ..api_errors import BadRequestError, NotFoundError
 from ..auth.service import require_baa_acceptance
+from ..models import AuditAction, ResourceType
 from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..repositories import (
     get_diagnostic_assessment_repository,
@@ -33,6 +37,7 @@ from ..repositories import (
 from ..routes._deps import patient_not_found, require_linked_visit, visible_patient
 from ..routes.patients import get_patient_repository, get_therapy_session_repository
 from ..routes.scheduling import get_appointment_repository
+from ..services import AuditService, get_audit_service
 from .schemas import (
     CreateDiagnosticAssessmentRequest,
     DiagnosticAssessmentListResponse,
@@ -117,15 +122,26 @@ def get_prescribing_support(
 @diagnostic_assessments_router.get("/{assessment_id}", response_model=DiagnosticAssessmentResponse)
 def get_assessment(
     assessment_id: str,
+    http_request: Request,
     user: User = Depends(require_baa_acceptance),
     service: DiagnosticService = Depends(get_diagnostic_service),
+    audit: AuditService = Depends(get_audit_service),
 ) -> DiagnosticAssessmentResponse:
     try:
-        return service.get(assessment_id, user.id)
+        assessment = service.get(assessment_id, user.id)
     except DiagnosticAssessmentNotFoundError as exc:
         raise NotFoundError(
             "Diagnostic assessment not found", {"assessment_id": assessment_id}
         ) from exc
+    audit.log(
+        AuditAction.DIAGNOSTIC_ASSESSMENT_VIEWED,
+        user,
+        http_request,
+        ResourceType.DIAGNOSTIC_ASSESSMENT,
+        assessment.id,
+        patient_id=assessment.patient_id,
+    )
+    return assessment
 
 
 @diagnostic_assessments_router.delete(
@@ -134,8 +150,10 @@ def get_assessment(
 )
 def delete_assessment(
     assessment_id: str,
+    http_request: Request,
     user: User = Depends(require_baa_acceptance),
     service: DiagnosticService = Depends(get_diagnostic_service),
+    audit: AuditService = Depends(get_audit_service),
 ) -> None:
     """Soft-delete an assessment (preserves the audit row)."""
     try:
@@ -146,6 +164,14 @@ def delete_assessment(
         raise NotFoundError(
             "Diagnostic assessment not found", {"assessment_id": assessment_id}
         ) from exc
+    audit.log(
+        AuditAction.DIAGNOSTIC_ASSESSMENT_DELETED,
+        user,
+        http_request,
+        ResourceType.DIAGNOSTIC_ASSESSMENT,
+        assessment_id,
+        patient_id=assessment.patient_id,
+    )
 
 
 @patient_diagnostic_assessments_router.post(
@@ -156,10 +182,12 @@ def delete_assessment(
 def create_assessment(  # noqa: PLR0913 -- FastAPI Depends injection
     patient_id: str,
     request: CreateDiagnosticAssessmentRequest,
+    http_request: Request,
     user: User = Depends(require_baa_acceptance),
     service: DiagnosticService = Depends(get_diagnostic_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     appointments: AppointmentRepository = Depends(get_appointment_repository),
+    audit: AuditService = Depends(get_audit_service),
 ) -> DiagnosticAssessmentResponse:
     """Record a structured diagnostic determination for a patient."""
     require_linked_visit(
@@ -167,7 +195,7 @@ def create_assessment(  # noqa: PLR0913 -- FastAPI Depends injection
     )
     for_client(user, patient_id).require(ClinicianAction.CHANGE_DIAGNOSIS)
     try:
-        return service.create(patient_id, request, user.id)
+        assessment = service.create(patient_id, request, user.id)
     except DiagnosticAssessmentNotFoundError as exc:
         # Denied write to an inaccessible patient — surface as 404, not 403,
         # to avoid leaking patient existence (mirrors reads).
@@ -182,23 +210,35 @@ def create_assessment(  # noqa: PLR0913 -- FastAPI Depends injection
         raise BadRequestError(
             str(exc), {"determined_icd10": request.determined_icd10}, code="INVALID_CODE"
         ) from exc
+    audit.log(
+        AuditAction.DIAGNOSTIC_ASSESSMENT_RECORDED,
+        user,
+        http_request,
+        ResourceType.DIAGNOSTIC_ASSESSMENT,
+        assessment.id,
+        patient_id=assessment.patient_id,
+    )
+    return assessment
 
 
 @patient_diagnostic_assessments_router.get(
     "/{patient_id}/diagnostic-assessments",
     response_model=DiagnosticAssessmentListResponse,
 )
-def list_assessments(
+def list_assessments(  # noqa: PLR0913 -- FastAPI Depends injection
     patient_id: str,
+    http_request: Request,
     instrument: str | None = Query(default=None, description="Filter by definition code"),
     user: User = Depends(require_baa_acceptance),
     service: DiagnosticService = Depends(get_diagnostic_service),
     patient_repo: PatientRepository = Depends(get_patient_repository),
+    audit: AuditService = Depends(get_audit_service),
 ) -> DiagnosticAssessmentListResponse:
     """List a patient's diagnostic assessments, ordered by assessed_at ascending.
 
     404 when the caller cannot see the patient.
     """
-    visible_patient(patient_repo, patient_id, user.id, patient_not_found)
+    patient = visible_patient(patient_repo, patient_id, user.id, patient_not_found)
     rows = service.list_for_patient(patient_id, user.id, instrument=instrument)
+    audit.log_patient_action(AuditAction.DIAGNOSTIC_ASSESSMENT_LISTED, user, http_request, patient)
     return DiagnosticAssessmentListResponse(data=rows, total=len(rows))

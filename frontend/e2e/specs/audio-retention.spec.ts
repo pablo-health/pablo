@@ -48,7 +48,11 @@ test.beforeAll(async ({ browser }) => {
   practice = await signInToFreshPractice(browser, "retention")
   await practice.context.grantPermissions(["microphone"])
   const { api } = practice
-  await api.put("/api/users/me/practice/ai-notes-consent", { ask_clients_about_ai_notes: true })
+  // The script is offered only to a practice that takes a spoken answer.
+  await api.put("/api/users/me/practice/ai-notes-consent", {
+    ask_clients_about_ai_notes: true,
+    accept_verbal_ai_notes_consent: true,
+  })
   // Today, not the calendar's first-run steps, is where the script is offered.
   await api.patch("/api/users/me/preferences", { calendar_setup_complete: true })
 })

@@ -36,7 +36,7 @@ from .payer_profiles import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from sqlalchemy.orm import Session
 
@@ -221,9 +221,14 @@ def administrator_member_id(response: EligibilityResponse, name: str) -> str | N
 
 
 def resolve_carveout_payers(
-    session: Session, deps: EligibilityDeps, items: dict[str, EligibilityRefreshItemRow]
+    deps: EligibilityDeps,
+    items: dict[str, EligibilityRefreshItemRow],
+    commit: Callable[[], None],
 ) -> None:
-    """Find the administrator's payer id by name, for carve-outs the 271 gave no id for."""
+    """Find the administrator's payer id by name, for carve-outs the 271 gave no id for.
+
+    ``commit`` ends the step's transaction before the searches.
+    """
     assert deps.client is not None  # noqa: S101 — _require_can_ask ran first
     wanting = [
         (item, name)
@@ -235,7 +240,7 @@ def resolve_carveout_payers(
     names = list(dict.fromkeys(name for _, name in wanting))
     if not names:
         return
-    session.commit()
+    commit()
     found: dict[str, str | None] = {}
     for name in names:
         try:

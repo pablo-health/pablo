@@ -276,12 +276,16 @@ jobs:
         # for the next run so the suite never depends on a live pull.
         run: |
           img=postgres:16-alpine
+          # CI pulls through a registry mirror for availability, then tags
+          # the image with the name testcontainers asks for.
+          mirror=mirror.gcr.io/library/postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
           tar="$HOME/.cache/tc-images/postgres-16-alpine.tar"
           if [ -f "$tar" ]; then
             docker load -i "$tar"
           else
             mkdir -p "$(dirname "$tar")"
-            for i in 1 2 3; do docker pull "$img" && break || sleep 5; done
+            for i in 1 2 3; do docker pull "$mirror" && break || sleep 5; done
+            docker tag "$mirror" "$img"
             docker save "$img" -o "$tar"
           fi
 
@@ -372,12 +376,16 @@ jobs:
         # Docker Hub pull on a cache hit.
         run: |
           img=postgres:16-alpine
+          # CI pulls through a registry mirror for availability, then tags
+          # the image with the name testcontainers asks for.
+          mirror=mirror.gcr.io/library/postgres:16-alpine@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
           tar="$HOME/.cache/tc-images/postgres-16-alpine.tar"
           if [ -f "$tar" ]; then
             docker load -i "$tar"
           else
             mkdir -p "$(dirname "$tar")"
-            for i in 1 2 3; do docker pull "$img" && break || sleep 5; done
+            for i in 1 2 3; do docker pull "$mirror" && break || sleep 5; done
+            docker tag "$mirror" "$img"
             docker save "$img" -o "$tar"
           fi
 

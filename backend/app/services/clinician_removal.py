@@ -20,16 +20,23 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select, update
 
-from ..api_errors import BadRequestError, ForbiddenError, NotFoundError, UnprocessableEntityError
+from ..api_errors import (
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UnprocessableEntityError,
+)
 from ..db import read_once_as
 from ..db.models import PatientClinicianRow, PatientRow
 from ..db.platform_models import BookingLinkRow, PracticeMemberRow
 from ..db.practice_owner import is_owner, is_owner_or_admin
+from ..groups.repository import GroupRepository
 from ..models.enums import ClinicianRole
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.allowlist import PostgresAllowlistRepository
-from ..repositories.postgres.patient_clinicians import as_clinician, grant
+from ..repositories.postgres.patient_clinicians import acting_as, grant
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -37,6 +44,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from ..db.platform_models import PracticeRow
+    from ..groups.service import Access, GroupService
     from ..models import User
     from ..repositories import PracticeAdminRepository, UserRepository
 
@@ -57,6 +65,66 @@ class Leaver:
     user: User
     email: str
     is_admin: bool
+
+
+@dataclass(frozen=True)
+class LedGroup:
+    group_id: str
+    name: str
+    #: Nobody leads it with the leaver, so it needs a new leader.
+    alone: bool
+
+
+def led_groups(session: Session, schema: str, leaver_id: str) -> list[LedGroup]:
+    """The active groups *leaver_id* leads. An ended group keeps its leaders as its record.
+
+    A leader no longer in the practice leads nothing, so counts for nobody here.
+    """
+    repo = GroupRepository(session)
+    in_practice = set(practice_clinicians(session, schema))
+    return [
+        LedGroup(group.id, group.name, set(repo.leaders(group.id)) & in_practice == {leaver_id})
+        for group in repo.list_groups(leaver_id)
+        if group.status == "active"
+    ]
+
+
+def check_group_leaders(
+    groups: list[LedGroup], replacements: dict[str, str], allowed: list[str]
+) -> None:
+    """Refuse a removal that leaves a group nobody leads, or names a leader who can't lead it."""
+    alone = [group for group in groups if group.alone]
+    if set(replacements) - {group.group_id for group in alone}:
+        raise UnprocessableEntityError(
+            "One of those groups isn't one this clinician leads alone", code="NOT_THEIR_GROUP"
+        )
+    if set(replacements.values()) - set(allowed):
+        raise UnprocessableEntityError(
+            "A group can only go to another clinician in this practice", code="NOT_A_CLINICIAN"
+        )
+    missing = [group for group in alone if group.group_id not in replacements]
+    if missing:
+        raise BadRequestError(
+            "Choose who leads " + ", ".join(group.name for group in missing),
+            {"groups": [{"group_id": group.group_id, "name": group.name} for group in missing]},
+            code="GROUP_WITHOUT_LEADER",
+        )
+
+
+def hand_over_groups(
+    groups: GroupService,
+    led: list[LedGroup],
+    leaver_id: str,
+    replacements: dict[str, str],
+    now: datetime,
+) -> dict[str, Access]:
+    """Take the leaver off each group they lead; returns the access each change gave."""
+    return {
+        group.group_id: groups.replace_leader(
+            group.group_id, leaver_id, replacements.get(group.group_id), now
+        )
+        for group in led
+    }
 
 
 def primary_charts(session: Session, clinician_id: str) -> list[PrimaryChart]:
@@ -179,16 +247,30 @@ def remove(
     Returns the clients whose grants were ended. Runs in one savepoint.
     """
     leaver_id = leaver.user.id
+    # Read in the UPDATE's own snapshot, so it sees the chart while the leaver's grant still holds.
+    chart_live = (
+        select(PatientRow.deleted_at.is_(None))
+        .where(PatientRow.id == PatientClinicianRow.patient_id)
+        .scalar_subquery()
+    )
     with session.begin_nested():
         # The leaver's primary rows leave the one-live-primary index before the receivers enter it.
-        ended = as_clinician(
-            session,
-            leaver_id,
-            update(PatientClinicianRow)
-            .where(PatientClinicianRow.user_id == leaver_id, grant_in_force())
-            .values(expires_at=now)
-            .returning(PatientClinicianRow.patient_id),
-        )
+        with acting_as(session, leaver_id):
+            ended = session.execute(
+                update(PatientClinicianRow)
+                .where(PatientClinicianRow.user_id == leaver_id, grant_in_force())
+                .values(expires_at=now)
+                .returning(PatientClinicianRow.patient_id, PatientClinicianRow.role, chart_live)
+            ).all()
+        if any(
+            role == ClinicianRole.PRIMARY.value and live and str(patient_id) not in plan
+            for patient_id, role, live in ended
+        ):
+            # A chart made for the leaver after the plan was read would be left with no primary.
+            raise ConflictError(
+                "This clinician's clients changed. Check who takes each one and try again",
+                code="CLIENTS_CHANGED",
+            )
         by_receiver: dict[str, list[str]] = {}
         for patient_id, receiver in plan.items():
             by_receiver.setdefault(receiver, []).append(patient_id)

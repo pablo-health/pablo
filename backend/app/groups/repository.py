@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from ..db import read_once_as
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from .schedule import Meeting
 
 LIVE = ("active", "waitlisted")
+ATTENDED = ("present", "late")
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,22 @@ class Mark:
     patient_id: str
     start_at: datetime
     status: str
+
+
+@dataclass(frozen=True)
+class MemberMark:
+    session_id: str
+    start_at: datetime
+    end_at: datetime
+    status: str
+
+
+@dataclass(frozen=True)
+class Came:
+    session_id: str
+    patient_id: str
+    name: str
+    signed: bool
 
 
 @dataclass(frozen=True)
@@ -108,7 +125,7 @@ class GroupRepository:
         self.session.flush()
 
     def other_groups_with(self, leader_id: str, patient_id: str, group_id: str) -> list[str]:
-        """Other live groups *leader_id* leads where the client is a live member."""
+        """Other live groups *leader_id* leads where the client is a live member, by id."""
         statement = (
             select(GroupMembershipRow.group_id)
             .join(GroupRow, GroupRow.id == GroupMembershipRow.group_id)
@@ -123,7 +140,26 @@ class GroupRepository:
         rows = read_once_as(
             self.session, principal="app.current_user_id", value=leader_id, statement=statement
         )
-        return [str(row[0]) for row in rows]
+        return sorted(str(row[0]) for row in rows)
+
+    def other_groups_came_to(self, leader_id: str, patient_id: str, group_id: str) -> list[str]:
+        """Other groups *leader_id* leads, ended or not, with a meeting the client came to."""
+        statement = (
+            select(GroupSessionRow.group_id)
+            .join(GroupAttendanceRow, GroupAttendanceRow.group_session_id == GroupSessionRow.id)
+            .where(
+                GroupAttendanceRow.patient_id == patient_id,
+                GroupAttendanceRow.status.in_(ATTENDED),
+                GroupSessionRow.status != "cancelled",
+                GroupSessionRow.group_id != group_id,
+                GroupSessionRow.group_id.in_(self._led_by(leader_id)),
+            )
+            .distinct()
+        )
+        rows = read_once_as(
+            self.session, principal="app.current_user_id", value=leader_id, statement=statement
+        )
+        return sorted(str(row[0]) for row in rows)
 
     def members(self, group_id: str, leader_ids: Iterable[str]) -> list[Member]:
         """The group's live members, as its leaders see them: active by join, then the waitlist."""
@@ -202,7 +238,8 @@ class GroupRepository:
             )
 
     def drop_unstarted(self, group_id: str, leader_ids: Iterable[str], now: datetime) -> None:
-        """Delete meetings not yet started that hold nothing: no mark, note or summary."""
+        """Delete meetings not yet started that hold nothing but excuses: no other mark, note
+        or summary. An excuse goes with its meeting, so a moved time can be excused again."""
         ids = (
             self.session.execute(
                 select(GroupSessionRow.id).where(
@@ -221,14 +258,16 @@ class GroupRepository:
         if not ids:
             return
         leaders = list(leader_ids)
-        used = {
-            str(row[0])
-            for table in (GroupAttendanceRow, TherapySessionRow)
-            for row in self._read_as(
-                leaders,
-                select(table.group_session_id).where(table.group_session_id.in_(ids)),
-            )
-        }
+        holding = (
+            select(GroupAttendanceRow.group_session_id).where(
+                GroupAttendanceRow.group_session_id.in_(ids),
+                GroupAttendanceRow.status != "excused",
+            ),
+            select(TherapySessionRow.group_session_id).where(
+                TherapySessionRow.group_session_id.in_(ids)
+            ),
+        )
+        used = {str(row[0]) for statement in holding for row in self._read_as(leaders, statement)}
         unused = [i for i in ids if str(i) not in used]
         if unused:
             self.session.execute(delete(GroupSessionRow).where(GroupSessionRow.id.in_(unused)))
@@ -303,6 +342,37 @@ class GroupRepository:
         ).scalars()
         return set(rows)
 
+    def came(self, group_id: str, leader_ids: Iterable[str]) -> list[Came]:
+        """Who came to each meeting not cancelled, and whether their note is signed."""
+        signed = exists().where(
+            TherapySessionRow.group_session_id == GroupAttendanceRow.group_session_id,
+            TherapySessionRow.patient_id == GroupAttendanceRow.patient_id,
+        )
+        statement = (
+            select(
+                GroupAttendanceRow.group_session_id,
+                GroupAttendanceRow.patient_id,
+                PatientRow.preferred_name,
+                PatientRow.first_name,
+                PatientRow.last_name,
+                signed,
+            )
+            .join(GroupSessionRow, GroupSessionRow.id == GroupAttendanceRow.group_session_id)
+            .join(PatientRow, PatientRow.id == GroupAttendanceRow.patient_id)
+            .where(
+                GroupSessionRow.group_id == group_id,
+                GroupSessionRow.status != "cancelled",
+                GroupAttendanceRow.status.in_(ATTENDED),
+            )
+        )
+        found = {
+            (str(row[0]), str(row[1])): Came(
+                str(row[0]), str(row[1]), f"{row[2] or row[3]} {row[4]}", row[5]
+            )
+            for row in self._read_as(leader_ids, statement)
+        }
+        return list(found.values())
+
     def marks(self, session_ids: Sequence[str], leader_ids: Iterable[str]) -> list[Mark]:
         """Attendance on these sessions, as the leaders see it, oldest first."""
         if not session_ids:
@@ -322,6 +392,42 @@ class GroupRepository:
             for row in self._read_as(leader_ids, statement)
         }
         return sorted(found.values(), key=lambda m: m.start_at)
+
+    def member_marks(
+        self, group_id: str, patient_id: str, leader_ids: Iterable[str]
+    ) -> list[MemberMark]:
+        """One client's marks in one group, as the leaders see them, oldest first."""
+        statement = (
+            select(
+                GroupSessionRow.id,
+                GroupSessionRow.start_at,
+                GroupSessionRow.end_at,
+                GroupAttendanceRow.status,
+            )
+            .join(GroupSessionRow, GroupSessionRow.id == GroupAttendanceRow.group_session_id)
+            .where(
+                GroupSessionRow.group_id == group_id,
+                GroupAttendanceRow.patient_id == patient_id,
+            )
+        )
+        found = {
+            str(row[0]): MemberMark(str(row[0]), row[1], row[2], row[3])
+            for row in self._read_as(leader_ids, statement)
+        }
+        return sorted(found.values(), key=lambda m: m.start_at)
+
+    def meetings_as(
+        self, group_id: str, leader_ids: Iterable[str], start: datetime, end: datetime
+    ) -> dict[datetime, tuple[str, str]]:
+        """Meetings written for ``[start, end)`` by start, as (id, status), read as the leaders."""
+        statement = select(
+            GroupSessionRow.start_at, GroupSessionRow.id, GroupSessionRow.status
+        ).where(
+            GroupSessionRow.group_id == group_id,
+            GroupSessionRow.end_at > start,
+            GroupSessionRow.start_at < end,
+        )
+        return {row[0]: (str(row[1]), row[2]) for row in self._read_as(leader_ids, statement)}
 
     def _read_as(self, leader_ids: Iterable[str], statement: Executable) -> list[Row[Any]]:
         rows: list[Row[Any]] = []

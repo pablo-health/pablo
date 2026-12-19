@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from .client_merge import MoveArm
     from .owner import OwnerScope
 
 
@@ -28,3 +29,5 @@ class Registries:
     patient_readable: Mapping[str, str]
     #: Tables the patient principal may also write -> the same column.
     patient_writable: Mapping[str, str]
+    #: Client-keyed tables a merge moves rows in -> what its move arm needs.
+    client_merge: Mapping[str, MoveArm]

@@ -160,6 +160,16 @@ class PatientRepository(ABC):
         pass
 
     @abstractmethod
+    def search_with_archived(
+        self, user_id: str, search: str, *, page: int = 1, page_size: int = 20
+    ) -> tuple[list[tuple[Patient, datetime | None]], int]:
+        """``list_by_user``'s name search, archived patients included.
+
+        Returns ``(patient, deleted_at)`` pairs; ``deleted_at`` is ``None``
+        for a live patient. Same grants, order and paging as ``list_by_user``.
+        """
+
+    @abstractmethod
     def practice_directory(self) -> list[PracticeClient]:
         """Every live chart in the practice, whoever holds a grant on it.
 
@@ -386,6 +396,22 @@ class InMemoryPatientRepository(PatientRepository):
         total = len(patients)
         offset = (page - 1) * page_size
         return patients[offset : offset + page_size], total
+
+    def search_with_archived(
+        self, user_id: str, search: str, *, page: int = 1, page_size: int = 20
+    ) -> tuple[list[tuple[Patient, datetime | None]], int]:
+        """Name matches among live and archived patients, with their ``deleted_at``."""
+        needle = search.lower()
+        rows = [
+            (p, self._deleted_at.get(p.id))
+            for p in self._patients.values()
+            if p.status != "pending"
+            and self._can_access(p.id, user_id)
+            and (needle in p.first_name_lower or needle in p.last_name_lower)
+        ]
+        rows.sort(key=lambda pair: (pair[0].last_name_lower, pair[0].first_name_lower))
+        start = (page - 1) * page_size
+        return rows[start : start + page_size], len(rows)
 
     def practice_directory(self) -> list[PracticeClient]:
         return [

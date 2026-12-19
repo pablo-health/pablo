@@ -63,6 +63,17 @@ describe("loginRedirectAfterLogout", () => {
     )
   })
 
+  it("forwards the passkey-removed reason", () => {
+    const response = loginRedirectAfterLogout(
+      logoutRequest("?reason=passkey_removed"),
+      EXPIRED_COOKIES
+    )
+
+    expect(response.headers.get("location")).toBe(
+      "https://example.test/login?reason=passkey_removed"
+    )
+  })
+
   it("drops any other query", () => {
     const response = loginRedirectAfterLogout(
       logoutRequest("?reason=evil&returnTo=%2Fdashboard"),

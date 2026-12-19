@@ -11,7 +11,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { SessionsTable } from "../SessionsTable"
 import * as sessionsApi from "@/lib/api/sessions"
-import { createMockNote, createMockSession } from "@/test/factories"
+import { createMockNote, createMockSession, listItemOf } from "@/test/factories"
 
 vi.mock("@/lib/api/sessions")
 vi.mock("@/lib/config", () => ({
@@ -98,7 +98,7 @@ describe("SessionsTable", () => {
       })
 
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -134,7 +134,7 @@ describe("SessionsTable", () => {
   describe("Table Display", () => {
     it("renders table with sessions", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -155,7 +155,7 @@ describe("SessionsTable", () => {
 
     it("displays patient name correctly", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -170,7 +170,7 @@ describe("SessionsTable", () => {
 
     it("displays formatted date correctly", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -185,7 +185,7 @@ describe("SessionsTable", () => {
 
     it("displays session number", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -200,7 +200,7 @@ describe("SessionsTable", () => {
 
     it("renders SessionStatusBadge for each session", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -220,7 +220,7 @@ describe("SessionsTable", () => {
       }
 
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [ratedSession],
+        data: [ratedSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -236,7 +236,7 @@ describe("SessionsTable", () => {
 
     it("shows 'Not rated' when no quality rating", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -258,7 +258,7 @@ describe("SessionsTable", () => {
       }
 
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession, session2],
+        data: [mockSession, session2].map(listItemOf),
         total: 2,
         page: 1,
         page_size: 50,
@@ -276,7 +276,7 @@ describe("SessionsTable", () => {
   describe("Navigation", () => {
     it("navigates to session detail on row click", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -298,7 +298,7 @@ describe("SessionsTable", () => {
 
     it("navigates on Enter key press", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -320,7 +320,7 @@ describe("SessionsTable", () => {
 
     it("navigates on Space key press", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -344,7 +344,7 @@ describe("SessionsTable", () => {
   describe("Accessibility", () => {
     it("has accessible row labels", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,
@@ -361,7 +361,7 @@ describe("SessionsTable", () => {
 
     it("has keyboard navigation support", async () => {
       vi.mocked(sessionsApi.listSessions).mockResolvedValue({
-        data: [mockSession],
+        data: [mockSession].map(listItemOf),
         total: 1,
         page: 1,
         page_size: 50,

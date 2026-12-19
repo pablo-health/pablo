@@ -41,9 +41,9 @@ const RESCHEDULE_OPTIONS = [
   { value: "48", label: "2 days before" },
 ]
 
-/** Defaults a brand-new appointment type is created with — a standard session. */
+/** Defaults a brand-new service is created with: a standard session. */
 const NEW_TYPE_DEFAULTS = {
-  name: "New type",
+  name: "New service",
   duration_minutes: 50,
   audience: "existing" as const,
   horizon: 10,
@@ -51,14 +51,14 @@ const NEW_TYPE_DEFAULTS = {
 }
 
 /** Names are unique per clinician; the server answers a collision with 409. */
-const NAME_TAKEN = "An appointment type with that name already exists."
+const NAME_TAKEN = "A service with that name already exists."
 const SAVE_FAILED = "Couldn't save that change. Please try again."
 
 function saveErrorMessage(err: unknown): string {
   return err instanceof ApiError && err.status === 409 ? NAME_TAKEN : SAVE_FAILED
 }
 
-/** "New type", or "New type 2", 3, ... so a second click does not collide. */
+/** "New service", or "New service 2", 3, ... so a second click does not collide. */
 function unusedNewTypeName(types: AppointmentTypeResponse[]): string {
   const taken = new Set(types.map((t) => t.name))
   let name = NEW_TYPE_DEFAULTS.name
@@ -67,7 +67,7 @@ function unusedNewTypeName(types: AppointmentTypeResponse[]): string {
 }
 
 /**
- * The practice's appointment types, in Settings > Scheduling and in the
+ * The practice's services (appointment types), in Settings > Services and in the
  * billing setup wizard.
  *
  * `purpose` decides what each row shows, because the two places ask
@@ -138,8 +138,8 @@ export function AppointmentTypesCard({
   return (
     <>
       <SettingsCard
-        title="Appointment types"
-        description={typesData?.migrated ? `Consultation and Intake were added for new ${people.many}; your existing types are unchanged.` : undefined}
+        title="Services"
+        description={typesData?.migrated ? `Consultation and Intake were added for new ${people.many}; your existing services are unchanged.` : undefined}
         flush
       >
         <div className="px-[22px] pt-1.5 pb-5">
@@ -166,7 +166,7 @@ export function AppointmentTypesCard({
           <div className="mt-2 flex items-center justify-between gap-3">
             <Button type="button" size="sm" onClick={handleAdd} disabled={createType.isPending}>
               <Plus className="h-4 w-4" />
-              Add a type
+              Add a service
             </Button>
             {forScheduling && (
               <button
@@ -174,7 +174,7 @@ export function AppointmentTypesCard({
                 onClick={() => setDefaultsOpen(!defaultsOpen)}
                 className="inline-flex items-center gap-1 border-0 bg-transparent text-[13px] font-semibold text-muted-foreground"
               >
-                Defaults for all types
+                Defaults for all services
                 {defaultsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               </button>
             )}
@@ -191,7 +191,7 @@ export function AppointmentTypesCard({
             <SettingsRow
               nested
               label="How much warning before any new booking"
-              description="A type can ask for more in its own details."
+              description="A service can ask for more in its own details."
             >
               <BookingWindowAmount
                 label="Default notice"
@@ -257,9 +257,8 @@ export function AppointmentTypesCard({
           <DialogHeader>
             <DialogTitle>Delete {deleteTarget?.name}?</DialogTitle>
             <DialogDescription>
-              Appointments already booked as this type keep their existing time and label. New ones can no
-              longer be offered or booked as it, including from any public booking page or draft that used
-              it.
+              Appointments already booked as this service keep their time and label. New ones can no longer be
+              offered or booked as it.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -267,7 +266,7 @@ export function AppointmentTypesCard({
               Cancel
             </Button>
             <Button type="button" variant="destructive" onClick={handleConfirmDelete} disabled={deleteType.isPending}>
-              Delete type
+              Delete service
             </Button>
           </DialogFooter>
         </DialogContent>

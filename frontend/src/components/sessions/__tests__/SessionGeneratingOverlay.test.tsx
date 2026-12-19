@@ -15,7 +15,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { SessionGeneratingOverlay } from "../SessionGeneratingOverlay"
 import * as sessionsApi from "@/lib/api/sessions"
 import * as sessionsHooks from "@/hooks/useSessions"
-import { createMockSession } from "@/test/factories"
+import { createMockSession, listItemOf } from "@/test/factories"
 
 vi.mock("@/lib/api/sessions")
 vi.mock("@/lib/config", () => ({
@@ -66,7 +66,7 @@ const failedSession = createMockSession({
 })
 
 const processingListResponse = {
-  data: [processingSession],
+  data: [processingSession].map(listItemOf),
   total: 1,
   page: 1,
   page_size: 50,

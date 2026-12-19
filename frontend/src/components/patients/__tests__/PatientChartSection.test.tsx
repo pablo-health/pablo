@@ -69,6 +69,9 @@ vi.mock("@/components/payments/EstimateSection", () => ({
     <p data-testid="EstimateSection">{selfPay ? "self-pay" : "insurance"}</p>
   ),
 }))
+vi.mock("@/components/payments/PaysWithoutInsurance", () => ({
+  PaysWithoutInsurance: () => <p data-testid="PaysWithoutInsurance" />,
+}))
 vi.mock("@/components/homework/HomeworkTab", () => ({
   HomeworkTab: () => <p data-testid="HomeworkTab" />,
 }))
@@ -366,6 +369,7 @@ describe("PatientChartSection", () => {
       ]),
     )
     expect(within(panel).queryByText("Charges")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("PaysWithoutInsurance")).not.toBeInTheDocument()
     expect(paymentsApi.fetchPatientBalance).not.toHaveBeenCalled()
     expect(paymentsApi.listCharges).not.toHaveBeenCalled()
   })
@@ -391,6 +395,21 @@ describe("PatientChartSection", () => {
         "billing-payments",
         "billing-estimate",
       ])
+    })
+
+    it("carries the pays-without-insurance control beside coverage", async () => {
+      await sectionsOnBilling()
+      const insurance = screen.getByRole("region", { name: "Insurance" })
+      expect(within(insurance).getByTestId("PaysWithoutInsurance")).toBeInTheDocument()
+      expect(screen.getAllByTestId("PaysWithoutInsurance")).toHaveLength(1)
+    })
+
+    it("puts the control under the rate when the Insurance section is left out", async () => {
+      claimsWork.shows = false
+      await sectionsOnBilling()
+      const rate = screen.getByRole("region", { name: "Rate" })
+      expect(within(rate).getByTestId("PaysWithoutInsurance")).toBeInTheDocument()
+      expect(screen.getAllByTestId("PaysWithoutInsurance")).toHaveLength(1)
     })
 
     it("stays for a practice that files no claims, as before", async () => {

@@ -3,7 +3,8 @@
 """A practice hold against real PostgreSQL.
 
 Placing and releasing (from the routes and from the CLI) with their audit
-rows; at most one active hold; the request gate on a held practice's members
+rows; that only a platform operator with a hardware key reaches the operator
+routes; at most one active hold; the request gate on a held practice's members
 and nobody else's; and the portal, booking link and website doors closed while
 it lasts. The message switch and the gate's refusal shape are unit-tested in
 ``tests/test_practice_hold.py``.
@@ -22,11 +23,17 @@ from unittest.mock import patch
 
 import pytest
 from app.api_errors import register_exception_handlers
-from app.auth.service import get_current_user_no_mfa, require_admin_hardware_key
+from app.auth.providers import VerifiedIdentity
+from app.auth.service import (
+    get_current_user,
+    get_current_user_no_mfa,
+    require_admin_hardware_key,
+)
 from app.db import create_standalone_session
 from app.db.middleware import DatabaseSessionMiddleware
 from app.db.platform_models import (
     BookingLinkRow,
+    EmailTenantMappingRow,
     PlatformUserRow,
     PracticeDomainRow,
     PracticePortalSettingsRow,
@@ -52,10 +59,13 @@ from app.practice_hold_verification import (
 )
 from app.repositories.postgres.booking_link import PostgresBookingLinkRepository
 from app.repositories.postgres.platform_audit import PostgresPlatformAuditRepository
+from app.repositories.practice_admin import InMemoryPracticeAdminRepository
 from app.routes import practice_hold as practice_hold_routes
+from app.routes.users import require_practice_admin
 from app.services.platform_audit_service import PlatformAuditService
+from app.settings import get_settings
 from app.sites.hosts import resolve_site_host
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -435,6 +445,160 @@ class TestGate:
             gated.post(f"/api/admin/practices/{practice}/hold", json={"reason": "r"}).status_code
             == 409
         )
+
+
+#: Who asks, by the ``x-caller`` header. Only ``hardware_admin`` is a platform
+#: operator who signed in with a hardware key; ``owner`` and ``practice_admin``
+#: really are the owner and an admin of the practice they ask about.
+_CALLERS = ("clinician", "owner", "practice_admin", "platform_admin_no_hardware_key")
+_OPERATOR_ROUTES = (
+    ("get", "/api/admin/practices/{p}/hold", None),
+    ("post", "/api/admin/practices/{p}/hold", {"reason": "r", "self_service": True}),
+    ("post", "/api/admin/practices/{p}/hold/release", {"reason": "r"}),
+)
+
+
+@dataclass
+class _OperatorGate:
+    client: TestClient
+    practice: str
+    users: dict[str, User]
+
+
+@pytest.fixture
+def operator_gate() -> Iterator[_OperatorGate]:
+    """The hold routes behind their real admin gate, in a production deployment.
+
+    Only the signed-in account is stood in, chosen by ``x-caller``. Practice
+    admin grants live in a practice schema this test practice does not have,
+    so that one lookup reads an in-memory grant.
+    """
+    practice = _practice()
+    with create_standalone_session() as session:
+        owner_email = session.get(PracticeRow, practice).owner_email
+    suffix = uuid.uuid4().hex[:8]
+    emails = {
+        "clinician": f"clinician-{suffix}@example.test",
+        "owner": owner_email,
+        "practice_admin": f"admin-{suffix}@example.test",
+        "platform_admin_no_hardware_key": f"op-{suffix}@example.test",
+        "hardware_admin": f"hw-{suffix}@example.test",
+    }
+    with create_standalone_session() as session:
+        for email in emails.values():
+            session.add(
+                EmailTenantMappingRow(
+                    email=email, tenant_id=practice, practice_id=practice, created_at=_now()
+                )
+            )
+        session.commit()
+    users = {
+        kind: User(
+            id=f"{kind}-{suffix}",
+            email=email,
+            name=kind,
+            created_at=_now(),
+            is_platform_admin=kind in ("platform_admin_no_hardware_key", "hardware_admin"),
+        )
+        for kind, email in emails.items()
+    }
+    grants = InMemoryPracticeAdminRepository()
+    grants.grant(users["practice_admin"].id, granted_by=users["owner"].id, granted_at=_now())
+
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(practice_hold_routes.router)
+
+    @app.get("/api/probe/practice-admin", dependencies=[Depends(require_practice_admin)])
+    def practice_admin_probe() -> dict[str, str]:
+        return {"ok": "yes"}
+
+    app.add_middleware(DatabaseSessionMiddleware)
+
+    def _caller(request: Request) -> User:
+        kind = request.headers["x-caller"]
+        if kind == "hardware_admin":
+            request.state.verified_identity = VerifiedIdentity(
+                provider="test",
+                subject_id=kind,
+                email=emails[kind],
+                email_verified=True,
+                mfa_satisfied=True,
+                claims={"pablo_passkey": {"hw": True}},
+            )
+        return users[kind]
+
+    app.dependency_overrides[get_current_user] = _caller
+    production = get_settings().model_copy(
+        update={"environment": "production", "webauthn_admin_require_hardware_key": True}
+    )
+    with (
+        patch("app.auth.service.get_settings", return_value=production),
+        patch("app.repositories.get_practice_admin_repository", return_value=grants),
+        patch("app.db.middleware._verify_and_stash_clinician_identity"),
+        patch("app.db.middleware._resolve_schema_from_request", return_value=(None, "test")),
+        patch("app.db.middleware.set_tenant_schema"),
+        patch("app.db.middleware.clear_tenant_schema"),
+    ):
+        yield _OperatorGate(TestClient(app), practice, users)
+
+
+def _hold_record(practice_id: str) -> list[tuple[Any, ...]]:
+    """Every hold row and audit row the practice has."""
+    with create_standalone_session() as session:
+        holds = session.execute(
+            select(PracticeHoldRow.id, PracticeHoldRow.released_at).where(
+                PracticeHoldRow.practice_id == practice_id
+            )
+        ).all()
+    return [tuple(h) for h in holds] + [tuple(a[:2]) for a in _audit_actions(practice_id)]
+
+
+def _call(gate: _OperatorGate, route: tuple[str, str, Any], caller: str) -> Any:
+    method, path, body = route
+    return gate.client.request(
+        method.upper(), path.format(p=gate.practice), json=body, headers={"x-caller": caller}
+    )
+
+
+class TestOnlyAnOperatorHolds:
+    @pytest.mark.parametrize("held", [False, True], ids=["free", "held"])
+    @pytest.mark.parametrize("route", _OPERATOR_ROUTES, ids=["read", "place", "release"])
+    @pytest.mark.parametrize("caller", _CALLERS)
+    def test_anyone_else_is_refused_and_nothing_is_written(
+        self, operator_gate: _OperatorGate, caller: str, route: tuple[str, str, Any], held: bool
+    ) -> None:
+        if held:
+            _hold(operator_gate.practice)
+        before = _hold_record(operator_gate.practice)
+
+        refused = _call(operator_gate, route, caller)
+
+        assert refused.status_code == 403, refused.text
+        assert _hold_record(operator_gate.practice) == before
+
+    def test_the_callers_are_who_they_say(self, operator_gate: _OperatorGate) -> None:
+        """The owner and admin pass the practice's own admin gate; the clinician does not."""
+        statuses = {
+            caller: operator_gate.client.get(
+                "/api/probe/practice-admin", headers={"x-caller": caller}
+            ).status_code
+            for caller in ("clinician", "owner", "practice_admin")
+        }
+        assert statuses == {"clinician": 403, "owner": 200, "practice_admin": 200}
+
+    def test_an_operator_with_a_hardware_key_may(self, operator_gate: _OperatorGate) -> None:
+        operator = operator_gate.users["hardware_admin"]
+        place, release, read = (
+            _call(operator_gate, _OPERATOR_ROUTES[1], "hardware_admin"),
+            _call(operator_gate, _OPERATOR_ROUTES[2], "hardware_admin"),
+            _call(operator_gate, _OPERATOR_ROUTES[0], "hardware_admin"),
+        )
+        assert (place.status_code, release.status_code, read.status_code) == (201, 200, 404)
+        assert [(a, actor) for a, actor, _ in _audit_actions(operator_gate.practice)] == [
+            ("practice_hold_placed", operator.id),
+            ("practice_hold_released", operator.id),
+        ]
 
 
 GOOD_ID = "1234567893"
