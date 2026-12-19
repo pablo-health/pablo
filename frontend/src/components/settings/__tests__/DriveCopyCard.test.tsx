@@ -199,6 +199,40 @@ describe("connecting", () => {
     )
     expect(assign).not.toHaveBeenCalled()
   })
+
+  it("any other 403 says only an administrator can connect", async () => {
+    startConnect.mockRejectedValue(new ApiError("FORBIDDEN", "no", undefined, 403))
+    renderCard()
+    await userEvent.click(await screen.findByRole("checkbox", { name: STATEMENT }))
+    await userEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only an administrator can connect Google Drive.",
+    )
+  })
+
+  it("a changed agreement unticks the box so the new text is read", async () => {
+    startConnect.mockRejectedValue(
+      new ApiError("ATTESTATION_OUTDATED", "outdated", undefined, 422),
+    )
+    renderCard()
+    await userEvent.click(await screen.findByRole("checkbox", { name: STATEMENT }))
+    await userEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The agreement has changed. Read it again and tick the box.",
+    )
+    expect(screen.getByRole("checkbox", { name: STATEMENT })).not.toBeChecked()
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it("already connected elsewhere: shows the connection, with no error", async () => {
+    startConnect.mockRejectedValue(new ApiError("ALREADY_CONNECTED", "connected", undefined, 409))
+    renderCard()
+    await userEvent.click(await screen.findByRole("checkbox", { name: STATEMENT }))
+    getStatus.mockResolvedValue(connected())
+    await userEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }))
+    expect(await screen.findByText(/Copies go to/)).toBeVisible()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
 })
 
 describe("disconnecting", () => {
