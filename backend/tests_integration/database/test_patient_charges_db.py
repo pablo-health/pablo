@@ -717,17 +717,17 @@ class TestPartialRefunds:
         )
         return applied.outcome.value
 
-    def _row(self, engine: Engine, schema: str, pi: str) -> tuple[str, int]:
+    def _row(self, engine: Engine, schema: str, pi: str) -> tuple[str, str | None, int]:
         conn = _armed(engine, schema, _CLINICIAN_A)
         try:
             found = conn.execute(
                 text(
-                    "SELECT status, refunded_cents FROM patient_charges"
+                    "SELECT status, status_detail, refunded_cents FROM patient_charges"
                     " WHERE stripe_payment_intent_id = :pi"
                 ),
                 {"pi": pi},
             ).one()
-            return found[0], found[1]
+            return found[0], found[1], found[2]
         finally:
             conn.close()
 
@@ -759,14 +759,14 @@ class TestPartialRefunds:
         pi = self._paid_charge(engine, tenant_schema, refunded_client)
 
         assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "applied"
-        assert self._row(engine, tenant_schema, pi) == ("part_refunded", 3000)
+        assert self._row(engine, tenant_schema, pi) == ("part_refunded", None, 3000)
 
         assert self._refund(engine, tenant_schema, pi, 15000, full=True) == "applied"
-        assert self._row(engine, tenant_schema, pi) == ("refunded", 15000)
+        assert self._row(engine, tenant_schema, pi) == ("refunded", None, 15000)
 
         # The first part, redelivered after the whole: a full refund is never undone.
         assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "stale"
-        assert self._row(engine, tenant_schema, pi) == ("refunded", 15000)
+        assert self._row(engine, tenant_schema, pi) == ("refunded", None, 15000)
 
     def test_a_part_refund_mid_dispute_leaves_the_dispute_open(
         self,
@@ -787,13 +787,13 @@ class TestPartialRefunds:
         )
         assert opened == "applied"
         assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "applied"
-        assert self._row(engine, tenant_schema, pi) == ("disputed", 3000)
+        assert self._row(engine, tenant_schema, pi) == ("disputed", "fraudulent", 3000)
 
         closed = self._event(
             tenant_schema, pi, PaymentEventKind.DISPUTE_CLOSED, "dispute_lost", "lost"
         )
         assert closed == "applied"
-        assert self._row(engine, tenant_schema, pi) == ("dispute_lost", 3000)
+        assert self._row(engine, tenant_schema, pi) == ("dispute_lost", "lost", 3000)
 
     def test_a_late_smaller_part_does_not_shrink_the_refund(
         self,
@@ -810,7 +810,23 @@ class TestPartialRefunds:
         self._refund(engine, tenant_schema, pi, 8000, full=False)
         self._refund(engine, tenant_schema, pi, 3000, full=False)
 
-        assert self._row(engine, tenant_schema, pi) == ("part_refunded", 8000)
+        assert self._row(engine, tenant_schema, pi) == ("part_refunded", None, 8000)
+
+    def test_a_refund_never_records_more_than_the_charge(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        refunded_client: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Capped rather than refused by the CHECK, which would fail the webhook on every retry."""
+        from app.payments import reconcile
+
+        monkeypatch.setattr(reconcile, "get_engine", lambda: engine)
+        pi = self._paid_charge(engine, tenant_schema, refunded_client)
+
+        assert self._refund(engine, tenant_schema, pi, 15001, full=True) == "applied"
+        assert self._row(engine, tenant_schema, pi) == ("refunded", None, 15000)
 
     def test_more_refunded_than_charged_is_refused(
         self, armed_conn: Connection, patient_a: str
