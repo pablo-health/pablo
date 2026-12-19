@@ -13,6 +13,11 @@
  *   the client answers there. Over telehealth the server also refuses a start
  *   that does not say so.
  *
+ * - Without verbal consent (a new practice's default): recording waits for the
+ *   signed form. "Start session" says the form is not signed and links to the
+ *   chart, and the server refuses a start with CLIENT_SIGNED_AI_CONSENT_NEEDED,
+ *   with nothing on file or a spoken yes on the chart. The last test.
+ *
  * The desktop app is the one thing the stack cannot run. Two of its edges
  * are stood in for in the browser, and nothing else: the list of enrolled
  * installs (enrolling one takes the app's own sign-in) and the launch intent,
@@ -135,7 +140,10 @@ test.beforeAll(async ({ browser }) => {
     userAgent: MAC_USER_AGENT,
   })
   const { api, page } = practice
-  await api.put("/api/users/me/practice/ai-notes-consent", { ask_clients_about_ai_notes: true })
+  await api.put("/api/users/me/practice/ai-notes-consent", {
+    ask_clients_about_ai_notes: true,
+    accept_verbal_ai_notes_consent: true,
+  })
   await api.patch("/api/users/me/preferences", {
     calendar_setup_complete: true,
     timezone: BROWSER_TIME_ZONE,
@@ -347,5 +355,62 @@ test("a telehealth session with nothing on file is asked on the recording, never
   } finally {
     await intents.stop()
     await api.delete(`/api/appointments/${appointment.id}`).catch(() => undefined)
+  }
+})
+
+test("without verbal consent, recording waits for the signed form", async () => {
+  const { page, api } = practice
+  // Where a new practice starts; the tests above had it on.
+  await api.put("/api/users/me/practice/ai-notes-consent", { accept_verbal_ai_notes_consent: false })
+
+  const unasked = await givePatient(api)
+  const spoken = await givePatient(api)
+  await api.post(`/api/patients/${spoken.id}/ai-consent`, { decision: "consented" })
+  const appointments = [
+    await giveSessionToday(api, unasked, 10),
+    await giveSessionToday(api, spoken, 11),
+  ]
+  try {
+    for (const [patient, appointment] of [
+      [unasked, appointments[0]],
+      [spoken, appointments[1]],
+    ] as const) {
+      await startSessionFor(page, patient)
+
+      const dialog = page.getByRole("dialog", { name: "Consent form not signed" })
+      await expect(dialog).toContainText(
+        "Recording starts once this client signs the AI notes consent form.",
+      )
+      await expect(dialog.getByRole("button", { name: "Start recording and ask" })).toHaveCount(0)
+      await expect(dialog.getByRole("link", { name: "Open chart" })).toHaveAttribute(
+        "href",
+        `/dashboard/patients/${patient.id}`,
+      )
+      await expect(page).not.toHaveURL(new RegExp(HANDOFF_PATH))
+      await dialog.getByRole("button", { name: "Close" }).click()
+
+      // Asking on the recording does not stand in for the form.
+      const refused = await api
+        .post(`/api/appointments/${appointment.id}/start-session`, {
+          asking_consent_on_recording: true,
+        })
+        .then(
+          () => null,
+          (error: unknown) => error,
+        )
+      expect(refused).toBeInstanceOf(ApiError)
+      expect((refused as ApiError).status).toBe(403)
+      expect(JSON.parse((refused as ApiError).body).error.code).toBe(
+        "CLIENT_SIGNED_AI_CONSENT_NEEDED",
+      )
+    }
+
+    // No read-aloud script on Today without verbal consent.
+    await page.goto("/dashboard")
+    await expect(page.getByRole("button", { name: "Consent script" })).toHaveCount(0)
+  } finally {
+    for (const appointment of appointments) {
+      await api.delete(`/api/appointments/${appointment.id}`).catch(() => undefined)
+    }
   }
 })

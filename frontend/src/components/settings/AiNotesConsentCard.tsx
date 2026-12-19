@@ -3,10 +3,13 @@
 /**
  * AiNotesConsentCard
  *
- * Whether the practice asks each client to agree to AI-assisted notes. On by
- * default. On, Today offers a script to read before recording and each session
- * note shows the client's answer. Off hides both; the answer stays on the
- * chart either way, which is why the description does not mention it.
+ * Whether the practice asks each client to agree to AI-assisted notes (on by
+ * default), and whether it also takes a spoken answer at the start of a
+ * session (off by default). Asking, recording waits for the client's signed
+ * consent form and each session note shows the client's answer; taking a
+ * spoken answer too adds the read-aloud script and lets recording start
+ * without the form. The answer stays on the chart either way, which is why
+ * the description does not mention it.
  *
  * Shown whatever the audio-retention flag says: the script reads the stored
  * retention window, not the retention control.
@@ -18,6 +21,8 @@ import { SavedIndicator, SettingsCard, SettingsRow, Toggle, useSavedFlash } from
 import { useAiNotesConsentSetting, useUpdateAiNotesConsentSetting } from "@/hooks/useAiConsent"
 import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 
+const VERBAL_LABEL = "I also take verbal consent at the start of a session"
+
 export function AiNotesConsentCard() {
   const { data: setting } = useAiNotesConsentSetting()
   const update = useUpdateAiNotesConsentSetting()
@@ -25,25 +30,44 @@ export function AiNotesConsentCard() {
   const visit = useSessionWords()
   const { saved, flashSaved } = useSavedFlash()
   const label = `Ask ${people.many} to agree to AI-assisted notes`
+  const ownerOnly = setting && !setting.can_change ? "Only the practice owner can change this." : null
+  const locked = !setting || !setting.can_change || update.isPending
 
   return (
     <SettingsCard title="AI-assisted notes" flush>
       <SettingsRow
         label={label}
         description={
-          setting && !setting.can_change
-            ? "Only the practice owner can change this."
-            : `Adds a script to read before recording, and the ${people.one}'s answer on each ${visit.one} note.`
+          ownerOnly ??
+          `Recording waits for the ${people.one}'s signed consent form, and each ${visit.one} note shows their answer.`
         }
       >
         <SavedIndicator saved={saved} />
         <Toggle
           label={label}
           checked={setting?.ask_clients_about_ai_notes ?? true}
-          disabled={!setting || !setting.can_change || update.isPending}
-          onChange={(next) => update.mutate(next, { onSuccess: flashSaved })}
+          disabled={locked}
+          onChange={(next) => update.mutate({ ask_clients_about_ai_notes: next }, { onSuccess: flashSaved })}
         />
       </SettingsRow>
+      {setting?.ask_clients_about_ai_notes && (
+        <SettingsRow
+          label={VERBAL_LABEL}
+          description={
+            ownerOnly ??
+            `Start recording before the ${people.one} signs the form, and ask aloud with a script.`
+          }
+        >
+          <Toggle
+            label={VERBAL_LABEL}
+            checked={setting.accept_verbal_ai_notes_consent}
+            disabled={locked}
+            onChange={(next) =>
+              update.mutate({ accept_verbal_ai_notes_consent: next }, { onSuccess: flashSaved })
+            }
+          />
+        </SettingsRow>
+      )}
       {update.isError && (
         <p role="alert" className="px-[22px] pb-3 text-sm text-red-600">
           That didn&apos;t save. Try again.
