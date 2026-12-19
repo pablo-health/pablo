@@ -15,16 +15,13 @@ Requires ``DATABASE_URL`` + ``DATABASE_BACKEND=postgres`` and a role with
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import create_engine, text
 
 from . import scratch_db
+from .test_ask_clients_about_ai_notes_migration import _alembic, _insert_practice
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -37,26 +34,8 @@ pytestmark = pytest.mark.skipif(
     reason="PostgreSQL not configured. Set DATABASE_URL and DATABASE_BACKEND=postgres.",
 )
 
-_BACKEND_DIR = Path(__file__).resolve().parents[2]
 _REVISION = "a3f8d1c6e297"
 _BEFORE = "c7d2e9a4b153"
-
-
-def _alembic(database_url: str, *args: str) -> None:
-    """Run the platform chain in a subprocess; see ``test_platform_chain._alembic``."""
-    env = {**os.environ, "DATABASE_URL": database_url, "DATABASE_BACKEND": "postgres"}
-    result = subprocess.run(  # noqa: S603 (trusted: this interpreter, test-controlled args)
-        [sys.executable, "-m", "alembic", "-n", "platform", *args],
-        cwd=_BACKEND_DIR,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        pytest.fail(
-            f"alembic {' '.join(args)} failed.\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-        )
 
 
 @pytest.fixture
@@ -72,19 +51,6 @@ def platform_db() -> Iterator[str]:
     finally:
         scratch_db.drop(admin, db)
         admin.dispose()
-
-
-def _insert_practice(engine: Engine, practice_id: str) -> None:
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                "INSERT INTO platform.practices"
-                " (id, name, schema_name, owner_email, product, status, is_active, created_at)"
-                " VALUES (:id, 'A practice', :schema, 'owner@example.com',"
-                "         'pablo', 'active', TRUE, :ts)"
-            ),
-            {"id": practice_id, "schema": f"practice_{practice_id}", "ts": datetime.now(UTC)},
-        )
 
 
 def _verbal(engine: Engine, practice_id: str) -> object:

@@ -101,7 +101,9 @@ class RecordingConsentGate:
         current = ai_consent_record(patient.id, repo=self._consents).current
         if not self.accepts_verbal and (current is None or current.source != "intake_form"):
             if current is not None and current.decision == "declined":
-                self._refuse_declined(current.effective_on.isoformat(), patient, user, request, audit)
+                self._refuse_declined(
+                    current.effective_on.isoformat(), patient, user, request, audit
+                )
             self._audit_refusal(patient, user, request, audit)
             raise ForbiddenError(
                 "This client hasn't signed the AI notes consent form.",
