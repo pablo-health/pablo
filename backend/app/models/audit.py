@@ -254,6 +254,9 @@ class AuditAction(StrEnum):
     # in, which happens after every factor has been verified. The
     # factor-specific events above still record HOW; this records THAT.
     SIGNED_IN = "signed_in"
+    # The account was signed out on every device: its own sign-out, or a
+    # passkey added or removed. ``changes`` says which.
+    SIGNED_OUT_EVERYWHERE = "signed_out_everywhere"
 
     # Patient-context chat (THERAPY-bhv). Two-tier audit policy per
     # docs/architecture/patient-context-chat-oss.md §10: lifecycle events
