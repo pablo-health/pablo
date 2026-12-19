@@ -32,6 +32,8 @@ const LABELS: Record<string, [string, string]> = {
   questionnaire: ["questionnaire", "questionnaires"],
   thread: ["message thread", "message threads"],
   upload: ["document", "documents"],
+  appointment: ["appointment", "appointments"],
+  diagnosis: ["diagnosis", "diagnoses"],
 }
 
 /** The same check the server runs before it will apply. */
@@ -93,6 +95,12 @@ export function ImportReview({ run, applying, onApply }: Props) {
   return (
     <div className="space-y-6">
       <Summary preview={preview} />
+
+      {preview.authors && preview.authors.length > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid="import-authors">
+          Notes are filed under your account and keep who wrote them: {preview.authors.join(", ")}.
+        </p>
+      )}
 
       {preview.cannot_land.length > 0 && (
         <div>

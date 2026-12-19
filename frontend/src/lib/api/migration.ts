@@ -22,6 +22,8 @@ export type ImportRunState =
   | "failed"
 
 export type ImportScope = "patients" | "practice" | "both"
+/** The system an export came from; each has its own reader. */
+export type ImportSource = "simplepractice" | "pablo_export"
 
 export type RecordState = "new" | "unchanged" | "changed" | "conflict"
 
@@ -40,7 +42,7 @@ export interface ImportClient {
 }
 
 export interface ImportRecord {
-  record_type: "note" | "questionnaire" | "thread" | "upload" | "billing"
+  record_type: "note" | "questionnaire" | "thread" | "upload" | "billing" | "appointment" | "diagnosis"
   source_id: string
   path: string
   kind: string
@@ -61,6 +63,8 @@ export interface ImportPreview {
   clients: ImportClient[]
   non_client_contacts: { card_id: string; display_name: string }[]
   providers: string[]
+  /** Who wrote the notes in a Pablo export; they land under the importer's account. */
+  authors?: string[]
   records: ImportRecord[]
   counts: Record<string, Record<string, number>>
   cannot_land: { what: string; count: number; reason: string }[]
@@ -173,10 +177,12 @@ export async function startImport(
   file: File,
   scope: ImportScope = "both",
   password?: string,
+  source: ImportSource = "simplepractice",
 ): Promise<ImportRunDetail> {
   const form = new FormData()
   form.append("file", file)
   form.append("scope", scope)
+  form.append("source", source)
   if (password) form.append("password", password)
   return postForm<ImportRunDetail>("/api/migration/runs", form)
 }

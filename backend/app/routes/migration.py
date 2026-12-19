@@ -58,7 +58,6 @@ from ..migration.ledger import (
     sweep_expired_archives,
 )
 from ..migration.preview import decisions_complete
-from ..migration.readers.simplepractice import SOURCE_SYSTEM
 from ..models import User
 from ..models.audit import ResourceType
 from ..repositories import PatientRepository, UserRepository, get_user_repository
@@ -78,6 +77,8 @@ MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 _READ_CHUNK = 1024 * 1024
 
 Scope = Literal["patients", "practice", "both"]
+#: Which system the uploaded export came from; each has its own reader.
+Source = Literal["simplepractice", "pablo_export"]
 
 
 class ImportRunSummary(BaseModel):
@@ -373,6 +374,7 @@ async def start_import(
     audit: Annotated[AuditService, Depends(get_audit_service)],
     scope: Annotated[Scope, Form()] = "both",
     password: Annotated[str | None, Form()] = None,
+    source: Annotated[Source, Form()] = "simplepractice",
 ) -> ImportRunDetail:
     """Upload an export archive (a .zip of the export folder) and start its preview.
 
@@ -395,16 +397,14 @@ async def start_import(
             ref = store.put(_schema(ctx), upload, password or None)
         except ArchiveError as exc:
             raise BadRequestError(str(exc), code=exc.code) from exc
-    run = new_run(
-        session, source_system=SOURCE_SYSTEM, scope=scope, started_by=user.id, archive_ref=ref
-    )
+    run = new_run(session, source_system=source, scope=scope, started_by=user.id, archive_ref=ref)
     audit.log(
         "import_started",
         user,
         request,
         resource_type=ResourceType.IMPORT_RUN,
         resource_id=run.id,
-        changes={"scope": scope, "bytes": size},
+        changes={"scope": scope, "bytes": size, "source": source},
     )
     detail = _detail(run)
     # Commit before the step opens its own session to find the run.

@@ -38,7 +38,6 @@ from __future__ import annotations
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -47,11 +46,9 @@ from sqlalchemy import delete, select
 from ..db.models import (
     AppointmentRow,
     NoteRow,
-    OutcomeMeasureRow,
     PatientMessageRow,
     PatientMessageThreadRow,
-    PatientRow,
-    TherapySessionRow,
+    PatientProblemRow,
 )
 from ..models.enums import OutcomeMeasureSource, SessionSource, SessionStatus, TranscriptFormat
 from ..models.patient import Patient
@@ -66,6 +63,7 @@ from ..models.session import TherapySession
 from ..models.transcript import Transcript
 from ..outcome_measures.schemas import CreateOutcomeMeasureRequest
 from ..outcome_measures.service import OutcomeMeasureService
+from ..problems.service import ProblemService
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -73,6 +71,7 @@ from ..repositories import (
     get_outcome_measure_repository,
     get_patient_document_repository,
     get_patient_message_repository,
+    get_patient_problem_repository,
     get_patient_repository,
     get_session_repository,
 )
@@ -83,11 +82,14 @@ from ..services.note_service import NoteService
 from ..services.patient_documents_service import PatientDocumentError, PatientDocumentsService
 from ..utcnow import utc_now
 from .attribution import SYSTEM_SENDER
+from .edits import edited_since
 from .ledger import Landed, record_landed, records_for_run
 from .preview import STORED_UPLOAD_TYPES
 from .readers.simplepractice import SOURCE_SYSTEM
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.orm import Session
 
     from ..settings import Settings
@@ -111,17 +113,12 @@ _UNDO_ORDER = {
     "upload": 0,
     "thread": 1,
     "questionnaire": 2,
+    "diagnosis": 2,
     "note": 3,
-    "appointment": 4,
-    "appointment_type": 5,
-    "contact": 6,
-}
-_EDITABLE_TABLES: dict[str, Any] = {
-    "notes": NoteRow,
-    "patients": PatientRow,
-    "therapy_sessions": TherapySessionRow,
-    "appointments": AppointmentRow,
-    "outcome_measures": OutcomeMeasureRow,
+    "session": 4,
+    "appointment": 5,
+    "appointment_type": 6,
+    "contact": 7,
 }
 
 
@@ -152,11 +149,11 @@ class ApplyReport:
 
 
 @dataclass
-class _Run:
+class _Run[A]:
     """What one apply call carries through every step."""
 
     run_id: str
-    archive: SimplePracticeArchive
+    archive: A
     decisions: dict[str, Any]
     providers: dict[str, str]
     landable: dict[tuple[str, str], dict[str, Any]]
@@ -174,6 +171,8 @@ def _trim(value: str | None, width: int) -> str | None:
 
 class ArchiveApplier:
     """Lands one previewed archive for one practice, as one user."""
+
+    source_system = SOURCE_SYSTEM
 
     def __init__(
         self,
@@ -237,15 +236,15 @@ class ArchiveApplier:
             mapped[name] = self._user_id if user in {"me", None, ""} else str(user)
         return mapped
 
-    def _author_for(self, run: _Run, provider_name: str | None) -> str:
+    def _author_for(self, run: _Run[Any], provider_name: str | None) -> str:
         if provider_name and provider_name in run.providers:
             return run.providers[provider_name]
         return self._user_id
 
-    def _ledger(self, run: _Run, landed: Landed) -> None:
-        record_landed(self._session, SOURCE_SYSTEM, run.run_id, landed)
+    def _ledger(self, run: _Run[Any], landed: Landed) -> None:
+        record_landed(self._session, self.source_system, run.run_id, landed)
 
-    def _target_for(self, run: _Run, record: dict[str, Any]) -> str | None:
+    def _target_for(self, run: _Run[Any], record: dict[str, Any]) -> str | None:
         """The patient id a record lands on, or ``None`` with the reason reported."""
         rtype = record["record_type"]
         key = _key(rtype, record["source_id"])
@@ -261,7 +260,7 @@ class ArchiveApplier:
             run.report.miss(rtype, key, "its client did not land")
         return patient_id
 
-    def _landable(self, run: _Run, record_type: str, source_id: str) -> dict[str, Any] | None:
+    def _landable(self, run: _Run[Any], record_type: str, source_id: str) -> dict[str, Any] | None:
         """The preview record if it should land now; counts and reports it otherwise."""
         record = run.landable.get((record_type, source_id))
         if record is None:
@@ -282,7 +281,9 @@ class ArchiveApplier:
 
     # ------------------------------------------------------------------ clients
 
-    def _land_client(self, run: _Run, card: ContactCard, client: dict[str, Any]) -> None:
+    def _land_client(
+        self, run: _Run[SimplePracticeArchive], card: ContactCard, client: dict[str, Any]
+    ) -> None:
         card_id = card.source_id
         key = _key("contact", card_id)
         existing = client.get("existing_patient_id")
@@ -346,7 +347,7 @@ class ArchiveApplier:
 
     # ------------------------------------------------------------------ notes
 
-    def _land_notes(self, run: _Run) -> None:
+    def _land_notes(self, run: _Run[SimplePracticeArchive]) -> None:
         for note in run.archive.notes:
             record = self._landable(run, "note", note.source_id)
             if record is None:
@@ -365,7 +366,9 @@ class ArchiveApplier:
             self._ledger(run, Landed("note", note.source_id, "notes", note_id, note.digest))
             run.report.counts["note"][record["state"]] += 1
 
-    def _visit_for(self, run: _Run, note: NoteRecord, patient_id: str, user_id: str) -> str | None:
+    def _visit_for(
+        self, run: _Run[SimplePracticeArchive], note: NoteRecord, patient_id: str, user_id: str
+    ) -> str | None:
         """The completed appointment a visit's notes hang off, created once."""
         info = note.appointment
         if info is None:
@@ -523,7 +526,7 @@ class ArchiveApplier:
 
     # ------------------------------------------------------------------ questionnaires
 
-    def _land_questionnaires(self, run: _Run) -> None:
+    def _land_questionnaires(self, run: _Run[SimplePracticeArchive]) -> None:
         for q in run.archive.questionnaires:
             record = self._landable(run, "questionnaire", q.source_id)
             if record is None:
@@ -571,7 +574,7 @@ class ArchiveApplier:
 
     # ------------------------------------------------------------------ messages
 
-    def _land_threads(self, run: _Run) -> None:
+    def _land_threads(self, run: _Run[SimplePracticeArchive]) -> None:
         cards = {c.source_id: c for c in run.archive.contacts}
         for thread in run.archive.threads:
             record = self._landable(run, "thread", thread.source_id)
@@ -640,7 +643,7 @@ class ArchiveApplier:
 
     # ------------------------------------------------------------------ uploads
 
-    def _land_uploads(self, run: _Run) -> None:
+    def _land_uploads(self, run: _Run[SimplePracticeArchive]) -> None:
         for upload in run.archive.uploads:
             record = self._landable(run, "upload", upload.source_id)
             if record is None:
@@ -669,13 +672,24 @@ class ArchiveApplier:
 
     def _land_upload(self, upload: Upload, patient_id: str, mime: str) -> str | None:
         data = (self._archive_dir / upload.path).read_bytes()
+        return self._store_document(patient_id, upload.original_filename, data, mime)
+
+    def _store_document(
+        self,
+        patient_id: str,
+        filename: str,
+        data: bytes,
+        mime: str,
+        category: DocumentCategory = DocumentCategory.CHART,
+    ) -> str | None:
+        """A chart document through the browser upload's path; ``None`` if it can't be stored."""
         try:
             init = self._documents.init_upload(
                 patient_id=patient_id,
-                filename=upload.original_filename,
+                filename=filename,
                 mime_type=mime,
                 size_bytes=len(data),
-                category=DocumentCategory.CHART,
+                category=category,
                 user_id=self._user_id,
             )
             self._documents.store_uploaded_bytes(init.document, data, mime)
@@ -690,7 +704,7 @@ class ArchiveApplier:
 
     # ------------------------------------------------------------------ practice
 
-    def _land_practice(self, run: _Run, preview: dict[str, Any]) -> None:
+    def _land_practice(self, run: _Run[SimplePracticeArchive], preview: dict[str, Any]) -> None:
         confirmed = run.decisions.get("practice") or {}
         proposals = preview.get("practice", {}).get("proposals", {})
         kind, minutes = proposals.get("visit_kind"), proposals.get("visit_minutes")
@@ -782,6 +796,8 @@ class ArchiveApplier:
             "appointment_types": lambda: get_appointment_type_repository().delete(
                 target_id, self._user_id
             ),
+            "therapy_sessions": lambda: self._sessions.delete(target_id, self._user_id),
+            "patient_problems": lambda: self._remove_problem(target_id),
         }
         remover = removers.get(table)
         return bool(remover()) if remover else False
@@ -792,6 +808,13 @@ class ArchiveApplier:
         self._notes_repo.delete(note_id, self._user_id)
         row = self._session.get(NoteRow, note_id)
         return row is not None and row.deleted_at is not None
+
+    def _remove_problem(self, problem_id: str) -> bool:
+        row = self._session.get(PatientProblemRow, problem_id)
+        if row is None or row.deleted_at is not None:
+            return False
+        ProblemService(get_patient_problem_repository()).remove(str(row.patient_id), problem_id)
+        return True
 
     def _remove_measure(self, measure_id: str) -> bool:
         self._measures.soft_delete(measure_id, self._user_id)
@@ -809,39 +832,9 @@ class ArchiveApplier:
         return True
 
 
-#: Seconds after the line within which a row's own ``updated_at`` is the
-#: landing itself, not a later edit.
-_EDIT_GRACE_SECONDS = 5
-
-
-def edited_since(session: Session, table: str, target_id: str, line: datetime) -> bool:
-    """Whether a landed row was changed here after ``line``.
-
-    Used twice: by undo, to keep what the clinician has since edited, and by
-    the preview, to mark a record that changed in the source *and* here as a
-    conflict rather than overwrite it.
-    """
-    model = _EDITABLE_TABLES.get(table)
-    if model is None:
-        return False
-    updated: datetime | None = session.execute(
-        select(model.updated_at).where(model.id == target_id)
-    ).scalar_one_or_none()
-    if updated is None:
-        return False
-    if updated.tzinfo is None:
-        updated = updated.replace(tzinfo=UTC)
-    if line.tzinfo is None:
-        line = line.replace(tzinfo=UTC)
-    # The landing's own write sits a moment before ``line``; only an edit
-    # beyond this grace counts as the clinician's.
-    return (updated - line).total_seconds() > _EDIT_GRACE_SECONDS
-
-
 __all__ = [
     "PATIENT_ORIGIN",
     "ApplyRefusedError",
     "ApplyReport",
     "ArchiveApplier",
-    "edited_since",
 ]
