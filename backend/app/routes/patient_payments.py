@@ -105,7 +105,7 @@ from ..repositories import (
 from ..repositories.patient_payment import PaymentAlreadyInFlightError, VisitChargeInFlightError
 from ..scheduling_engine.services.rate_resolver import resolve_rate_cents
 from ..services import AuditService, get_audit_service
-from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
+from ._deps import client_not_found, fee_hidden, visible_patient, visit_not_found, visit_on_client
 
 if TYPE_CHECKING:
     from ..models import Patient, User
@@ -526,8 +526,8 @@ def get_charge_amount(
     """
     credentials = _require_credentials(tenant.practice_id)
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
-    # A covering clinician still takes a payment: they type the amount, as with no rate set.
-    rate_hidden = not for_client(user, patient_id).may(ClinicianAction.VIEW_RATES)
+    hidden_fee = fee_hidden(patient, appointment_id, user.id, appointments)
+    rate_hidden = hidden_fee or not for_client(user, patient_id).may(ClinicianAction.VIEW_RATES)
     amount_cents = (
         None
         if rate_hidden
@@ -581,10 +581,9 @@ def create_charge(
     clinician needs the ledger row and the reason rather than an exception that
     discards both.
 
-    422 for a ``session`` amount on a visit that is not the visit's rate, as
-    :func:`app.routes.patient_write_offs._check_visit_payment` does. 409 for a
-    ``session`` charge on a visit with an open claim (:func:`open_claim_on_visit`),
-    and 409 while a charge on the visit is pending (:func:`_visit_charge_in_flight`).
+    422 for a ``session`` amount on a visit that is not the visit's rate; with no rate,
+    the typed amount is its bill. 409 for a ``session`` charge on a visit with an open
+    claim (:func:`open_claim_on_visit`) or one pending (:func:`_visit_charge_in_flight`).
     """
     credentials = _require_credentials(tenant.practice_id)
     processor = _require_processor(credentials)
@@ -604,13 +603,14 @@ def create_charge(
                 status.HTTP_409_CONFLICT,
                 detail="This visit has an insurance claim open. Charge the copay instead.",
             )
-        # A visit's bill is its newest session attempt (balance.visit_bills), so a
-        # part-amount on the visit would replace the bill rather than pay toward it.
+        # A visit's bill is its newest session attempt (balance.visit_bills), so a part-amount
+        # would replace it. With no rate it is the bill; a colleague's unread type fee is a rate.
         if payload.kind == "session" and payload.amount_cents is not None:
             rate_cents = _effective_rate_cents(
                 patient, payload.appointment_id, user.id, appointments, appointment_types
             )
-            if payload.amount_cents != rate_cents:
+            hidden = fee_hidden(patient, payload.appointment_id, user.id, appointments)
+            if (rate_cents is not None or hidden) and payload.amount_cents != rate_cents:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Charge a different amount without picking a visit.",
