@@ -69,6 +69,7 @@ from ..services.export_billing import BillingRecordSource
 from ..services.export_clinical import ClinicalRecordSource
 from ..services.export_service import IntakeFormFiles
 from ..services.practice_billing_profile import load_billing_profile
+from ..services.session_service import TERMINAL_STATUSES
 from ..undo_window import IncludeDeletedMode
 from ..utcnow import utc_now
 from .claims import _practice_timezone
@@ -452,6 +453,7 @@ def get_patient(
     user: User = Depends(require_baa_acceptance),
     repo: PatientRepository = Depends(get_patient_repository),
     coverage: PatientCoverageRepository = Depends(_coverage_repo_factory),
+    sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> PatientResponse:
     """
@@ -460,7 +462,7 @@ def get_patient(
     - **patient_id**: The patient's unique identifier
 
     Returns the patient if found and belongs to the current user.
-    next_session_date is denormalized on the patient document.
+    next_session_date is the earliest upcoming appointment, read now.
     """
     patient = repo.get(patient_id, user.id)
 
@@ -473,6 +475,11 @@ def get_patient(
     response.abilities = [a.value for a in permissions.abilities()]
     # The chart asks for coverage only when there is some; a 404 there is not an error.
     response.has_active_coverage = coverage.get_active(patient.id) is not None
+    # The stored date is recomputed only when a session is written, so it
+    # still names an appointment that has since passed.
+    response.next_session_date = sessions.get_next_session_date(
+        patient.id, user.id, after=utc_now(), exclude_statuses=TERMINAL_STATUSES
+    )
     return response
 
 
