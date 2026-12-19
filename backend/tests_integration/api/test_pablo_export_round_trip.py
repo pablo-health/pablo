@@ -212,10 +212,10 @@ def _rows(engine: Engine, schema: str, user_id: str, sql: str) -> list[Any]:
     """Rows as ``user_id`` sees them, with their row policies armed."""
     with engine.connect() as conn:
         conn.execute(
-            text("SELECT set_config('search_path', :p, false)"),
+            text("SELECT set_config('search_path', :p, true)"),
             {"p": f"{schema}, platform, public"},
         )
-        conn.execute(text("SELECT set_config('app.current_user_id', :u, false)"), {"u": user_id})
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": user_id})
         rows = list(conn.execute(text(sql)).all())
         conn.rollback()
     return rows

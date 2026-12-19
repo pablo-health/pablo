@@ -71,7 +71,7 @@ def _seed_clients(engine: Engine, schema: str) -> dict[str, str]:
     ids = {key: str(uuid.uuid4()) for key in _CLIENTS}
     with engine.begin() as conn:
         conn.execute(text(f"SET search_path = {schema}, platform, public"))
-        conn.execute(text("SELECT set_config('app.current_user_id', :u, false)"), {"u": ADMIN})
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": ADMIN})
         for key, (first, last, dob, email, phone) in _CLIENTS.items():
             conn.execute(
                 text(
@@ -98,7 +98,7 @@ def _seed_clients(engine: Engine, schema: str) -> dict[str, str]:
                 ),
                 {"pid": ids[key], "u": ADMIN},
             )
-        conn.execute(text("SELECT set_config('app.current_user_id', :u, false)"), {"u": COLLEAGUE})
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": COLLEAGUE})
         conn.execute(
             text(
                 "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role)"
@@ -283,7 +283,7 @@ def _seed_intake(engine: Engine, schema: str, patient_id: str) -> str:
     assignment, template, version = (str(uuid.uuid4()) for _ in range(3))
     with engine.begin() as conn:
         conn.execute(text(f"SET search_path = {schema}, platform, public"))
-        conn.execute(text("SELECT set_config('app.current_user_id', :u, false)"), {"u": ADMIN})
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": ADMIN})
         params = {
             "a": assignment,
             "t": template,
