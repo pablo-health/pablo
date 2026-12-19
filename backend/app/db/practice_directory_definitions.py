@@ -114,6 +114,7 @@ SUMMARY_CHARGE_COLUMNS = (
     "appointment_id",
     "claim_id",
     "amount_cents",
+    "refunded_cents",
     "kind",
     "status",
     "created_at",
@@ -248,7 +249,7 @@ _CLAIM_SOURCE_SQL = """
                EXISTS (
                    SELECT 1 FROM __SCHEMA__.patient_charges ch
                    WHERE ch.appointment_id = a.id AND ch.kind = 'session'
-                     AND ch.status IN ('succeeded', 'disputed')
+                     AND ch.status IN ('succeeded', 'part_refunded', 'disputed')
                )
         FROM __SCHEMA__.appointments a
         JOIN __SCHEMA__.patients p
@@ -407,7 +408,7 @@ _SUMMARY_SQL = """
           AND coalesce(current_setting('app.current_user_id', true), '') <> ''
         GROUP BY v.user_id
         UNION ALL
-        SELECT v.user_id, 'charges', ch.kind, ch.status, sum(ch.amount_cents)
+        SELECT v.user_id, 'charges', ch.kind, ch.status, sum(ch.amount_cents - ch.refunded_cents)
         FROM __SCHEMA__.patient_charges ch
         LEFT JOIN LATERAL (
             SELECT l.appointment_id

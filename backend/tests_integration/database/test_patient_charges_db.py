@@ -66,6 +66,7 @@ from sqlalchemy import text
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from app.payments.processor import PaymentEventKind
     from sqlalchemy.engine import Connection, Engine
 
 _db_url = os.environ.get("DATABASE_URL", "")
@@ -653,6 +654,7 @@ class TestPaidChargeKinds:
             ("failed", False),
             ("refunded", False),
             ("dispute_lost", False),
+            ("part_refunded", True),
         ],
     )
     def test_a_visit_is_paid_while_a_charge_holds_its_money(
@@ -674,6 +676,171 @@ class TestPaidChargeKinds:
         )
 
         assert kinds == ({visit: {"session"}} if paid else {})
+
+
+class TestPartialRefunds:
+    """The refund webhook's UPDATE, run against the shipped table: Stripe's amount is cumulative."""
+
+    @pytest.fixture(name="refunded_client", scope="class")
+    def refunded_client_fixture(self, engine: Engine, tenant_schema: str) -> str:
+        """Its own client: these rows are committed, and other classes count patient A's."""
+        return _seed_patient(engine, tenant_schema, _CLINICIAN_A, "Refundson")
+
+    def _refund(
+        self, engine: Engine, schema: str, pi: str, refunded_cents: int, *, full: bool
+    ) -> str:
+        from app.payments.processor import PaymentEventKind
+
+        new_status = "refunded" if full else "part_refunded"
+        return self._event(schema, pi, PaymentEventKind.REFUNDED, new_status, None, refunded_cents)
+
+    def _event(
+        self,
+        schema: str,
+        pi: str,
+        kind: PaymentEventKind,
+        new_status: str,
+        detail: str | None,
+        refunded_cents: int | None = None,
+    ) -> str:
+        from app.payments import reconcile
+
+        applied = reconcile.apply_charge_outcome(
+            schema_name=schema,
+            kind=kind,
+            processor_kind="stripe",
+            payment_intent_id=pi,
+            new_status=new_status,
+            status_detail=detail,
+            acting_user_id=_CLINICIAN_A,
+            refunded_cents=refunded_cents,
+        )
+        return applied.outcome.value
+
+    def _row(self, engine: Engine, schema: str, pi: str) -> tuple[str, str | None, int]:
+        conn = _armed(engine, schema, _CLINICIAN_A)
+        try:
+            found = conn.execute(
+                text(
+                    "SELECT status, status_detail, refunded_cents FROM patient_charges"
+                    " WHERE stripe_payment_intent_id = :pi"
+                ),
+                {"pi": pi},
+            ).one()
+            return found[0], found[1], found[2]
+        finally:
+            conn.close()
+
+    def _paid_charge(self, engine: Engine, schema: str, patient: str) -> str:
+        pi = f"pi_{uuid.uuid4().hex}"
+        conn = _armed(engine, schema, _CLINICIAN_A)
+        try:
+            params = _charge_params(patient, status="succeeded", amount_cents=15000)
+            conn.execute(_INSERT_CHARGE, params)
+            conn.execute(
+                text("UPDATE patient_charges SET stripe_payment_intent_id = :pi WHERE id = :id"),
+                {"pi": pi, "id": params["id"]},
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return pi
+
+    def test_two_parts_then_a_late_first_part(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        refunded_client: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.payments import reconcile
+
+        monkeypatch.setattr(reconcile, "get_engine", lambda: engine)
+        pi = self._paid_charge(engine, tenant_schema, refunded_client)
+
+        assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "applied"
+        assert self._row(engine, tenant_schema, pi) == ("part_refunded", None, 3000)
+
+        assert self._refund(engine, tenant_schema, pi, 15000, full=True) == "applied"
+        assert self._row(engine, tenant_schema, pi) == ("refunded", None, 15000)
+
+        # The first part, redelivered after the whole: a full refund is never undone.
+        assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "stale"
+        assert self._row(engine, tenant_schema, pi) == ("refunded", None, 15000)
+
+    def test_a_part_refund_mid_dispute_leaves_the_dispute_open(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        refunded_client: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A refund delivered after the dispute it predates; the lost close still lands."""
+        from app.payments import reconcile
+        from app.payments.processor import PaymentEventKind
+
+        monkeypatch.setattr(reconcile, "get_engine", lambda: engine)
+        pi = self._paid_charge(engine, tenant_schema, refunded_client)
+
+        opened = self._event(
+            tenant_schema, pi, PaymentEventKind.DISPUTE_OPENED, "disputed", "fraudulent"
+        )
+        assert opened == "applied"
+        assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "applied"
+        assert self._row(engine, tenant_schema, pi) == ("disputed", "fraudulent", 3000)
+
+        closed = self._event(
+            tenant_schema, pi, PaymentEventKind.DISPUTE_CLOSED, "dispute_lost", "lost"
+        )
+        assert closed == "applied"
+        assert self._row(engine, tenant_schema, pi) == ("dispute_lost", "lost", 3000)
+
+    def test_a_late_smaller_part_does_not_shrink_the_refund(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        refunded_client: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.payments import reconcile
+
+        monkeypatch.setattr(reconcile, "get_engine", lambda: engine)
+        pi = self._paid_charge(engine, tenant_schema, refunded_client)
+
+        self._refund(engine, tenant_schema, pi, 8000, full=False)
+        self._refund(engine, tenant_schema, pi, 3000, full=False)
+
+        assert self._row(engine, tenant_schema, pi) == ("part_refunded", None, 8000)
+
+    def test_a_refund_never_records_more_than_the_charge(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        refunded_client: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Capped rather than refused by the CHECK, which would fail the webhook on every retry."""
+        from app.payments import reconcile
+
+        monkeypatch.setattr(reconcile, "get_engine", lambda: engine)
+        pi = self._paid_charge(engine, tenant_schema, refunded_client)
+
+        assert self._refund(engine, tenant_schema, pi, 15001, full=True) == "applied"
+        assert self._row(engine, tenant_schema, pi) == ("refunded", None, 15000)
+
+    def test_more_refunded_than_charged_is_refused(
+        self, armed_conn: Connection, patient_a: str
+    ) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        params = _charge_params(patient_a, status="succeeded")
+        armed_conn.execute(_INSERT_CHARGE, params)
+
+        with pytest.raises(IntegrityError, match="ck_patient_charges_refunded"):
+            armed_conn.execute(
+                text("UPDATE patient_charges SET refunded_cents = amount_cents + 1 WHERE id = :id"),
+                {"id": params["id"]},
+            )
 
 
 class TestClaimForeignKey:

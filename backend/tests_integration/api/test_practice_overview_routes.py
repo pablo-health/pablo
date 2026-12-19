@@ -235,6 +235,9 @@ def _claim(
     return claim
 
 
+_PART_REFUNDED = {"status": "part_refunded", "refunded": 1500}
+
+
 def _charge(conn: Connection, schema: str, clinician: str, pid: str, **row: object) -> None:
     values = {
         "visit": None,
@@ -242,6 +245,7 @@ def _charge(conn: Connection, schema: str, clinician: str, pid: str, **row: obje
         "status": "succeeded",
         "method": "card",
         "reason": None,
+        "refunded": 0,
         "at": _at(3),
         **row,
     }
@@ -249,9 +253,10 @@ def _charge(conn: Connection, schema: str, clinician: str, pid: str, **row: obje
     conn.execute(
         text(
             "INSERT INTO patient_charges (id, patient_id, appointment_id, claim_id, amount_cents, "
-            "status, kind, method, write_off_reason, created_by_user_id, created_at) VALUES "
-            "(CAST(gen_random_uuid() AS text), CAST(:p AS uuid), CAST(:visit AS uuid), "
-            "CAST(:claim AS uuid), :cents, :status, :kind, :method, :reason, :u, :at)"
+            "status, kind, method, write_off_reason, refunded_cents, created_by_user_id, "
+            "created_at) VALUES (CAST(gen_random_uuid() AS text), CAST(:p AS uuid), "
+            "CAST(:visit AS uuid), CAST(:claim AS uuid), :cents, :status, :kind, :method, "
+            ":reason, :refunded, :u, :at)"
         ),
         {"p": pid, "u": clinician, **values},
     )
@@ -385,6 +390,7 @@ def world(engine: Engine, schema: str) -> _World:
             reason="courtesy",
         )
         _charge(conn, s, _C, c["Vik"], claim=paid, cents=5000, kind="payment")
+        _charge(conn, s, _C, c["Vik"], claim=paid, cents=4000, kind="payment", **_PART_REFUNDED)
         _charge(conn, s, _A, c["Xan"], cents=2000, kind="payment")
 
         w.meeting = _group(conn, s, _C, _A)
@@ -500,12 +506,13 @@ class TestSummary:
         }
         # D is deleted and Ina inactive; D's completed visit is not a session; the
         # deleted note and session and the claim paid before the window add nothing.
+        # The part-refunded payment collects 4000 less its 1500 refund.
         assert counts(_C) == {
             **zeros,
             "active_clients": 2,
             "sessions": 1,
             "group_sessions": 1,
-            "collected_cents": 5000,
+            "collected_cents": 7500,
             "insurance_paid_cents": 8000,
         }
         # The owner co-treats Y; covering V and the ended grant on R are not caseload.

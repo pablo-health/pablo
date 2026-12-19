@@ -114,6 +114,8 @@ class LedgerUpdate:
     status_detail: str | None
     fee_cents: int | None
     net_cents: int | None
+    #: The payment's cumulative refunded amount, on a refund event that says so.
+    refunded_cents: int | None
 
 
 @dataclass(frozen=True, slots=True)

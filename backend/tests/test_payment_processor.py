@@ -147,6 +147,7 @@ class InMemoryProcessor:
             status_detail=event.body.get("outcome"),
             fee_cents=None,
             net_cents=None,
+            refunded_cents=None,
         )
 
     def event_metadata(self, event: PaymentEvent, settings: Any) -> dict[str, Any]:

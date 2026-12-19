@@ -26,6 +26,7 @@ from .events import (
     event_metadata,
     extract_balance_transaction,
     extract_charge_fields,
+    extract_refunded_cents,
     fetch_payment_intent_metadata,
     verify_signature,
 )
@@ -242,6 +243,7 @@ class StripeProcessor:
             status_detail=status_detail,
             fee_cents=fee_cents,
             net_cents=net_cents,
+            refunded_cents=extract_refunded_cents(event.event_type, obj),
         )
 
     def event_metadata(self, event: PaymentEvent, settings: Settings) -> dict[str, Any]:

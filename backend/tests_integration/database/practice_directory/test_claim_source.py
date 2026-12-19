@@ -213,6 +213,7 @@ def test_visit_paid_is_what_visit_is_paid_says_even_without_a_grant(
     charges = {  # (kind, status) of the one charge on each visit; None is no charge
         "session_succeeded": ("session", "succeeded"),
         "session_disputed": ("session", "disputed"),
+        "session_part_refunded": ("session", "part_refunded"),
         "session_failed": ("session", "failed"),
         "copay_succeeded": ("copay", "succeeded"),
         "no_charge": None,
@@ -263,6 +264,7 @@ def test_visit_paid_is_what_visit_is_paid_says_even_without_a_grant(
     assert expected == {
         "session_succeeded": True,
         "session_disputed": True,
+        "session_part_refunded": True,
         "session_failed": False,
         "copay_succeeded": False,
         "no_charge": False,

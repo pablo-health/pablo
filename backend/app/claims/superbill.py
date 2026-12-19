@@ -97,10 +97,10 @@ class SuperbillRefusedError(Exception):
         self.findings = findings
 
 
-#: The ledger status that counts as money received. A refund is recorded
-#: without its amount, a dispute is money on hold, and a failure or a
-#: pending attempt is not a payment; none of those belong on a receipt.
-PAID_STATUS = "succeeded"
+#: The ledger statuses that count as money received, less any part refunded. A
+#: dispute is money on hold, and a failure or a pending attempt is not a
+#: payment; none of those belong on a receipt.
+PAID_STATUSES = frozenset({"succeeded", "part_refunded"})
 
 #: Appointment statuses that are not a visit: never agreed to, or called off.
 _NOT_A_VISIT: frozenset[str] = frozenset({"pending", "cancelled"})
@@ -564,9 +564,10 @@ def _paid_by_appointment(
     paid: dict[str, int] = {}
     used: list[str] = []
     for charge in sorted(charges, key=lambda c: (c.created_at, c.id)):
-        if charge.status != PAID_STATUS or charge.appointment_id is None:
+        if charge.status not in PAID_STATUSES or charge.appointment_id is None:
             continue
-        paid[charge.appointment_id] = paid.get(charge.appointment_id, 0) + charge.amount_cents
+        held = charge.amount_cents - charge.refunded_cents
+        paid[charge.appointment_id] = paid.get(charge.appointment_id, 0) + held
         used.append(charge.id)
     return paid, tuple(used)
 
