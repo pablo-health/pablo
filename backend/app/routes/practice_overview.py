@@ -26,6 +26,7 @@ from ..db.platform_models import PracticeRow
 from ..db.practice_owner import is_owner_or_admin
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
+from ..models.audit_via import VIA_CALENDAR
 from ..practice_overview import read_calendar, read_summary
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
@@ -99,6 +100,7 @@ def get_practice_calendar(
         resource_type=ResourceType.PRACTICE,
         resource_id=f"calendar:{_window_id(start, end)}",
         changes={"block_count": len(blocks), "named_patient_ids": named},
+        via=VIA_CALENDAR,
     )
     return PracticeCalendarResponse(
         blocks=[CalendarBlockResponse.model_validate(b, from_attributes=True) for b in blocks]

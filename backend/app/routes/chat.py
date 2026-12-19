@@ -49,6 +49,7 @@ from ..models import (
     User,
 )
 from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..rate_limit import get_chat_send_limiter
 from ..repositories import (
     ChatRepository,
@@ -445,6 +446,7 @@ def list_conversations(
         resource_type=ResourceType.PATIENT,
         resource_id=patient.id,
         patient=patient,
+        via=VIA_LIST,
     )
     return ChatConversationListResponse(
         data=[ChatConversationResponse.from_conversation(c) for c in rows],

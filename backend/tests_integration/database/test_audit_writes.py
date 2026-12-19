@@ -233,6 +233,41 @@ class TestGenericLog:
         delta_days = (row["expires_at"] - row["timestamp"]).days
         assert 2554 <= delta_days <= 2556
 
+    def test_via_is_stored_and_read_back(self, pg_session: Session) -> None:
+        service = _build_service(pg_session)
+        user = _build_user()
+        service.log_list_read(
+            AuditAction.PATIENT_LISTED,
+            user,
+            _build_request(),
+            screen="client_list",
+            via="list",
+            resource_type=ResourceType.PATIENT,
+            records=[(_PATIENT_ID, _PATIENT_ID)],
+        )
+        service.log_patient_action(
+            AuditAction.PATIENT_VIEWED, user, _build_request(), _build_patient()
+        )
+        service.log_patient_action(
+            AuditAction.PATIENT_UPDATED, user, _build_request(), _build_patient()
+        )
+        pg_session.commit()
+
+        stored = pg_session.execute(
+            text("SELECT action, via FROM practice.audit_logs ORDER BY timestamp")
+        ).all()
+        assert [tuple(r) for r in stored] == [
+            ("patient_listed", "list"),
+            ("patient_viewed", "record"),
+            ("patient_updated", None),
+        ]
+        read_back = PostgresAuditRepository(pg_session).list_for_patient(_PATIENT_ID)
+        assert sorted((e.action, e.via or "") for e in read_back) == [
+            ("patient_listed", "list"),
+            ("patient_updated", ""),
+            ("patient_viewed", "record"),
+        ]
+
     @pytest.mark.usefixtures("peer_is_trusted_proxy")
     def test_x_forwarded_for_from_trusted_proxy_takes_precedence_over_client_host(
         self, pg_session: Session

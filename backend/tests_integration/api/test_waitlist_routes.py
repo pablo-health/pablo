@@ -320,6 +320,7 @@ def test_the_list_keeps_the_clinicians_order(  # noqa: PLR0915 — one journey t
     actions = {a for a, _ in audit}
     assert {
         "waitlist_viewed",
+        "waitlist_listed",
         "waitlist_entry_added",
         "waitlist_entry_updated",
         "waitlist_entry_removed",
