@@ -101,12 +101,14 @@ from app.repositories import (  # noqa: E402
     InMemoryTherapySessionRepository,
     InMemoryUserRepository,
     get_allowlist_repository,
+    get_client_ai_consent_repository,
     get_clinician_profile_repository,
     get_identity_repository,
     get_patient_coverage_repository,
     get_user_repository,
 )
 from app.repositories.audit import InMemoryAuditRepository  # noqa: E402
+from app.repositories.client_ai_consent import InMemoryClientAiConsentRepository  # noqa: E402
 from app.repositories.coverage import InMemoryPatientCoverageRepository  # noqa: E402
 from app.repositories.external_calendar_event import (  # noqa: E402
     InMemoryExternalCalendarEventRepository,
@@ -306,6 +308,12 @@ def mock_firebase_init() -> Any:
     ):
         mock_init.return_value = MagicMock()
         yield mock_init
+
+
+@pytest.fixture
+def mock_consent_repo() -> InMemoryClientAiConsentRepository:
+    """Clients' AI-notes answers, none on file unless a test records one."""
+    return InMemoryClientAiConsentRepository()
 
 
 @pytest.fixture
@@ -558,6 +566,7 @@ def client(
     mock_dictation_repo: InMemorySessionDictationRepository,
     mock_coverage_repo: InMemoryPatientCoverageRepository,
     mock_appointment_repo: InMemoryAppointmentRepository,
+    mock_consent_repo: InMemoryClientAiConsentRepository,
 ) -> Any:
     """Create a TestClient with mocked dependencies."""
     # Override dependencies
@@ -626,6 +635,7 @@ def client(
     app.dependency_overrides[get_recording_consent_gate] = lambda: RecordingConsentGate(
         asks_clients=False, accepts_verbal=True
     )
+    app.dependency_overrides[get_client_ai_consent_repository] = lambda: mock_consent_repo
 
     # Create client
     test_client = TestClient(app)
