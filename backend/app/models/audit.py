@@ -26,6 +26,10 @@ class AuditAction(StrEnum):
     PATIENT_RESTORED = "patient_restored"
     PATIENT_EXPORTED = "patient_exported"
     PATIENT_PURGED = "patient_purged"
+    # Two records of one client: compared, merged into one, and the merge undone.
+    CLIENT_MERGE_PREVIEWED = "client_merge_previewed"
+    CLIENT_MERGED = "client_merged"
+    CLIENT_MERGE_UNDONE = "client_merge_undone"
     # The practice owner read who acted on this patient's record, and when.
     # Reading the trail is itself an access to it, so it lands in the trail.
     PATIENT_ACTIVITY_VIEWED = "patient_activity_viewed"
@@ -250,6 +254,9 @@ class AuditAction(StrEnum):
     # in, which happens after every factor has been verified. The
     # factor-specific events above still record HOW; this records THAT.
     SIGNED_IN = "signed_in"
+    # The account was signed out on every device: its own sign-out, or a
+    # passkey added or removed. ``changes`` says which.
+    SIGNED_OUT_EVERYWHERE = "signed_out_everywhere"
 
     # Patient-context chat (THERAPY-bhv). Two-tier audit policy per
     # docs/architecture/patient-context-chat-oss.md §10: lifecycle events
@@ -669,6 +676,21 @@ class AuditAction(StrEnum):
     HOMEWORK_WITHDRAWN = "homework_withdrawn"
     HOMEWORK_EDITED = "homework_edited"
     HOMEWORK_MARKED = "homework_marked"
+
+    # A client's medications, outcome scores and diagnostic assessments. LISTED
+    # is one row per list read; payloads carry ids and field names, never values.
+    MEDICATION_LISTED = "medication_listed"
+    MEDICATION_ADDED = "medication_added"
+    MEDICATION_UPDATED = "medication_updated"
+    MEDICATION_DELETED = "medication_deleted"
+    OUTCOME_MEASURE_LISTED = "outcome_measure_listed"
+    OUTCOME_MEASURE_VIEWED = "outcome_measure_viewed"
+    OUTCOME_MEASURE_RECORDED = "outcome_measure_recorded"
+    OUTCOME_MEASURE_DELETED = "outcome_measure_deleted"
+    DIAGNOSTIC_ASSESSMENT_LISTED = "diagnostic_assessment_listed"
+    DIAGNOSTIC_ASSESSMENT_VIEWED = "diagnostic_assessment_viewed"
+    DIAGNOSTIC_ASSESSMENT_RECORDED = "diagnostic_assessment_recorded"
+    DIAGNOSTIC_ASSESSMENT_DELETED = "diagnostic_assessment_deleted"
 
     # The waitlist. LISTED is the list screen, one row per load; VIEWED is
     # one client's place on it; the others are changes to one entry, or to

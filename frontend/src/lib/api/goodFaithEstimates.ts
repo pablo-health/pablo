@@ -20,6 +20,11 @@ export function listEstimates(patientId: string, token?: string): Promise<GoodFa
   return get<GoodFaithEstimateList>(base(patientId), token)
 }
 
+/** Every draft on the caller's clients, soonest due first, each naming its client. */
+export function listDraftEstimates(token?: string): Promise<GoodFaithEstimateList> {
+  return get<GoodFaithEstimateList>("/api/good-faith-estimates/drafts", token)
+}
+
 export function getEstimate(
   patientId: string,
   estimateId: string,

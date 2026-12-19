@@ -10,7 +10,7 @@ import { test, expect } from "../fixtures/auth"
 import { giveBookableType } from "../fixtures/scenarios"
 import type { Page } from "@playwright/test"
 
-const SETTINGS_URL = "/dashboard/settings/scheduling"
+const SETTINGS_URL = "/dashboard/settings/services"
 
 interface SavedType {
   id: string

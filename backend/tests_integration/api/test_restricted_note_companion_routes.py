@@ -337,9 +337,10 @@ def test_session_reads_embed_the_soap_note_and_not_the_restricted_one(
     assert response.status_code == 200, response.text
     assert seed.session_id in response.text, "control: the route returned the session"
     if path != "/api/sessions/today":
-        # The today view carries no note; the other two embed it.
+        # The today view carries no note; the list embeds its summary, the
+        # single session the whole note.
         assert seed.soap_note_id in response.text, "control: the SOAP note is embedded"
-        assert _SOAP_BODY in response.text
+        assert (_SOAP_BODY in response.text) == (path == "/api/sessions/{session_id}")
     _assert_restricted_note_absent(response.text, seed)
 
 

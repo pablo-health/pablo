@@ -210,8 +210,10 @@ class TestSessionRouteAccessControl:
 
 
 class TestSessionListAudit:
-    """Each item carries its full note and transcript, so the list is a chart
-    read: one ``session_viewed`` per session, via record."""
+    """Each list row names a client and a visit, so the list audits a
+    ``session_viewed`` for each session it returns, kept affordable by
+    read-coalescing.
+    """
 
     def test_list_writes_a_chart_read_per_session(
         self,

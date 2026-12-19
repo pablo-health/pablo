@@ -1,6 +1,6 @@
 # The fake mail server for the end-to-end stack (docker-compose.e2e.yml).
 # Build context is the repository root, matching the fake clearinghouse.
-FROM python:3.13-slim
+FROM mirror.gcr.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # Same major versions the backend resolves for the shared ones, so the fake
 # and the sender it stands in for agree about TLS and JSON.

@@ -80,11 +80,12 @@ def get_for_patient(
 
 
 def list_drafts(session: Session) -> list[GoodFaithEstimateRow]:
-    """Every draft the session can see, soonest due first."""
+    """Every draft the session can see on a client not deleted, soonest due first."""
     return list(
         session.execute(
             select(GoodFaithEstimateRow)
-            .where(GoodFaithEstimateRow.status == "draft")
+            .join(PatientRow, PatientRow.id == GoodFaithEstimateRow.patient_id)
+            .where(GoodFaithEstimateRow.status == "draft", PatientRow.deleted_at.is_(None))
             .order_by(GoodFaithEstimateRow.due_by.asc().nulls_last())
         ).scalars()
     )

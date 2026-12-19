@@ -6,15 +6,20 @@ What each test would catch: a member signed without a session row of their own,
 or with the room in its transcript; a held-back member signed anyway; a note or
 summary naming another member getting signed; "a different person" asked again;
 a drafter handed another member's lines; risk content drafted or signed unread;
+a note signed or saved elsewhere while a draft was written, then overwritten;
 and a note written before the session ended or by someone who does not lead it.
 """
 
 from __future__ import annotations
 
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
+from app.db import release_db_connection_before_external_call
 from app.services.group_note_hooks import (
     MemberDraftRequest,
     MemberLines,
@@ -23,19 +28,20 @@ from app.services.group_note_hooks import (
 from sqlalchemy import text
 
 from tests_integration.api import test_group_session_routes as run
+from tests_integration.api import test_groups_routes as groups
 from tests_integration.api import test_patient_clinicians_routes as practice
 from tests_integration.api.test_coverage import _scoped
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from fastapi.testclient import TestClient
     from sqlalchemy.engine import Engine
 
 pytestmark = practice.pytestmark
 tenant_schema = practice.tenant_schema
-acting = practice.acting
 _OWNER, _A, _C = practice._OWNER, practice._A, practice._C
+_CLINICIANS = practice._CLINICIANS  # read by the api conftest's acting
 
 _SUMMARY = {"topics": "Sleep and worry", "exercises": "Box breathing", "plan": "Keep a log"}
 _SIGNER = {"signer_name": "Avery Ashworth", "signer_credentials": "LCSW"}
@@ -81,11 +87,47 @@ def _ended(
     path = run._meeting(api, acting, hour, list(marks))
     if group:
         assert api.patch(f"/api/groups/{path.split('/')[3]}", json=group).status_code == 200
+    return _held(api, path, marks)
+
+
+def _held(api: TestClient, path: str, marks: dict[str, str]) -> str:
+    """Run the meeting at *path* with *marks* and end it; its notes path."""
     api.post(f"{path}/start")
     for pid, status in marks.items():
         assert api.put(f"{path}/attendance/{pid}", json={"status": status}).status_code == 200
     assert api.post(f"{path}/end").status_code == 200
     return f"{path}/notes"
+
+
+def _led_by_c(
+    api: TestClient, acting: dict[str, str], hour: int, members: list[str], weeks: int = 1
+) -> list[str]:
+    """A group only C leads, whose only access to its members is the group's grant.
+
+    A adds their clients and steps down. Returns the first *weeks* meeting paths, acting as C.
+    """
+    group = groups._create(
+        api,
+        acting,
+        _A,
+        leader_ids=[_A, _C],
+        start_time=f"{hour:02}:00",
+        starts_on=groups._NEXT_WEEK.isoformat(),
+    )
+    for pid in members:
+        groups._add(api, group["id"], pid)
+    assert api.patch(f"/api/groups/{group['id']}", json={"leader_ids": [_C]}).status_code == 200
+    acting["id"] = _C
+    start = datetime.combine(groups._NEXT_WEEK, time(0), tzinfo=groups._NY)
+    end = start + timedelta(weeks=weeks)
+    listed = api.get(
+        "/api/groups/sessions", params={"start": start.isoformat(), "end": end.isoformat()}
+    ).json()["sessions"]
+    return [
+        f"/api/groups/{group['id']}/sessions/{s['id']}"
+        for s in listed
+        if s["group_id"] == group["id"]
+    ]
 
 
 def _lines(participation: str, response: str = "Engaged", plan: str = "Next week") -> dict:
@@ -280,24 +322,209 @@ class TestNameCheck:
         resolutions = [r["changes"].get("name_resolution") or "" for r in saved]
         assert sorted(resolutions) == ["", "", "different_person", "replace"]
 
-    def test_a_co_leader_checks_the_names_of_a_member_they_can_no_longer_read(
+    def test_a_member_who_left_keeps_the_name_check_until_the_meeting_is_signed(
         self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
     ) -> None:
         xavier = _client(engine, tenant_schema, "Xavier", "Quill")
         yan = _client(engine, tenant_schema, "Yan", "Ng")
-        notes = _ended(api, acting, 18, {xavier: "present", yan: "present"}, leader_ids=[_A, _C])
-        removed = api.delete(f"/api/groups/{notes.split('/')[3]}/members/{xavier}")
-        assert removed.status_code in (200, 204), removed.text
+        (meeting,) = _led_by_c(api, acting, 6, [xavier, yan])
+        notes = _held(api, meeting, {xavier: "present", yan: "present"})
+        gid = notes.split("/")[3]
+        acting["id"] = _OWNER
+        assert api.post(f"/api/groups/{gid}/end").status_code == 200
+        removed = api.delete(f"/api/groups/{gid}/members/{xavier}")
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["notes_to_sign"] == [
+            {"patient_id": xavier, "name": "Xavier Quill", "meetings": 1}
+        ]
+        assert groups._grant(engine, tenant_schema, _C, xavier) == ("co_treating", gid)
 
         acting["id"] = _C
-        assert api.get(f"/api/patients/{xavier}").status_code == 404
         named = api.put(f"{notes}/summary", json=_SUMMARY | {"topics": "Xavier Quill left early"})
         assert named.json()["summary"]["names_found"] == ["Xavier", "Quill"]
-        note = _save(api, notes, yan, _lines("Argued with Xavier Quill"))
-        assert note["names_found"] == ["Xavier", "Quill"]
         api.put(f"{notes}/summary", json=_SUMMARY)
+        assert _save(api, notes, yan, _lines("Argued with Xavier"))["names_found"] == ["Xavier"]
+        _save(api, notes, xavier, _lines("Said goodbye"))
+        assert _sign(api, notes, xavier).status_code == 200
+        # Yan's note is not signed yet, so Xavier's name is still checked in it.
+        assert groups._grant(engine, tenant_schema, _C, xavier) == ("co_treating", gid)
         assert _error(_sign(api, notes, yan)) == (422, "NOTE_NAMES_MEMBER")
-        assert _sessions(engine, tenant_schema, notes) == {}
+
+        _save(api, notes, yan, _lines("Argued with a peer"))
+        signed = _sign(api, notes, yan)
+        assert signed.status_code == 200, signed.text
+        assert _member(signed.json(), xavier)["signed"] is True
+        assert groups._grant(engine, tenant_schema, _C, xavier) is None
+        assert api.get(f"/api/patients/{xavier}").status_code == 404
+        ended = practice._audit(engine, tenant_schema, _C, "group_access_ended", xavier)
+        assert [r["changes"] for r in ended] == [{"group_id": gid, "user_id": _C}]
+        acting["id"] = _OWNER
+        assert api.get(f"/api/groups/{gid}").json()["notes_to_sign"] == []
+
+    def test_a_leaver_is_held_until_every_meeting_they_came_to_is_signed(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        zed = _client(engine, tenant_schema, "Zed", "Orr")
+        first, second = _led_by_c(api, acting, 7, [zed], weeks=2)
+        notes = [_held(api, path, {zed: "present"}) for path in (first, second)]
+        gid = first.split("/")[3]
+        acting["id"] = _OWNER
+        removed = api.delete(f"/api/groups/{gid}/members/{zed}")
+        assert removed.status_code == 200, removed.text
+
+        acting["id"] = _C
+        api.put(f"{notes[0]}/summary", json=_SUMMARY)
+        _save(api, notes[0], zed, _lines("Quiet"))
+        assert _sign(api, notes[0], zed).status_code == 200
+        assert groups._grant(engine, tenant_schema, _C, zed) == ("co_treating", gid)
+        acting["id"] = _OWNER
+        detail = api.get(f"/api/groups/{gid}").json()
+        assert detail["notes_to_sign"] == [{"patient_id": zed, "name": "Zed Orr", "meetings": 1}]
+
+        # Back in the group, signing the last meeting keeps the grant the group gave.
+        acting["id"] = _C
+        groups._add(api, gid, zed)
+        api.put(f"{notes[1]}/summary", json=_SUMMARY)
+        _save(api, notes[1], zed, _lines("Spoke up"))
+        assert _sign(api, notes[1], zed).status_code == 200
+        assert groups._grant(engine, tenant_schema, _C, zed) == ("co_treating", gid)
+        # Leaving with every meeting signed ends it at once.
+        acting["id"] = _OWNER
+        left = api.delete(f"/api/groups/{gid}/members/{zed}")
+        assert left.json()["notes_to_sign"] == []
+        assert groups._grant(engine, tenant_schema, _C, zed) is None
+
+    def test_a_leaver_marked_absent_is_not_held(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        uma = _client(engine, tenant_schema, "Uma", "Reyes")
+        vic = _client(engine, tenant_schema, "Vic", "Lowe")
+        (meeting,) = _led_by_c(api, acting, 8, [uma, vic])
+        notes = _held(api, meeting, {uma: "absent", vic: "present"})
+        gid = notes.split("/")[3]
+        acting["id"] = _OWNER
+        left = api.delete(f"/api/groups/{gid}/members/{uma}")
+        assert left.status_code == 200, left.text
+        assert left.json()["notes_to_sign"] == []
+        assert groups._grant(engine, tenant_schema, _C, uma) is None
+        assert groups._grant(engine, tenant_schema, _C, vic) == ("co_treating", gid)
+
+    def test_a_leader_who_steps_down_loses_the_grant_on_a_held_leaver(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pia = _client(engine, tenant_schema, "Pia", "Hart")
+        quin = _client(engine, tenant_schema, "Quin", "Moss")
+        notes = _ended(api, acting, 9, {pia: "present", quin: "present"}, leader_ids=[_A, _C])
+        gid = notes.split("/")[3]
+        removed = api.delete(f"/api/groups/{gid}/members/{pia}")
+        assert removed.json()["notes_to_sign"] == [
+            {"patient_id": pia, "name": "Pia Hart", "meetings": 1}
+        ]
+        assert groups._grant(engine, tenant_schema, _C, pia) == ("co_treating", gid)
+
+        stepped = api.patch(f"/api/groups/{gid}", json={"leader_ids": [_A]})
+        assert stepped.status_code == 200, stepped.text
+        assert groups._grant(engine, tenant_schema, _C, pia) is None
+        assert groups._grant(engine, tenant_schema, _C, quin) is None
+        acting["id"] = _C
+        assert api.get(f"/api/patients/{pia}").status_code == 404
+        ended = practice._audit(engine, tenant_schema, _A, "group_access_ended", pia)
+        assert [r["changes"] for r in ended] == [{"group_id": gid, "user_id": _C}]
+
+    def test_a_leaver_held_in_one_group_keeps_the_grant_when_leaving_another(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pat = _client(engine, tenant_schema, "Pat", "Shaw")
+        first = groups._create(
+            api,
+            acting,
+            _A,
+            leader_ids=[_A, _C],
+            start_time="03:00",
+            starts_on=groups._NEXT_WEEK.isoformat(),
+        )
+        groups._add(api, first["id"], pat)
+        (meeting,) = _led_by_c(api, acting, 4, [pat])
+        notes = _held(api, meeting, {pat: "present"})
+        gid = notes.split("/")[3]
+        # C already held a grant when Pat joined, so it stays the first group's.
+        assert groups._grant(engine, tenant_schema, _C, pat) == ("co_treating", first["id"])
+        acting["id"] = _OWNER
+        # Ended, the group still holds Pat for the unsigned note, and still takes the grant.
+        assert api.post(f"/api/groups/{gid}/end").status_code == 200
+        removed = api.delete(f"/api/groups/{gid}/members/{pat}")
+        assert removed.json()["notes_to_sign"] == [
+            {"patient_id": pat, "name": "Pat Shaw", "meetings": 1}
+        ]
+        left = api.delete(f"/api/groups/{first['id']}/members/{pat}")
+        assert left.status_code == 200, left.text
+        assert groups._grant(engine, tenant_schema, _C, pat) == ("co_treating", gid)
+
+        acting["id"] = _C
+        assert api.get(f"/api/patients/{pat}").status_code == 200
+        assert api.get(f"/api/groups/{gid}").json()["notes_to_sign"] == [
+            {"patient_id": pat, "name": "Pat Shaw", "meetings": 1}
+        ]
+        assert pat in {m["patient_id"] for m in api.get(notes).json()["members"]}
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        _save(api, notes, pat, _lines("Said goodbye"))
+        assert _sign(api, notes, pat).status_code == 200
+        assert groups._grant(engine, tenant_schema, _C, pat) is None
+        assert api.get(f"/api/patients/{pat}").status_code == 404
+        ended = practice._audit(engine, tenant_schema, _C, "group_access_ended", pat)
+        assert [r["changes"] for r in ended] == [{"group_id": gid, "user_id": _C}]
+
+    def test_a_group_with_every_note_signed_does_not_take_the_grant(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        rae = _client(engine, tenant_schema, "Rae", "Kemp")
+        first = groups._create(
+            api,
+            acting,
+            _A,
+            leader_ids=[_A, _C],
+            start_time="01:00",
+            starts_on=groups._NEXT_WEEK.isoformat(),
+        )
+        groups._add(api, first["id"], rae)
+        (meeting,) = _led_by_c(api, acting, 2, [rae])
+        notes = _held(api, meeting, {rae: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        _save(api, notes, rae, _lines("Quiet"))
+        assert _sign(api, notes, rae).status_code == 200
+        acting["id"] = _OWNER
+        removed = api.delete(f"/api/groups/{notes.split('/')[3]}/members/{rae}")
+        assert removed.status_code == 200, removed.text
+        assert groups._grant(engine, tenant_schema, _C, rae) == ("co_treating", first["id"])
+
+        left = api.delete(f"/api/groups/{first['id']}/members/{rae}")
+        assert left.status_code == 200, left.text
+        assert groups._grant(engine, tenant_schema, _C, rae) is None
+
+    def test_a_group_the_leader_does_not_lead_never_takes_the_grant(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        # Row security shows the owner every meeting, so only the led-by filter keeps this out.
+        kai = _client(engine, tenant_schema, "Kai", "Lund")
+        first = groups._create(
+            api,
+            acting,
+            _A,
+            leader_ids=[_A, _OWNER],
+            start_time="05:00",
+            starts_on=groups._NEXT_WEEK.isoformat(),
+        )
+        groups._add(api, first["id"], kai)
+        assert groups._grant(engine, tenant_schema, _OWNER, kai) == ("co_treating", first["id"])
+        notes = _ended(api, acting, 16, {kai: "present"})
+        removed = api.delete(f"/api/groups/{notes.split('/')[3]}/members/{kai}")
+        assert removed.json()["notes_to_sign"] == [
+            {"patient_id": kai, "name": "Kai Lund", "meetings": 1}
+        ]
+
+        left = api.delete(f"/api/groups/{first['id']}/members/{kai}")
+        assert left.status_code == 200, left.text
+        assert groups._grant(engine, tenant_schema, _OWNER, kai) is None
 
 
 class _Recorder:
@@ -381,6 +608,110 @@ class TestDrafting:
         assert (written["left_for_leader"], written["participation"]) == (False, own)
         assert len(drafter.requests) == 1
         assert _sign(api, notes, risk).status_code == 200
+
+
+class _Gateway:
+    """A drafter that commits the request on entry, as the model gateway does, then *meanwhile*."""
+
+    def __init__(self, meanwhile: Callable[[], None]) -> None:
+        self.meanwhile = meanwhile
+
+    def __call__(self, request: MemberDraftRequest) -> MemberLines | None:
+        release_db_connection_before_external_call("test")
+        self.meanwhile()
+        return MemberLines("Drafted", "Drafted", "Drafted")
+
+
+class TestWhileDrafting:
+    def test_a_note_signed_while_its_draft_is_written_is_not_overwritten(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Lev", "Ray")
+        notes = _ended(api, acting, 19, {pid: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        _save(api, notes, pid, {**_lines("Signed words"), "as_written": True})
+        signed = []
+        get_group_note_drafter_registry().register(
+            _Gateway(lambda: signed.append(_sign(api, notes, pid).status_code))
+        )
+
+        refused = api.put(f"{notes}/members/{pid}", json=_lines("Second tab"))
+        assert signed == [200]
+        assert _error(refused) == (409, "NOTE_ALREADY_SIGNED")
+        (_type, _transcript, content, finalized) = _sessions(engine, tenant_schema, notes)[pid]
+        assert finalized
+        assert content["member"]["participation"] == "Signed words"
+        assert "Drafted" not in _stored(engine, tenant_schema, pid)
+
+    def test_a_note_saved_elsewhere_while_a_draft_is_written_is_not_overwritten(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Ada", "Ray")
+        notes = _ended(api, acting, 20, {pid: "present"})
+        _save(api, notes, pid, {**_lines("First"), "as_written": True})
+
+        def other_tab() -> None:
+            body = {**_lines("Other tab"), "as_written": True}
+            assert api.put(f"{notes}/members/{pid}", json=body).status_code == 200
+
+        get_group_note_drafter_registry().register(_Gateway(other_tab))
+        refused = api.put(f"{notes}/members/{pid}", json=_lines("This tab"))
+        assert _error(refused) == (409, "NOTE_CHANGED")
+        get_group_note_drafter_registry().clear()
+        assert _member(api.get(notes).json(), pid)["participation"] == "Other tab"
+
+    def test_the_save_answers_with_a_summary_saved_meanwhile(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Oz", "Ray")
+        notes = _ended(api, acting, 23, {pid: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        later = {**_SUMMARY, "plan": "Plan saved meanwhile"}
+        get_group_note_drafter_registry().register(
+            _Gateway(lambda: api.put(f"{notes}/summary", json=later))
+        )
+        saved = api.put(f"{notes}/members/{pid}", json=_lines("Lines"))
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["summary"]["plan"] == "Plan saved meanwhile"
+
+    def test_two_first_saves_at_once_leave_one_note(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Eli", "Ray")
+        notes = _ended(api, acting, 21, {pid: "present"})
+        both_drafting = threading.Barrier(2, timeout=20)
+        get_group_note_drafter_registry().register(_Gateway(both_drafting.wait))
+
+        def first_save(words: str) -> object:
+            return api.put(f"{notes}/members/{pid}", json=_lines(words))
+
+        with ThreadPoolExecutor(2) as pool:
+            responses = list(pool.map(first_save, ["Tab one", "Tab two"]))
+        assert sorted(r.status_code for r in responses) == [200, 409]  # type: ignore[attr-defined]
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            count = conn.execute(
+                text("SELECT count(*) FROM notes WHERE patient_id = CAST(:p AS uuid)"), {"p": pid}
+            ).scalar_one()
+        assert count == 1
+
+    def test_a_signed_note_still_takes_an_addendum_and_unlocks_for_edits(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pid = _client(engine, tenant_schema, "Ivy", "Ray")
+        notes = _ended(api, acting, 22, {pid: "present"})
+        api.put(f"{notes}/summary", json=_SUMMARY)
+        note_id = _save(api, notes, pid, _lines("Before"))["note_id"]
+        assert _sign(api, notes, pid).status_code == 200
+
+        addendum = api.post(f"/api/notes/{note_id}/addenda", json={"text": "Later", **_SIGNER})
+        assert addendum.status_code == 201, addendum.text
+        unlocked = api.post(f"/api/notes/{note_id}/unlock", json={"reason": "Wrong plan"})
+        assert unlocked.status_code == 200, unlocked.text
+        get_group_note_drafter_registry().register(_Gateway(lambda: None))
+        assert _save(api, notes, pid, _lines("After"))["participation"] == "Drafted"
+        edited = api.patch(f"/api/notes/{note_id}", json={"content_edited": {"member": {}}})
+        assert edited.status_code == 200, edited.text
 
 
 class TestWhoMayWrite:

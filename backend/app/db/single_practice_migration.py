@@ -53,6 +53,7 @@ from . import (
     _validate_schema_name,
     not_row_scoped_tenant_tables,
 )
+from .rls_inference.client_merge import MERGES, MOVES
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Connection, Engine
@@ -99,6 +100,10 @@ class Shape(Enum):
     #: ``group_sessions`` (``rls_group_session_access``): the group's leaders and
     #: the practice's admins.
     GROUP_SESSION = "group_session_access"
+    #: ``client_merges`` (``rls_client_merge_read``): owner, admins, merger, survivor access.
+    CLIENT_MERGE = "client_merge_read"
+    #: ``client_merge_moves`` (``rls_client_merge_moves_read``): readable exactly when its merge is.
+    CLIENT_MERGE_MOVE = "client_merge_moves_read"
 
 
 @dataclass(frozen=True)
@@ -140,6 +145,8 @@ _CLASSIFY_BY_COLUMN: list[tuple[str, Shape]] = [
 _CLASSIFY_FALLBACK_RULES: list[tuple[str, Shape]] = [
     ("chat_messages", Shape.CHAT_MESSAGES),
     ("group_sessions", Shape.GROUP_SESSION),
+    (MERGES, Shape.CLIENT_MERGE),
+    (MOVES, Shape.CLIENT_MERGE_MOVE),
     ("compliance_documents", Shape.UPLOADER),
 ]
 
@@ -267,6 +274,28 @@ def _group_session(schema: str, table: str) -> str:
     )
 
 
+def _merge_reader(schema: str, ref: str) -> str:
+    """A merge row is read by who merged it or by anyone on the survivor; owner and admins aside."""
+    return (
+        f"({ref}.merged_by IS NOT NULL OR "
+        + _LIVE_GRANT.format(schema=schema, ref=f"{ref}.survivor_id")
+        + ")"
+    )
+
+
+def _client_merge(schema: str, table: str) -> str:
+    """Mirrors ``rls_client_merge_read`` by its merger and survivor arms."""
+    return "NOT " + _merge_reader(schema, f"{schema}.{table}")
+
+
+def _client_merge_move(schema: str, table: str) -> str:
+    """Mirrors ``rls_client_merge_moves_read``: orphaned when its merge is missing or orphaned."""
+    return (
+        f"NOT EXISTS (SELECT 1 FROM {schema}.{MERGES} m "  # noqa: S608 — schema/table are validated identifiers, never user input
+        f"WHERE m.id = {schema}.{table}.merge_id AND {_merge_reader(schema, 'm')})"
+    )
+
+
 #: One entry per shape. A dispatch table rather than a branch chain so that
 #: adding a shape without its predicate is a KeyError at the point of use —
 #: loud — instead of a fall-through that reports the table clean.
@@ -282,6 +311,8 @@ _ORPHAN_PREDICATE = {
     Shape.CHAT_MESSAGES: _chat_message,
     Shape.PRACTICE_ANSWERS: _practice_answer,
     Shape.GROUP_SESSION: _group_session,
+    Shape.CLIENT_MERGE: _client_merge,
+    Shape.CLIENT_MERGE_MOVE: _client_merge_move,
 }
 
 

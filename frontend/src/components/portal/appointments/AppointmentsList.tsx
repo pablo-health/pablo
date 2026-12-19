@@ -59,8 +59,8 @@ import { formatWhen } from "./formatting"
  */
 export const DEFAULT_JOIN_WINDOW_MINUTES = 15
 
-function withinJoinWindow(
-  appointment: PatientAppointment,
+export function withinJoinWindow(
+  appointment: Pick<PatientAppointment, "start_at" | "end_at">,
   now: Date,
   windowMinutes: number,
 ): boolean {

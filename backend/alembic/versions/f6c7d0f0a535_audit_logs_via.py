@@ -12,7 +12,7 @@ Unconstrained short text, checked at the application boundary, the same as
 schema through the tenant fan-out and the tenant template is regenerated.
 
 Revision ID: f6c7d0f0a535
-Revises: a4aa8864ef29
+Revises: c5d2e8a1f3b7
 Create Date: 2026-12-17
 """
 
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "f6c7d0f0a535"
-down_revision: str | Sequence[str] | None = "a4aa8864ef29"
+down_revision: str | Sequence[str] | None = "c5d2e8a1f3b7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

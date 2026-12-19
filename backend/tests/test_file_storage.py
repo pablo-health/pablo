@@ -31,6 +31,8 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from google.cloud.exceptions import NotFound
 
+from tests.versioned_gcs_fake import VersionedGcsClient
+
 # ---- GCS fakes (mirrors the pattern in test_patient_documents_service) ----
 
 
@@ -162,6 +164,36 @@ class TestGcsFileStorage:
         fake_gcs.bucket("b").blob("other.wav").upload_from_string(b"z", content_type="audio/wav")
         names = gcs_storage.list_names(bucket="b", prefix="obj.speech.")
         assert sorted(names) == ["obj.speech.aac", "obj.speech.wav"]
+
+
+class TestGcsDeleteAllVersions:
+    def test_removes_every_generation_of_the_object_only(self) -> None:
+        client = VersionedGcsClient()
+        client.write("t/a.wav", 1, 2, 3)
+        client.write("t/a.wav.speech.wav", 7)
+        storage = GcsFileStorage(client_factory=lambda: client)
+
+        storage.delete_all_versions(bucket="b", object_name="t/a.wav")
+
+        assert client.generations == {"t/a.wav": [], "t/a.wav.speech.wav": [7]}
+
+    def test_missing_object_and_vanished_generation_are_a_success(self) -> None:
+        client = VersionedGcsClient()
+        storage = GcsFileStorage(client_factory=lambda: client)
+        storage.delete_all_versions(bucket="b", object_name="t/none")
+
+        client.write("t/a.wav", 1)
+        client.raise_on_delete = NotFound("gone")
+        storage.delete_all_versions(bucket="b", object_name="t/a.wav")
+
+    def test_any_other_failure_raises(self) -> None:
+        client = VersionedGcsClient()
+        client.write("t/a.wav", 1)
+        client.raise_on_delete = RuntimeError("storage timeout")
+        storage = GcsFileStorage(client_factory=lambda: client)
+
+        with pytest.raises(RuntimeError, match="storage timeout"):
+            storage.delete_all_versions(bucket="b", object_name="t/a.wav")
 
 
 # ---- S3 ---------------------------------------------------------------
@@ -305,6 +337,15 @@ class TestLocalFileStorage:
         storage.delete(bucket=base, object_name="a.pdf")
         storage.delete(bucket=base, object_name="a.pdf")  # already gone — no raise
         assert storage.fetch_metadata(bucket=base, object_name="a.pdf") is None
+
+    def test_delete_all_versions_is_the_plain_delete(self, tmp_path: Any) -> None:
+        storage = LocalFileStorage()
+        storage.upload_bytes(
+            bucket=str(tmp_path), object_name="t/a.pdf", data=b"x", content_type="x"
+        )
+        storage.delete_all_versions(bucket=str(tmp_path), object_name="t/a.pdf")
+        storage.delete_all_versions(bucket=str(tmp_path), object_name="t/a.pdf")
+        assert storage.fetch_metadata(bucket=str(tmp_path), object_name="t/a.pdf") is None
 
     def test_presigned_operations_are_unsupported(self) -> None:
         storage = LocalFileStorage()

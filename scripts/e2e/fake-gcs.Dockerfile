@@ -1,7 +1,7 @@
 # The fake Google Cloud Storage server for the end-to-end stack
 # (docker-compose.e2e.yml), and the one-shot that mints the key it verifies
 # against. Build context is the repository root, matching the other fakes.
-FROM python:3.13-slim
+FROM mirror.gcr.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # Same versions the backend resolves: cryptography checks the signatures the
 # backend's copy made, and google-crc32c computes the checksum its storage

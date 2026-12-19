@@ -49,6 +49,8 @@ from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
+from tests_integration.database.merge_arm import move_arm_policies
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -383,7 +385,7 @@ class TestSchemaShipped:
             "rls_patient_self_insert",
             "rls_patient_self_write",
             "rls_patient_purge_read",
-        }, names
+        } | move_arm_policies(_DOCUMENTS), names
 
     def test_the_patient_arm_carries_the_category_test(
         self, engine: Engine, tenant_schema: str
@@ -801,6 +803,9 @@ def _downgrade_this_schema(conn: Connection) -> None:
             "OR category IN ('intake_artifact', 'message')"
         )
     )
+    # The client-merge arm names the column; the reconcile puts it back.
+    for policy in move_arm_policies(_DOCUMENTS):
+        conn.execute(text(f"DROP POLICY IF EXISTS {policy} ON {_DOCUMENTS}"))
     conn.execute(text(f"ALTER TABLE {_DOCUMENTS} DROP COLUMN IF EXISTS uploaded_by_patient_id"))
     conn.execute(
         text(f"ALTER TABLE {_DOCUMENTS} DROP CONSTRAINT IF EXISTS ck_patient_documents_category")

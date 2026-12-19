@@ -28,8 +28,8 @@ if TYPE_CHECKING:
 
 pytestmark = practice.pytestmark
 tenant_schema = practice.tenant_schema
-acting = practice.acting
 _OWNER, _A, _B, _C = practice._OWNER, practice._A, practice._B, practice._C
+_CLINICIANS = practice._CLINICIANS  # read by the api conftest's acting
 
 _NY = ZoneInfo("America/New_York")
 _NEXT_WEEK = datetime.now(_NY).date() + timedelta(days=7)
@@ -339,17 +339,20 @@ class TestMeetings:
         gid = _create(api, acting, _A, starts_on=_NEXT_WEEK.isoformat(), start_time="09:00")["id"]
         _add(api, gid, pid)
         assert len(_three_weeks(api, gid)) == 3
+        # The last meeting holds the leader's mark and stays; the first holds only an
+        # excuse, which goes with it.
         with engine.begin() as conn:
             _scoped(conn, tenant_schema, _A)
-            conn.execute(
-                text(
-                    "INSERT INTO group_attendance (group_session_id, patient_id, status, "
-                    "marked_at) SELECT id, CAST(:p AS uuid), 'excused', now() "
-                    "FROM group_sessions WHERE group_id = CAST(:g AS uuid) "
-                    "ORDER BY start_at DESC LIMIT 1"
-                ),
-                {"p": pid, "g": gid},
-            )
+            for status, nth in (("absent", 2), ("excused", 0)):
+                conn.execute(
+                    text(
+                        "INSERT INTO group_attendance (group_session_id, patient_id, status, "
+                        "marked_at) SELECT id, CAST(:p AS uuid), :s, now() "
+                        "FROM group_sessions WHERE group_id = CAST(:g AS uuid) "
+                        "ORDER BY start_at LIMIT 1 OFFSET :n"
+                    ),
+                    {"p": pid, "g": gid, "s": status, "n": nth},
+                )
 
         assert api.post(f"/api/groups/{gid}/end").status_code == 200
         assert _three_weeks(api, gid) == []
@@ -357,7 +360,7 @@ class TestMeetings:
             _scoped(conn, tenant_schema, _A)
             kept = conn.execute(
                 text(
-                    "SELECT s.start_at FROM group_sessions s JOIN group_attendance a "
+                    "SELECT a.status FROM group_sessions s JOIN group_attendance a "
                     "ON a.group_session_id = s.id WHERE s.group_id = CAST(:g AS uuid)"
                 ),
                 {"g": gid},
@@ -366,7 +369,7 @@ class TestMeetings:
                 text("SELECT count(*) FROM group_sessions WHERE group_id = CAST(:g AS uuid)"),
                 {"g": gid},
             ).scalar_one()
-        assert (len(kept), left) == (1, 1)
+        assert (kept, left) == ([("absent",)], 1)
 
         second_week = _NEXT_WEEK + timedelta(days=7)
         booked = api.post(

@@ -62,7 +62,12 @@ describe("AiNotesConsentScriptButton", () => {
   beforeEach(() => vi.clearAllMocks())
 
   it("opens the script with the practice's retention window", async () => {
-    given({ ask_clients_about_ai_notes: true, audio_retention_days: 90, can_change: true })
+    given({
+      ask_clients_about_ai_notes: true,
+      accept_verbal_ai_notes_consent: true,
+      audio_retention_days: 90,
+      can_change: true,
+    })
 
     render(<AiNotesConsentScriptButton />)
     await userEvent.click(screen.getByRole("button", { name: "Consent script" }))
@@ -72,7 +77,25 @@ describe("AiNotesConsentScriptButton", () => {
   })
 
   it("is absent when the practice does not ask", () => {
-    given({ ask_clients_about_ai_notes: false, audio_retention_days: 365, can_change: true })
+    given({
+      ask_clients_about_ai_notes: false,
+      accept_verbal_ai_notes_consent: true,
+      audio_retention_days: 365,
+      can_change: true,
+    })
+
+    const { container } = render(<AiNotesConsentScriptButton />)
+
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it("is absent when the practice waits for the signed form", () => {
+    given({
+      ask_clients_about_ai_notes: true,
+      accept_verbal_ai_notes_consent: false,
+      audio_retention_days: 365,
+      can_change: true,
+    })
 
     const { container } = render(<AiNotesConsentScriptButton />)
 

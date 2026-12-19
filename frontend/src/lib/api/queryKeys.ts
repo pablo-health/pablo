@@ -121,6 +121,12 @@ const baseQueryKeys = {
   // Who treats a client. Outside `patients` for the same reason: reading it is audited.
   patientClinicians: (patientId: string) => ["patient-clinicians", patientId] as const,
 
+  // A chart's merges, and what merging two records would do. Both reads are audited.
+  clientMerges: (patientId: string) => ["client-merges", patientId] as const,
+  clientMergePreview: (patientId: string, otherId: string) =>
+    ["client-merge-preview", patientId, otherId] as const,
+  clientMergeUndoPreview: (mergeId: string) => ["client-merge-undo-preview", mergeId] as const,
+
   // Session query keys
   sessions: {
     all: ["sessions"] as const,
@@ -519,6 +525,7 @@ const baseQueryKeys = {
     all: ["goodFaithEstimates"] as const,
     byPatient: (patientId: string) =>
       [...baseQueryKeys.goodFaithEstimates.all, "byPatient", patientId] as const,
+    drafts: () => [...baseQueryKeys.goodFaithEstimates.all, "drafts"] as const,
   },
 
   // The clinician's away dates
@@ -533,6 +540,8 @@ const baseQueryKeys = {
     all: ["groups"] as const,
     list: () => [...baseQueryKeys.groups.all, "list"] as const,
     detail: (groupId: string) => [...baseQueryKeys.groups.all, "detail", groupId] as const,
+    clients: () => [...baseQueryKeys.groups.all, "client"] as const,
+    client: (patientId: string) => [...baseQueryKeys.groups.clients(), patientId] as const,
     allSessions: () => [...baseQueryKeys.groups.all, "sessions"] as const,
     sessions: (params: { start: string; end: string }) =>
       [...baseQueryKeys.groups.allSessions(), params] as const,

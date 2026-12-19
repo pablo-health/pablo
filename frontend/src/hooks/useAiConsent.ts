@@ -4,6 +4,7 @@
 
 import type {
   AiConsentRecord,
+  AiNotesConsentChange,
   AiNotesConsentSetting,
   RecordAiConsentRequest,
 } from "@/types/aiConsent"
@@ -54,9 +55,9 @@ export function useAsksClientsAboutAiNotes(): boolean {
 }
 
 export function useUpdateAiNotesConsentSetting(token?: string) {
-  return useAuthMutation<AiNotesConsentSetting, boolean>({
-    mutationFn: (ask) => updateAiNotesConsentSetting(ask, token),
-    onSuccess: (data, _ask, queryClient) => {
+  return useAuthMutation<AiNotesConsentSetting, AiNotesConsentChange>({
+    mutationFn: (change) => updateAiNotesConsentSetting(change, token),
+    onSuccess: (data, _change, queryClient) => {
       queryClient.setQueryData(queryKeys.aiConsent.practiceSetting(), data)
     },
   })

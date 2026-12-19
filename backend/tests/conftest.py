@@ -103,9 +103,11 @@ from app.repositories import (  # noqa: E402
     get_allowlist_repository,
     get_clinician_profile_repository,
     get_identity_repository,
+    get_patient_coverage_repository,
     get_user_repository,
 )
 from app.repositories.audit import InMemoryAuditRepository  # noqa: E402
+from app.repositories.coverage import InMemoryPatientCoverageRepository  # noqa: E402
 from app.repositories.external_calendar_event import (  # noqa: E402
     InMemoryExternalCalendarEventRepository,
 )
@@ -167,7 +169,11 @@ from app.routes.sessions import (  # noqa: E402
     get_session_repository,
 )
 from app.routes.users import require_practice_admin  # noqa: E402
+from app.scheduling_engine.repositories.appointment import (  # noqa: E402
+    InMemoryAppointmentRepository,
+)
 from app.services import AuditService, MockEhrNavigationService, get_audit_service  # noqa: E402
+from app.services.next_visit import NextVisit, get_next_visit  # noqa: E402
 from app.services.recording_consent import (  # noqa: E402
     RecordingConsentGate,
     get_recording_consent_gate,
@@ -276,6 +282,15 @@ def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_client_merges(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No chart was merged away: the mock session holds no merge rows.
+
+    Merges are tested against Postgres (``tests_integration/api/test_client_merge_routes.py``).
+    """
+    monkeypatch.setattr("app.routes.client_merge.merged_into", lambda _patient_id: None)
+
+
+@pytest.fixture(autouse=True)
 def mock_firebase_init() -> Any:
     """Prevent Firebase Admin SDK from making real network calls in tests.
 
@@ -300,6 +315,12 @@ def mock_session_repo() -> InMemoryTherapySessionRepository:
 
 
 @pytest.fixture
+def mock_appointment_repo() -> InMemoryAppointmentRepository:
+    """The calendar the chart's next visit is read from."""
+    return InMemoryAppointmentRepository()
+
+
+@pytest.fixture
 def mock_repo(mock_session_repo: InMemoryTherapySessionRepository) -> InMemoryPatientRepository:
     """Create a fresh in-memory repository for each test."""
     return InMemoryPatientRepository(session_repo=mock_session_repo)
@@ -315,6 +336,12 @@ def mock_mapping_repo() -> InMemoryPatientSourceMappingRepository:
 def mock_problem_repo() -> InMemoryPatientProblemRepository:
     """Fresh in-memory problem list for each test."""
     return InMemoryPatientProblemRepository()
+
+
+@pytest.fixture
+def mock_coverage_repo() -> InMemoryPatientCoverageRepository:
+    """No client has coverage on file unless a test puts one there."""
+    return InMemoryPatientCoverageRepository()
 
 
 @pytest.fixture
@@ -529,13 +556,19 @@ def client(
     mock_mapping_repo: InMemoryPatientSourceMappingRepository,
     mock_problem_repo: InMemoryPatientProblemRepository,
     mock_dictation_repo: InMemorySessionDictationRepository,
+    mock_coverage_repo: InMemoryPatientCoverageRepository,
+    mock_appointment_repo: InMemoryAppointmentRepository,
 ) -> Any:
     """Create a TestClient with mocked dependencies."""
     # Override dependencies
     app.dependency_overrides[get_patient_repository] = lambda: mock_repo
+    app.dependency_overrides[get_patient_coverage_repository] = lambda: mock_coverage_repo
     app.dependency_overrides[get_problem_repository] = lambda: mock_problem_repo
     app.dependency_overrides[get_sessions_patient_repository] = lambda: mock_repo
     app.dependency_overrides[get_therapy_session_repository] = lambda: mock_session_repo
+    app.dependency_overrides[get_next_visit] = lambda: NextVisit(
+        mock_session_repo, mock_appointment_repo
+    )
     app.dependency_overrides[get_session_repository] = lambda: mock_session_repo
     app.dependency_overrides[get_sessions_notes_repository] = lambda: mock_notes_repo
     app.dependency_overrides[get_dictation_repository] = lambda: mock_dictation_repo
@@ -591,7 +624,7 @@ def client(
     # The practice setting lives on the platform practice row, which these
     # tests have no database for. Off unless a test turns it on.
     app.dependency_overrides[get_recording_consent_gate] = lambda: RecordingConsentGate(
-        asks_clients=False
+        asks_clients=False, accepts_verbal=True
     )
 
     # Create client

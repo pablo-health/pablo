@@ -77,7 +77,6 @@ from ..models.scheduling import (
     FloatingBlockExceptionRequest,
     FloatingBlockResponse,
     FloatingBlocksResponse,
-    FreeSlotsResponse,
     GoogleCalendarAuthResponse,
     GoogleCalendarConsentOption,
     GoogleCalendarConsentOptionsResponse,
@@ -87,12 +86,14 @@ from ..models.scheduling import (
     ParseAvailabilityRulesRequest,
     ParseAvailabilityRulesResponse,
     ParseReadingResponse,
+    PlacedFreeSlotsResponse,
+    PlacedTimeSlotResponse,
     ProposedAvailabilityRule,
     SchedulingPolicyResponse,
     SetEventTitlingRequest,
     SetEventTitlingResponse,
+    SlotPlaceResponse,
     StartSessionFromAppointmentRequest,
-    TimeSlotResponse,
     UpdateAppointmentRequest,
     UpdateAvailabilityRuleRequest,
     UpdateSchedulingPolicyRequest,
@@ -1813,7 +1814,7 @@ def _rule_to_response(
     )
 
 
-@router.get("/api/availability/slots", response_model=FreeSlotsResponse)
+@router.get("/api/availability/slots", response_model=PlacedFreeSlotsResponse)
 def get_free_slots(
     date: str = Query(..., description="Date (YYYY-MM-DD)"),
     duration: int | None = Query(
@@ -1832,15 +1833,22 @@ def get_free_slots(
     ctx: TenantContext = Depends(get_tenant_context),
     engine: AvailabilityEngine = Depends(get_availability_engine),
     tz: tzinfo = Depends(get_owner_timezone),
-) -> FreeSlotsResponse:
-    """Get available time slots for a given date, optionally for one type."""
+) -> PlacedFreeSlotsResponse:
+    """Available time slots for a date, optionally for one type, with where each can be held."""
     result = engine.get_free_slots(
         ctx.user_id, date, duration, tz=tz, appointment_type_id=appointment_type_id
     )
-    return FreeSlotsResponse(
+    return PlacedFreeSlotsResponse(
         date=date,
         duration_minutes=result.duration_minutes,
-        slots=[TimeSlotResponse(start=s.start, end=s.end) for s in result.slots],
+        slots=[
+            PlacedTimeSlotResponse(
+                start=s.start,
+                end=s.end,
+                places=[SlotPlaceResponse(**dataclasses.asdict(p)) for p in s.places],
+            )
+            for s in result.slots
+        ],
         total=len(result.slots),
         configured=result.configured,
     )

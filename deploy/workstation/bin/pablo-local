@@ -30,11 +30,11 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [pablo-local] $*"; }
 
 case "${1:-}" in
     nightly)
-        # Clients archived longer than the 7-year retention period are purged,
-        # then audit entries past the same retention. A failed job still gets
-        # the night's backup, and the run still reports the failure.
+        # Clients archived past the 7-year retention are purged, then audit
+        # entries past it, then expired coverage list uploads are deleted. A
+        # failed job still gets the night's backup, and the run still fails.
         failed=0
-        for job in hard_purge_cron audit_retention_cron; do
+        for job in hard_purge_cron audit_retention_cron coverage_upload_expiry; do
             if compose run --rm tool -m "app.jobs.${job}"; then
                 log "${job} done"
             else

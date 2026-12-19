@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import text
 
+from tests_integration.database.merge_arm import move_arm_policies
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -260,7 +262,7 @@ class TestPolicyShipped:
                 ),
                 {"s": tenant_schema, "t": table},
             ).scalar()
-        expected = {"rls_note_child_access"}
+        expected = {"rls_note_child_access"} | move_arm_policies(table)
         if table == "session_dictations":
             # The hard purge reads a dictation's audio path before deleting it.
             expected.add("rls_patient_purge_read")

@@ -146,13 +146,25 @@ def test_the_tester_stays_once_a_follow_up_fills_its_answer() -> None:
 
 def test_merging_adds_counts_and_keeps_the_latest_samples() -> None:
     deltas: dict[str, PayerProfile] = {}
-    count_check(deltas, "P1", "primary", "MH", found=True, reject_codes=[], seconds=120)
-    count_check(deltas, "P1", "primary", "MH", found=False, reject_codes=["72"], seconds=360)
+    count_check(
+        deltas, "P1", "primary", "MH", responded=True, found=True, reject_codes=[], seconds=120
+    )
+    count_check(
+        deltas,
+        "P1",
+        "primary",
+        "MH",
+        responded=False,
+        found=False,
+        reject_codes=["72"],
+        seconds=360,
+    )
     once = merged(PayerProfile(payer_id="P1"), deltas["P1"])
     twice = merged(once, deltas["P1"])
     assert twice.service_types["MH"] == ServiceTypeCount(checks=4, answered=2)
     assert twice.pass_checks == {"primary": 4}
     assert twice.reject_codes == {"72": 2}
+    assert twice.responses == 2
     assert twice.median_response_seconds == 240
     assert once.service_types["MH"].checks == 2  # merging copies; it never changes its input
 
@@ -212,6 +224,7 @@ def test_a_practice_admin_reads_a_payer_profile_and_it_holds_payer_counts_only(
     assert set(body) == {
         "payer_id",
         "answered",
+        "responses",
         "service_types",
         "carveouts",
         "pass_checks",

@@ -5,8 +5,9 @@
  *
  * The owner or an admin removing a clinician from the practice. Every client
  * the clinician is primary for goes to one colleague chosen for all, or to
- * another chosen for that client. The server refuses a removal that would
- * leave a client with nobody, so Remove stays off until each has someone.
+ * another chosen for that client, and each group they lead alone gets a new
+ * leader. The server refuses a removal that would leave a client or a group
+ * with nobody, so Remove stays off until each has someone.
  */
 
 "use client"
@@ -36,6 +37,9 @@ function removeErrorMessage(error: unknown): string {
   if (error instanceof ApiError && error.code === "NOT_REMOVABLE") {
     return "This clinician's sign-in isn't managed by the practice, so it can't be removed here."
   }
+  if (error instanceof ApiError && (error.code === "LEADER_BOOKED" || error.code === "CLIENTS_CHANGED")) {
+    return error.message
+  }
   return "That didn't go through. Try again."
 }
 
@@ -47,23 +51,41 @@ export function RemoveClinicianDialog({
   onClose: () => void
 }) {
   const people = usePeopleTerm()
-  const { data, error: loadError } = useLeaverClients(clinician.user_id)
+  const { data, error: loadError, refetch } = useLeaverClients(clinician.user_id)
   const remove = useRemovePracticeMember()
   const [receiver, setReceiver] = useState("")
   const [overrides, setOverrides] = useState<Record<string, string>>({})
+  const [groupLeaders, setGroupLeaders] = useState<Record<string, string>>({})
 
   const clients = data?.clients ?? []
+  const groups = data?.groups ?? []
   const receivers = data?.receivers ?? []
   const everyClientHasSomeone = clients.every((c) => overrides[c.patient_id] || receiver)
+  const everyGroupHasALeader = groups.every((g) => groupLeaders[g.group_id])
+  const handOver = [
+    ...(clients.length > 0 ? [`their ${people.many}`] : []),
+    ...(groups.length > 0 ? ["the groups only they lead"] : []),
+  ]
 
   const submit = () => {
-    const chosen = Object.fromEntries(Object.entries(overrides).filter(([, to]) => to))
+    const picked = (choices: Record<string, string>) =>
+      Object.fromEntries(Object.entries(choices).filter(([, to]) => to))
     remove.mutate(
       {
         userId: clinician.user_id,
-        body: { default_receiver_id: receiver || null, overrides: chosen },
+        body: {
+          default_receiver_id: receiver || null,
+          overrides: picked(overrides),
+          group_leaders: picked(groupLeaders),
+        },
       },
-      { onSuccess: onClose },
+      {
+        onSuccess: onClose,
+        // A client added since the list loaded: show it, so the owner picks who takes it.
+        onError: (error) => {
+          if (error instanceof ApiError && error.code === "CLIENTS_CHANGED") void refetch()
+        },
+      },
     )
   }
 
@@ -73,8 +95,8 @@ export function RemoveClinicianDialog({
         <DialogHeader>
           <DialogTitle>Remove {clinician.name} from the practice?</DialogTitle>
           <DialogDescription>
-            {clients.length > 0
-              ? `They won't be able to sign in here. Choose who takes over their ${people.many}.`
+            {handOver.length > 0
+              ? `They won't be able to sign in here. Choose who takes over ${handOver.join(" and ")}.`
               : "They won't be able to sign in here."}
           </DialogDescription>
         </DialogHeader>
@@ -138,6 +160,31 @@ export function RemoveClinicianDialog({
           </div>
         )}
 
+        {groups.length > 0 && (
+          <ul aria-label="Groups they lead alone" className="space-y-2">
+            {groups.map((group) => (
+              <li key={group.group_id} className="flex items-center gap-3">
+                <span className="flex-1 text-sm">{group.name}</span>
+                <select
+                  aria-label={`Who leads ${group.name}`}
+                  value={groupLeaders[group.group_id] ?? ""}
+                  onChange={(e) =>
+                    setGroupLeaders({ ...groupLeaders, [group.group_id]: e.target.value })
+                  }
+                  className={`${SELECT} max-w-[14rem]`}
+                >
+                  <option value="">Choose…</option>
+                  {receivers.map((r) => (
+                    <option key={r.user_id} value={r.user_id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </li>
+            ))}
+          </ul>
+        )}
+
         {remove.isError && (
           <p role="alert" className="text-sm text-destructive">
             {removeErrorMessage(remove.error)}
@@ -152,7 +199,7 @@ export function RemoveClinicianDialog({
             type="button"
             variant="destructive"
             onClick={submit}
-            disabled={!data || !everyClientHasSomeone || remove.isPending}
+            disabled={!data || !everyClientHasSomeone || !everyGroupHasALeader || remove.isPending}
           >
             {remove.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
             Remove {clinician.name}

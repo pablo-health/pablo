@@ -10,6 +10,7 @@
 
 import type {
   AiConsentRecord,
+  AiNotesConsentChange,
   AiNotesConsentSetting,
   RecordAiConsentRequest,
 } from "@/types/aiConsent"
@@ -37,12 +38,8 @@ export async function fetchAiNotesConsentSetting(token?: string): Promise<AiNote
 
 /** The practice owner only; anyone else gets a 403. */
 export async function updateAiNotesConsentSetting(
-  askClientsAboutAiNotes: boolean,
+  change: AiNotesConsentChange,
   token?: string,
 ): Promise<AiNotesConsentSetting> {
-  return put<AiNotesConsentSetting>(
-    "/api/users/me/practice/ai-notes-consent",
-    { ask_clients_about_ai_notes: askClientsAboutAiNotes },
-    token,
-  )
+  return put<AiNotesConsentSetting>("/api/users/me/practice/ai-notes-consent", change, token)
 }

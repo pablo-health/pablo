@@ -94,3 +94,22 @@ export const CANCEL = "Cancel"
 export const CONFIRM_LATE_CHANGE = "Go ahead"
 
 export const KEEP_APPOINTMENT = "Keep it"
+
+export const GROUPS_HEADING = "Groups"
+
+/** "Led by Avery and Blake". */
+export function ledBy(leaders: string[]): string {
+  if (leaders.length <= 2) return `Led by ${leaders.join(" and ")}`
+  return `Led by ${leaders.slice(0, -1).join(", ")} and ${leaders[leaders.length - 1]}`
+}
+
+export const IN_PERSON = "In person"
+
+export const ONLINE = "Online"
+
+export const CANT_MAKE_IT = "I can't make it"
+
+/** On a meeting the client said they can't make. */
+export const EXCUSED = "You said you can't make this one."
+
+export const YOUR_ATTENDANCE = "Your attendance"

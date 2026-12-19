@@ -201,9 +201,8 @@ class TestSessionsListAuditBehavior:
         patient_repo: InMemoryPatientRepository,
         e2e_user: User,
     ) -> None:
-        """The list embeds full SOAP content per item, so each returned
-        session writes a ``session_viewed`` row that actually persists to
-        ``practice.audit_logs`` — exercising the alembic/ORM/repo write path
+        """Each session the list names writes a ``session_viewed`` row that
+        actually persists to ``practice.audit_logs`` — exercising the alembic/ORM/repo write path
         a mocked-service unit test cannot.
         """
         patient = patient_repo.create(

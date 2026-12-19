@@ -87,6 +87,12 @@ class PracticeRow(PlatformBase):
     ask_clients_about_ai_notes: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+    # Whether a client's spoken answer, given as recording starts, is enough to
+    # record. Off, recording waits for the signed consent form. See
+    # app.services.recording_consent.
+    accept_verbal_ai_notes_consent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # Whether messages to the practice's clients carry the appointment's video
     # link. On unless the practice turns it off; a deployment can still turn it
     # off for everyone (TELEHEALTH_INCLUDE_JOIN_LINK_IN_REMINDERS). A column

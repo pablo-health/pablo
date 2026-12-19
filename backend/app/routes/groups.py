@@ -6,6 +6,7 @@
   written once on first read, with how many came and how many belong.
 * ``GET|POST /api/groups``, ``GET|PATCH /api/groups/{id}``, ``POST /api/groups/{id}/end``.
 * ``POST /api/groups/{id}/members``, ``DELETE /api/groups/{id}/members/{patient_id}``.
+* ``GET /api/groups/clients/{patient_id}`` — one client's groups, for their chart.
 * ``GET /api/groups/{id}/sessions/{sid}`` and its ``start``, ``attendance/{patient_id}``,
   ``everyone-here`` and ``end``: running one meeting.
 
@@ -31,6 +32,7 @@ from ..auth.service import (
     require_baa_acceptance,
 )
 from ..db import get_db_session
+from ..groups.member import RECENT_MARKS, client_groups
 from ..groups.service import Access, GroupService
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
@@ -38,6 +40,7 @@ from ..models.groups import (
     AddMemberRequest,
     AttendanceMark,
     CalendarGroupSession,
+    ClientGroups,
     CreateGroupRequest,
     Group,
     GroupDetail,
@@ -45,6 +48,7 @@ from ..models.groups import (
     GroupList,
     GroupSession,
     GroupSessions,
+    LeftMember,
     MarkRequest,
     RosterMember,
     RunSession,
@@ -66,7 +70,6 @@ router = APIRouter(
     prefix="/api/groups", tags=["groups"], dependencies=[Depends(require_active_subscription)]
 )
 
-RECENT_MARKS = 8
 MAX_RANGE = timedelta(days=62)
 
 
@@ -118,6 +121,7 @@ def _group(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> G
 
 def _detail(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> GroupDetail:
     members = service.repo.members(group.id, leaders)
+    live = {m.patient_id for m in members}
     past = [s for s in service.repo.sessions([group.id], None, utc_now()) if s.end_at <= utc_now()]
     marks: dict[str, list[AttendanceMark]] = defaultdict(list)
     for mark in service.repo.marks([s.id for s in past], leaders):
@@ -138,6 +142,11 @@ def _detail(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> 
             WaitingMember(patient_id=m.patient_id, name=m.name, position=i)
             for i, m in enumerate((m for m in members if m.status == "waitlisted"), start=1)
         ],
+        notes_to_sign=[
+            LeftMember(patient_id=pid, name=came[0].name, meetings=len(came))
+            for pid, came in service.notes_to_sign(group.id, leaders).items()
+            if pid not in live
+        ],
         past_sessions=[
             GroupSession(
                 id=s.id, group_id=s.group_id, start_at=s.start_at, end_at=s.end_at, status=s.status
@@ -147,7 +156,7 @@ def _detail(service: GroupService, group: GroupRow, leaders: dict[str, str]) -> 
     )
 
 
-def _audit_access(
+def audit_access(
     audit: AuditService, user: User, request: Request, group_id: str, access: Access
 ) -> None:
     for action, pairs in (
@@ -264,6 +273,35 @@ def create_group(
     return _detail(service, group, service.repo.leaders(group.id))
 
 
+@router.get("/clients/{patient_id}")
+def get_client_groups(
+    patient_id: uuid.UUID,
+    http_request: Request,
+    service: GroupService = Depends(get_group_service),
+    patients: PatientRepository = Depends(get_patient_repository),
+    audit: AuditService = Depends(get_audit_service),
+) -> ClientGroups:
+    """The client's groups for their chart, to anyone treating them: no roster, no other member."""
+    patient = visible_patient(
+        patients,
+        str(patient_id),
+        service.user.id,
+        lambda _pid: NotFoundError("Client not found", code="PATIENT_NOT_FOUND"),
+    )
+    groups = client_groups(service.session, patient.id, utc_now())
+    for group in groups:
+        audit.log(
+            AuditAction.GROUP_VIEWED,
+            service.user,
+            http_request,
+            resource_type=ResourceType.GROUP,
+            resource_id=group.group_id,
+            patient_id=patient.id,
+            changes={"patient_ids": [patient.id]},
+        )
+    return ClientGroups(groups=groups)
+
+
 @router.get("/{group_id}")
 def get_group(
     group_id: uuid.UUID,
@@ -305,7 +343,7 @@ def update_group(
         resource_id=group.id,
         changes={"fields": sorted(body.model_fields_set)},
     )
-    _audit_access(audit, service.user, http_request, group.id, access)
+    audit_access(audit, service.user, http_request, group.id, access)
     return _detail(service, group, service.repo.leaders(group.id))
 
 
@@ -354,7 +392,7 @@ def add_group_member(
         patient_id=patient.id,
         changes={"group_id": group.id, "status": status},
     )
-    _audit_access(audit, service.user, http_request, group.id, access)
+    audit_access(audit, service.user, http_request, group.id, access)
     return _detail(service, group, leaders)
 
 
@@ -377,7 +415,7 @@ def remove_group_member(
         patient_id=str(patient_id),
         changes={"group_id": str(group_id)},
     )
-    _audit_access(audit, service.user, http_request, str(group_id), access)
+    audit_access(audit, service.user, http_request, str(group_id), access)
     group, leaders = service.open(str(group_id))
     return _detail(service, group, leaders)
 

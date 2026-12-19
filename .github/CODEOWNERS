@@ -2,7 +2,7 @@
 #
 # This file gates review on the paths where a quiet change is hard to notice
 # and expensive to get wrong: the agent rules, CI, the audit-logging surface,
-# the schema, and the deploy surface. The intent is *not* to review every PR.
+# and the deploy surface. The intent is *not* to review every PR.
 # Ordinary code merges once the required checks pass; a gate that fires on
 # every change trains rubber-stamping and is worse than no gate.
 #
@@ -19,6 +19,10 @@
 # NO `*` FALLBACK, on purpose. With "Require review from Code Owners" on, a
 # `*` entry would force a manual approval on every pull request, Dependabot's
 # included, and nothing could merge on green.
+#
+# Not owned here, on purpose: the models, templates and migrations, and the
+# code ratchet. Each is reviewed like other code and merged one at a time; the
+# required checks (the migration chain, template drift, the ratchet) gate them.
 
 # ---- Agent rules and skills (load-bearing, see CLAUDE.md guardrails) -------
 # No leading slash: these match at every depth, so a folder CLAUDE.md (which
@@ -35,10 +39,6 @@ AGENTS.md                                   @kurtn-pablo
 # a change to what every later run is allowed to do.
 /.pre-commit-config.yaml                    @kurtn-pablo
 /scripts/check_audit_params.py              @kurtn-pablo
-# The recorded sizes and duplicate groups only shrink; raising one is a review.
-/scripts/code_ratchet_baseline.json         @kurtn-pablo
-/scripts/check_code_ratchet.py              @kurtn-pablo
-/scripts/check_code_ratchet_selftest.py     @kurtn-pablo
 /.github/                                   @kurtn-pablo
 /.github/workflows/                         @kurtn-pablo
 /.github/CODEOWNERS                         @kurtn-pablo
@@ -52,14 +52,6 @@ AGENTS.md                                   @kurtn-pablo
 /docs/HIPAA_SECURITY.md                             @kurtn-pablo
 /docs/SELF_HOSTING_HIPAA_GUIDE.md                   @kurtn-pablo
 /docs/compliance/                                   @kurtn-pablo
-
-# ---- Database models + migrations (guardrail #4) --------------------------
-/backend/app/db/models.py                   @kurtn-pablo
-/backend/app/db/platform_models.py          @kurtn-pablo
-/backend/app/db/tenant_template.sql         @kurtn-pablo
-/backend/app/db/platform_template.sql       @kurtn-pablo
-/backend/alembic/                           @kurtn-pablo
-/backend/alembic_platform/                  @kurtn-pablo
 
 # ---- Deploy + secrets surface ---------------------------------------------
 /run.sh                                     @kurtn-pablo

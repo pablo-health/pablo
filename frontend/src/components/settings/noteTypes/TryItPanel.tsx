@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { SchemaNoteBody } from "@/components/sessions/SchemaNoteView"
 import { usePreviewNoteDraft } from "@/hooks/useNoteTypes"
 import { useSessionWords } from "@/hooks/usePeopleTerm"
-import { useSessionList } from "@/hooks/useSessions"
+import { useSession, useSessionList } from "@/hooks/useSessions"
 import { ApiError } from "@/lib/api/client"
 import { isReviewInput } from "@/lib/mdm"
 import type { NoteDraftPreviewRequest, PracticeNoteTypeSpec, SampleVisit } from "@/types/noteTypes"
@@ -48,7 +48,9 @@ export function TryItPanel({ spec, shape = spec, samples, onInvalid }: TryItPane
   const visit = useSessionWords()
   const { data: sessionList } = useSessionList(undefined, { enabled: source === "session" })
 
-  const sessions = (sessionList?.data ?? []).filter((s) => s.transcript?.content?.trim())
+  const sessions = (sessionList?.data ?? []).filter((s) => s.has_transcript)
+  // The list carries no transcript; the chosen session is opened for it.
+  const { data: chosen } = useSession(sessionId, undefined, { enabled: source === "session" && !!sessionId })
   const options: SegmentedOption<Source>[] = [
     ...(samples.length > 0 ? [{ value: "sample" as const, label: "Sample visit" }] : []),
     { value: "session", label: `One of your ${visit.many}` },
@@ -61,8 +63,7 @@ export function TryItPanel({ spec, shape = spec, samples, onInvalid }: TryItPane
       return sample ? { format: "txt", content: sample.transcript } : null
     }
     if (source === "session") {
-      const session = sessions.find((s) => s.id === sessionId)
-      return session ? { format: session.transcript.format, content: session.transcript.content } : null
+      return chosen?.id === sessionId ? { format: chosen.transcript.format, content: chosen.transcript.content } : null
     }
     return pasted.trim() ? { format: "txt", content: pasted } : null
   })()
