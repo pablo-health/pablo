@@ -342,7 +342,8 @@ def test_a_manifest_path_outside_the_unpacked_upload_is_never_read(
 
     def escape(manifest: dict) -> None:
         sha = hashlib.sha256(secret).hexdigest()
-        manifest["files"].append({"path": "../x", "bytes": len(secret), "sha256": sha, "kind": "csv"})
+        entry = {"path": "../x", "bytes": len(secret), "sha256": sha, "kind": "csv"}
+        manifest["files"].append(entry)
 
     for name, data in _with_manifest(outer, escape).items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -381,7 +382,7 @@ def test_a_chart_that_breaks_its_schema_is_refused(tmp_path: Path, outer: dict[s
         document["patient"]["first_name"] = 123
 
     edited = _with_chart(outer, ADA, _patient_json(broken))
-    with pytest.raises(PabloExportError, match="patient.json does not follow its schema"):
+    with pytest.raises(PabloExportError, match=r"patient\.json does not follow its schema"):
         read_pablo_export(_write(tmp_path, edited))
 
 

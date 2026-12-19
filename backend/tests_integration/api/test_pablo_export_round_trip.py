@@ -329,6 +329,82 @@ def test_a_practice_export_round_trips(
     assert sessions[0][0] == 0
 
 
+def _as_admin(engine: Engine, schema: str, sql: str, **params: Any) -> None:
+    """One edit to the source practice, made as its administrator."""
+    with engine.begin() as conn:
+        conn.execute(
+            text("SELECT set_config('search_path', :p, true)"),
+            {"p": f"{schema}, platform, public"},
+        )
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": ADMIN})
+        assert conn.execute(text(sql), params).rowcount == 1, sql
+
+
+def _count(engine: Engine, schema: str, table: str) -> int:
+    sql = f"SELECT count(*) FROM {table} WHERE deleted_at IS NULL"  # noqa: S608 -- fixed names
+    return int(_rows(engine, schema, _IMPORTER, sql)[0][0])
+
+
+@pytest.fixture
+def changing_source(engine: Engine) -> Iterator[SeededPractice]:
+    """A source practice of its own, for a test that edits it."""
+    schema = _fresh_schema(engine, "pablo_export_chg")
+    yield seed_practice(engine, schema)
+    _drop(engine, schema)
+
+
+def test_a_later_export_never_lands_a_record_twice_or_a_draft_at_all(
+    client: TestClient, engine: Engine, changing_source: SeededPractice, target: str
+) -> None:
+    src = changing_source
+    _as_admin(
+        engine,
+        src.schema,
+        "UPDATE notes SET finalized_at = NULL WHERE id = CAST(:n AS uuid)",
+        n=src.ids["ada:narrative"],
+    )
+    first = _upload(client, practice_archive(engine, src.schema, EXPORTED_AT))
+    behind = {w["what"]: w["count"] for w in first["preview"]["cannot_land"]}
+    assert behind["unsigned_drafts"] == 1
+    done = _apply(client, first["id"])
+    assert done["report"]["counts"]["note"] == {"new": 2}
+    signed_at = _rows(
+        engine, target, _IMPORTER, "SELECT count(*) FROM notes WHERE finalized_at IS NULL"
+    )
+    assert signed_at[0][0] == 0, "a draft never lands, so nothing here is signed by invention"
+    notes, sessions = _count(engine, target, "notes"), _count(engine, target, "therapy_sessions")
+    assert (notes, sessions) == (2, 2)
+
+    _as_admin(
+        engine,
+        src.schema,
+        "UPDATE notes SET content_edited = jsonb_build_object('note', 'Revised.')"
+        " WHERE id = CAST(:n AS uuid)",
+        n=src.ids["ada:soap"],
+    )
+    _as_admin(
+        engine,
+        src.schema,
+        "UPDATE appointments SET status = 'completed' WHERE id = CAST(:a AS uuid)",
+        a=src.ids["ada:upcoming"],
+    )
+    later = _upload(client, practice_archive(engine, src.schema, EXPORTED_AT))
+    assert later["preview"]["counts"]["note"]["changed"] == 1
+    assert later["preview"]["counts"]["appointment"]["changed"] == 1
+    report = _apply(client, later["id"])["report"]
+    assert report["counts"]["note"] == {"unchanged": 1, "conflict": 1}
+    assert report["counts"]["appointment"] == {"unchanged": 3, "conflict": 1}
+    tail = "not updated in this version"
+    not_updated = {m["key"] for m in report["not_landed"] if m["reason"].endswith(tail)}
+    assert not_updated == {
+        f"note:{src.ids['ada:soap']}",
+        f"appointment:{src.ids['ada:upcoming']}",
+    }
+    assert (_count(engine, target, "notes"), _count(engine, target, "therapy_sessions")) == (2, 2)
+    statuses = _rows(engine, target, _IMPORTER, "SELECT status FROM appointments")
+    assert sorted(s for (s,) in statuses) == ["cancelled", "completed", "completed", "confirmed"]
+
+
 def _chart_files(exported: bytes) -> dict[str, bytes]:
     """Every file inside every chart archive in the practice archive."""
     out: dict[str, bytes] = {}
