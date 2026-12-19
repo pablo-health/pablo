@@ -62,6 +62,8 @@ from app.scheduling_engine.models.appointment import Appointment, AppointmentSta
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.utcnow import utc_now
 
+from .conftest import audited_entries
+
 if TYPE_CHECKING:
     from app.models.inbox import InboxItem
     from app.repositories import (
@@ -246,7 +248,7 @@ def _set_preference(client: TestClient, value: str) -> None:
 
 
 def _entries(audit: AuditService) -> list[Any]:
-    return [call.args[0] for call in audit._repo.append.call_args_list]
+    return audited_entries(audit)
 
 
 def _refill(world: World, due_at: datetime | None = None) -> str:

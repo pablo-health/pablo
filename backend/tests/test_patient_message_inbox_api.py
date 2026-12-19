@@ -35,6 +35,8 @@ from app.models.patient_message import SENDER_CLINICIAN, SENDER_PATIENT
 from app.repositories import InMemoryPatientMessageRepository
 from app.routes.patient_messages import get_patient_message_repository
 
+from .conftest import audited_entries
+
 if TYPE_CHECKING:
     from app.services import AuditService
     from fastapi.testclient import TestClient
@@ -119,7 +121,7 @@ def _say(
 
 
 def _entries(audit: AuditService) -> list:
-    return [call.args[0] for call in audit._repo.append.call_args_list]
+    return audited_entries(audit)
 
 
 # ── grouped: conversations ──────────────────────────────────────────────

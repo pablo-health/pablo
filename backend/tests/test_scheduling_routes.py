@@ -508,9 +508,9 @@ def test_list_appointments_drops_an_unknown_session_status(client: TestClient) -
     assert data[0]["session_status"] is None
 
 
-def test_list_appointments_audits_each_row(client: TestClient) -> None:
-    """Reading the list is a per-record identifier read (the payload carries
-    patient names), so each returned appointment writes an audit row."""
+def test_list_appointments_audits_one_row_naming_each(client: TestClient) -> None:
+    """The payload carries client names, so one calendar row names every
+    appointment returned."""
     scheduling_svc = MagicMock()
     scheduling_svc.list_appointments.return_value = [
         _real_appointment(appt_id="appt-1"),
@@ -526,9 +526,11 @@ def test_list_appointments_audits_each_row(client: TestClient) -> None:
     )
 
     assert response.status_code == 200, response.text
-    assert audit.log_appointment_action.call_count == 2
-    audited_ids = {call.args[3] for call in audit.log_appointment_action.call_args_list}
-    assert audited_ids == {"appt-1", "appt-2"}
+    audit.log_appointment_action.assert_not_called()
+    (call,) = audit.log_list_read.call_args_list
+    assert call.args[0] == "appointment_listed"
+    assert (call.kwargs["screen"], call.kwargs["via"]) == ("calendar", "calendar")
+    assert [r for r, _p in call.kwargs["records"]] == ["appt-1", "appt-2"]
 
 
 def test_create_appointment_carries_patient_name(
