@@ -21,8 +21,6 @@ import { SavedIndicator, SettingsCard, SettingsRow, Toggle, useSavedFlash } from
 import { useAiNotesConsentSetting, useUpdateAiNotesConsentSetting } from "@/hooks/useAiConsent"
 import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 
-const VERBAL_LABEL = "I also take verbal consent at the start of a session"
-
 export function AiNotesConsentCard() {
   const { data: setting } = useAiNotesConsentSetting()
   const update = useUpdateAiNotesConsentSetting()
@@ -30,6 +28,7 @@ export function AiNotesConsentCard() {
   const visit = useSessionWords()
   const { saved, flashSaved } = useSavedFlash()
   const label = `Ask ${people.many} to agree to AI-assisted notes`
+  const verbalLabel = `I also take verbal consent at the start of a ${visit.one}`
   const ownerOnly = setting && !setting.can_change ? "Only the practice owner can change this." : null
   const locked = !setting || !setting.can_change || update.isPending
 
@@ -52,14 +51,14 @@ export function AiNotesConsentCard() {
       </SettingsRow>
       {setting?.ask_clients_about_ai_notes && (
         <SettingsRow
-          label={VERBAL_LABEL}
+          label={verbalLabel}
           description={
             ownerOnly ??
             `Start recording before the ${people.one} signs the form, and ask aloud with a script.`
           }
         >
           <Toggle
-            label={VERBAL_LABEL}
+            label={verbalLabel}
             checked={setting.accept_verbal_ai_notes_consent}
             disabled={locked}
             onChange={(next) =>
