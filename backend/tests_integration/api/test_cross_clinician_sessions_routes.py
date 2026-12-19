@@ -438,7 +438,12 @@ def _wire_outside(monkeypatch: pytest.MonkeyPatch, outside: _Outside) -> None:
             "dictation_transcription_base_url": "",
         }
     )
-    for module in ("app.routes.sessions", "app.routes.session_dictations", "app.routes.notes"):
+    for module in (
+        "app.routes.sessions",
+        "app.routes.session_dictations",
+        "app.routes.notes",
+        "app.services.declined_recording",
+    ):
         monkeypatch.setattr(f"{module}.get_settings", lambda: settings)
 
     def _storage(_settings: object) -> _RecordingStorage:
@@ -808,3 +813,52 @@ def test_blakes_404_is_the_404_for_an_id_that_names_nothing(
         raw = raw.replace(made_up, real)
     # Some 404s name the id they were asked for; the ids differ, and nothing else may.
     assert theirs.json() == json.loads(raw)
+
+
+def test_a_decline_during_the_session_discards_its_upload(
+    client: TestClient, engine: Engine, tenant_schema: str, outside: _Outside
+) -> None:
+    """Avery records a client's decline after the session began; the finalize step discards it.
+
+    The answer goes through the chart's own route and is read back under row
+    security. A client of Avery's own, so the decline touches no other test.
+    """
+    zara, recorded = str(uuid.uuid4()), str(uuid.uuid4())
+    _seed_patient(engine, tenant_schema, _AVERY, zara, "Zara", "Quill")
+    db, tokens = _open_session(engine, tenant_schema, _AVERY)
+    try:
+        _insert_session(db, recorded, zara, _AVERY, "recording_complete")
+        db.commit()
+    finally:
+        _close_session(db, tokens)
+    for channel in ("therapist", "client"):
+        obj = outside.bucket / "signed" / recorded / f"{channel}.pcm"
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        obj.write_bytes(b"\x00" * 64)
+
+    declined = client.post(f"/api/patients/{zara}/ai-consent", json={"decision": "declined"})
+    assert declined.status_code == 201, declined.text
+    resp = client.post(f"/api/sessions/{recorded}/upload-audio/finalize")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "scheduled"
+    assert outside.snapshot()["objects"] == []
+    assert outside.jobs == []
+    with engine.connect() as conn:
+        conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": _AVERY})
+        conn.execute(text("SET LOCAL app.allow_audit_purge = 'on'"))
+        row = conn.execute(
+            text(
+                "SELECT status, audio_gcs_path FROM therapy_sessions WHERE id = CAST(:id AS uuid)"
+            ),
+            {"id": recorded},
+        ).one()
+        purged = (
+            conn.execute(text("SELECT changes FROM audit_logs WHERE action = 'audio_purged'"))
+            .scalars()
+            .all()
+        )
+        conn.rollback()
+    assert tuple(row) == ("scheduled", None)
+    assert purged == [{"source": "client_declined", "objects": 2}]
