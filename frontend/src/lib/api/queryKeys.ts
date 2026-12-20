@@ -369,6 +369,7 @@ const baseQueryKeys = {
   admin: {
     all: ["admin"] as const,
     exportQueue: () => [...baseQueryKeys.admin.all, "export-queue"] as const,
+    driveCopy: () => [...baseQueryKeys.admin.all, "drive-copy"] as const,
     users: () => [...baseQueryKeys.admin.all, "users"] as const,
     allowlist: () => [...baseQueryKeys.admin.all, "allowlist"] as const,
     tenants: () => [...baseQueryKeys.admin.all, "tenants"] as const,
