@@ -346,6 +346,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("delete", "/api/availability/rules/{rule_id}/exceptions/{day}"),  # clear pin/skip
         ("get", "/api/availability/week"),  # the clinician's hours and offices, practice setup
         ("put", "/api/availability/week"),  # replaces those hours, no patient data
+        ("get", "/api/availability/week/clinicians"),  # names to choose a week by, practice setup
         ("get", "/api/scheduling/policy"),  # practice booking policy; no patient data
         ("patch", "/api/scheduling/policy"),  # practice booking policy; no patient data
         # practice_billing.py — the practice's own billing identity (legal
