@@ -58,14 +58,22 @@ function plural(type: string, n: number): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
+/** A Pablo export lands a changed record as not updated, so it is not new. */
+function freshCount(preview: ImportPreview, counts: Record<string, number>): number {
+  const changed = preview.source_system === "pablo_export" ? 0 : (counts.changed ?? 0)
+  return (counts.new ?? 0) + changed
+}
+
 function Summary({ preview }: { preview: ImportPreview }) {
   const lines: string[] = []
   const unchanged: string[] = []
+  const kept: string[] = []
   for (const type of Object.keys(LABELS)) {
     const counts = preview.counts[type] ?? {}
-    const fresh = (counts.new ?? 0) + (counts.changed ?? 0)
+    const fresh = freshCount(preview, counts)
     if (fresh) lines.push(plural(type, fresh))
     if (counts.unchanged) unchanged.push(plural(type, counts.unchanged))
+    if (preview.source_system === "pablo_export" && counts.changed) kept.push(plural(type, counts.changed))
   }
   return (
     <div data-testid="import-summary">
@@ -79,6 +87,11 @@ function Summary({ preview }: { preview: ImportPreview }) {
           Already here from an earlier import: {unchanged.join(", ")}.
         </p>
       )}
+      {kept.length > 0 && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          Changed since an earlier import, and kept as they are here: {kept.join(", ")}.
+        </p>
+      )}
     </div>
   )
 }
@@ -88,9 +101,7 @@ export function ImportReview({ run, applying, onApply }: Props) {
   const preview = run.preview
   if (!preview) return null
   const open = unanswered(preview, decisions)
-  const nothingNew = Object.values(preview.counts).every(
-    (c) => !(c.new ?? 0) && !(c.changed ?? 0),
-  )
+  const nothingNew = Object.values(preview.counts).every((c) => !freshCount(preview, c))
 
   return (
     <div className="space-y-6">
