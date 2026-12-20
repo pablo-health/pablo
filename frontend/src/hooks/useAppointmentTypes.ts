@@ -5,7 +5,9 @@
 import {
   createAppointmentType,
   deleteAppointmentType,
+  getServiceWhen,
   listAppointmentTypes,
+  saveServiceWhen,
   updateAppointmentType,
 } from "@/lib/api/appointmentTypes"
 import { queryKeys } from "@/lib/api/queryKeys"
@@ -13,6 +15,7 @@ import type {
   AppointmentTypeListResponse,
   CreateAppointmentTypeRequest,
   UpdateAppointmentTypeRequest,
+  WhenDay,
 } from "@/types/scheduling"
 import { useAuthMutation, useAuthQuery } from "./useAuthQuery"
 
@@ -43,5 +46,24 @@ export function useDeleteAppointmentType(token?: string) {
   return useAuthMutation({
     mutationFn: (id: string) => deleteAppointmentType(id, token),
     invalidateKeys: [queryKeys.appointmentTypes.all],
+  })
+}
+
+/** When one of the caller's services is offered, as seven days. */
+export function useServiceWhen(appointmentTypeId: string) {
+  return useAuthQuery({
+    queryKey: queryKeys.availability.serviceWhen(appointmentTypeId),
+    queryFn: () => getServiceWhen(appointmentTypeId),
+    staleTime: 60 * 1000,
+  })
+}
+
+/** Saves the whole week. Its answer carries the warnings, which a reread does not. */
+export function useSaveServiceWhen(appointmentTypeId: string) {
+  return useAuthMutation({
+    mutationFn: (days: WhenDay[]) => saveServiceWhen(appointmentTypeId, days),
+    onSuccess: (data, _days, queryClient) =>
+      queryClient.setQueryData(queryKeys.availability.serviceWhen(appointmentTypeId), data),
+    invalidateKeys: [queryKeys.availability.all],
   })
 }

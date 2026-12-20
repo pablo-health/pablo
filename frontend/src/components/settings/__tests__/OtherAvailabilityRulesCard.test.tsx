@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Every saved rule has a home on Your hours. A rule for one appointment type,
- * or a weekly cap, is listed here with what it governs and a way to remove
- * it; the general cards (grid, limits, blocked time) never show it as theirs.
+ * The practice-wide weekly cap and before-session buffer are listed here with a
+ * way to remove them. A rule for one service is not: it is listed on that
+ * service. The general cards (grid, limits, blocked time) never show either.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
@@ -19,9 +19,6 @@ let rulesData: AvailabilityRule[] = []
 vi.mock("@/hooks/useAvailability", () => ({
   useAvailabilityRules: () => ({ data: { data: rulesData, total: rulesData.length } }),
   useDeleteAvailabilityRule: () => ({ mutate: mutateDelete, isPending: false }),
-}))
-vi.mock("@/hooks/useAppointmentTypes", () => ({
-  useAppointmentTypes: () => ({ data: { data: [{ id: "type-intake", name: "Intake" }] } }),
 }))
 
 function rule(overrides: Partial<AvailabilityRule>): AvailabilityRule {
@@ -60,10 +57,12 @@ const intakeBuffer = rule({
 })
 
 describe("otherRules", () => {
-  it("keeps type-scoped rules and general rules no other card shows", () => {
+  it("keeps only the general rules no other card shows; a service's rules are on the service", () => {
     expect(
-      otherRules([generalDailyCap, generalWeeklyCap, intakeWeeklyCap, intakeTuesdays]).map((r) => r.id)
-    ).toEqual(["weekly", "intake-weekly", "intake-tue"])
+      otherRules([generalDailyCap, generalWeeklyCap, intakeWeeklyCap, intakeTuesdays, intakeBuffer]).map(
+        (r) => r.id,
+      ),
+    ).toEqual(["weekly"])
   })
 })
 
@@ -84,24 +83,24 @@ describe("the general limits ignore a type's own rules", () => {
 describe("OtherAvailabilityRulesCard", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    rulesData = [generalDailyCap, intakeWeeklyCap, intakeTuesdays]
+    rulesData = [generalDailyCap, generalWeeklyCap, intakeWeeklyCap, intakeTuesdays]
   })
 
-  it("lists each rule with what it governs, and removes the one asked", async () => {
+  it("lists the weekly cap, and removes it when asked", async () => {
     const user = userEvent.setup()
     render(<OtherAvailabilityRulesCard />)
 
-    expect(screen.getByText(/Max 2 appointments per week · Intake only/)).toBeInTheDocument()
-    expect(screen.getByText(/Only Intake in this time/)).toBeInTheDocument()
-    // The general daily cap belongs to the limits card, not this one.
+    expect(screen.getByText("Max 20 appointments per week")).toBeInTheDocument()
+    // The general daily cap belongs to the limits card, the intake's rules to Intake.
     expect(screen.queryByText(/Max 6 appointments per day/)).toBeNull()
+    expect(screen.queryByText(/Max 2 appointments per week/)).toBeNull()
 
-    await user.click(screen.getAllByRole("button", { name: "Remove" })[0])
-    expect(mutateDelete.mock.calls[0][0]).toBe("intake-weekly")
+    await user.click(screen.getByRole("button", { name: "Remove" }))
+    expect(mutateDelete.mock.calls[0][0]).toBe("weekly")
   })
 
   it("renders nothing when every rule already has a home", () => {
-    rulesData = [generalDailyCap]
+    rulesData = [generalDailyCap, intakeWeeklyCap, intakeTuesdays]
     const { container } = render(<OtherAvailabilityRulesCard />)
     expect(container).toBeEmptyDOMElement()
   })

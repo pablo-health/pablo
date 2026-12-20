@@ -2540,7 +2540,7 @@ def test_create_rule_warns_when_a_claim_swallows_the_day(write_client: TestClien
 
     assert response.status_code == 201, response.text
     warnings = response.json()["warnings"]
-    assert any("no Wednesday availability" in w for w in warnings)
+    assert any("no Wednesday time for any other service" in w for w in warnings)
 
 
 def test_slots_honour_a_claimed_window(write_client: TestClient) -> None:

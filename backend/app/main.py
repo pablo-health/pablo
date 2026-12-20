@@ -147,6 +147,7 @@ from .routes import (
     public_booking,
     refill_requests,
     scheduling,
+    service_when,
     session_dictations,
     sessions,
     software_update,
@@ -435,6 +436,7 @@ app.include_router(billing_report.router)
 app.include_router(scheduling.router)
 app.include_router(availability_week.router)
 app.include_router(appointment_types.router)
+app.include_router(service_when.router)
 
 
 def portal_module_routers(modules: Iterable[str]) -> list[APIRouter]:

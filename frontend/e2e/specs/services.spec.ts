@@ -2,8 +2,9 @@
 
 /**
  * Settings > Services: "Where it happens" on a service reaches the times the
- * engine offers for it. The control's unit test mocks the save; only the
- * stack shows the PATCH lands and the slot list then follows the place.
+ * engine offers for it, and a service's own rules show on it. The controls'
+ * unit tests mock the saves; only the stack shows the writes land, the slot
+ * list follows them, and rules made elsewhere read back on the service.
  */
 
 import type { Page } from "@playwright/test"
@@ -20,6 +21,10 @@ interface Service {
 
 interface Rule {
   id: string
+}
+
+interface RuleList {
+  data: Rule[]
 }
 
 interface Slots {
@@ -129,5 +134,49 @@ test.describe("Services", () => {
     await expect(
       page.getByRole("radiogroup", { name: "Where it happens" }).getByRole("radio", { name: "Video" }),
     ).toHaveAttribute("aria-checked", "true")
+  })
+
+  test("a service's own rules show on it, and Remove takes only the one asked", async ({
+    api,
+    signedInPage: page,
+  }) => {
+    const cap = await api.post<Rule>("/api/availability/rules", {
+      rule_type: "max_per_week",
+      params: { max: 2 },
+      appointment_type_id: before.id,
+    })
+    const window = await api.post<Rule>("/api/availability/rules", {
+      rule_type: "working_hours",
+      params: { day_of_week: 2, start: "13:00", end: "17:00" },
+      appointment_type_id: before.id,
+      allow_other_types: false,
+    })
+    created.push(cap.id, window.id)
+
+    // Neither is the practice's: Wednesday stays off, and More rules lists neither.
+    await page.goto("/dashboard/settings/availability")
+    await expect(page.getByRole("switch", { name: "Wednesday on" })).toHaveAttribute("aria-checked", "false")
+    await expect(page.getByText("Max 2 appointments per week")).toHaveCount(0)
+
+    await openIntake(page)
+    const when = page.getByTestId("service-when")
+    await expect(
+      when.getByRole("radiogroup", { name: "When it's offered" }).getByRole("radio", { name: "Only at certain times" }),
+    ).toHaveAttribute("aria-checked", "true")
+    const wednesday = when.getByTestId("service-when-Wednesday")
+    await expect(wednesday.getByRole("radio", { name: "Set times" })).toHaveAttribute("aria-checked", "true")
+    await expect(wednesday.getByRole("combobox", { name: "Wednesday from" })).toHaveText("1:00 PM")
+    await expect(wednesday.getByRole("checkbox", { name: "Keep this time for Intake only" })).toBeChecked()
+
+    const limits = page.getByTestId("service-own-limits")
+    await expect(limits.getByText("Your limits for this service")).toBeVisible()
+    await expect(limits.getByRole("listitem")).toHaveCount(1)
+    await limits.getByRole("listitem").filter({ hasText: "Max 2 appointments per week" })
+      .getByRole("button", { name: "Remove" }).click()
+    await expect(limits).toHaveCount(0)
+
+    const { data: rules } = await api.get<RuleList>("/api/availability/rules")
+    expect(rules.map((r) => r.id)).toContain(window.id)
+    expect(rules.map((r) => r.id)).not.toContain(cap.id)
   })
 })
