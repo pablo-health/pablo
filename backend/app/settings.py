@@ -2389,18 +2389,18 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
             "Unset (the ordinary case) means Google itself."
         ),
     )
-    # Weekly practice copy to the practice's own Google Drive. Its own OAuth
-    # client, separate from the calendar's; no client id means the feature is off.
+    # Weekly practice copy to the practice's own Google Drive, with its own OAuth client
+    # and token key; off unless both the client id and the key are set.
     google_drive_client_id: str = Field(default="", description="Google OAuth client ID for Drive")
     google_drive_client_secret: SecretStr = Field(
         default=SecretStr(""), description="Google OAuth client secret for Drive"
     )
+    google_drive_encryption_key: SecretStr = Field(
+        default=SecretStr(""), description="AES-256 key (base64, 32 bytes) for the Drive token"
+    )
     google_drive_base_url: str | None = Field(
         default=None,
-        description=(
-            "Origin that stands in for Google's OAuth and Drive endpoints, for "
-            "the end-to-end harness. Refused outside a development environment."
-        ),
+        description="Stand-in origin for Google's OAuth and Drive (e2e); development only.",
     )
     google_meet_link_wait_seconds: float = Field(
         default=2.0,

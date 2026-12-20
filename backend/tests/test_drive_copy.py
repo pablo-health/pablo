@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
@@ -32,12 +33,14 @@ from app.auth.service import (
 from app.drive_copy.attestation import ATTESTATION_STATEMENTS, CURRENT_ATTESTATION_VERSION
 from app.drive_copy.google_drive import SCOPES, GoogleDriveClient
 from app.drive_copy.store import AlreadyConnectedError
+from app.drive_copy.token_crypto import drive_token_key
+from app.jobs import practice_drive_copy
 from app.models import User
 from app.models.audit import AuditAction
 from app.routes.drive_copy import get_drive_client, get_drive_copy_store, router
 from app.services import get_audit_service
-from app.services.token_encryption import decrypt_tokens, encrypt_tokens
-from app.settings import Settings
+from app.services.token_encryption import TokenEncryptionError, decrypt_tokens, encrypt_tokens
+from app.settings import Settings, get_settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -135,6 +138,18 @@ class MemoryStore:
 
     def delete(self) -> None:
         self.row = None
+
+
+@pytest.fixture(autouse=True)
+def _drive_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("GOOGLE_DRIVE_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def _sealed(token: str) -> str:
+    return encrypt_tokens({"refresh_token": token}, key=drive_token_key())
 
 
 @pytest.fixture
@@ -250,7 +265,11 @@ class TestTheCallback:
         assert row.hosted_domain == "clinic.example"
         assert row.folder_id == "folder-123"
         assert REFRESH_TOKEN not in row.refresh_token
-        assert decrypt_tokens(row.refresh_token) == {"refresh_token": REFRESH_TOKEN}
+        assert decrypt_tokens(row.refresh_token, key=drive_token_key()) == {
+            "refresh_token": REFRESH_TOKEN
+        }
+        with pytest.raises(TokenEncryptionError):
+            decrypt_tokens(row.refresh_token)  # the calendar key does not open it
         assert google.folders_made == [
             {"name": "Pablo practice copies", "mimeType": "application/vnd.google-apps.folder"}
         ]
@@ -419,7 +438,7 @@ class TestDisconnect:
     ) -> None:
         _callback(admin, _connect(admin))
         assert store.row is not None
-        store.row.refresh_token = encrypt_tokens({"refresh_token": "already-gone"})
+        store.row.refresh_token = _sealed("already-gone")
 
         with patch.object(FakeGoogle, "__call__", lambda _self, _r: httpx.Response(400)):
             response = admin.delete(BASE)
@@ -429,6 +448,20 @@ class TestDisconnect:
     def test_nothing_connected_is_404(self, admin: TestClient) -> None:
         response = admin.delete(BASE)
         assert response.status_code == 404
+
+    def test_a_token_that_will_not_open_is_deleted_without_a_revoke(
+        self, admin: TestClient, store: MemoryStore, google: FakeGoogle, audit: RecordingAudit
+    ) -> None:
+        _callback(admin, _connect(admin))
+        assert store.row is not None
+        store.row.refresh_token = encrypt_tokens({"refresh_token": REFRESH_TOKEN})
+
+        response = admin.delete(BASE)
+
+        assert response.status_code == 204
+        assert store.row is None
+        assert google.revoked == []
+        assert audit.entries[-1]["changes"] == {"revoked_at_google": False}
 
 
 class TestStatus:
@@ -495,6 +528,64 @@ class TestStatus:
         body = admin.get(BASE).json()
         assert body["available"] is False
         assert body["status"] == "off"
+
+    def test_a_token_that_will_not_open_needs_a_reconnect(
+        self, admin: TestClient, store: MemoryStore
+    ) -> None:
+        _callback(admin, _connect(admin))
+        assert store.row is not None
+        store.row.refresh_token = encrypt_tokens({"refresh_token": REFRESH_TOKEN})
+
+        assert admin.get(BASE).json()["status"] == "reconnect_needed"
+
+
+class TestTheDriveKey:
+    """The copy is off unless the deployment set both a client id and its own key."""
+
+    @pytest.fixture
+    def configured(self, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+        app.dependency_overrides.pop(get_drive_client)
+        monkeypatch.setenv("GOOGLE_DRIVE_CLIENT_ID", CLIENT_ID)
+        get_settings.cache_clear()
+        return app
+
+    def test_with_both_set_it_is_available(self, configured: FastAPI) -> None:
+        body = _as(configured, _user(ADMIN_ID, admin=True)).get(BASE).json()
+        assert body["available"] is True
+
+    @pytest.mark.parametrize("key", ["", "bm90LTMyLWJ5dGVz"])
+    def test_without_a_usable_key_it_is_off_and_connect_is_refused(
+        self, configured: FastAPI, monkeypatch: pytest.MonkeyPatch, key: str
+    ) -> None:
+        monkeypatch.setenv("GOOGLE_DRIVE_ENCRYPTION_KEY", key)
+        get_settings.cache_clear()
+        admin = _as(configured, _user(ADMIN_ID, admin=True))
+
+        body = admin.get(BASE).json()
+        connect = admin.post(
+            f"{BASE}/connect", json={"attestation_version": CURRENT_ATTESTATION_VERSION}
+        )
+
+        assert body["available"] is False
+        assert body["status"] == "off"
+        assert connect.status_code == 404
+        assert connect.json()["error"]["code"] == "NOT_AVAILABLE"
+
+    def test_without_a_key_the_weekly_run_skips_every_practice(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setenv("GOOGLE_DRIVE_CLIENT_ID", CLIENT_ID)
+        monkeypatch.setenv("GOOGLE_DRIVE_ENCRYPTION_KEY", "")
+        get_settings.cache_clear()
+
+        with (
+            patch.object(practice_drive_copy, "configure_job_logging"),
+            patch.object(practice_drive_copy, "list_active_practice_registry") as practices,
+            caplog.at_level(logging.WARNING),
+        ):
+            assert practice_drive_copy.run() == 0
+        practices.assert_not_called()
+        assert "drive_copy_skipped reason=no_usable_encryption_key" in caplog.text
 
 
 class TestTheDoor:

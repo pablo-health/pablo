@@ -48,15 +48,11 @@ from ..drive_copy.google_drive import (
     new_code_verifier,
 )
 from ..drive_copy.store import RECONNECT_ERROR_CODES, AlreadyConnectedError, DriveCopyStore
+from ..drive_copy.token_crypto import drive_token_key, read_refresh_token
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
 from ..services import AuditService, get_audit_service
-from ..services.token_encryption import (
-    TokenEncryptionError,
-    decrypt_tokens,
-    derive_subkey,
-    encrypt_tokens,
-)
+from ..services.token_encryption import TokenEncryptionError, derive_subkey, encrypt_tokens
 from ..settings import get_settings
 from ..utcnow import utc_now
 
@@ -99,9 +95,13 @@ class ConnectResponse(BaseModel):
 
 
 def get_drive_client() -> GoogleDriveClient | None:
-    """The deployment's Drive client, or None when no client id is configured."""
+    """The deployment's Drive client, or None without a client id and a usable token key."""
     settings = get_settings()
     if not settings.google_drive_client_id:
+        return None
+    try:
+        drive_token_key()
+    except TokenEncryptionError:
         return None
     return GoogleDriveClient(
         client_id=settings.google_drive_client_id,
@@ -121,6 +121,8 @@ def _redirect_uri() -> str:
 def _state(row: PracticeDriveCopyRow | None, available: bool) -> DriveCopyState:
     if not available:
         return "off"
+    if row is not None and read_refresh_token(row.refresh_token) is None:
+        return "reconnect_needed"
     if row is None or row.last_run_at is None:
         return "never_run"
     if row.last_error_code in RECONNECT_ERROR_CODES:
@@ -210,6 +212,7 @@ def drive_copy_callback(
     stored; the grant it just made is withdrawn.
     """
     drive = _require_client(client)
+    key = drive_token_key()
     try:
         verify_state(derive_subkey(_STATE_PURPOSE), state, admin.id)
         # Taken once, so a replayed state finds nothing here.
@@ -246,7 +249,7 @@ def drive_copy_callback(
         connected_by_user_id=admin.id,
         account_email=grant.account_email,
         hosted_domain=grant.hosted_domain,
-        refresh_token=encrypt_tokens({"refresh_token": grant.refresh_token}),
+        refresh_token=encrypt_tokens({"refresh_token": grant.refresh_token}, key=key),
         folder_id=folder_id,
         attestation_version=CURRENT_ATTESTATION_VERSION,
         attested_at=utc_now(),
@@ -291,9 +294,8 @@ def drive_copy_disconnect(
         raise NotFoundError("Google Drive is not connected", code="NOT_CONNECTED")
     revoked = False
     if client is not None:
-        try:
-            token = decrypt_tokens(row.refresh_token)["refresh_token"]
-        except (TokenEncryptionError, KeyError):
+        token = read_refresh_token(row.refresh_token)
+        if token is None:
             logger.warning("drive_copy_token_unreadable; disconnecting without revoke")
         else:
             revoked = client.revoke(token)
