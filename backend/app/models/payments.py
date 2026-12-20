@@ -207,8 +207,9 @@ class ChargeAmountResponse(BaseModel):
     from the payment by the processor; ``application_fee_bps`` lets the UI
     work it out for an amount the clinician types.
 
-    ``rate_hidden``: the caller's role does not show rates, so the amount is
-    ``None`` whatever is set and the UI asks for one.
+    ``rate_hidden``: the caller's role does not show rates, or the visit's rate is
+    its clinician's type fee, which a colleague cannot read. The amount is then
+    ``None`` whatever is set and the UI asks for one, sent with no visit.
     """
 
     amount_cents: int | None = None

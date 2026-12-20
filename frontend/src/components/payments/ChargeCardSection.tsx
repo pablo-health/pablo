@@ -90,10 +90,13 @@ export function ChargeCardSection({ patientId, appointmentId }: ChargeCardSectio
         // resolves it again from the same rule, and sending the previewed
         // figure would let a stale one be charged. An amount is sent only when
         // the clinician typed one, which is the case the backend has no answer
-        // for. A typed amount goes without the visit, which only takes its own rate.
+        // for. With no rate set, the typed amount settles the visit. A role that
+        // cannot see the rate sends no visit, since the visit may have one.
         data:
           resolvedCents === null
-            ? { amount_cents: chargeCents }
+            ? appointmentId && !amount.data?.rate_hidden
+              ? { amount_cents: chargeCents, appointment_id: appointmentId }
+              : { amount_cents: chargeCents }
             : appointmentId
               ? { appointment_id: appointmentId }
               : {},

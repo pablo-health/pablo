@@ -130,6 +130,9 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("post", "/api/admin/pentest/tenant"),  # provisions a synthetic pentest tenant
         ("delete", "/api/admin/pentest/tenant/{tenant_id}"),  # tears down a pentest tenant
         ("post", "/api/admin/pentest/audit"),  # emits a PlatformAudit pentest-run row, PHI-free
+        # drive_copy.py — the practice's Drive connection; connect/disconnect are audited
+        ("get", "/api/admin/drive-copy"),  # connection status: account, folder, run times
+        ("post", "/api/admin/drive-copy/connect"),  # returns Google's consent URL, stores nothing
         # practice_hold.py — an operator's hold on a practice; PlatformAudit rows, no PHI
         ("get", "/api/practice/hold"),  # the caller's own hold message
         ("get", "/api/admin/practices/{practice_id}/hold"),  # a practice's active hold

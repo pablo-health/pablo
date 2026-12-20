@@ -647,3 +647,114 @@ def test_blakes_404_is_the_404_for_an_id_that_names_nothing(
         raw = raw.replace(made_up, real)
     # Some 404s name the id they were asked for; the ids differ, and nothing else may.
     assert theirs.json() == json.loads(raw)
+
+
+# ---------------------------------------------------------------------------
+# Unlock: only the signer, and GET /signing's can_unlock agrees with the POST
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["co_treating", "covering", "supervisor"])
+def blake_on_xaviers_chart(
+    request: pytest.FixtureRequest, engine: Engine, tenant_schema: str, seed: _Seed
+) -> Iterator[str]:
+    """Blake holds a grant on Xavier, in the role yielded, and is the recorded owner."""
+    with engine.begin() as conn:
+        conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
+        # A grant row is written as the clinician it names (its RLS policy).
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": _BLAKE})
+        conn.execute(
+            text(
+                "INSERT INTO patient_clinicians (patient_id, user_id, role, granted_by) "
+                "VALUES (CAST(:pid AS uuid), :b, :role, :a)"
+            ),
+            {"pid": seed.xavier, "b": _BLAKE, "role": request.param, "a": _AVERY},
+        )
+        conn.execute(
+            text("UPDATE platform.practices SET owner_user_id = :b WHERE schema_name = :s"),
+            {"b": _BLAKE, "s": tenant_schema},
+        )
+    yield request.param
+    with engine.begin() as conn:
+        conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": _BLAKE})
+        conn.execute(
+            text(
+                "DELETE FROM patient_clinicians "
+                "WHERE patient_id = CAST(:pid AS uuid) AND user_id = :b"
+            ),
+            {"pid": seed.xavier, "b": _BLAKE},
+        )
+        conn.execute(
+            text("UPDATE platform.practices SET owner_user_id = NULL WHERE schema_name = :s"),
+            {"s": tenant_schema},
+        )
+
+
+@pytest.mark.usefixtures("blake_on_xaviers_chart")
+def test_only_the_signer_may_unlock_and_can_unlock_says_so(
+    client: TestClient,
+    caller: _Caller,
+    engine: Engine,
+    tenant_schema: str,
+    seed: _Seed,
+    notes: _Notes,
+) -> None:
+    signing, unlock = f"/api/notes/{notes.signed}/signing", f"/api/notes/{notes.signed}/unlock"
+
+    # Blake reads the note through the grant and owns the practice, but did not sign it.
+    _as(caller, _BLAKE)
+    assert client.get(signing).json()["can_unlock"] is False
+    before = _footprint(engine, tenant_schema, seed)[_AVERY]
+    refused = client.post(unlock, json={"reason": _B_TEXT})
+    assert refused.status_code == 403, refused.text[:500]
+    assert _footprint(engine, tenant_schema, seed)[_AVERY] == before
+
+    _as(caller, _AVERY)
+    assert client.get(signing).json()["can_unlock"] is True
+    done = client.post(unlock, json={"reason": "Wrong date of service"})
+    assert done.status_code == 200, done.text[:500]
+    audit = _footprint(engine, tenant_schema, seed)["audit"]
+    (row,) = [r for r in audit if r["action"] == "note_unlocked"]
+    assert json.loads(row["changes"])["rule"] == "signer"
+
+
+def test_a_treatment_plan_unlocks_for_its_signer_alone(
+    client: TestClient,
+    caller: _Caller,
+    engine: Engine,
+    tenant_schema: str,
+    seed: _Seed,
+    blake_on_xaviers_chart: str,
+) -> None:
+    # A covering clinician may write the plan, so here the signer check is what refuses.
+    from app.repositories.postgres.note import PostgresNotesRepository
+    from app.services.note_service import NoteService
+
+    plan = str(uuid.uuid4())
+    session, tokens = _open_session(engine, tenant_schema, _AVERY)
+    try:
+        _insert_draft(session, plan, seed.xavier, _AVERY, _X_BODY)
+        session.execute(
+            text("UPDATE notes SET note_type = 'treatment_plan' WHERE id = CAST(:id AS uuid)"),
+            {"id": plan},
+        )
+        NoteService(PostgresNotesRepository(session)).sign_note(
+            plan, signer_name="Avery Ames", signer_credentials="LCSW", user_id=_AVERY
+        )
+        session.commit()
+    finally:
+        _close_session(session, tokens)
+    signing, unlock = f"/api/notes/{plan}/signing", f"/api/notes/{plan}/unlock"
+
+    _as(caller, _BLAKE)
+    assert client.get(signing).json()["can_unlock"] is False
+    refused = client.post(unlock, json={"reason": _B_TEXT})
+    assert refused.status_code == 403, refused.text[:500]
+    covering = blake_on_xaviers_chart == "covering"
+    expected = "NOTE_UNLOCK_NOT_ALLOWED" if covering else "CLINICIAN_ROLE_FORBIDS"
+    assert refused.json()["error"]["code"] == expected
+
+    _as(caller, _AVERY)
+    assert client.get(signing).json()["can_unlock"] is True
+    assert client.post(unlock, json={"reason": "Wrong goal"}).status_code == 200

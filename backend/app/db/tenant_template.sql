@@ -416,6 +416,7 @@ CREATE TABLE __TENANT_SCHEMA__.audit_logs (
     changes jsonb,
     actor_type character varying(20) DEFAULT 'clinician'::character varying NOT NULL,
     actor_component character varying(64),
+    via character varying(16),
     CONSTRAINT audit_logs_user_id_not_empty CHECK (((user_id)::text <> ''::text))
 );
 
@@ -1942,6 +1943,25 @@ ALTER SEQUENCE __TENANT_SCHEMA__.practice_billing_profile_id_seq OWNED BY __TENA
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.practice_drive_copy (
+    id uuid NOT NULL,
+    connected_by_user_id uuid NOT NULL,
+    account_email character varying(320) NOT NULL,
+    hosted_domain character varying(255) NOT NULL,
+    refresh_token text NOT NULL,
+    folder_id character varying(255) NOT NULL,
+    attestation_version character varying(16) NOT NULL,
+    attested_at timestamp with time zone NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    last_run_at timestamp with time zone,
+    last_success_at timestamp with time zone,
+    last_error_code character varying(64),
+    consecutive_failures integer DEFAULT 0 NOT NULL,
+    kept_file_ids jsonb DEFAULT '[]'::jsonb NOT NULL
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.practice_locations (
     id uuid NOT NULL,
     name character varying(100) NOT NULL,
@@ -2768,6 +2788,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.practice_admins
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.practice_billing_profile
     ADD CONSTRAINT practice_billing_profile_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.practice_drive_copy
+    ADD CONSTRAINT practice_drive_copy_pkey PRIMARY KEY (id);
 
 
 
@@ -3731,6 +3756,10 @@ CREATE UNIQUE INDEX ux_patient_payment_methods_patient_id ON __TENANT_SCHEMA__.p
 
 
 CREATE UNIQUE INDEX ux_portal_known_browsers_token ON __TENANT_SCHEMA__.portal_known_browsers USING btree (patient_id, token_hash) WHERE (revoked_at IS NULL);
+
+
+
+CREATE UNIQUE INDEX ux_practice_drive_copy_one ON __TENANT_SCHEMA__.practice_drive_copy USING btree ((true));
 
 
 

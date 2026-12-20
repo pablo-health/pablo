@@ -157,3 +157,35 @@ appointment; `diagnosis_codes` are the confirmed codes from `diagnoses`.
 `appointments.csv`: `appointment_id`, `client_id`, `start`, `end`,
 `timezone`, `appointment_type`, `status`, `clinician`, `location`,
 `note_type`, `cpt_codes`. `location` is the CMS place-of-service code.
+
+## Loading an export into another Pablo install
+
+Settings > Import reads a Pablo export back in: the practice archive, or one
+chart's archive. Choose **A Pablo export**, upload the ZIP as it was
+downloaded, review the preview, and import.
+
+Before anything is read, every file is checked against `manifest.json`, and
+each chart archive inside a practice archive against its own. A missing or
+changed file stops the import and names the file. An archive written in a
+newer `schema_version` than the install reads is refused; update first.
+
+What comes across:
+
+- each client, with their demographics and status, or added to a client
+  already here when the preview matches one or you say it is the same person;
+- each note, its content unchanged, filed under your account with who wrote
+  it and when it was signed kept beside it; a session's note comes with an
+  imported session dated as the original;
+- appointments, past and upcoming, with their status, on your calendar;
+- each confirmed diagnosis, on the client's problem list;
+- each uploaded file, the statement and the superbill, as chart documents.
+
+The preview lists what stays in the export file: submitted intake forms,
+the payments ledger, claims, insurance plans, scored questionnaires, secure
+messages, medications, transcripts and the audit log. Fees, note templates,
+availability, portal accounts and calendar connections are not part of an
+export.
+
+Each record is keyed by its id in the install it came from, so importing the
+same archive again adds nothing, and an import can be undone from Import
+history.

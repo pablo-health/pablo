@@ -30,10 +30,11 @@ from typing import Any
 
 import pytest
 from app.api_errors import register_exception_handlers
-from app.auth.service import require_baa_acceptance
+from app.auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from app.models import User
 from app.models.coverage import PatientCoverage, Payer
 from app.models.patient import Patient
+from app.payments.provider import PaymentCredentials, register_payment_credential_provider
 from app.repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -56,7 +57,7 @@ from app.repositories.clinician_profile import (
 from app.repositories.coverage import InMemoryPatientCoverageRepository, InMemoryPayerRepository
 from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.user import InMemoryUserRepository
-from app.routes import claim_access
+from app.routes import claim_access, patient_payments
 from app.routes import claims as claims_routes
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.models.appointment_type import AppointmentType
@@ -69,7 +70,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from tests.claims_fixtures import recording_last_seen
-from tests.test_patient_payments import _FakePayments
+from tests.test_patient_payments import (
+    _PUBLISHABLE_KEY,
+    _SECRET_KEY,
+    _charge_transport,
+    _FakePayments,
+    _FixedProvider,
+    _stored_card,
+)
 
 _USER_ID = "55555555-5555-4555-8555-555555555555"
 _PATIENT_ID = "11111111-1111-4111-8111-111111111111"
@@ -323,6 +331,38 @@ class TestBuild:
         _client_paid_the_visit(harness, status="failed")
 
         assert _build(harness)["state"] == "draft"
+
+    @pytest.mark.parametrize(("names_the_visit", "build_status"), [(True, 409), (False, 201)])
+    def test_a_typed_card_charge_on_a_visit_with_no_rate_blocks_its_claim(
+        self,
+        harness: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+        names_the_visit: bool,
+        build_status: int,
+    ) -> None:
+        """The session screen's charge, then a claim. A charge with no visit settles none."""
+        app = harness["app"]
+        app.include_router(patient_payments.router)
+        app.dependency_overrides[get_appointment_type_repository] = (
+            InMemoryAppointmentTypeRepository
+        )
+        app.dependency_overrides[get_tenant_context] = lambda: TenantContext(
+            user_id=_USER_ID, practice_id="practice-1", practice_schema="practice_x"
+        )
+        register_payment_credential_provider(
+            _FixedProvider(PaymentCredentials(_SECRET_KEY, _PUBLISHABLE_KEY))
+        )
+        harness["payments"].card = _stored_card()
+        _charge_transport(monkeypatch, 200, {"id": "pi_typed", "status": "succeeded"})
+        body: dict[str, Any] = {"amount_cents": 9000}
+        if names_the_visit:
+            body["appointment_id"] = _APPOINTMENT_ID
+
+        charged = harness["client"].post(f"/api/patients/{_PATIENT_ID}/charges", json=body)
+        assert charged.json()["status"] == "succeeded", charged.text
+
+        resp = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
+        assert resp.status_code == build_status, resp.text
 
     def test_add_on_makes_a_second_line(self, harness: dict[str, Any]) -> None:
         built = _build(harness, add_on={"cpt": "90833", "charge_cents": 6000})

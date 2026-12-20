@@ -37,6 +37,7 @@ export function sourceSystemName(system: string | null | undefined): string | nu
 
 const SYSTEM_NAMES: Record<string, string> = {
   simplepractice: "SimplePractice",
+  pablo_export: "a Pablo export",
 }
 
 /**

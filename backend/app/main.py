@@ -83,6 +83,7 @@ from .routes import (
     credentialing,
     dashboard,
     domain_connect,
+    drive_copy,
     ehr_routes,
     eligibility_refresh,
     good_faith_estimates,
@@ -377,6 +378,7 @@ app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(admin.router)
 app.include_router(admin_pentest.router)
+app.include_router(drive_copy.router)
 app.include_router(users.router)
 app.include_router(companion_devices.router)
 app.include_router(practice_agreement.router)

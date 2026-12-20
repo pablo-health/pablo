@@ -97,6 +97,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import Counter
 from typing import TYPE_CHECKING, Annotated, NoReturn
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
@@ -128,6 +129,7 @@ from ..models import (
     User,
 )
 from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..models.patient_message import (
     SENDER_CLINICIAN,
     SENDER_PATIENT,
@@ -772,19 +774,18 @@ def list_inbox_threads(
         user.id, status=status_filter, assigned=assigned, limit=limit + 1
     )
     page = rows[:limit]
-    per_patient: dict[str, int] = {}
-    for row in page:
-        per_patient[row.thread.patient_id] = per_patient.get(row.thread.patient_id, 0) + 1
-    for patient_id, thread_count in per_patient.items():
-        audit.log_patient_message_action(
-            action=AuditAction.PATIENT_MESSAGE_THREAD_VIEWED,
-            user=user,
-            request=request,
-            resource_id=patient_id,
-            patient_id=patient_id,
-            resource_type=ResourceType.PATIENT,
-            changes={"thread_count": thread_count, "surface": "inbox"},
-        )
+    per_patient = Counter(row.thread.patient_id for row in page)
+    with audit.batched(via=VIA_LIST):
+        for patient_id, thread_count in per_patient.items():
+            audit.log_patient_message_action(
+                action=AuditAction.PATIENT_MESSAGE_THREAD_VIEWED,
+                user=user,
+                request=request,
+                resource_id=patient_id,
+                patient_id=patient_id,
+                resource_type=ResourceType.PATIENT,
+                changes={"thread_count": thread_count, "surface": "inbox"},
+            )
     return InboxThreadListResponse(
         data=[InboxThreadResponse.from_inbox_thread(row) for row in page],
         total=len(page),
@@ -813,22 +814,21 @@ def list_inbox_messages(
     rows = repo.list_inbox_messages(user.id, unread_only=unread_only, limit=limit + 1)
     page = rows[:limit]
     by_patient: dict[str, list[PatientMessage]] = {}
-    per_thread: dict[str, tuple[str, int]] = {}
     for row in page:
         by_patient.setdefault(row.thread.patient_id, []).append(row.message)
-        _, seen = per_thread.get(row.thread.id, (row.thread.patient_id, 0))
-        per_thread[row.thread.id] = (row.thread.patient_id, seen + 1)
+    per_thread = Counter((row.thread.id, row.thread.patient_id) for row in page)
     for patient_id, messages in by_patient.items():
         _attachments_of(messages, patient_id, repo)
-    for thread_id, (patient_id, message_count) in per_thread.items():
-        audit.log_patient_message_action(
-            action=AuditAction.PATIENT_MESSAGE_THREAD_VIEWED,
-            user=user,
-            request=request,
-            resource_id=thread_id,
-            patient_id=patient_id,
-            changes={"message_count": message_count, "surface": "inbox_messages"},
-        )
+    with audit.batched(via=VIA_LIST):
+        for (thread_id, patient_id), message_count in per_thread.items():
+            audit.log_patient_message_action(
+                action=AuditAction.PATIENT_MESSAGE_THREAD_VIEWED,
+                user=user,
+                request=request,
+                resource_id=thread_id,
+                patient_id=patient_id,
+                changes={"message_count": message_count, "surface": "inbox_messages"},
+            )
     return InboxMessageListResponse(
         data=[InboxMessageResponse.from_inbox_message(row) for row in page],
         total=len(page),

@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 # A tool handler takes the model-supplied arguments and returns a result string
 # that is fed back into the conversation. Handlers own their own side-effect and
 # logging hygiene (e.g. read-only sources, no sensitive content in their logs).
+# A handler may read the DB: the gateway releases the connection before the next model turn.
 ToolHandler = Callable[[dict[str, Any]], str]
 
 
@@ -160,6 +161,9 @@ class GeminiAgentLLMGateway(AgentLLMGateway):
         # ask for them. Asked per run, with the caller's practice in scope.
         standin = model_standin_base_url()
         if standin:
+            from ..db import release_db_connection_before_external_call
+
+            release_db_connection_before_external_call("agent-llm")
             completion = HttpStructuredLLMGateway(standin).complete_structured(
                 model=model,
                 system_prompt=system_prompt,
@@ -316,6 +320,11 @@ class GeminiAgentLLMGateway(AgentLLMGateway):
 
     @staticmethod
     def _generate(client: Any, model: str, contents: list[Any], config: Any) -> Any:
+        # Every model turn passes here, including the one after a tool handler
+        # that read the DB: never hold a pooled connection across the round-trip.
+        from ..db import release_db_connection_before_external_call
+
+        release_db_connection_before_external_call("agent-llm")
         try:
             return call_with_retry(
                 lambda: client.models.generate_content(

@@ -139,6 +139,9 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         # No client column; the file itself is in storage, read only server side.
         # Listing, re-running and deleting are a practice admin's acts.
         "coverage_uploads",
+        # The practice's Drive grant and copies folder: no client column, and
+        # connecting, reading and disconnecting are a practice admin's acts.
+        "practice_drive_copy",
     }
 )
 

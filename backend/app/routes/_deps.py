@@ -17,7 +17,9 @@ from fastapi import HTTPException, status
 from ..api_errors import BadRequestError, ConflictError, NotFoundError
 from ..auth.service import _resolve_practice
 from ..permissions.clinician_roles import for_client
+from ..services.imported_notes import refuse_imported_note
 from ..services.note_service import NoteNotFoundError
+from ..services.note_signing import current_signature, require_signer
 from ..settings import get_settings
 from .users import _resolve_practice_id_for
 
@@ -115,6 +117,24 @@ def visit_on_client(
     return appointment
 
 
+def fee_hidden(
+    patient: Patient, appointment_id: str | None, user_id: str, appointments: AppointmentRepository
+) -> bool:
+    """Whether the visit's rate falls to a type default ``user_id`` cannot read.
+
+    A type is readable by its own clinician only, so to a colleague a priced
+    type reads as no rate, though the visit has one.
+    """
+    if patient.rate_cents is not None or appointment_id is None:
+        return False
+    appointment = appointments.get(appointment_id, user_id)
+    return (
+        appointment is not None
+        and appointment.appointment_type_id is not None
+        and appointment.user_id != user_id
+    )
+
+
 def require_linked_visit(
     sessions: TherapySessionRepository,
     appointments: AppointmentRepository,
@@ -146,6 +166,15 @@ def writable_note(note_id: str, user: User, note_service: NoteService) -> Note:
         raise NotFoundError("Note not found", {"note_id": note_id}) from exc
     for_client(user, note.patient_id).require_note_write(note)
     return note
+
+
+def require_unlock(
+    note_id: str, user: User, note_service: NoteService, sessions: TherapySessionRepository
+) -> None:
+    """Every refusal of POST /unlock bar a missing reason, so GET /signing's can_unlock agrees."""
+    refuse_imported_note(writable_note(note_id, user, note_service), sessions, user.id)
+    note, versions, _ = note_service.get_signing_record(note_id, user.id)
+    require_signer(current_signature(note, versions), user.id)
 
 
 def require_session_note_write(session_id: str, user: User, note_service: NoteService) -> None:

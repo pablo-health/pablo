@@ -30,7 +30,7 @@ from __future__ import annotations
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
-from ..api_errors import BadRequestError, ConflictError
+from ..api_errors import BadRequestError, ConflictError, ForbiddenError
 from ..notes.builtin import GROUP_PROGRESS_DEFINITION, NEVER_SIGNED_NOTE_TYPES
 from ..prescribing.integrity import chain_digest, content_digest
 
@@ -70,6 +70,21 @@ class NoteNotSignedError(ConflictError):
     """Raised when unlocking a finalized note that has no signed version to keep."""
 
     code = "NOTE_NOT_SIGNED"
+
+
+class UnlockNotAllowedError(ForbiddenError):
+    """Raised when anyone but the clinician who signed the note unlocks it."""
+
+    code = "NOTE_UNLOCK_NOT_ALLOWED"
+
+
+def require_signer(signature: NoteSignature | None, caller_id: str) -> None:
+    """Refuse an unlock of ``signature`` by anyone but the clinician who signed it."""
+    if signature is not None and signature.signed_by != caller_id:
+        raise UnlockNotAllowedError(
+            "Only the clinician who signed this note can unlock it",
+            {"note_id": signature.note_id},
+        )
 
 
 class SignatureNameRequiredError(BadRequestError):
