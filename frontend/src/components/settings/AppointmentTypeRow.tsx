@@ -4,6 +4,7 @@
 
 import { Calendar, ChevronDown, ChevronUp, UserPlus } from "lucide-react"
 import Link from "next/link"
+import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { SegmentedControl, SettingsBadge, Toggle } from "@/components/settings/ui"
 import { BookingWindowAmount, formatAmount, HORIZON_UNITS, NOTICE_UNITS } from "@/components/settings/BookingWindowAmount"
@@ -47,6 +48,7 @@ export function AppointmentTypeRow({
   showSelfBook,
   showOffering,
   defaultNoticeHours,
+  children,
 }: {
   appointmentType: AppointmentTypeResponse
   open: boolean
@@ -59,6 +61,8 @@ export function AppointmentTypeRow({
   /** When Pablo may offer this type, and how much warning it needs. */
   showOffering: boolean
   defaultNoticeHours: number
+  /** More of the service, shown under where it happens. */
+  children?: ReactNode
 }) {
   const people = usePeopleTerm()
   const isNewPatientType = appointmentType.audience === "new"
@@ -135,6 +139,7 @@ export function AppointmentTypeRow({
           </div>
 
           <ServiceWhere saved={appointmentType.where_offered} onChange={onChange} />
+          {children}
 
           {showOffering && (
           <div className="grid gap-2 text-[12.5px] font-semibold text-foreground" data-testid="appointment-type-offering-fields">

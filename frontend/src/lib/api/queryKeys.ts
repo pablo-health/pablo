@@ -180,6 +180,9 @@ const baseQueryKeys = {
     floatingBlocksAll: () => [...baseQueryKeys.availability.all, "floating-blocks"] as const,
     floatingBlocks: (date: string) =>
       [...baseQueryKeys.availability.all, "floating-blocks", date] as const,
+    // Under `availability.all`, so removing a rule from anywhere rereads it.
+    serviceWhen: (appointmentTypeId: string) =>
+      [...baseQueryKeys.availability.all, "service-when", appointmentTypeId] as const,
   },
 
   // User query keys

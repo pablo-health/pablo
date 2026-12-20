@@ -8,11 +8,13 @@ import contextlib
 import copy
 import uuid
 from datetime import datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 import pytest
 from app.main import app
+from app.routes import service_when
 from app.routes.scheduling import (
     get_appointment_type_repository,
     get_availability_rule_repository,
@@ -268,3 +270,20 @@ def test_mondays_and_wednesdays_9_to_12_only(
 def test_the_page_says_you_only_in_a_practice_of_one(client: TestClient) -> None:
     app.dependency_overrides[practice_has_one_clinician] = lambda: False
     assert client.get(WHEN).json()["one_clinician"] is False
+
+
+@pytest.mark.parametrize(("clinicians", "one"), [(["a"], True), (["a", "b"], False)])
+def test_one_clinician_counts_the_practice(
+    monkeypatch: pytest.MonkeyPatch, clinicians: list[str], one: bool
+) -> None:
+    seen: list[str] = []
+
+    def members(_session: object, schema: str) -> list[str]:
+        seen.append(schema)
+        return clinicians
+
+    monkeypatch.setattr(service_when, "practice_clinicians", members)
+    monkeypatch.setattr(service_when, "get_db_session", lambda: None)
+    ctx = SimpleNamespace(practice_schema="practice_x")
+    assert service_when.practice_has_one_clinician(ctx) is one  # type: ignore[arg-type]
+    assert seen == ["practice_x"]
