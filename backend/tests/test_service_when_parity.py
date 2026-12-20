@@ -10,13 +10,11 @@ days are deleted and its read week written fresh.
 
 from __future__ import annotations
 
-import itertools
 from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from app.models.availability_rule_params import validate_rule_params
 from app.scheduling_engine.models.availability import AvailabilityRule, RuleType
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.scheduling_engine.repositories.availability_rule import InMemoryAvailabilityRuleRepository
@@ -24,24 +22,13 @@ from app.scheduling_engine.services.availability import AvailabilityEngine
 from app.scheduling_engine.services.service_when import plan_when, read_when
 
 from tests.painted_week_sets import rule_sets
+from tests.test_service_when import _rule
 
 ZONE = ZoneInfo("America/New_York")
 #: 2027-03-14 is the spring change in this zone.
 DATES = [date(2027, 3, 8) + timedelta(days=n) for n in range(14)]
 INTAKE = "type-intake"
 FOLLOW_UP = "type-follow-up"
-_ids = itertools.count()
-
-
-def _rule(rule_type: RuleType, params: dict[str, Any], **fields: Any) -> AvailabilityRule:
-    return AvailabilityRule(
-        id=f"rule-{next(_ids)}",
-        user_id="clinician-1",
-        rule_type=rule_type,
-        enforcement=fields.pop("enforcement", "hard"),
-        params=validate_rule_params(rule_type, params),
-        **fields,
-    )
 
 
 def _window(

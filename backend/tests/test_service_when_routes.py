@@ -44,19 +44,15 @@ WEEK = [f"2027-01-{day:02d}" for day in range(4, 11)]
 
 
 @pytest.fixture(autouse=True)
-def rules(client: TestClient) -> InMemoryAvailabilityRuleRepository:
+def rules(client: TestClient) -> Iterator[InMemoryAvailabilityRuleRepository]:
+    """A fresh rule store, and the caller's two services beside a colleague's."""
     repo = _StoredRules()
+    types = InMemoryAppointmentTypeRepository()
+    types.create(AppointmentType(id=TYPE_ID, user_id=ME, name="Intake"))
+    types.create(AppointmentType(id=FOLLOW_UP, user_id=ME, name="Follow-up"))
+    types.create(AppointmentType(id=COLLEAGUES, user_id="colleague-9", name="Intake"))
     app.dependency_overrides[get_availability_rule_repository] = lambda: repo
-    return repo
-
-
-@pytest.fixture(autouse=True)
-def types(client: TestClient) -> Iterator[InMemoryAppointmentTypeRepository]:
-    repo = InMemoryAppointmentTypeRepository()
-    repo.create(AppointmentType(id=TYPE_ID, user_id=ME, name="Intake"))
-    repo.create(AppointmentType(id=FOLLOW_UP, user_id=ME, name="Follow-up"))
-    repo.create(AppointmentType(id=COLLEAGUES, user_id="colleague-9", name="Intake"))
-    app.dependency_overrides[get_appointment_type_repository] = lambda: repo
+    app.dependency_overrides[get_appointment_type_repository] = lambda: types
     app.dependency_overrides[practice_has_one_clinician] = lambda: True
     yield repo
     app.dependency_overrides.pop(practice_has_one_clinician, None)
@@ -124,7 +120,12 @@ def test_saving_what_was_read_creates_and_deletes_nothing(
         rules, RuleType.WORKING_HOURS, params={**hours, "day_of_week": 3},
         appointment_type_id=TYPE_ID, allow_other_types=False, enforcement="soft",
     )  # fmt: skip
-    _rule(rules, RuleType.BLOCK_DAY_OF_WEEK, params={"day_of_week": 4}, appointment_type_id=TYPE_ID)
+    _rule(
+        rules,
+        RuleType.BLOCK_DAY_OF_WEEK,
+        params={"day_of_week": 4},
+        appointment_type_id=TYPE_ID,
+    )
     _rule(rules, RuleType.MAX_PER_WEEK, params={"max": 2}, appointment_type_id=TYPE_ID)
     before = _snapshot(rules)
 

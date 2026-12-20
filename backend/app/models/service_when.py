@@ -10,22 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..scheduling_engine.models.availability import EnforcementLevel
 from ..scheduling_engine.services.service_when import Day, Range, ServiceWhen
-from .availability_rule_params import DayOfWeek, TimeOfDay  # noqa: TC001 - pydantic reads them
+from .availability_rule_params import DayOfWeek, _TimeRange
 
 
-class WhenRange(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    start: TimeOfDay
-    end: TimeOfDay
+class WhenRange(_TimeRange):
     only_this_service: bool = False
     enforcement: EnforcementLevel = EnforcementLevel.HARD
-
-    @model_validator(mode="after")
-    def _end_after_start(self) -> WhenRange:
-        if self.end <= self.start:
-            raise ValueError("end must be after start")
-        return self
 
 
 class WhenDay(BaseModel):
