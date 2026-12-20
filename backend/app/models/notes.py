@@ -321,6 +321,7 @@ class NoteSigningRecordResponse(BaseModel):
     note is unsigned, unlocked, or was finalized before signatures existed).
     ``versions`` is every signed version oldest first, superseded ones
     carrying their unlock reason. Addenda belong to the note, not a version.
+    ``can_unlock`` says whether the caller may unlock ``signature``.
     """
 
     note_id: str
@@ -328,3 +329,22 @@ class NoteSigningRecordResponse(BaseModel):
     signature: NoteSignatureResponse | None = None
     versions: list[NoteSignatureResponse]
     addenda: list[NoteAddendumResponse]
+    can_unlock: bool = False
+
+    @staticmethod
+    def from_record(
+        note: Note,
+        current: NoteSignature | None,
+        versions: list[NoteSignature],
+        addenda: list[NoteAddendum],
+        *,
+        can_unlock: bool,
+    ) -> NoteSigningRecordResponse:
+        return NoteSigningRecordResponse(
+            note_id=note.id,
+            finalized_at=note.finalized_at,
+            signature=NoteSignatureResponse.from_signature(current) if current else None,
+            versions=[NoteSignatureResponse.from_signature(v) for v in versions],
+            addenda=[NoteAddendumResponse.from_addendum(a) for a in addenda],
+            can_unlock=can_unlock,
+        )

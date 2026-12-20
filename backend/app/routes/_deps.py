@@ -17,7 +17,9 @@ from fastapi import HTTPException, status
 from ..api_errors import BadRequestError, ConflictError, NotFoundError
 from ..auth.service import _resolve_practice
 from ..permissions.clinician_roles import for_client
+from ..services.imported_notes import refuse_imported_note
 from ..services.note_service import NoteNotFoundError
+from ..services.note_signing import current_signature, require_signer
 from ..settings import get_settings
 from .users import _resolve_practice_id_for
 
@@ -164,6 +166,15 @@ def writable_note(note_id: str, user: User, note_service: NoteService) -> Note:
         raise NotFoundError("Note not found", {"note_id": note_id}) from exc
     for_client(user, note.patient_id).require_note_write(note)
     return note
+
+
+def require_unlock(
+    note_id: str, user: User, note_service: NoteService, sessions: TherapySessionRepository
+) -> None:
+    """Every refusal of POST /unlock bar a missing reason, so GET /signing's can_unlock agrees."""
+    refuse_imported_note(writable_note(note_id, user, note_service), sessions, user.id)
+    note, versions, _ = note_service.get_signing_record(note_id, user.id)
+    require_signer(current_signature(note, versions), user.id)
 
 
 def require_session_note_write(session_id: str, user: User, note_service: NoteService) -> None:
