@@ -228,11 +228,21 @@ def test_merge_moves_every_row_and_undo_puts_every_row_back(
                 " phi_email_consent_source = :src WHERE id = CAST(:p AS uuid)"
             ),
             [
-                {"p": world.x, "al": '["penicillin"]', "e": "old@example.com", "c": False,
-                 "src": "staff"},
-                {"p": world.y, "al": '["latex"]', "e": "new@example.com", "c": True,
-                 "src": "portal"},
-            ],  # fmt: skip
+                {
+                    "p": world.x,
+                    "al": '["penicillin"]',
+                    "e": "old@example.com",
+                    "c": False,
+                    "src": "staff",
+                },
+                {
+                    "p": world.y,
+                    "al": '["latex"]',
+                    "e": "new@example.com",
+                    "c": True,
+                    "src": "portal",
+                },
+            ],
         )
     before = _snapshot(superuser, world.schema)
     assert _on(superuser, world.schema, world.y), "the seed put nothing on the newer chart"
