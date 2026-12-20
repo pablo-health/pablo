@@ -278,6 +278,31 @@ export interface UpdateAppointmentTypeRequest {
   where_offered?: WhereOffered
 }
 
+/** One of a service's own times on a weekday. */
+export interface WhenRange {
+  start: string
+  end: string
+  only_this_service: boolean
+  enforcement: "hard" | "soft"
+}
+
+/**
+ * One weekday of a service: offered any time the clinician works, not at all,
+ * or at its own times. A "none" day keeps any times its closed day hides.
+ */
+export interface WhenDay {
+  day_of_week: number
+  offered: "any" | "none" | "times"
+  ranges: WhenRange[]
+}
+
+export interface ServiceWhenResponse {
+  /** Seven days, Monday first. */
+  days: WhenDay[]
+  one_clinician: boolean
+  warnings: string[]
+}
+
 // --- Scheduling policy models -------------------------------------------------
 
 export interface SchedulingPolicyResponse {

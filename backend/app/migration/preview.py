@@ -98,7 +98,7 @@ def _label(record_type: str, record: Any) -> tuple[str, str | None]:
     return record_type, None
 
 
-def _delta_state(
+def delta_state(
     entry: LedgerEntry | None, digest: str, edited_targets: set[tuple[str, str]]
 ) -> str:
     if entry is None or entry.state == "undone":
@@ -140,7 +140,7 @@ class _Builder:
     def add(self, record_type: str, record: Any, *, landable: bool, reason: str | None) -> None:
         a = self.att.attributions.get((record_type, record.source_id))
         entry = self.inputs.ledger.get((record_type, record.source_id))
-        state = _delta_state(entry, record.digest, self.inputs.edited_targets)
+        state = delta_state(entry, record.digest, self.inputs.edited_targets)
         label, when = _label(record_type, record)
         self.records.append(
             {
@@ -187,7 +187,7 @@ class _Builder:
         existing = MatchContext.over(self.inputs.existing_patients)
         for card in self.att.clients:
             entry = self.inputs.ledger.get(("contact", card.source_id))
-            state = _delta_state(entry, card.digest, self.inputs.edited_targets)
+            state = delta_state(entry, card.digest, self.inputs.edited_targets)
             matched_id, evidence, possible = _match_existing(card, existing)
             if entry is not None and entry.state != "undone":
                 matched_id, evidence, possible = entry.target_id, "ledger", []
@@ -356,4 +356,5 @@ __all__ = [
     "PreviewInputs",
     "build_preview",
     "decisions_complete",
+    "delta_state",
 ]

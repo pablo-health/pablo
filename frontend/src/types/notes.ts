@@ -191,4 +191,6 @@ export interface NoteSigningRecord {
   /** Every signed version, oldest first. */
   versions: NoteSignature[]
   addenda: NoteAddendum[]
+  /** Whether the caller may unlock `signature`; the server decides. */
+  can_unlock: boolean
 }

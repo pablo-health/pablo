@@ -136,4 +136,46 @@ describe("ImportReview", () => {
     expect(screen.getByTestId("import-summary")).toHaveTextContent("Nothing new since your last import.")
     expect(screen.getByRole("button", { name: "Import" })).toBeDisabled()
   })
+
+  it("shows a Pablo export's appointments and diagnoses, and who wrote its notes", () => {
+    const onApply = vi.fn()
+    const r = run()
+    r.source_system = "pablo_export"
+    r.preview = {
+      ...preview(),
+      source_system: "pablo_export",
+      providers: [],
+      authors: ["Dana Reyes", "Sam Ortiz"],
+      records: [],
+      counts: { contact: { new: 3 }, note: { new: 3 }, appointment: { new: 4 }, diagnosis: { new: 1 } },
+      questions: { same_name: [], duplicates: [], providers: [] },
+    }
+    renderWithProviders(<ImportReview run={r} applying={false} onApply={onApply} />)
+    expect(screen.getByTestId("import-summary")).toHaveTextContent(
+      "This export will add 3 clients, 3 notes, 4 appointments, 1 diagnosis.",
+    )
+    expect(screen.getByTestId("import-authors")).toHaveTextContent(
+      "Notes are filed under your account and keep who wrote them: Dana Reyes, Sam Ortiz.",
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Import" }))
+    expect(onApply).toHaveBeenCalledWith({ assignments: {}, duplicates: {}, providers: {}, practice: {} })
+  })
+
+  it("counts a Pablo export's changed records as kept, not added", () => {
+    const r = run()
+    r.source_system = "pablo_export"
+    r.preview = {
+      ...preview(),
+      source_system: "pablo_export",
+      providers: [],
+      records: [],
+      counts: { note: { changed: 2, unchanged: 1 }, appointment: { changed: 1 } },
+      questions: { same_name: [], duplicates: [], providers: [] },
+    }
+    renderWithProviders(<ImportReview run={r} applying={false} onApply={vi.fn()} />)
+    const summary = screen.getByTestId("import-summary")
+    expect(summary).toHaveTextContent("Nothing new since your last import.")
+    expect(summary).toHaveTextContent("Changed since an earlier import, and kept as they are here: 2 notes, 1 appointment.")
+    expect(screen.getByRole("button", { name: "Import" })).toBeDisabled()
+  })
 })

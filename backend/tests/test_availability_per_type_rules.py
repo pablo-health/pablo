@@ -130,6 +130,15 @@ class TestScopingIsOptIn:
         assert "12:00" not in _starts(engine, INTAKE)
         assert "12:00" in _starts(engine, FOLLOW_UP)
 
+    def test_overlapping_own_windows_list_each_start_once(
+        self, rule_repo: InMemoryAvailabilityRuleRepository, engine: AvailabilityEngine
+    ) -> None:
+        rule_repo.create(_hours("09:00", "17:00"))
+        rule_repo.create(_hours("09:00", "12:00", appointment_type_id=INTAKE))
+        rule_repo.create(_hours("10:00", "13:00", appointment_type_id=INTAKE))
+
+        assert _starts(engine, INTAKE) == ["09:00", "10:00", "11:00", "12:00"]
+
 
 class TestMaxPerDayPerType:
     """At most two intakes a day, without a rule type to say it."""
@@ -354,7 +363,7 @@ class TestCreationWarnings:
         claim = _hours("09:00", "17:00", appointment_type_id=INTAKE, allow_other_types=False)
 
         warnings = engine.exclusivity_warnings(claim)
-        assert any("no Wednesday availability" in w for w in warnings)
+        assert any("no Wednesday time for any other service" in w for w in warnings)
 
     def test_a_claim_overlapping_another_type_s_claim_warns(
         self, rule_repo: InMemoryAvailabilityRuleRepository, engine: AvailabilityEngine
@@ -366,8 +375,8 @@ class TestCreationWarnings:
         claim = _hours("09:00", "12:00", appointment_type_id=INTAKE, allow_other_types=False)
 
         warnings = engine.exclusivity_warnings(claim)
-        assert any("overlapping minutes" in w for w in warnings)
-        assert not any("no Wednesday availability" in w for w in warnings)
+        assert any("another service already keeps on Wednesday" in w for w in warnings)
+        assert not any("no Wednesday time for any other service" in w for w in warnings)
 
     def test_a_claim_that_leaves_room_warns_about_nothing(
         self, rule_repo: InMemoryAvailabilityRuleRepository, engine: AvailabilityEngine

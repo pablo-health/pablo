@@ -131,7 +131,7 @@ export function NoteSignaturePanel({
   const actions = readOnly
     ? []
     : locked
-      ? [signature ? "unlock" : "sign", "addendum"]
+      ? [signature ? "unlock" : "sign", "addendum"].filter((a) => a !== "unlock" || record.can_unlock)
       : canSign
         ? ["sign"]
         : []

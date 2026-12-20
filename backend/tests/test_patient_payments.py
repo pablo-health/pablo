@@ -29,6 +29,7 @@ parsing runs against a real 402 response.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -40,7 +41,7 @@ from app.models import User
 from app.models.coverage import PatientCoverage, Payer
 from app.models.patient import Patient
 from app.models.payments import CardOnFile, PatientCharge
-from app.payments.balance import MONEY_ARRIVED, patient_balance
+from app.payments.balance import MONEY_ARRIVED, patient_balance, visit_is_paid
 from app.payments.provider import PaymentCredentials, register_payment_credential_provider
 from app.payments.stripe import client as stripe_api
 from app.repositories import (
@@ -1560,6 +1561,69 @@ class TestOneBillPerVisit:
 
         assert response.status_code == 200
         assert patient_balance(payments.charges).balance_cents == 0
+
+    def _no_rate_visit_client(self, payments: _FakePayments) -> TestClient:
+        return _client(payments, _FakePatients(), appointments=_FakeAppointments(_appointment()))
+
+    def test_a_typed_amount_settles_a_visit_with_no_rate(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._no_rate_visit_client(payments)
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+        typed = {"appointment_id": _APPOINTMENT_ID, "amount_cents": 9000}
+
+        first = client.post(f"/api/patients/{_PATIENT_ID}/charges", json=typed)
+        second = client.post(f"/api/patients/{_PATIENT_ID}/charges", json=typed)
+
+        assert first.status_code == 200, first.text
+        assert first.json()["appointment_id"] == _APPOINTMENT_ID
+        assert visit_is_paid(payments, _APPOINTMENT_ID)  # what a claim build reads
+        assert second.status_code == 409
+        assert second.json()["detail"] == "This visit has already been paid."
+        summary = patient_balance(payments.charges)
+        assert (summary.owed_cents, summary.balance_cents) == (9000, 0)
+
+    def test_a_colleagues_visit_with_a_type_reads_as_a_rate_not_as_none(self) -> None:
+        payments = _FakePayments(_stored_card())
+        visit = replace(_appointment(), user_id="colleague")
+        client = _client(payments, _FakePatients(), appointments=_FakeAppointments(visit))
+        url = f"/api/patients/{_PATIENT_ID}"
+
+        preview = client.get(f"{url}/charge-amount", params={"appointment_id": _APPOINTMENT_ID})
+        typed = {"appointment_id": _APPOINTMENT_ID, "amount_cents": 9000}
+        refused = client.post(f"{url}/charges", json=typed)
+
+        assert preview.json()["rate_hidden"] is True
+        assert refused.status_code == 422, refused.text
+        assert payments.charges == []
+
+    def test_a_typed_amount_on_a_no_rate_visit_with_a_charge_in_flight_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = _FakePayments(_stored_card())
+        client = self._no_rate_visit_client(payments)
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+        typed = {"appointment_id": _APPOINTMENT_ID, "amount_cents": 9000}
+        payments.charges.append(
+            PatientCharge(
+                id="earlier-pending",
+                patient_id=_PATIENT_ID,
+                appointment_id=_APPOINTMENT_ID,
+                kind="session",
+                amount_cents=9000,
+                currency="usd",
+                status="pending",
+                created_by_user_id=_USER_ID,
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+
+        response = client.post(f"/api/patients/{_PATIENT_ID}/charges", json=typed)
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == _VISIT_IN_FLIGHT
+        assert len(payments.charges) == 1
 
     @pytest.mark.parametrize("held", ["session", "copay"])
     @pytest.mark.parametrize("kind", ["session", "copay"])

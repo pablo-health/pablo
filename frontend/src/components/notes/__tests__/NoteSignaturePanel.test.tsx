@@ -71,6 +71,7 @@ function given(record: Partial<NoteSigningRecord>) {
     signature: null,
     versions: [],
     addenda: [],
+    can_unlock: true,
     ...record,
   }
 }
@@ -94,6 +95,15 @@ describe("a signed note", () => {
     expect(block).toHaveTextContent("Oct 5, 2026, 3:04 PM EDT")
     expect(buttonNames()).toEqual(["Add addendum", "Unlock"])
     expect(screen.queryByText(/Signed versions/)).not.toBeInTheDocument()
+  })
+
+  it("offers no Unlock to someone the server says may not unlock it", () => {
+    const current = version()
+    given({ finalized_at: SIGNED_AT, signature: current, versions: [current], can_unlock: false })
+    render(<NoteSignaturePanel note={createMockNote({ finalized_at: SIGNED_AT })} />)
+
+    expect(screen.getByTestId("signature-block")).toBeInTheDocument()
+    expect(buttonNames()).toEqual(["Add addendum"])
   })
 
   it("lists addenda under the note, each with its own signature", () => {

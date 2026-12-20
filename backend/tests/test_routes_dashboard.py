@@ -27,7 +27,6 @@ from app.chart_proposals.dependencies import get_chart_proposal_repository
 from app.chart_proposals.models import ChartProposal, Decision
 from app.main import app
 from app.models import Patient, SessionStatus
-from app.models.audit import AuditAction
 from app.models.note import Note
 from app.models.session import TherapySession, Transcript
 from app.repositories import InMemoryChartProposalRepository
@@ -227,10 +226,11 @@ def test_audits_only_disclosed_sessions_and_no_patient_views(
     audit_spy: MagicMock,
 ) -> None:
     _get_summary(seeded_client)
-    # Exactly the 5 awaiting-review rows shown are audited as session views.
-    assert audit_spy.log_session_action.call_count == 5
-    for call in audit_spy.log_session_action.call_args_list:
-        assert call.args[0] == AuditAction.SESSION_VIEWED
+    # One row names exactly the 5 awaiting-review sessions shown.
+    (call,) = audit_spy.log_session_list.call_args_list
+    assert call.args[2] == "dashboard"
+    assert len(call.args[3]) == 5
+    audit_spy.log_session_action.assert_not_called()
     # The blind patient-list read is gone — no patient_viewed rows.
     audit_spy.log_patient_action.assert_not_called()
 

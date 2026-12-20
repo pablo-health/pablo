@@ -6,16 +6,26 @@ gateway drives the tool-dispatch loop, and the helpers are tested directly.
 
 from __future__ import annotations
 
+import logging
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
 import pytest
 
+from backend.app.db import _request_session
+from backend.app.services import agent_llm_gateway as agent_module
 from backend.app.services.agent_llm_gateway import (
     AgentResult,
     FakeAgentLLMGateway,
+    GeminiAgentLLMGateway,
     ToolCall,
     ToolSpec,
     _function_calls,
     get_default_agent_llm_gateway,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}}
 
@@ -91,6 +101,104 @@ class TestFakeAgentLLMGateway:
         )
         assert len(seen) == 2
         assert result.hit_step_limit is True
+
+
+class _BoundSession:
+    """A request-bound session: a handler's read opens a transaction, commit ends it."""
+
+    def __init__(self) -> None:
+        self.open = False
+
+    def in_transaction(self) -> bool:
+        return self.open
+
+    def commit(self) -> None:
+        self.open = False
+
+
+@pytest.fixture
+def bound_session() -> Iterator[_BoundSession]:
+    session = _BoundSession()
+    token = _request_session.set(session)  # type: ignore[arg-type]
+    try:
+        yield session
+    finally:
+        _request_session.reset(token)
+
+
+def _db_reading_tool(session: _BoundSession) -> ToolSpec:
+    def handler(args: dict[str, object]) -> str:
+        session.open = True  # the read leaves the transaction open
+        return "rows"
+
+    return ToolSpec(name="lookup", description="Read the DB.", parameters={}, handler=handler)
+
+
+class TestHeldConnectionRelease:
+    def test_every_model_call_follows_a_release(
+        self,
+        bound_session: _BoundSession,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(agent_module, "model_standin_base_url", lambda: None)
+        tool_turn = SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(
+                        parts=[
+                            SimpleNamespace(function_call=SimpleNamespace(name="lookup", args={}))
+                        ]
+                    )
+                )
+            ]
+        )
+        responses = iter(
+            [tool_turn, SimpleNamespace(candidates=[]), SimpleNamespace(text='{"answer": "ok"}')]
+        )
+        held_at_call: list[bool] = []
+
+        def generate_content(**_: Any) -> Any:
+            held_at_call.append(bound_session.in_transaction())
+            return next(responses)
+
+        gw = GeminiAgentLLMGateway()
+        gw._client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+        bound_session.open = True  # the caller held one too
+        with caplog.at_level(logging.WARNING):
+            result = gw.run_agent(
+                model="google:gemini-x",
+                system_prompt="s",
+                user_prompt="u",
+                tools=[_db_reading_tool(bound_session)],
+                response_schema=_SCHEMA,
+            )
+
+        assert result.data == {"answer": "ok"}
+        # entry, the turn after the handler's read, and the final emit
+        assert held_at_call == [False, False, False]
+        assert "released_db_connection_before_external_call context=agent-llm" in caplog.text
+
+    def test_standin_call_follows_a_release(
+        self, bound_session: _BoundSession, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(agent_module, "model_standin_base_url", lambda: "http://standin")
+        held_at_call: list[bool] = []
+
+        def complete_structured(self: object, **_: Any) -> Any:
+            held_at_call.append(bound_session.in_transaction())
+            return SimpleNamespace(data={"answer": "ok"})
+
+        monkeypatch.setattr(
+            agent_module.HttpStructuredLLMGateway, "complete_structured", complete_structured
+        )
+        bound_session.open = True
+        result = GeminiAgentLLMGateway().run_agent(
+            model="m", system_prompt="s", user_prompt="u", tools=[], response_schema=_SCHEMA
+        )
+
+        assert result.data == {"answer": "ok"}
+        assert held_at_call == [False]
 
 
 class TestHelpers:

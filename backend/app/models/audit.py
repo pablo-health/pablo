@@ -122,6 +122,10 @@ class AuditAction(StrEnum):
     EXPORT_QUEUE_VIEWED = "export_queue_viewed"
     EXPORT_ACTION_TAKEN = "export_action_taken"
     TENANT_EXPORTED = "tenant_exported"
+    # The practice's Google Drive connected for its weekly copy (with the
+    # attestation's version and wording), and disconnected.
+    DRIVE_COPY_CONNECTED = "drive_copy_connected"
+    DRIVE_COPY_DISCONNECTED = "drive_copy_disconnected"
 
     # Tenant management
     TENANT_LISTED = "tenant_listed"
@@ -692,11 +696,12 @@ class AuditAction(StrEnum):
     DIAGNOSTIC_ASSESSMENT_RECORDED = "diagnostic_assessment_recorded"
     DIAGNOSTIC_ASSESSMENT_DELETED = "diagnostic_assessment_deleted"
 
-    # The waitlist. VIEWED is a clinician reading their list (one row per
-    # client on it) or one client's place on it; the others are changes to
-    # one entry, or to the order. Payloads carry ids, the operation and the
-    # names of the fields that changed, never the days or times wanted.
+    # The waitlist. LISTED is the list screen, one row per load; VIEWED is
+    # one client's place on it; the others are changes to one entry, or to
+    # the order. Payloads carry ids, the operation and the names of the
+    # fields that changed, never the days or times wanted.
     WAITLIST_VIEWED = "waitlist_viewed"
+    WAITLIST_LISTED = "waitlist_listed"
     WAITLIST_ENTRY_ADDED = "waitlist_entry_added"
     WAITLIST_ENTRY_UPDATED = "waitlist_entry_updated"
     WAITLIST_ENTRY_REMOVED = "waitlist_entry_removed"
@@ -1026,6 +1031,8 @@ class AuditLogEntry:
     # where ``user_id`` names the scope rather than an actor; ``None`` for
     # every human kind, whose actor is already named by ``user_id``.
     actor_component: str | None = None
+    # How a read reached its records (``VIAS``); None on writes.
+    via: str | None = None
 
     # What action was performed
     action: str = ""  # AuditAction value
@@ -1067,4 +1074,5 @@ class AuditLogEntry:
             ip_address=data.get("ip_address"),
             user_agent=data.get("user_agent"),
             changes=data.get("changes"),
+            via=data.get("via"),
         )

@@ -86,3 +86,12 @@ class WeekResponse(BaseModel):
     week_a_start: str | None
     blocks: list[WeekBlock]
     bands: list[WeekBand]
+
+
+class WeekClinician(BaseModel):
+    user_id: str
+    name: str
+
+
+class WeekClinicians(BaseModel):
+    data: list[WeekClinician]

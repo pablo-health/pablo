@@ -104,6 +104,8 @@ _OPERATIONS = Pending("PABLO-mhws.7")
 ROUTES: dict[str, Case | Exempt | Pending] = {
     "DELETE /api/appointment-types/{appointment_type_id}": _SCHEDULING,
     "PATCH /api/appointment-types/{appointment_type_id}": _SCHEDULING,
+    "GET /api/appointment-types/{appointment_type_id}/when": _SCHEDULING,
+    "PUT /api/appointment-types/{appointment_type_id}/when": _SCHEDULING,
     "DELETE /api/appointments/{appointment_id}": _SCHEDULING,
     "GET /api/appointments/{appointment_id}": _SCHEDULING,
     "PATCH /api/appointments/{appointment_id}": _SCHEDULING,

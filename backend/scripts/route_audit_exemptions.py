@@ -129,6 +129,9 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("post", "/api/admin/pentest/tenant"),  # provisions a synthetic pentest tenant
         ("delete", "/api/admin/pentest/tenant/{tenant_id}"),  # tears down a pentest tenant
         ("post", "/api/admin/pentest/audit"),  # emits a PlatformAudit pentest-run row, PHI-free
+        # drive_copy.py — the practice's Drive connection; connect/disconnect are audited
+        ("get", "/api/admin/drive-copy"),  # connection status: account, folder, run times
+        ("post", "/api/admin/drive-copy/connect"),  # returns Google's consent URL, stores nothing
         # practice_hold.py — an operator's hold on a practice; PlatformAudit rows, no PHI
         ("get", "/api/practice/hold"),  # the caller's own hold message
         ("get", "/api/admin/practices/{practice_id}/hold"),  # a practice's active hold
@@ -343,6 +346,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("delete", "/api/availability/rules/{rule_id}/exceptions/{day}"),  # clear pin/skip
         ("get", "/api/availability/week"),  # the clinician's hours and offices, practice setup
         ("put", "/api/availability/week"),  # replaces those hours, no patient data
+        ("get", "/api/availability/week/clinicians"),  # names to choose a week by, practice setup
         ("get", "/api/scheduling/policy"),  # practice booking policy; no patient data
         ("patch", "/api/scheduling/policy"),  # practice booking policy; no patient data
         # practice_billing.py — the practice's own billing identity (legal
@@ -415,6 +419,9 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("post", "/api/appointment-types"),  # creates an appointment type
         ("patch", "/api/appointment-types/{appointment_type_id}"),  # updates an appointment type
         ("delete", "/api/appointment-types/{appointment_type_id}"),  # deletes an appointment type
+        # when a service is offered, read and saved; no client
+        ("get", "/api/appointment-types/{appointment_type_id}/when"),
+        ("put", "/api/appointment-types/{appointment_type_id}/when"),
         # what connecting can be limited to, generated from provider declarations
         ("get", "/api/google-calendar/consent-options"),
         ("get", "/api/google-calendar/authorize"),  # OAuth start, returns auth URL
