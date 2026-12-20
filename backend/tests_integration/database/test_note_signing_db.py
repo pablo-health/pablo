@@ -97,7 +97,6 @@ def test_the_whole_cycle_survives_the_database(
         verify_addenda_chain,
         verify_signature,
     )
-    from app.services.note_unlock import SessionPracticeRoster
 
     with _session(engine, tenant_schema) as session:
         service = NoteService(PostgresNotesRepository(session))
@@ -120,12 +119,7 @@ def test_the_whole_cycle_survives_the_database(
                 signer_credentials="LMFT",
                 user_id=_CLINICIAN,
             )
-        service.unlock_note(
-            note.id,
-            reason="Wrong date in the body",
-            user_id=_CLINICIAN,
-            roster=SessionPracticeRoster(session, None),
-        )
+        service.unlock_note(note.id, reason="Wrong date in the body", user_id=_CLINICIAN)
         service.update_note_edits(note.id, {"body": "Corrected draft."}, _CLINICIAN)
         service.sign_note(
             note.id, signer_name="Sam Ortiz", signer_credentials="LMFT, LPCC", user_id=_CLINICIAN

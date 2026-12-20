@@ -20,7 +20,6 @@ from app.models import Note
 from app.models.audit import AuditAction
 from app.repositories import InMemoryNotesRepository
 from app.routes.notes import get_notes_repository as get_notes_route_notes_repository
-from app.routes.notes import get_practice_roster
 from app.services.note_service import NoteService
 from app.services.note_signing import (
     AddendumTextRequiredError,
@@ -29,13 +28,11 @@ from app.services.note_signing import (
     NoteNotLockedError,
     NoteNotSignedError,
     SignatureNameRequiredError,
+    UnlockNotAllowedError,
     UnlockReasonRequiredError,
     verify_addenda_chain,
     verify_signature,
 )
-from app.services.note_unlock import UnlockNotAllowedError
-
-from tests.note_unlock_fakes import FakePracticeRoster
 
 if TYPE_CHECKING:
     from app.models import User
@@ -44,8 +41,6 @@ if TYPE_CHECKING:
 
 _USER = "clinician-1"
 _COLLEAGUE = "clinician-2"
-_OWNER = "owner-1"
-_ROSTER = FakePracticeRoster(owner=_OWNER)
 _SOAP: dict[str, Any] = {
     "subjective": "S",
     "objective": "O",
@@ -55,7 +50,11 @@ _SOAP: dict[str, Any] = {
 
 
 def _note(
-    repo: InMemoryNotesRepository, *, finalized: bool = False, owner: str | None = None
+    repo: InMemoryNotesRepository,
+    *,
+    finalized: bool = False,
+    owner: str | None = None,
+    author: str | None = None,
 ) -> Note:
     now = datetime.now(UTC)
     note = Note(
@@ -67,6 +66,7 @@ def _note(
         created_at=now,
         updated_at=now,
         finalized_at=now - timedelta(days=30) if finalized else None,
+        author_user_id=author,
     )
     return repo.add(note, owner) if owner else repo.add(note)
 
@@ -273,7 +273,7 @@ class TestUnlock:
         note = _note(repo)
         _sign(service, note.id)
         with pytest.raises(UnlockReasonRequiredError):
-            service.unlock_note(note.id, reason="   ", user_id=_USER, roster=_ROSTER)
+            service.unlock_note(note.id, reason="   ", user_id=_USER)
         assert repo.get(note.id).finalized_at is not None  # type: ignore[union-attr]
 
     def test_keeps_the_signed_version_and_makes_the_note_editable(
@@ -281,10 +281,9 @@ class TestUnlock:
     ) -> None:
         note = _note(repo)
         _, first = _sign(service, note.id)
-        unlocked, superseded, rule = service.unlock_note(
-            note.id, reason="Wrong date of service", user_id=_USER, roster=_ROSTER
+        unlocked, superseded = service.unlock_note(
+            note.id, reason="Wrong date of service", user_id=_USER
         )
-        assert rule == "signer"
         assert unlocked.finalized_at is None
         assert superseded.id == first.id
         assert superseded.unlock_reason == "Wrong date of service"
@@ -316,7 +315,7 @@ class TestUnlock:
         service.add_addendum(
             note.id, text="Added.", signer_name="Sam", signer_credentials=None, user_id=_USER
         )
-        service.unlock_note(note.id, reason="Typo in plan", user_id=_USER, roster=_ROSTER)
+        service.unlock_note(note.id, reason="Typo in plan", user_id=_USER)
         _sign(service, note.id)
         _, _, addenda = service.get_signing_record(note.id, _USER)
         assert [a.text for a in addenda] == ["Added."]
@@ -326,86 +325,38 @@ class TestUnlock:
     ) -> None:
         note = _note(repo)
         with pytest.raises(NoteNotLockedError):
-            service.unlock_note(note.id, reason="x", user_id=_USER, roster=_ROSTER)
+            service.unlock_note(note.id, reason="x", user_id=_USER)
 
     def test_a_legacy_note_has_no_version_to_supersede(
         self, service: NoteService, repo: InMemoryNotesRepository
     ) -> None:
         note = _note(repo, finalized=True)
         with pytest.raises(NoteNotSignedError):
-            service.unlock_note(note.id, reason="x", user_id=_USER, roster=_ROSTER)
+            service.unlock_note(note.id, reason="x", user_id=_USER)
 
-
-class TestWhoMayUnlock:
-    """Only the signer, or the owner once the signer has left; nobody else."""
-
-    @pytest.mark.parametrize("caller", [_COLLEAGUE, "covering-clinician", "practice-admin"])
     def test_anyone_but_the_signer_is_refused_and_nothing_changes(
-        self, service: NoteService, repo: InMemoryNotesRepository, caller: str
+        self, service: NoteService, repo: InMemoryNotesRepository
     ) -> None:
         note = _note(repo)
         _sign(service, note.id)
         with pytest.raises(UnlockNotAllowedError):
-            service.unlock_note(note.id, reason="Fixing it", user_id=caller, roster=_ROSTER)
+            service.unlock_note(note.id, reason="Fixing it", user_id=_COLLEAGUE)
         _, versions, _ = service.get_signing_record(note.id, _USER)
         assert repo.get(note.id).finalized_at is not None  # type: ignore[union-attr]
         assert versions[0].unlocked_at is None
-
-    def test_the_owner_is_refused_while_the_signer_is_in_the_practice(
-        self, service: NoteService, repo: InMemoryNotesRepository
-    ) -> None:
-        note = _note(repo)
-        _sign(service, note.id)
-        with pytest.raises(UnlockNotAllowedError):
-            service.unlock_note(note.id, reason="Fixing it", user_id=_OWNER, roster=_ROSTER)
-
-    def test_the_owner_may_once_the_signer_has_left(
-        self, service: NoteService, repo: InMemoryNotesRepository
-    ) -> None:
-        note = _note(repo)
-        _sign(service, note.id)
-        roster = FakePracticeRoster(owner=_OWNER, departed={_USER})
-        unlocked, superseded, rule = service.unlock_note(
-            note.id, reason="Fixing it", user_id=_OWNER, roster=roster
-        )
-        assert rule == "owner_signer_departed"
-        assert unlocked.finalized_at is None
-        assert superseded.unlocked_by == _OWNER
-
-    def test_a_departed_signer_opens_the_note_to_the_owner_alone(
-        self, service: NoteService, repo: InMemoryNotesRepository
-    ) -> None:
-        note = _note(repo)
-        _sign(service, note.id)
-        roster = FakePracticeRoster(owner=_OWNER, departed={_USER})
-        with pytest.raises(UnlockNotAllowedError):
-            service.unlock_note(note.id, reason="Fixing it", user_id=_COLLEAGUE, roster=roster)
-
-    def test_an_owner_who_signed_unlocks_as_the_signer(
-        self, service: NoteService, repo: InMemoryNotesRepository
-    ) -> None:
-        note = _note(repo)
-        _sign(service, note.id)
-        _, _, rule = service.unlock_note(
-            note.id, reason="Fixing it", user_id=_USER, roster=FakePracticeRoster(owner=_USER)
-        )
-        assert rule == "signer"
 
     def test_the_newest_signer_is_the_one_who_may_unlock(
         self, service: NoteService, repo: InMemoryNotesRepository
     ) -> None:
         note = _note(repo)
         _sign(service, note.id)
-        service.unlock_note(note.id, reason="Fixing it", user_id=_USER, roster=_ROSTER)
+        service.unlock_note(note.id, reason="Fixing it", user_id=_USER)
         service.sign_note(
             note.id, signer_name="Jo Park", signer_credentials=None, user_id=_COLLEAGUE
         )
         with pytest.raises(UnlockNotAllowedError):
-            service.unlock_note(note.id, reason="Again", user_id=_USER, roster=_ROSTER)
-        _, _, rule = service.unlock_note(
-            note.id, reason="Again", user_id=_COLLEAGUE, roster=_ROSTER
-        )
-        assert rule == "signer"
+            service.unlock_note(note.id, reason="Again", user_id=_USER)
+        service.unlock_note(note.id, reason="Again", user_id=_COLLEAGUE)
 
 
 # --------------------------------------------------------------------------
@@ -554,32 +505,21 @@ class TestRoutes:
             e for e in _actions(mock_audit_service) if e.action == AuditAction.NOTE_UNLOCKED.value
         ]
         assert entry.changes["rule"] == "signer"
-        assert client.get(f"/api/notes/{note.id}/signing").json()["can_unlock"] is False
-
-    def test_the_owner_unlocks_a_departed_signers_note(
-        self,
-        client: TestClient,
-        mock_notes_repo: InMemoryNotesRepository,
-        mock_audit_service: AuditService,
-        mock_user_id: str,
-    ) -> None:
-        note = _note(mock_notes_repo)
-        NoteService(mock_notes_repo).sign_note(
-            note.id, signer_name="Jo Park", signer_credentials=None, user_id=_COLLEAGUE
-        )
-        roster = FakePracticeRoster(owner=mock_user_id)
-        app.dependency_overrides[get_practice_roster] = lambda: roster
-        assert client.get(f"/api/notes/{note.id}/signing").json()["can_unlock"] is False
-        assert client.post(f"/api/notes/{note.id}/unlock", json={"reason": "x"}).status_code == 403
-
-        roster.departed.add(_COLLEAGUE)
-        assert client.get(f"/api/notes/{note.id}/signing").json()["can_unlock"] is True
-        assert client.post(f"/api/notes/{note.id}/unlock", json={"reason": "x"}).status_code == 200
-        (entry,) = [
-            e for e in _actions(mock_audit_service) if e.action == AuditAction.NOTE_UNLOCKED.value
-        ]
-        assert entry.changes["rule"] == "owner_signer_departed"
         assert set(entry.changes) == {"signature_id", "version", "rule"}
+        assert client.get(f"/api/notes/{note.id}/signing").json()["can_unlock"] is False
+
+    def test_a_signer_who_may_not_write_the_note_cannot_unlock_it(
+        self, client: TestClient, mock_notes_repo: InMemoryNotesRepository, mock_user_id: str
+    ) -> None:
+        # The route's write check is author-only, so can_unlock has to run it too.
+        note = _note(mock_notes_repo, author=_COLLEAGUE)
+        NoteService(mock_notes_repo).sign_note(
+            note.id, signer_name="Sam", signer_credentials=None, user_id=mock_user_id
+        )
+        assert client.get(f"/api/notes/{note.id}/signing").json()["can_unlock"] is False
+        response = client.post(f"/api/notes/{note.id}/unlock", json={"reason": "Fixing it"})
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "CLINICIAN_ROLE_FORBIDS"
 
     def test_an_addendum_on_an_unlocked_note_is_409(
         self, client: TestClient, mock_notes_repo: InMemoryNotesRepository

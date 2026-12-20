@@ -647,3 +647,73 @@ def test_blakes_404_is_the_404_for_an_id_that_names_nothing(
         raw = raw.replace(made_up, real)
     # Some 404s name the id they were asked for; the ids differ, and nothing else may.
     assert theirs.json() == json.loads(raw)
+
+
+# ---------------------------------------------------------------------------
+# Unlock: only the signer, and GET /signing's can_unlock agrees with the POST
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=["co_treating", "covering", "supervisor"])
+def blake_on_xaviers_chart(
+    request: pytest.FixtureRequest, engine: Engine, tenant_schema: str, seed: _Seed
+) -> Iterator[None]:
+    """Blake holds a grant on Xavier and is the practice's recorded owner, for one test."""
+    with engine.begin() as conn:
+        conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
+        # A grant row is written as the clinician it names (its RLS policy).
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": _BLAKE})
+        conn.execute(
+            text(
+                "INSERT INTO patient_clinicians (patient_id, user_id, role, granted_by) "
+                "VALUES (CAST(:pid AS uuid), :b, :role, :a)"
+            ),
+            {"pid": seed.xavier, "b": _BLAKE, "role": request.param, "a": _AVERY},
+        )
+        conn.execute(
+            text("UPDATE platform.practices SET owner_user_id = :b WHERE schema_name = :s"),
+            {"b": _BLAKE, "s": tenant_schema},
+        )
+    yield
+    with engine.begin() as conn:
+        conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
+        conn.execute(text("SELECT set_config('app.current_user_id', :u, true)"), {"u": _BLAKE})
+        conn.execute(
+            text(
+                "DELETE FROM patient_clinicians "
+                "WHERE patient_id = CAST(:pid AS uuid) AND user_id = :b"
+            ),
+            {"pid": seed.xavier, "b": _BLAKE},
+        )
+        conn.execute(
+            text("UPDATE platform.practices SET owner_user_id = NULL WHERE schema_name = :s"),
+            {"s": tenant_schema},
+        )
+
+
+@pytest.mark.usefixtures("blake_on_xaviers_chart")
+def test_only_the_signer_may_unlock_and_can_unlock_says_so(
+    client: TestClient,
+    caller: _Caller,
+    engine: Engine,
+    tenant_schema: str,
+    seed: _Seed,
+    notes: _Notes,
+) -> None:
+    signing, unlock = f"/api/notes/{notes.signed}/signing", f"/api/notes/{notes.signed}/unlock"
+
+    # Blake reads the note through the grant and owns the practice, but did not sign it.
+    _as(caller, _BLAKE)
+    assert client.get(signing).json()["can_unlock"] is False
+    before = _footprint(engine, tenant_schema, seed)[_AVERY]
+    refused = client.post(unlock, json={"reason": _B_TEXT})
+    assert refused.status_code == 403, refused.text[:500]
+    assert _footprint(engine, tenant_schema, seed)[_AVERY] == before
+
+    _as(caller, _AVERY)
+    assert client.get(signing).json()["can_unlock"] is True
+    done = client.post(unlock, json={"reason": "Wrong date of service"})
+    assert done.status_code == 200, done.text[:500]
+    audit = _footprint(engine, tenant_schema, seed)["audit"]
+    (row,) = [r for r in audit if r["action"] == "note_unlocked"]
+    assert json.loads(row["changes"])["rule"] == "signer"

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
-from ..api_errors import BadRequestError, ConflictError, NotFoundError
+from ..api_errors import APIError, BadRequestError, ConflictError, NotFoundError
 from ..auth.service import (
     TenantContext,
     get_tenant_context,
@@ -118,12 +118,11 @@ from ..services.note_generation_factory import note_generation_service
 from ..services.note_generation_service import TransientNoteGenerationError
 from ..services.note_redraft import as_shown
 from ..services.note_signing import current_signature
-from ..services.note_unlock import PracticeRoster, SessionPracticeRoster, unlock_rule
 from ..services.session_dictation_service import awaiting_addendum
 from ..services.session_generation_worker import resolve_tenant_schema_for_user
 from ..settings import get_settings
 from ..utcnow import utc_now
-from ._deps import writable_note
+from ._deps import require_unlock, writable_note
 from .patients import get_therapy_session_repository
 
 if TYPE_CHECKING:
@@ -161,11 +160,6 @@ def get_note_service(
 ) -> NoteService:
     """Get note service instance."""
     return NoteService(notes_repo)
-
-
-def get_practice_roster(ctx: TenantContext = Depends(get_tenant_context)) -> PracticeRoster:
-    """Who owns the caller's practice and who has left it, for the unlock rule."""
-    return SessionPracticeRoster(get_db_session(), ctx.practice_id)
 
 
 def get_note_generation_service() -> NoteGenerationService:
@@ -417,7 +411,7 @@ def get_note_signing(
     http_request: Request,
     user: User = Depends(require_baa_acceptance),
     note_service: NoteService = Depends(get_note_service),
-    roster: PracticeRoster = Depends(get_practice_roster),
+    sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> NoteSigningRecordResponse:
     """The note's signature, its signed versions and its addenda."""
@@ -432,7 +426,11 @@ def get_note_signing(
         changes=_restricted_change(note) or None,
     )
     current = current_signature(note, versions)
-    can_unlock = unlock_rule(current, user.id, roster) is not None
+    try:
+        require_unlock(note_id, user, note_service, sessions)
+        can_unlock = current is not None
+    except APIError:
+        can_unlock = False
     return NoteSigningRecordResponse.from_record(
         note, current, versions, addenda, can_unlock=can_unlock
     )
@@ -489,18 +487,15 @@ def unlock_note(
     user: User = Depends(require_baa_acceptance),
     note_service: NoteService = Depends(get_note_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
-    roster: PracticeRoster = Depends(get_practice_roster),
     audit: AuditService = Depends(get_audit_service),
 ) -> NoteResponse:
     """Unlock a signed note to correct an error; the reason is required.
 
-    The audit row names the superseded version and the rule that allowed the
-    unlock; the reason itself is kept on that version, not in the log.
+    Only the clinician who signed the current version may. The audit row
+    names the superseded version; the reason is kept on it, not in the log.
     """
-    _refuse_imported(note_id, user, note_service, sessions)
-    note, superseded, rule = note_service.unlock_note(
-        note_id, reason=request.reason, user_id=user.id, roster=roster
-    )
+    require_unlock(note_id, user, note_service, sessions)
+    note, superseded = note_service.unlock_note(note_id, reason=request.reason, user_id=user.id)
     audit.log_note_action(
         action=AuditAction.NOTE_UNLOCKED,
         user=user,
@@ -511,7 +506,7 @@ def unlock_note(
         changes={
             "signature_id": superseded.id,
             "version": superseded.version,
-            "rule": rule,
+            "rule": "signer",
             **_restricted_change(note),
         },
     )

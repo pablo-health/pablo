@@ -45,9 +45,9 @@ from .note_signing import (
     current_signature,
     refuse_group_draft,
     refuse_never_signed,
+    require_signer,
     signature_digest,
 )
-from .note_unlock import PracticeRoster, UnlockNotAllowedError, UnlockRule, unlock_rule
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -522,15 +522,13 @@ class NoteService:
         note = self._notes.update(note, user_id)
         return note, self._notes.add_signature(signature, user_id)
 
-    def unlock_note(
-        self, note_id: str, *, reason: str, user_id: str, roster: PracticeRoster
-    ) -> tuple[Note, NoteSignature, UnlockRule]:
-        """Unlock a signed note to correct an error; returns the rule that allowed it.
+    def unlock_note(self, note_id: str, *, reason: str, user_id: str) -> tuple[Note, NoteSignature]:
+        """Unlock a signed note to correct an error.
 
-        The reason is required, and only the signer may unlock (or the owner,
-        once the signer has left: :mod:`app.services.note_unlock`). The signed
-        version is kept as it was, marked superseded with when, by whom and
-        why; the note becomes editable and has to be signed again.
+        The reason is required, and only the clinician who signed the current
+        version may unlock it. The signed version is kept as it was, marked
+        superseded with when, by whom and why; the note becomes editable and
+        has to be signed again.
         """
         cleaned_reason = (reason or "").strip()
         if not cleaned_reason:
@@ -545,11 +543,7 @@ class NoteService:
             raise NoteNotSignedError(
                 f"Note {note_id} has no signature to supersede", {"note_id": note_id}
             )
-        rule = unlock_rule(signature, user_id, roster)
-        if rule is None:
-            raise UnlockNotAllowedError(
-                "Only the clinician who signed this note can unlock it", {"note_id": note_id}
-            )
+        require_signer(signature, user_id)
         now = utc_now()
         signature.unlocked_at = now
         signature.unlocked_by = user_id
@@ -557,7 +551,7 @@ class NoteService:
         signature = self._notes.record_unlock(signature, user_id)
         note.finalized_at = None
         note.updated_at = now
-        return self._notes.update(note, user_id), signature, rule
+        return self._notes.update(note, user_id), signature
 
     def add_addendum(
         self,
