@@ -15,7 +15,7 @@ from .patient_documents import download_action_for
 def record_exported_files(
     audit: AuditService,
     user: User,
-    request: Request,
+    request: Request | None,
     patient: Patient,
     export_data: dict[str, Any],
 ) -> None:
