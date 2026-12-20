@@ -48,7 +48,7 @@ CHOOSABLE_FIELDS: tuple[str, ...] = (
 _DEFAULT_MERGED = ("email", "phone")
 #: Consent to email was given for an address, so it goes with the address chosen.
 _FOLLOWS_EMAIL = ("phi_email_consent", "phi_email_consent_at", "phi_email_consent_doc",
-                  "phi_email_consent_by")  # fmt: skip
+                  "phi_email_consent_by", "phi_email_consent_source")  # fmt: skip
 _ALLERGY_RANK = {"recorded": 2, "nkda": 1, "not_recorded": 0}
 UNDO_DAYS = 30
 
