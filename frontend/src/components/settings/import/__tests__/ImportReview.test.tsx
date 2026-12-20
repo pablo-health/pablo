@@ -160,4 +160,22 @@ describe("ImportReview", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import" }))
     expect(onApply).toHaveBeenCalledWith({ assignments: {}, duplicates: {}, providers: {}, practice: {} })
   })
+
+  it("counts a Pablo export's changed records as kept, not added", () => {
+    const r = run()
+    r.source_system = "pablo_export"
+    r.preview = {
+      ...preview(),
+      source_system: "pablo_export",
+      providers: [],
+      records: [],
+      counts: { note: { changed: 2, unchanged: 1 }, appointment: { changed: 1 } },
+      questions: { same_name: [], duplicates: [], providers: [] },
+    }
+    renderWithProviders(<ImportReview run={r} applying={false} onApply={vi.fn()} />)
+    const summary = screen.getByTestId("import-summary")
+    expect(summary).toHaveTextContent("Nothing new since your last import.")
+    expect(summary).toHaveTextContent("Changed since an earlier import, and kept as they are here: 2 notes, 1 appointment.")
+    expect(screen.getByRole("button", { name: "Import" })).toBeDisabled()
+  })
 })
