@@ -145,15 +145,17 @@ describe("DomainsPage one-click setup", () => {
   it("offers no way to add a domain where the deployment has them off, and keeps the ones there", async () => {
     deployment.customDomains = false
     mockList.mockResolvedValue({
-      domains: [host("portal.example.com")],
+      domains: [host("portal.example.com"), host("www.portal.example.com", { status: "active" })],
       hosted: { portal_host: "acme.portal.hosted.example", portal_on: true, site_host: "acme.hosted.example", site_live: false },
     })
     renderWithProviders(<DomainsPage />)
 
     const row = await screen.findByTestId("domain-row-portal.example.com")
     expect(within(row).getByText("Waiting for DNS")).toBeVisible()
-    expect(within(row).getByRole("button", { name: "Make primary" })).toBeVisible()
     expect(within(row).getByRole("button", { name: "Remove" })).toBeVisible()
+    const active = screen.getByTestId("domain-row-www.portal.example.com")
+    expect(within(active).getByText("Active")).toBeVisible()
+    expect(within(active).getByRole("button", { name: "Make primary" })).toBeVisible()
     expect(screen.getByRole("button", { name: "Check now" })).toBeVisible()
     expect(screen.getByTestId("hosted-address-portal")).toBeVisible()
 
