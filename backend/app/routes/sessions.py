@@ -984,16 +984,8 @@ def get_today_sessions(
                 updated_at=s.updated_at,
             )
         )
-    # This view discloses patient names and free-text session notes, so each
-    # row is a per-record content read — audit one session_viewed per session,
-    # matching GET /api/sessions. The read-coalescing gate collapses repeats
-    # of the same session within the window so polling doesn't flood the sink;
-    # the batch writes the day's rows in one trip.
-    with audit.batched():
-        for s in sessions:
-            audit.log_session_action(
-                AuditAction.SESSION_VIEWED, user, request, s, patients.get(s.patient_id)
-            )
+    # Names and free-text session notes for every session today.
+    audit.log_session_list(user, request, "today_sessions", sessions)
 
     return TodaySessionListResponse(data=data, total=len(data))
 

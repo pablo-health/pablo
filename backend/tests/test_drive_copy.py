@@ -84,6 +84,8 @@ class FakeGoogle:
         self.token_requests: list[dict[str, list[str]]] = []
         self.folders_made: list[dict[str, Any]] = []
         self.revoked: list[str] = []
+        self.claims: dict[str, Any] = {}
+        self.folder_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -96,6 +98,7 @@ class FakeGoogle:
             }
             if self.hosted_domain:
                 claims["hd"] = self.hosted_domain
+            claims.update(self.claims)
             return httpx.Response(
                 200,
                 json={
@@ -108,6 +111,8 @@ class FakeGoogle:
         if path == "/drive/v3/files":
             assert request.headers["Authorization"] == "Bearer ya29.access"
             self.folders_made.append(json.loads(request.content))
+            if self.folder_status != 200:
+                return httpx.Response(self.folder_status)
             return httpx.Response(200, json={"id": "folder-123"})
         if path == "/revoke":
             self.revoked.append(parse_qs(request.content.decode())["token"][0])
@@ -289,6 +294,48 @@ class TestTheCallback:
         assert response.status_code == 400
         assert response.json()["error"]["code"] == "DRIVE_ACCESS_NOT_GRANTED"
         assert store.row is None
+        assert google.revoked == [REFRESH_TOKEN]
+
+    @pytest.mark.parametrize(
+        "claims",
+        [
+            {"aud": "another-client.apps.googleusercontent.com"},
+            {"iss": "https://accounts.example.com"},
+            {"email": ""},
+        ],
+        ids=["another-aud", "another-iss", "no-email"],
+    )
+    def test_an_id_token_not_meant_for_pablo_is_refused_and_withdrawn(
+        self,
+        admin: TestClient,
+        store: MemoryStore,
+        audit: RecordingAudit,
+        google: FakeGoogle,
+        claims: dict[str, Any],
+    ) -> None:
+        google.claims = claims
+
+        response = _callback(admin, _connect(admin))
+
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "GOOGLE_ANSWER_UNREADABLE"
+        assert store.row is None
+        assert google.folders_made == []
+        assert google.revoked == [REFRESH_TOKEN]
+        assert audit.entries == []
+
+    def test_a_folder_google_will_not_make_is_refused_and_withdrawn(
+        self, admin: TestClient, store: MemoryStore, audit: RecordingAudit, google: FakeGoogle
+    ) -> None:
+        google.folder_status = 500
+
+        response = _callback(admin, _connect(admin))
+
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "GOOGLE_REFUSED"
+        assert store.row is None
+        assert google.revoked == [REFRESH_TOKEN]
+        assert audit.entries == []
 
     def test_a_state_minted_for_another_admin_is_refused(
         self, app: FastAPI, store: MemoryStore, google: FakeGoogle
@@ -375,11 +422,13 @@ class TestDisconnect:
         store.row.refresh_token = encrypt_tokens({"refresh_token": "already-gone"})
 
         with patch.object(FakeGoogle, "__call__", lambda _self, _r: httpx.Response(400)):
-            assert admin.delete(BASE).status_code == 204
+            response = admin.delete(BASE)
+        assert response.status_code == 204
         assert store.row is None
 
     def test_nothing_connected_is_404(self, admin: TestClient) -> None:
-        assert admin.delete(BASE).status_code == 404
+        response = admin.delete(BASE)
+        assert response.status_code == 404
 
 
 class TestStatus:

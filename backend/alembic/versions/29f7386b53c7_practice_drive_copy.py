@@ -6,7 +6,7 @@ Additive only, and a no-op over a schema built from the template. The table is
 practice-level (not row-scoped), registered in app.db.not_row_scoped.
 
 Revision ID: 29f7386b53c7
-Revises: c5d2e8a1f3b7
+Revises: f6c7d0f0a535
 Create Date: 2026-12-19
 """
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "29f7386b53c7"
-down_revision: str | Sequence[str] | None = "c5d2e8a1f3b7"
+down_revision: str | Sequence[str] | None = "f6c7d0f0a535"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

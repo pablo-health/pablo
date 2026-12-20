@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import logging
 from contextlib import contextmanager
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ..models.audit import (
@@ -20,11 +19,20 @@ from ..models.audit import (
     AuditLogEntry,
     ResourceType,
 )
+from ..models.audit_via import LIST_READ_IDS_PER_ROW, VIA_LIST, stored_via
 from ..repositories.audit import AuditRepository, InMemoryAuditRepository
 from ..request_context import extract_request_context
+from .audit_coalesce import (
+    _CALENDAR_DAY_KEY_TTL_SECONDS,
+    _COALESCED_READ_ACTION_VALUES,
+    _REGISTERED_WINDOWS,
+    CoalesceWindow,
+    _action_value,
+    register_coalesced_read,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Sequence
     from datetime import datetime
 
     from fastapi import Request
@@ -34,101 +42,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-
-# Read-access actions eligible for coalescing. Repeated reads of the SAME
-# record by the SAME user within the configured window collapse to a single
-# audit row. The *_RESTRICTED document variants are deliberately excluded —
-# psychotherapy-notes / therapist-private access keeps full per-read fidelity.
-_COALESCED_READ_ACTIONS: frozenset[AuditAction] = frozenset(
-    {
-        AuditAction.PATIENT_VIEWED,
-        AuditAction.SESSION_VIEWED,
-        AuditAction.CHAT_CONVERSATION_VIEWED,
-        AuditAction.CHAT_CONVERSATION_LIST_VIEWED,
-        AuditAction.PATIENT_DOCUMENT_VIEWED,
-        # The intake card sits on the chart, so this read fires on every
-        # visit to the page and refetches with it. Coalescing keeps one row
-        # per clinician per patient per window, which is the granularity the
-        # disclosure has anyway: the whole submission list, at once.
-        AuditAction.PATIENT_INTAKE_SUBMISSION_VIEWED,
-        # The artifacts section of the same card, for the same reason: it
-        # fires on every visit to the chart and refetches with it, and the
-        # disclosure is the whole form's files at once.
-        AuditAction.PATIENT_INTAKE_ARTIFACTS_VIEWED,
-        # The calendar list audits one of these per appointment it returns
-        # (the payload carries the patient's display name), and refetches on
-        # every mutation — without coalescing a single busy calendar session
-        # would write the same rows dozens of times.
-        AuditAction.APPOINTMENT_VIEWED,
-        # The practice's Messages page and its nav badge refetch every minute
-        # while open, and the thread list audits one of these per patient it
-        # shows (the ungrouped view, one per thread). Without coalescing an
-        # open tab would record the same disclosure sixty times an hour —
-        # reads nobody made. Opening one thread is recorded the same way.
-        AuditAction.PATIENT_MESSAGE_THREAD_VIEWED,
-        AuditAction.PATIENT_MESSAGE_UNREAD_COUNTED,
-        # The Inbox and its badge poll every minute while open, for the same
-        # reason and with the same answer as the Messages rows above.
-        AuditAction.INBOX_VIEWED,
-        AuditAction.INBOX_COUNTED,
-    }
-)
-_COALESCED_READ_ACTION_VALUES: frozenset[str] = frozenset(a.value for a in _COALESCED_READ_ACTIONS)
-
-# A per-day key is dated, so it only has to outlive its own day.
-_CALENDAR_DAY_KEY_TTL_SECONDS = 2 * 24 * 60 * 60
-
-
-@dataclass(frozen=True)
-class CoalesceWindow:
-    """How long repeat reads of one record by one user collapse to one audit row.
-
-    Exactly one of the two: ``seconds`` is a fixed window from the first read
-    (the same rule as ``audit_read_coalesce_seconds``); ``calendar_day`` is
-    one row per record per user per UTC day, whatever the time of the read.
-    """
-
-    seconds: int = 0
-    calendar_day: bool = False
-
-    def __post_init__(self) -> None:
-        if (self.seconds > 0) == self.calendar_day:
-            msg = "CoalesceWindow needs exactly one of seconds > 0 or calendar_day"
-            raise ValueError(msg)
-
-
-# Read actions registered with their own window (``register_coalesced_read``).
-# Independent of ``audit_read_coalesce_seconds``: registering one action never
-# changes how any other action is recorded.
-_REGISTERED_WINDOWS: dict[str, CoalesceWindow] = {}
-
-
-def register_coalesced_read(action: AuditAction | str, window: CoalesceWindow) -> None:
-    """Coalesce repeat reads recorded as ``action`` within ``window``.
-
-    For a read that discloses identifiers or short facts, not record content,
-    and repeats on every page load: a screen listing who needs attention
-    today, say, which would otherwise record the same disclosure each time it
-    refreshes. Never register an action that discloses record content; those
-    keep one row per read. Applies only where Redis is configured, and fails
-    open like the built-in gate: a Redis problem writes every row.
-    """
-    value = _action_value(action)
-    if value in _COALESCED_READ_ACTION_VALUES:
-        msg = f"{value} is already coalesced by audit_read_coalesce_seconds"
-        raise ValueError(msg)
-    _REGISTERED_WINDOWS[value] = window
-
-
-def _action_value(action: AuditAction | str) -> str:
-    """The stored string for an action.
-
-    Typed to accept a plain string as well as the enum: a deployment can
-    define its own action codes in its own enum, and the column is free
-    text of bounded width, so the door is deliberately open. Passing the
-    enum stays the ordinary case.
-    """
-    return action.value if isinstance(action, AuditAction) else str(action)
+# What callers import from here, including names defined elsewhere.
+__all__ = [
+    "ACTOR_TYPE_CLINICIAN",
+    "ACTOR_TYPE_SYSTEM",
+    "AuditService",
+    "CoalesceWindow",
+    "InMemoryAuditRepository",
+    "get_audit_service",
+    "register_coalesced_read",
+]
 
 
 class AuditService:
@@ -143,10 +66,16 @@ class AuditService:
         self._repo = repo
         # Entries collected by :meth:`batched`; None outside a batch.
         self._batch: list[AuditLogEntry] | None = None
+        # How the records were reached, for reads logged inside a batch.
+        self._via: str | None = None
 
     @contextmanager
-    def batched(self) -> Iterator[None]:
+    def batched(self, via: str | None = None) -> Iterator[None]:
         """Persist every entry logged inside the block together, on exit.
+
+        ``via`` says how the records were reached (``VIAS``); it is stamped
+        on every read inside the block that does not name its own. Writes
+        keep NULL. An uncoalesced row can't join a batch.
 
         For a list view that audits one read per row this turns N Redis
         round-trips, N INSERT flushes and N mirror writes into one of each.
@@ -158,17 +87,21 @@ class AuditService:
         that would have disclosed those records was never sent, so there is
         no access to record; the exception is the record of what happened.
         """
-        if self._batch is not None:
-            yield
-            return
-        self._batch = []
+        outer_via, self._via = self._via, via or self._via
         try:
-            yield
-        except BaseException:
-            self._batch = None
-            raise
-        entries, self._batch = self._batch, None
-        self._persist_many(entries)
+            if self._batch is not None:
+                yield
+                return
+            self._batch = []
+            try:
+                yield
+            except BaseException:
+                self._batch = None
+                raise
+            entries, self._batch = self._batch, None
+            self._persist_many(entries)
+        finally:
+            self._via = outer_via
 
     @staticmethod
     def _coalesce_ttl() -> int:
@@ -178,7 +111,7 @@ class AuditService:
 
     @staticmethod
     def _coalesce_key(entry: AuditLogEntry) -> str:
-        return f"audit:seen:{entry.user_id}:{entry.action}:{entry.resource_id}"
+        return f"audit:seen:{entry.user_id}:{entry.action}:{entry.via}:{entry.resource_id}"
 
     def _coalesce_gate(self, entry: AuditLogEntry) -> tuple[str, int] | None:
         """The Redis key and expiry that gate ``entry``, or ``None`` if it is never coalesced.
@@ -282,14 +215,17 @@ class AuditService:
             # fails the request).
             entry.actor_component = entry.actor_component[:ACTOR_COMPONENT_MAX_LENGTH]
 
-    def _persist(self, entry: AuditLogEntry) -> None:
+    def _persist(self, entry: AuditLogEntry, *, coalesce: bool = True) -> None:
+        entry.via = stored_via(entry.action, entry.via, self._via)
+        self._prepare(entry)
         if self._batch is not None:
-            self._prepare(entry)
+            if not coalesce:
+                msg = f"{entry.action} is written uncoalesced, so it can't join a batch"
+                raise ValueError(msg)
             self._batch.append(entry)
             return
-        if self._should_skip_duplicate(entry):
+        if coalesce and self._should_skip_duplicate(entry):
             return
-        self._prepare(entry)
         try:
             self._repo.append(entry)
         except Exception:
@@ -363,8 +299,14 @@ class AuditService:
         actor_type: str = ACTOR_TYPE_CLINICIAN,
         actor_component: str | None = None,
         patient_id: str | None = None,
+        via: str | None = None,
+        *,
+        coalesce: bool = True,
     ) -> AuditLogEntry:
         """Log an audit event. ``patient_id`` stands in for ``patient`` with no chart to pass.
+
+        ``coalesce=False`` keeps a row that records a decision, not a look,
+        even when its action is a coalesced read.
 
         ``request`` is ``None`` on off-request paths (completion callbacks,
         Cloud Tasks workers): the row then has no ip or user agent.
@@ -388,9 +330,57 @@ class AuditService:
             ip_address=ip_address,
             user_agent=user_agent,
             changes=changes,
+            via=via,
         )
-        self._persist(entry)
+        self._persist(entry, coalesce=coalesce)
         return entry
+
+    def log_list_read(
+        self,
+        action: AuditAction,
+        user: User,
+        request: Request,
+        *,
+        screen: str,
+        via: str,
+        resource_type: ResourceType,
+        records: Sequence[tuple[str, str | None]],
+        changes: dict[str, Any] | None = None,
+    ) -> None:
+        """One uncoalesced row per load naming its (id, patient id) records, split never cut."""
+        if action in _COALESCED_READ_ACTION_VALUES or action in _REGISTERED_WINDOWS:
+            msg = f"{action} is a coalesced read; a list row needs its own action"
+            raise ValueError(msg)
+        for start in range(0, len(records), LIST_READ_IDS_PER_ROW):
+            chunk = records[start : start + LIST_READ_IDS_PER_ROW]
+            patient_ids = sorted({p for _r, p in chunk if p})
+            row: dict[str, Any] = {"screen": screen, "count": len(records)}
+            if resource_type is not ResourceType.PATIENT:
+                row["ids"] = [r for r, _p in chunk]
+            self.log(
+                action,
+                user,
+                request,
+                resource_type=resource_type,
+                resource_id=screen,
+                patient_id=patient_ids[0] if len(patient_ids) == 1 else None,
+                changes={**row, "patient_ids": patient_ids, **(changes or {})},
+                via=via,
+            )
+
+    def log_session_list(
+        self, user: User, request: Request, screen: str, sessions: Iterable[TherapySession]
+    ) -> None:
+        records = [(s.id, s.patient_id) for s in sessions]
+        self.log_list_read(
+            AuditAction.SESSION_LISTED,
+            user,
+            request,
+            screen=screen,
+            via=VIA_LIST,
+            resource_type=ResourceType.SESSION,
+            records=records,
+        )
 
     def log_patient_principal_action(
         self,
@@ -444,6 +434,8 @@ class AuditService:
         changes: dict[str, Any] | None = None,
         actor_type: str = ACTOR_TYPE_CLINICIAN,
         actor_component: str | None = None,
+        *,
+        coalesce: bool = True,
     ) -> AuditLogEntry:
         return self.log(
             action=action,
@@ -455,6 +447,7 @@ class AuditService:
             changes=changes,
             actor_type=actor_type,
             actor_component=actor_component,
+            coalesce=coalesce,
         )
 
     def log_session_action(

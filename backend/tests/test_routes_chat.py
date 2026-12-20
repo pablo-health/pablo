@@ -168,6 +168,7 @@ class TestListConversations:
         client: TestClient,
         mock_repo: InMemoryPatientRepository,
         mock_user_id: str,
+        mock_audit_service: AuditService,
     ) -> None:
         patient = seed_patient(mock_repo, mock_user_id)
         for i in range(3):
@@ -180,6 +181,12 @@ class TestListConversations:
         body = response.json()
         assert body["total"] == 3
         assert len(body["data"]) == 3
+        listed = [
+            call.args[0].via
+            for call in mock_audit_service._repo.append.call_args_list
+            if call.args[0].action == AuditAction.CHAT_CONVERSATION_LIST_VIEWED.value
+        ]
+        assert listed == ["list"]
 
     def test_filters_by_caller_feature_key(
         self,

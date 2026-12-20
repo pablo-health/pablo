@@ -42,7 +42,8 @@ from ..services.tenant_export_service import (
     visible_counts_payload,
 )
 from ..utcnow import utc_now
-from .patients import get_export_service, get_patient_repository, record_exported_files
+from .patient_export_audit import record_exported_files
+from .patients import get_export_service, get_patient_repository
 
 logger = logging.getLogger(__name__)
 

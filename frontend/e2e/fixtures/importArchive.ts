@@ -25,6 +25,12 @@ const FIXTURES = fileURLToPath(new URL("../../../backend/tests/fixtures/", impor
 export const MAIN_EXPORT = path.join(FIXTURES, "simplepractice_export")
 export const SAME_NAME_NO_DOB_EXPORT = path.join(FIXTURES, "simplepractice_export_same_name_no_dob")
 
+/** A Pablo practice export as a practice downloads it: one ZIP, uploaded as it is. */
+export async function pabloPracticeExport(): Promise<{ name: string; mimeType: string; buffer: Buffer }> {
+  const buffer = await readFile(path.join(FIXTURES, "pablo_export", "practice.zip"))
+  return { name: "practice-export.zip", mimeType: "application/zip", buffer }
+}
+
 async function walk(dir: string): Promise<string[]> {
   const out: string[] = []
   for (const name of await readdir(dir)) {

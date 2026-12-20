@@ -72,6 +72,7 @@ from ..db import arm_current_user_id, get_db_session, set_tenant_schema
 from ..db.eligibility_refresh_models import OPEN_RUN_STATUSES
 from ..db.tenant_session import tenant_db_session
 from ..models.audit import AuditAction, ResourceType
+from ..models.audit_via import VIA_LIST
 from ..models.eligibility_refresh import PayerProfile, RefreshReportResponse, RefreshRunResponse
 from ..repositories import (
     get_patient_coverage_repository,
@@ -325,7 +326,7 @@ def get_refresh_report(
         learned = profiles.read([p.payer_id for p in report.payers])
         for payer in report.payers:
             payer.profile = learned.get(payer.payer_id)
-    with audit.batched():
+    with audit.batched(via=VIA_LIST):
         for row in report.rows:
             audit.log(
                 AuditAction.PATIENT_COVERAGE_VIEWED,

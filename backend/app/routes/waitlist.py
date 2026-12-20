@@ -36,6 +36,8 @@ from ..api_errors import BadRequestError, ConflictError, NotFoundError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..db import get_db_session
 from ..models import AuditAction, User
+from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..services import AuditService, get_audit_service
 from ..waitlist.repository import WaitlistRepository
 from ..waitlist.schemas import (
@@ -89,12 +91,17 @@ def list_waitlist(
     service: WaitlistService = Depends(get_waitlist_service),
     audit: AuditService = Depends(get_audit_service),
 ) -> WaitlistResponse:
-    """The caller's open entries, top first. Audits one view per client on it."""
+    """The caller's open entries, top first. Audits one row naming every entry."""
     entries = service.list_open(user.id)
-    for e in entries:
-        audit.log_waitlist_action(
-            AuditAction.WAITLIST_VIEWED, user, request, e.id, e.patient_id, {"view": "list"}
-        )
+    audit.log_list_read(
+        AuditAction.WAITLIST_LISTED,
+        user,
+        request,
+        screen="waitlist",
+        via=VIA_LIST,
+        resource_type=ResourceType.WAITLIST_ENTRY,
+        records=[(e.id, e.patient_id) for e in entries],
+    )
     return WaitlistResponse(entries=[WaitlistEntryResponse.from_entry(e) for e in entries])
 
 

@@ -164,12 +164,21 @@ class GoogleDriveClient:
             claims = _id_token_claims(str(body["id_token"]))
         except (KeyError, TypeError, ValueError) as exc:
             raise DriveError("GOOGLE_ANSWER_UNREADABLE") from exc
+        refusal = None
         if DRIVE_FILE_SCOPE not in granted:
-            raise DriveError("DRIVE_ACCESS_NOT_GRANTED")
-        if claims.get("aud") != self.client_id or claims.get("iss") not in _GOOGLE_ISSUERS:
-            raise DriveError("GOOGLE_ANSWER_UNREADABLE")
-        if not refresh_token or not claims.get("email"):
-            raise DriveError("GOOGLE_ANSWER_UNREADABLE")
+            refusal = "DRIVE_ACCESS_NOT_GRANTED"
+        elif (
+            claims.get("aud") != self.client_id
+            or claims.get("iss") not in _GOOGLE_ISSUERS
+            or not refresh_token
+            or not claims.get("email")
+        ):
+            refusal = "GOOGLE_ANSWER_UNREADABLE"
+        if refusal:
+            # Google issued a grant Pablo will not keep, so withdraw it rather than leave it live.
+            if refresh_token:
+                self.revoke(refresh_token)
+            raise DriveError(refusal)
         hosted_domain = claims.get("hd")
         return DriveGrant(
             access_token=access_token,
