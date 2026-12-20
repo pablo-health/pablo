@@ -475,9 +475,10 @@ class TestTasksAboutAClient:
         _task(client, label="Renew the office lease")
 
         client.get("/api/tasks")
-        viewed = [e for e in audit.list_for_user(_ME) if e.action == AuditAction.PATIENT_VIEWED]
-        assert viewed, "a task naming a client was returned with no record of the view"
-        assert {e.patient_id for e in viewed} == {omar}
+        listed = [e for e in audit.list_for_user(_ME) if e.action == AuditAction.PATIENT_LISTED]
+        assert listed, "a task naming a client was returned with no record of the view"
+        assert {(e.patient_id, e.via) for e in listed} == {(omar, "list")}
+        assert not [e for e in audit.list_for_user(_ME) if e.action == AuditAction.PATIENT_VIEWED]
 
     def test_deleting_the_client_leaves_the_task_unlinked(self, harness: dict[str, Any]) -> None:
         client, session = harness["client"], harness["session"]

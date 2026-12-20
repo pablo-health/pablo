@@ -11,10 +11,22 @@ vi.mock("@/lib/api/inbox", async (importOriginal) => ({
   getInboxCount: (...a: unknown[]) => getInboxCount(...a),
 }))
 
-describe("NavBadge", () => {
-  beforeEach(() => vi.clearAllMocks())
+// Off: the base slot answers. On: a deployment's slot hides every kind.
+let slotHidesAll = false
+vi.mock("../navBadgeVisibility", async (importOriginal) => {
+  const base = await importOriginal<typeof import("../navBadgeVisibility")>()
+  return {
+    useNavBadgeVisibility: () => (slotHidesAll ? () => false : base.useNavBadgeVisibility()),
+  }
+})
 
-  it("shows the Inbox's open count", async () => {
+describe("NavBadge", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    slotHidesAll = false
+  })
+
+  it("shows the Inbox's open count where the base slot answers", async () => {
     getInboxCount.mockResolvedValue({ count: 4 })
     renderWithProviders(<NavBadge kind="inbox" />)
 
@@ -28,5 +40,16 @@ describe("NavBadge", () => {
 
     await waitFor(() => expect(getInboxCount).toHaveBeenCalled())
     expect(screen.queryByTestId("nav-badge-inbox")).not.toBeInTheDocument()
+  })
+
+  it("shows nothing, and never fetches the count, where the slot hides the kind", async () => {
+    slotHidesAll = true
+    getInboxCount.mockResolvedValue({ count: 4 })
+    renderWithProviders(<NavBadge kind="inbox" />)
+
+    // Let any query that did mount settle before asserting it never ran.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByTestId("nav-badge-inbox")).not.toBeInTheDocument()
+    expect(getInboxCount).not.toHaveBeenCalled()
   })
 })

@@ -35,6 +35,7 @@ from ..inbox.replies import handle_earlier
 from ..inbox.service import InboxService, UnknownInboxItemError
 from ..models import AuditAction, User
 from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..models.inbox import (
     DISPOSITION_DISMISSED,
     DISPOSITION_RESTORED,
@@ -117,20 +118,21 @@ def list_inbox(
     for item in items:
         if item.patient_id:
             per_patient.setdefault(item.patient_id, []).append(item)
-    for patient_id, theirs in per_patient.items():
-        audit.log_inbox_action(
-            AuditAction.INBOX_VIEWED,
-            user,
-            request,
-            resource_id=patient_id,
-            patient_id=patient_id,
-            resource_type=ResourceType.PATIENT,
-            changes={
-                "view": view,
-                "item_count": len(theirs),
-                "kinds": sorted({item.kind for item in theirs}),
-            },
-        )
+    with audit.batched(via=VIA_LIST):
+        for patient_id, theirs in per_patient.items():
+            audit.log_inbox_action(
+                AuditAction.INBOX_VIEWED,
+                user,
+                request,
+                resource_id=patient_id,
+                patient_id=patient_id,
+                resource_type=ResourceType.PATIENT,
+                changes={
+                    "view": view,
+                    "item_count": len(theirs),
+                    "kinds": sorted({item.kind for item in theirs}),
+                },
+            )
     return InboxListResponse(data=items, total=len(items))
 
 
