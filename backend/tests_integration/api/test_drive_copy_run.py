@@ -13,6 +13,7 @@ Run: ``make test-integration``.
 
 from __future__ import annotations
 
+import base64
 import io
 import os
 import threading
@@ -103,6 +104,24 @@ def avery_is_admin(engine: Engine, tenant_schema: str) -> Iterator[None]:  # noq
 _SMALL_CHUNK = 4096
 
 
+@pytest.fixture(autouse=True)
+def _drive_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    from app.settings import get_settings
+
+    monkeypatch.setenv("GOOGLE_DRIVE_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def _set_token(engine: Engine, schema: str, sealed: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(f"UPDATE {schema}.practice_drive_copy SET refresh_token = :t"),  # noqa: S608 — the fixture's own schema
+            {"t": sealed},
+        )
+
+
 @pytest.fixture
 def drive() -> FakeDrive:
     return FakeDrive(chunk_multiple=_SMALL_CHUNK)
@@ -115,6 +134,7 @@ def connected(
     seed: Any,  # noqa: F811
     avery_is_admin: None,
 ) -> Iterator[None]:
+    from app.drive_copy.token_crypto import drive_token_key
     from app.services.token_encryption import encrypt_tokens
 
     _truncate_audit(engine, tenant_schema)
@@ -130,7 +150,7 @@ def connected(
             {
                 "id": str(uuid.uuid4()),
                 "u": _AVERY,
-                "token": encrypt_tokens({"refresh_token": "1//refresh"}),
+                "token": encrypt_tokens({"refresh_token": "1//refresh"}, key=drive_token_key()),
             },
         )
     yield
@@ -385,6 +405,24 @@ def test_a_withdrawn_grant_needs_a_reconnect_and_tells_the_admins_once(
     assert "Settings > Export" in run.email.sent[0].text
     assert not run.drive.files
     assert [r for r in _audit(engine, tenant_schema) if r["action"] == "tenant_exported"] == []
+
+
+def test_a_token_sealed_under_another_key_needs_a_reconnect(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    from app.services.token_encryption import encrypt_tokens
+
+    _set_token(engine, tenant_schema, encrypt_tokens({"refresh_token": "1//refresh"}))
+
+    assert run().code == "TOKEN_UNREADABLE"
+
+    row = _row(engine, tenant_schema)
+    assert row["last_error_code"] == "TOKEN_UNREADABLE"
+    assert [m.to for m in run.email.sent] == [_AVERY_EMAIL]
+    assert run.calls == 0, "nothing is asked of Google without a token"
+    assert not run.drive.files
 
 
 def test_other_failures_tell_the_admins_at_the_second_and_not_the_third(

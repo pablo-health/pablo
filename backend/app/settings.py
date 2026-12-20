@@ -2390,10 +2390,18 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
         ),
     )
     # Weekly practice copy to the practice's own Google Drive. Its own OAuth
-    # client, separate from the calendar's; no client id means the feature is off.
+    # client, separate from the calendar's; the feature is off without both the
+    # client id and the encryption key.
     google_drive_client_id: str = Field(default="", description="Google OAuth client ID for Drive")
     google_drive_client_secret: SecretStr = Field(
         default=SecretStr(""), description="Google OAuth client secret for Drive"
+    )
+    google_drive_encryption_key: SecretStr = Field(
+        default=SecretStr(""),
+        description=(
+            "AES-256 encryption key (base64-encoded, 32 bytes) for the Drive "
+            "copy's OAuth token at rest. Its own key, not the calendar's."
+        ),
     )
     google_drive_base_url: str | None = Field(
         default=None,

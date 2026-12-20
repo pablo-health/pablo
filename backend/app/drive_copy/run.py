@@ -57,11 +57,11 @@ from ..services import get_audit_service
 from ..services.email_sender import OutboundEmail
 from ..services.practice_export_service import PracticeExportState, stream_practice_archive
 from ..services.tenant_export_service import audit_log_csv
-from ..services.token_encryption import decrypt_tokens
 from ..settings import get_settings
 from ..utcnow import utc_now
 from .google_drive import FOLDER_NOT_FOUND, DriveError
-from .store import CONNECTOR_NOT_ADMIN, RECONNECT_ERROR_CODES
+from .store import CONNECTOR_NOT_ADMIN, RECONNECT_ERROR_CODES, TOKEN_UNREADABLE
+from .token_crypto import read_refresh_token
 from .upload import ResumableUpload
 
 if TYPE_CHECKING:
@@ -99,6 +99,7 @@ class _Claimed(NamedTuple):
     row_id: str
     connector_id: str
     refresh_token: str
+    """Empty when the stored token will not open under the Drive key."""
     folder_id: str
     kept_file_ids: list[str]
     prior_code: str | None
@@ -119,6 +120,8 @@ def run_drive_copy(
     if claimed is None:
         return RunOutcome("skipped")
     try:
+        if not claimed.refresh_token:
+            raise DriveError(TOKEN_UNREADABLE)
         found = _connector(schema, claimed.connector_id)
         if found is None:
             raise DriveError(CONNECTOR_NOT_ADMIN)
@@ -157,7 +160,7 @@ def _claim(schema: str, now: datetime) -> _Claimed | None:
         return _Claimed(
             row_id=row.id,
             connector_id=row.connected_by_user_id,
-            refresh_token=decrypt_tokens(row.refresh_token)["refresh_token"],
+            refresh_token=read_refresh_token(row.refresh_token) or "",
             folder_id=row.folder_id,
             kept_file_ids=list(row.kept_file_ids),
             prior_code=row.last_error_code,
