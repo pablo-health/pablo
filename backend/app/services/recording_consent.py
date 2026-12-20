@@ -17,10 +17,11 @@ nothing on file is refused with ``CLIENT_AI_CONSENT_NEEDED`` unless the caller
 says the clinician is asking once recording starts, which puts the client's
 answer on the recording itself.
 
-The gate sits on the paths that START a recorded session, not on the audio
-upload. By the time audio arrives the session has already been recorded, and
-refusing the upload would only lose the clinician's recording; the decline
-has to stop the session before it begins.
+The gate sits on the paths that START a recorded session; a decline on file
+before the start has to stop the session before it begins. The audio upload
+checks one thing only: a decline recorded during the session itself, as when
+the client is asked once recording starts. That upload is deleted and never
+transcribed (:mod:`app.services.declined_recording`).
 
 A practice can require the client's signed consent form before recording.
 Unless it also takes verbal consent (``accept_verbal_ai_notes_consent``), a
