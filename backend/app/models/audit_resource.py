@@ -14,6 +14,7 @@ class ResourceType(StrEnum):
     EHR_ROUTE = "ehr_route"
     SELF = "self"
     TENANT_EXPORT = "tenant_export"
+    DRIVE_COPY = "drive_copy"
     IMPORT_RUN = "import_run"
     CHAT_CONVERSATION = "chat_conversation"
     PATIENT_DOCUMENT = "patient_document"

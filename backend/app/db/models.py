@@ -5310,6 +5310,7 @@ class ClaimReminderRow(Base):
 from . import (  # noqa: E402, F401
     client_merge_models,
     coverage_upload_models,
+    drive_copy_models,
     eligibility_refresh_models,
     good_faith_estimate_models,
     group_session_models,
