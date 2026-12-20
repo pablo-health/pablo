@@ -10,6 +10,7 @@ import {
 } from "@/hooks/usePracticeDomains"
 import { useDomainConnect } from "@/hooks/useDomainConnect"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { useFeature } from "@/lib/featureGates"
 import { type PeopleWords } from "@/lib/peopleTerm"
 import { ApiError } from "@/lib/api/client"
 import type { DomainPurpose, PracticeDomain } from "@/lib/api/practiceDomains"
@@ -47,7 +48,9 @@ export function DomainsPage() {
   const remove = useRemovePracticeDomain()
 
   const canManage = canManageDomains(userStatus)
-  const connect = useDomainConnect(canManage)
+  // Adding stays hidden on a deployment whose domains cannot activate yet.
+  const canAdd = useFeature("custom_domains")
+  const connect = useDomainConnect(canManage && canAdd)
   const busy = makePrimary.isPending || remove.isPending || check.isPending
   const failure = makePrimary.error ?? remove.error ?? check.error
   const failureMessage =
@@ -97,10 +100,11 @@ export function DomainsPage() {
       {data.hosted && <HostedAddresses hosted={data.hosted} domains={data.domains} />}
       {sections(people).map(({ purpose, title, description }) => {
         const domains = byPurpose(purpose)
+        if (domains.length === 0 && !canAdd) return null
         return (
           <SettingsCard key={purpose} title={title} description={description}>
             {purpose === "portal" && <PortalOffNote hasPortalHosts={domains.length > 0} />}
-            {canManage && <DomainConnectOffers purpose={purpose} domains={connect.data?.domains} />}
+            {canManage && canAdd && <DomainConnectOffers purpose={purpose} domains={connect.data?.domains} />}
             {domains.length === 0 ? (
               <p className="text-sm text-muted-foreground">No domains yet.</p>
             ) : (
@@ -120,7 +124,7 @@ export function DomainsPage() {
           </SettingsCard>
         )
       })}
-      {canManage && (
+      {canManage && canAdd && (
         <SettingsCard title="Add a domain" description="Use a domain your practice owns.">
           <AddDomainForm />
         </SettingsCard>
