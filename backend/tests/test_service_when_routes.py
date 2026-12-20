@@ -188,6 +188,19 @@ def test_two_services_keeping_one_time_both_hear_it(
     ]
 
 
+def test_another_service_s_kept_time_does_not_warn_this_one(
+    client: TestClient, rules: InMemoryAvailabilityRuleRepository
+) -> None:
+    _weekdays_9_to_5(rules)
+    _rule(
+        rules, RuleType.WORKING_HOURS, params={"day_of_week": 2, "start": "09:00", "end": "17:00"},
+        appointment_type_id=FOLLOW_UP, allow_other_types=False,
+    )  # fmt: skip
+    resp = client.put(WHEN, json={"days": _week(d0=_times(("09:00", "12:00")))})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["warnings"] == []
+
+
 @pytest.mark.parametrize("type_id", [COLLEAGUES, str(uuid.uuid4())])
 def test_a_colleague_s_or_unknown_service_is_404(
     client: TestClient, rules: InMemoryAvailabilityRuleRepository, type_id: str

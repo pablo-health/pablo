@@ -47,3 +47,9 @@ export function formatClockTime(time: string): string {
   const hour12 = h % 12 === 0 ? 12 : h % 12
   return `${hour12}:${String(m).padStart(2, "0")} ${period}`
 }
+
+/** "09:30" -> 570, minutes after midnight. */
+export function minutesOf(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number)
+  return h * 60 + m
+}

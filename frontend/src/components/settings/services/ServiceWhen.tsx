@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SegmentedControl } from "@/components/settings/ui"
 import { useSaveServiceWhen, useServiceWhen } from "@/hooks/useAppointmentTypes"
-import { formatClockTime } from "@/lib/workingHours"
+import { formatClockTime, minutesOf } from "@/lib/workingHours"
 import type { WhenDay, WhenRange } from "@/types/scheduling"
 
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -18,11 +18,6 @@ const DAY_OPTIONS: { value: WhenDay["offered"]; label: string }[] = [
   { value: "none", label: "Not offered" },
   { value: "times", label: "Set times" },
 ]
-
-function toMinutes(time: string): number {
-  const [h, m] = time.split(":").map(Number)
-  return h * 60 + m
-}
 
 function toTime(minutes: number): string {
   const capped = Math.min(minutes, 23 * 60 + 30)
@@ -36,7 +31,7 @@ function timeOptions(saved: string): string[] {
 }
 
 function newRange(after: WhenRange | undefined): WhenRange {
-  const start = after ? toMinutes(after.end) : 9 * 60
+  const start = after ? minutesOf(after.end) : 9 * 60
   const end = after ? start + 60 : 17 * 60
   return { start: toTime(start), end: toTime(end), only_this_service: false, enforcement: "hard" }
 }
@@ -74,7 +69,7 @@ export function ServiceWhen({ appointmentTypeId, serviceName }: { appointmentTyp
 
   function commit(next: WhenDay[]) {
     setDraft(next)
-    const bad = next.find((d) => d.ranges.some((r) => toMinutes(r.end) <= toMinutes(r.start)))
+    const bad = next.find((d) => d.ranges.some((r) => minutesOf(r.end) <= minutesOf(r.start)))
     if (bad) {
       setProblem(`On ${DAY_NAMES[bad.day_of_week]}, each time has to end after it starts.`)
       return

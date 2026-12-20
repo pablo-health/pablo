@@ -22,6 +22,7 @@ import {
 } from "@/hooks/useAvailability"
 import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { ApiError } from "@/lib/api/client"
+import { minutesOf } from "@/lib/workingHours"
 import { RULE_TYPES, ENFORCEMENT_LEVELS, isPracticeWide } from "@/types/availability"
 import type {
   AvailabilityRule,
@@ -66,11 +67,6 @@ function dayList(value: string | undefined): number[] {
     .split(",")
     .filter((d) => d !== "")
     .map(Number)
-}
-
-function minutesOf(hhmm: string): number {
-  const [h, m] = hhmm.split(":").map(Number)
-  return h * 60 + m
 }
 
 export function defaultFields(ruleType: RuleType): ParamFields {

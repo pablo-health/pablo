@@ -107,7 +107,18 @@ def working_ranges(
         blocks = [
             (max(start, w_start), min(end, w_end), places)
             for start, end, places in blocks
-            for w_start, w_end in windows
+            for w_start, w_end in _joined(windows)
             if start < w_end and w_start < end
         ]
     return sorted(blocks, key=lambda block: block[:2])
+
+
+def _joined(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Overlapping spans as one, so a start inside two of them is listed once."""
+    joined: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if joined and start < joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
+        else:
+            joined.append((start, end))
+    return joined

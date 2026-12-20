@@ -130,6 +130,15 @@ class TestScopingIsOptIn:
         assert "12:00" not in _starts(engine, INTAKE)
         assert "12:00" in _starts(engine, FOLLOW_UP)
 
+    def test_overlapping_own_windows_list_each_start_once(
+        self, rule_repo: InMemoryAvailabilityRuleRepository, engine: AvailabilityEngine
+    ) -> None:
+        rule_repo.create(_hours("09:00", "17:00"))
+        rule_repo.create(_hours("09:00", "12:00", appointment_type_id=INTAKE))
+        rule_repo.create(_hours("10:00", "13:00", appointment_type_id=INTAKE))
+
+        assert _starts(engine, INTAKE) == ["09:00", "10:00", "11:00", "12:00"]
+
 
 class TestMaxPerDayPerType:
     """At most two intakes a day, without a rule type to say it."""
