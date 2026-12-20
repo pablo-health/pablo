@@ -8,8 +8,10 @@ Both audio upload routes call :func:`discard_if_declined` once they have the
 session and before anything is stored or queued. When the client's latest
 AI-notes answer is a decline recorded at or after the session began, every
 stored object of the recording is deleted, nothing is queued, and the session
-returns to ``scheduled``, the state a note is written by hand from. Repeating
-the call is safe. The audit row carries the session id and a count only.
+returns to ``scheduled``, the state a note is written by hand from. A segment
+the provider already has is deleted there too; a delete the provider refuses
+keeps its id under ``discarded_jobs``, retried on every later discard.
+Repeating the call is safe. The audit row carries the session id and counts.
 
 A decline from before the start never reaches an upload: the start gate in
 :mod:`app.services.recording_consent` refuses that session.
@@ -17,8 +19,10 @@ A decline from before the start never reaches an upload: the start gate in
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+import logging
+from typing import TYPE_CHECKING, Annotated, Any
 
+import httpx
 from fastapi import Depends
 
 from ..models import AuditAction, SessionStatus
@@ -26,7 +30,9 @@ from ..repositories import get_client_ai_consent_repository
 from ..repositories.client_ai_consent import ClientAiConsentRepository
 from ..settings import get_settings
 from ..utcnow import utc_now
+from .assemblyai_transcription_service import AssemblyAiTranscriptionService
 from .client_ai_consent import ai_consent_record
+from .session_transcription_standin import is_standin_job
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -34,6 +40,8 @@ if TYPE_CHECKING:
     from ..models import TherapySession, User
     from ..repositories import TherapySessionRepository
     from .audit_service import AuditService
+
+logger = logging.getLogger(__name__)
 
 ConsentRepo = Annotated[ClientAiConsentRepository, Depends(get_client_ai_consent_repository)]
 
@@ -76,11 +84,12 @@ def discard_if_declined(
     if not declined_during_session(session, consents):
         return False
     deleted = _delete_recording(session)
+    transcripts, kept = _delete_provider_transcripts(session.transcription_job_metadata or {})
     session.status = SessionStatus.SCHEDULED
     session.started_at = None
     session.ended_at = None
     session.audio_gcs_path = None
-    session.transcription_job_metadata = None
+    session.transcription_job_metadata = {"discarded_jobs": kept} if kept else None
     session.updated_at = utc_now()
     session_repo.update(session)
     audit.log_session_action(
@@ -88,7 +97,12 @@ def discard_if_declined(
         user,
         request,
         session,
-        changes={"source": "client_declined", "objects": deleted},
+        changes={
+            "source": "client_declined",
+            "objects": deleted,
+            "transcripts": transcripts,
+            "transcripts_kept": len(kept),
+        },
     )
     return True
 
@@ -116,3 +130,29 @@ def _delete_recording(session: TherapySession) -> int:
     for name in sorted(names):
         storage.delete_all_versions(bucket=bucket, object_name=name)
     return len(names)
+
+
+def _delete_provider_transcripts(metadata: dict[str, Any]) -> tuple[int, list[dict[str, str]]]:
+    """Delete the provider's copy of each submitted segment; return (deleted, still held).
+
+    A job still processing may refuse the delete. Only its id is kept: a
+    merged job also carries transcript text, which the discard must not keep.
+    """
+    ids = sorted(
+        {
+            job["transcript_id"]
+            for job in (*metadata.get("jobs", ()), *metadata.get("discarded_jobs", ()))
+            if "transcript_id" in job and not is_standin_job(job)
+        }
+    )
+    if not ids:
+        return 0, []
+    api_key = get_settings().assemblyai_api_key.get_secret_value()
+    kept = []
+    for transcript_id in ids:
+        try:
+            AssemblyAiTranscriptionService.delete_transcript(api_key, transcript_id)
+        except httpx.HTTPError:
+            logger.warning("Declined recording: could not delete transcript %s", transcript_id)
+            kept.append({"transcript_id": transcript_id})
+    return len(ids) - len(kept), kept

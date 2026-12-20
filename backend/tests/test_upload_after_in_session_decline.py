@@ -20,11 +20,13 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from app.models import SessionStatus, TherapySession, Transcript
 from app.models.audit import AuditAction
 from app.services.client_ai_consent import record_ai_consent
 from app.services.file_storage import LocalFileStorage
+from pydantic import SecretStr
 
 from .conftest import audited_entries
 
@@ -47,6 +49,7 @@ def _settings(bucket: Path, provider: str = "assemblyai") -> types.SimpleNamespa
         transcription_provider=provider,
         transcription_audio_bucket=str(bucket),
         transcription_task_queue="test-transcription-queue",
+        assemblyai_api_key=SecretStr("aai-key"),
         transcription_audio_upload_url_ttl_seconds=3600,
         transcription_audio_max_bytes=500 * 1024 * 1024,
         pablo_edition="solo",
@@ -188,7 +191,9 @@ class TestFinalizeAfterInSessionDecline:
         assert after.status == SessionStatus.SCHEDULED
         assert after.audio_gcs_path is None
         assert after.started_at is None
-        assert _purges(mock_audit_service) == [{"source": "client_declined", "objects": 3}]
+        assert _purges(mock_audit_service) == [
+            {"source": "client_declined", "objects": 3, "transcripts": 0, "transcripts_kept": 0}
+        ]
 
     def test_a_retry_is_answered_the_same_way(
         self,
@@ -226,6 +231,93 @@ class TestFinalizeAfterInSessionDecline:
 
         assert _finalize(client, session).status_code == 200
         assert rig.nothing_queued()
+
+
+_DELETE = "app.services.declined_recording.AssemblyAiTranscriptionService.delete_transcript"
+
+
+def _with_submitted_segment(
+    repo: InMemoryTherapySessionRepository, session: TherapySession
+) -> None:
+    """Segment 0 went to the provider before the client answered; no poll has run."""
+    session.status = SessionStatus.IN_PROGRESS
+    session.transcription_job_metadata = {
+        "provider": "assemblyai",
+        "segments": [{"index": 0, "therapist": "t0", "client": "c0", "offset_seconds": 0}],
+        "jobs": [
+            {"transcript_id": "aai-seg0-t", "speaker": "Therapist", "segment_index": 0},
+            {
+                "transcript_id": "aai-seg0-c",
+                "speaker": "Client",
+                "segment_index": 0,
+                "utterances": [{"speaker": "Client", "text": "words"}],
+            },
+            {"transcript_id": "standin-1", "standin": True, "segment_index": 0},
+        ],
+    }
+    repo.update(session)
+
+
+class TestProviderTranscriptsOfADiscard:
+    def test_each_submitted_segment_is_deleted_at_the_provider(
+        self,
+        client: TestClient,
+        rig: _Rig,
+        mock_session_repo: InMemoryTherapySessionRepository,
+        mock_consent_repo: InMemoryClientAiConsentRepository,
+        mock_audit_service: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        session = _session(mock_session_repo, mock_user_id)
+        _with_submitted_segment(mock_session_repo, session)
+        rig.store(*_signed(session))
+        _answer(mock_consent_repo, session, "declined", _STARTED + timedelta(minutes=2))
+
+        with patch(_DELETE) as delete:
+            resp = _finalize(client, session)
+
+        assert resp.status_code == 200, resp.text
+        assert sorted(c.args for c in delete.call_args_list) == [
+            ("aai-key", "aai-seg0-c"),
+            ("aai-key", "aai-seg0-t"),
+        ]
+        assert _reload(mock_session_repo, session, mock_user_id).transcription_job_metadata is None
+        assert _purges(mock_audit_service) == [
+            {"source": "client_declined", "objects": 2, "transcripts": 2, "transcripts_kept": 0}
+        ]
+
+    def test_a_refused_delete_keeps_only_the_id_and_a_retry_deletes_it(
+        self,
+        client: TestClient,
+        rig: _Rig,
+        mock_session_repo: InMemoryTherapySessionRepository,
+        mock_consent_repo: InMemoryClientAiConsentRepository,
+        mock_audit_service: AuditService,
+        mock_user_id: str,
+    ) -> None:
+        session = _session(mock_session_repo, mock_user_id)
+        _with_submitted_segment(mock_session_repo, session)
+        _answer(mock_consent_repo, session, "declined", _STARTED + timedelta(minutes=2))
+
+        def still_processing(_key: str, transcript_id: str) -> None:
+            if transcript_id == "aai-seg0-c":
+                raise httpx.HTTPStatusError(
+                    "processing", request=MagicMock(), response=MagicMock(status_code=400)
+                )
+
+        with patch(_DELETE, side_effect=still_processing):
+            assert _finalize(client, session).status_code == 200
+        after = _reload(mock_session_repo, session, mock_user_id)
+        assert after.transcription_job_metadata == {
+            "discarded_jobs": [{"transcript_id": "aai-seg0-c"}]
+        }
+
+        with patch(_DELETE) as delete:
+            assert _finalize(client, session).status_code == 200
+
+        assert [c.args for c in delete.call_args_list] == [("aai-key", "aai-seg0-c")]
+        assert _reload(mock_session_repo, session, mock_user_id).transcription_job_metadata is None
+        assert [(p or {}).get("transcripts_kept") for p in _purges(mock_audit_service)] == [1, 0]
 
 
 class TestFinalizeUnchanged:
@@ -308,7 +400,9 @@ class TestMultipartAfterInSessionDecline:
         assert rig.nothing_queued()
         assert not rig.whisper.return_value.upload_audio.called
         assert _reload(mock_session_repo, session, mock_user_id).status == SessionStatus.SCHEDULED
-        assert _purges(mock_audit_service) == [{"source": "client_declined", "objects": 2}]
+        assert _purges(mock_audit_service) == [
+            {"source": "client_declined", "objects": 2, "transcripts": 0, "transcripts_kept": 0}
+        ]
 
     def test_an_agree_is_unchanged(
         self,
