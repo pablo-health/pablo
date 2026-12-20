@@ -104,7 +104,7 @@ export function DomainsPage() {
         return (
           <SettingsCard key={purpose} title={title} description={description}>
             {purpose === "portal" && <PortalOffNote hasPortalHosts={domains.length > 0} />}
-            {canManage && canAdd && <DomainConnectOffers purpose={purpose} domains={connect.data?.domains} />}
+            {canManage && <DomainConnectOffers purpose={purpose} domains={connect.data?.domains} />}
             {domains.length === 0 ? (
               <p className="text-sm text-muted-foreground">No domains yet.</p>
             ) : (
