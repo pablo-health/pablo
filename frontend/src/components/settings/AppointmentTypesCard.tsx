@@ -16,6 +16,8 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SettingsCard, SettingsRow } from "@/components/settings/ui"
 import { AppointmentTypeRow } from "./AppointmentTypeRow"
+import { ServiceOwnLimits } from "./services/ServiceOwnLimits"
+import { ServiceWhen } from "./services/ServiceWhen"
 import { BookingWindowAmount, NOTICE_UNITS } from "./BookingWindowAmount"
 import { PracticeAdminAccessNote, usePracticeAdminAccess } from "./practiceAdminAccess"
 import { ApiError } from "@/lib/api/client"
@@ -155,7 +157,14 @@ export function AppointmentTypesCard({
                 showSelfBook={forScheduling && selfBookOn}
                 showOffering={forScheduling}
                 defaultNoticeHours={defaultNoticeHours}
-              />
+              >
+                {forScheduling && (
+                  <>
+                    <ServiceWhen appointmentTypeId={t.id} serviceName={t.name} />
+                    <ServiceOwnLimits appointmentTypeId={t.id} />
+                  </>
+                )}
+              </AppointmentTypeRow>
             ))}
           </ul>
           {saveError && (

@@ -11,7 +11,7 @@ amount less what was refunded.
 Idempotent, so it replays over a schema built from the template.
 
 Revision ID: d3f81a6c2e47
-Revises: c5d2e8a1f3b7
+Revises: 29f7386b53c7
 Create Date: 2026-12-10
 """
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
 revision: str = "d3f81a6c2e47"
-down_revision: str | Sequence[str] | None = "c5d2e8a1f3b7"
+down_revision: str | Sequence[str] | None = "29f7386b53c7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

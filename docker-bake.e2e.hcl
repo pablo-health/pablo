@@ -60,7 +60,7 @@ target "fake-gcs" {
 }
 
 target "fake-google" {
-  tags = ["pablo-e2e-fake-google"]
+  tags = ["pablo-e2e-fake-google", "pablo-e2e-fake-google-drive"]
   cache-from = ["type=gha,scope=e2e-fake-google"]
   cache-to = ["type=gha,mode=max,scope=e2e-fake-google,ignore-error=true"]
 }

@@ -568,7 +568,7 @@ class TestClinicianQueue:
     def test_an_unknown_view_is_refused(self, refill_client: TestClient) -> None:
         assert refill_client.get(CLINICIAN_BASE, params={"view": "all"}).status_code == 422
 
-    def test_the_queue_is_audited_once_per_patient_on_it(
+    def test_the_queue_is_audited_as_one_row_naming_each_request(
         self,
         refill_client: TestClient,
         refill_repo: InMemoryRefillRequestRepository,
@@ -583,15 +583,21 @@ class TestClinicianQueue:
 
         refill_client.get(CLINICIAN_BASE)
 
-        viewed = {
-            e.patient_id: e.changes
+        viewed = [
+            e
             for e in _entries(mock_audit_service)
             if e.action == AuditAction.REFILL_REQUEST_QUEUE_VIEWED.value
-        }
-        assert viewed == {
-            _PATIENT_A: {"view": "pending", "request_count": 2},
-            _PATIENT_B: {"view": "pending", "request_count": 1},
-        }
+        ]
+        assert len(viewed) == 1
+        assert viewed[0].via == "list"
+        changes = viewed[0].changes
+        assert (changes["screen"], changes["view"], changes["count"]) == (
+            "refill_queue",
+            "pending",
+            3,
+        )
+        assert sorted(changes["ids"]) == ["a1", "a2", "b1"]
+        assert changes["patient_ids"] == sorted([_PATIENT_A, _PATIENT_B])
 
 
 class TestClinicianSeesRisk:

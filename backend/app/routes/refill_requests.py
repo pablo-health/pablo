@@ -59,6 +59,7 @@ from ..auth.service import TenantContext, get_tenant_context, require_baa_accept
 from ..away.service import AwayAcknowledger, get_away_acknowledger
 from ..models import AuditAction, User
 from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST
 from ..models.refill_request import REFILL_STATUS_REQUESTED, RefillRequest
 from ..models.refill_request_api import (
     CreateRefillRequest,
@@ -293,23 +294,21 @@ def list_refill_queue(
     """Requests on every patient the caller treats.
 
     ``pending`` is the queue, oldest first; ``recent`` is the last answers
-    given, newest first. Audited once per patient on the list, because what
-    the list discloses is per patient: that they asked, and for what.
+    given, newest first. Audited as one row naming every request shown and
+    whose it is: what the list discloses is that each client asked.
     """
     queue_view: RefillQueueView = view
     entries = repo.list_queue(user.id, queue_view)
-    per_patient: dict[str, int] = {}
-    for entry in entries:
-        per_patient[entry.request.patient_id] = per_patient.get(entry.request.patient_id, 0) + 1
-    for patient_id, count in per_patient.items():
-        audit.log_refill_request_action(
-            action=AuditAction.REFILL_REQUEST_QUEUE_VIEWED,
-            user=user,
-            request=request,
-            resource_id=patient_id,
-            patient_id=patient_id,
-            changes={"view": view, "request_count": count},
-        )
+    audit.log_list_read(
+        AuditAction.REFILL_REQUEST_QUEUE_VIEWED,
+        user,
+        request,
+        screen="refill_queue",
+        via=VIA_LIST,
+        resource_type=ResourceType.REFILL_REQUEST,
+        records=[(e.request.id, e.request.patient_id) for e in entries],
+        changes={"view": view},
+    )
     return RefillRequestList(
         data=[RefillRequestResponse.from_queue_entry(e) for e in entries], total=len(entries)
     )

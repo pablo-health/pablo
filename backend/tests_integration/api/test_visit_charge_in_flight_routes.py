@@ -29,6 +29,7 @@ from sqlalchemy import text
 from tests_integration.api.test_coverage import _scoped
 from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401 — fixtures
     _A,
+    _B,
     _CLINICIANS,
     _OWNER,
     tenant_schema,
@@ -280,6 +281,81 @@ class TestChargeRoute:
         assert retried.status_code == 200, retried.text
         assert processor.creates == 2
         assert _session_statuses(engine, tenant_schema, visit) == ["failed", "succeeded"]
+
+    def test_a_typed_amount_settles_a_visit_with_no_rate(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            conn.execute(
+                text("UPDATE patients SET rate_cents = NULL WHERE id = CAST(:p AS uuid)"),
+                {"p": x},
+            )
+        typed = {"appointment_id": visit, "amount_cents": 9000}
+
+        first = api.post(f"/api/patients/{x}/charges", json=typed)
+        second = api.post(f"/api/patients/{x}/charges", json=typed)
+
+        assert first.status_code == 200, first.text
+        assert second.status_code == 409, second.text
+        assert second.json()["detail"] == "This visit has already been paid."
+        assert processor.creates == 1
+        assert _session_statuses(engine, tenant_schema, visit) == ["succeeded"]
+
+    @pytest.mark.parametrize(("who", "preview"), [(_A, 15000), (_B, None)])
+    def test_a_type_fee_the_caller_cannot_read_still_refuses_a_typed_amount(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+        acting: dict[str, str],
+        who: str,
+        preview: int | None,
+    ) -> None:
+        """The rate is A's type fee; B co-treats, cannot read A's type, and must not settle."""
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            conn.execute(
+                text("UPDATE patients SET rate_cents = NULL WHERE id = CAST(:p AS uuid)"),
+                {"p": x},
+            )
+            type_id = conn.execute(
+                text(
+                    "INSERT INTO appointment_types (id, user_id, name, default_fee_cents) "
+                    "VALUES (gen_random_uuid(), CAST(:u AS uuid), :n, :fee) RETURNING id"
+                ),
+                {"u": _A, "n": f"Intake {visit[:8]}", "fee": _RATE_CENTS},
+            ).scalar_one()
+            conn.execute(
+                text(
+                    "UPDATE appointments SET appointment_type_id = :t WHERE id = CAST(:v AS uuid)"
+                ),
+                {"t": type_id, "v": visit},
+            )
+        granted = api.put(f"/api/patients/{x}/clinicians/{_B}", json={"role": "co_treating"})
+        assert granted.status_code == 200, granted.text
+        acting["id"] = who
+
+        amount = api.get(f"/api/patients/{x}/charge-amount", params={"appointment_id": visit})
+        typed = api.post(
+            f"/api/patients/{x}/charges", json={"appointment_id": visit, "amount_cents": 9000}
+        )
+
+        assert amount.status_code == 200, amount.text
+        assert amount.json()["amount_cents"] == preview
+        assert amount.json()["rate_hidden"] is (preview is None)
+        assert typed.status_code == 422, typed.text
+        assert processor.creates == 0
+        assert _session_statuses(engine, tenant_schema, visit) == []
 
 
 class TestIndex:

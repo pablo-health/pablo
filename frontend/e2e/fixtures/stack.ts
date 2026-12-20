@@ -39,6 +39,9 @@ export const DNS_URL = process.env.E2E_DNS_URL || `http://localhost:${port("E2E_
  */
 export const GOOGLE_URL =
   process.env.E2E_GOOGLE_URL || `http://localhost:${port("E2E_GOOGLE_PORT", "8090")}`
+/** The stand-in Google for the weekly Drive copy, reached the same way. */
+export const GOOGLE_DRIVE_URL =
+  process.env.E2E_GOOGLE_DRIVE_URL || `http://localhost:${port("E2E_GOOGLE_DRIVE_PORT", "8091")}`
 
 /**
  * The stand-in object store (scripts/e2e/fake_gcs.py). Its listing answers

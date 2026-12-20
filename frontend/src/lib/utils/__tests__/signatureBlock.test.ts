@@ -30,6 +30,7 @@ function record(overrides: Partial<NoteSigningRecord> = {}): NoteSigningRecord {
     signature: null,
     versions: [],
     addenda: [],
+    can_unlock: false,
     ...overrides,
   }
 }

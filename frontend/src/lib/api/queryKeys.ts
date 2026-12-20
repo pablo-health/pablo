@@ -180,6 +180,9 @@ const baseQueryKeys = {
     floatingBlocksAll: () => [...baseQueryKeys.availability.all, "floating-blocks"] as const,
     floatingBlocks: (date: string) =>
       [...baseQueryKeys.availability.all, "floating-blocks", date] as const,
+    // Under `availability.all`, so removing a rule from anywhere rereads it.
+    serviceWhen: (appointmentTypeId: string) =>
+      [...baseQueryKeys.availability.all, "service-when", appointmentTypeId] as const,
   },
 
   // User query keys
@@ -366,6 +369,7 @@ const baseQueryKeys = {
   admin: {
     all: ["admin"] as const,
     exportQueue: () => [...baseQueryKeys.admin.all, "export-queue"] as const,
+    driveCopy: () => [...baseQueryKeys.admin.all, "drive-copy"] as const,
     users: () => [...baseQueryKeys.admin.all, "users"] as const,
     allowlist: () => [...baseQueryKeys.admin.all, "allowlist"] as const,
     tenants: () => [...baseQueryKeys.admin.all, "tenants"] as const,

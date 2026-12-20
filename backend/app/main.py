@@ -83,6 +83,7 @@ from .routes import (
     credentialing,
     dashboard,
     domain_connect,
+    drive_copy,
     ehr_routes,
     eligibility_refresh,
     good_faith_estimates,
@@ -146,6 +147,7 @@ from .routes import (
     public_booking,
     refill_requests,
     scheduling,
+    service_when,
     session_dictations,
     sessions,
     software_update,
@@ -376,6 +378,7 @@ app.include_router(auth.router)
 app.include_router(passkey.router)
 app.include_router(admin.router)
 app.include_router(admin_pentest.router)
+app.include_router(drive_copy.router)
 app.include_router(users.router)
 app.include_router(companion_devices.router)
 app.include_router(practice_agreement.router)
@@ -433,6 +436,7 @@ app.include_router(billing_report.router)
 app.include_router(scheduling.router)
 app.include_router(availability_week.router)
 app.include_router(appointment_types.router)
+app.include_router(service_when.router)
 
 
 def portal_module_routers(modules: Iterable[str]) -> list[APIRouter]:

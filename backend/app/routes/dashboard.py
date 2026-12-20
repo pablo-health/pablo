@@ -162,8 +162,8 @@ def get_dashboard_summary(
     awaiting_review_total = session_repo.count_awaiting_signature(user.id)
     notes_pending_count = notes_repo.count_unfinalized(user.id)
 
-    # The handful of awaiting-review rows actually rendered — a real session
-    # disclosure, so audit each one shown.
+    # The handful of awaiting-review rows actually rendered: a real session
+    # disclosure, so the row names each one shown.
     recent = session_repo.list_awaiting_signature(user.id, limit=AWAITING_REVIEW_LIMIT)
     review_patients = patient_repo.get_multiple(list({s.patient_id for s in recent}), user.id)
     review_notes = notes_repo.get_by_session_ids([s.id for s in recent], user.id)
@@ -180,11 +180,7 @@ def get_dashboard_summary(
                 note_finalized_at=note.finalized_at if note else None,
             )
         )
-    with audit.batched():
-        for s in recent:
-            audit.log_session_action(
-                AuditAction.SESSION_VIEWED, user, request, s, review_patients.get(s.patient_id)
-            )
+    audit.log_session_list(user, request, "dashboard", recent)
 
     return DashboardSummaryResponse(
         today_appointments=[

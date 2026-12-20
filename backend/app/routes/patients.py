@@ -9,7 +9,7 @@ Implements CRUD operations for patient management with multi-tenant isolation.
 import logging
 import uuid
 from datetime import datetime
-from typing import Any, cast
+from typing import cast
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.encoders import jsonable_encoder
@@ -32,6 +32,7 @@ from ..models import (
     User,
 )
 from ..models.audit import ResourceType
+from ..models.audit_via import VIA_LIST, VIA_SEARCH
 from ..models.export import Practitioner
 from ..permissions.clinician_roles import (
     RATE_FIELDS,
@@ -68,12 +69,14 @@ from ..services.export_archive import practitioner_from
 from ..services.export_billing import BillingRecordSource
 from ..services.export_clinical import ClinicalRecordSource
 from ..services.export_service import IntakeFormFiles
+from ..services.next_visit import NextVisit, get_next_visit
 from ..services.practice_billing_profile import load_billing_profile
 from ..undo_window import IncludeDeletedMode
 from ..utcnow import utc_now
 from .claims import _practice_timezone
 from .client_merge import not_found_details, refuse_restore_if_merged
-from .patient_documents import download_action_for, get_patient_documents_service
+from .patient_documents import get_patient_documents_service
+from .patient_export_audit import record_exported_files
 from .patient_intake_export import get_intake_form_files
 from .patient_statements import get_practice_block
 from .people_term import people_words_for
@@ -157,94 +160,6 @@ def get_clinical_record_source(
         medications=repositories.get_medication_repository(),
         diagnoses=repositories.get_diagnostic_assessment_repository(),
     )
-
-
-def record_exported_files(
-    audit: AuditService,
-    user: User,
-    request: Request,
-    patient: Patient,
-    export_data: dict[str, Any],
-) -> None:
-    """Record every file and record that left in one patient's export.
-
-    Shared by the chart's export and the practice export, which builds the
-    same archive once per patient: a copy is the same disclosure whichever
-    button produced it. The export itself is the caller's row to write.
-    """
-    # Each file carried beside the chart is a disclosure of that file, so it
-    # is recorded the way its own download route records one: an uploaded
-    # document under its category's download action (restricted apart), a
-    # form under the form export action.
-    for document in export_data.get("documents", []):
-        audit.log_patient_document_action(
-            download_action_for(document.category),
-            user,
-            request,
-            document_id=document.id,
-            patient_id=document.patient_id,
-            mime_type=document.mime_type,
-            size_bytes=document.size_bytes,
-            category=document.category.value,
-        )
-    for assignment_id in export_data.get("intake_assignment_ids", []):
-        audit.log(
-            action=AuditAction.INTAKE_PACKET_EXPORTED,
-            user=user,
-            request=request,
-            resource_type=ResourceType.PATIENT_INTAKE_ASSIGNMENT,
-            resource_id=assignment_id,
-            patient=patient,
-        )
-    # A conversation in the copy is recorded as its own thread export is.
-    for thread_id, message_count in export_data.get("message_threads", []):
-        audit.log_patient_message_action(
-            action=AuditAction.PATIENT_MESSAGE_THREAD_EXPORTED,
-            user=user,
-            request=request,
-            resource_id=thread_id,
-            patient_id=patient.id,
-            changes={"message_count": message_count},
-        )
-    # The billing record in the copy is recorded as its own screens and
-    # documents record a read: identifiers and amounts, nothing clinical.
-    billing_rows: list[tuple[AuditAction, dict[str, Any] | None]] = [
-        (AuditAction.PATIENT_CHARGES_VIEWED, _ids(export_data, "charge_ids")),
-        (AuditAction.PATIENT_COVERAGE_VIEWED, _ids(export_data, "coverage_ids")),
-        (AuditAction.PATIENT_CLAIMS_VIEWED, _ids(export_data, "claim_ids")),
-        (
-            AuditAction.STATEMENT_GENERATED,
-            {
-                "charge_ids": export_data.get("charge_ids", []),
-                "balance_cents": export_data.get("balance_cents", 0),
-            }
-            if export_data.get("statement")
-            else None,
-        ),
-        (
-            AuditAction.SUPERBILL_GENERATED,
-            {"claim_ids": export_data.get("claim_ids", [])}
-            if export_data.get("superbill")
-            else None,
-        ),
-    ]
-    for action, changes in billing_rows:
-        if changes is not None:
-            audit.log(
-                action,
-                user,
-                request,
-                resource_type=ResourceType.PATIENT,
-                resource_id=patient.id,
-                patient=patient,
-                changes=changes,
-            )
-
-
-def _ids(export_data: dict[str, Any], key: str) -> dict[str, Any] | None:
-    """``{key: ids}`` when the export carried any, else ``None`` for no audit row."""
-    ids = export_data.get(key, [])
-    return {key: ids} if ids else None
 
 
 def get_billing_record_source(
@@ -401,9 +316,15 @@ def list_patients(
         deleted_pairs, total = repo.list_archived(user.id, page=page, page_size=page_size)
         shown = for_clients(user, [p.id for p, _stamp in deleted_pairs])
         responses = [_as_seen_by(p, shown[p.id], deleted_at=stamp) for p, stamp in deleted_pairs]
-        with audit.batched():
-            for p, _stamp in deleted_pairs:
-                audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, p)
+        audit.log_list_read(
+            AuditAction.PATIENT_LISTED,
+            user,
+            request,
+            screen="recently_deleted_clients",
+            via=VIA_LIST,
+            resource_type=ResourceType.PATIENT,
+            records=[(p.id, p.id) for p, _stamp in deleted_pairs],
+        )
         # Last query done and the response built: give the connection back
         # before serialization rather than holding it idle until teardown.
         release_db_connection()
@@ -424,15 +345,25 @@ def list_patients(
 
     shown = for_clients(user, [p.id for p in patients])
     responses = [_as_seen_by(p, shown[p.id], deleted_at=stamp) for p, stamp in pairs]
-    # The list payload carries clinical PHI (diagnosis) plus identifiers
-    # (DOB, email, phone) for every patient returned, so reading it is a
-    # per-record content read on par with the GET /api/patients/{id} detail
-    # view — audit one patient_viewed per patient. The read-coalescing gate
-    # collapses repeats of the same patient within the window; the batch
-    # writes the page's rows in one trip.
-    with audit.batched():
-        for p in patients:
-            audit.log_patient_action(AuditAction.PATIENT_VIEWED, user, request, p)
+    # The page carries diagnosis and contact details for every client on it.
+    # A search is the deliberate lookup the access review checks: one patient_viewed
+    # per client, the action its rules read; via=search keeps a chart open's own row.
+    if search:
+        with audit.batched(via=VIA_SEARCH):
+            for p in patients:
+                audit.log_patient_action(
+                    AuditAction.PATIENT_VIEWED, user, request, p, {"screen": "client_list"}
+                )
+    else:
+        audit.log_list_read(
+            AuditAction.PATIENT_LISTED,
+            user,
+            request,
+            screen="client_list",
+            via=VIA_LIST,
+            resource_type=ResourceType.PATIENT,
+            records=[(p.id, p.id) for p in patients],
+        )
 
     # Last query done and the response built: give the connection back
     # before serialization rather than holding it idle until teardown.
@@ -445,13 +376,14 @@ def list_patients(
     )
 
 
-@router.get("/{patient_id}")
+@router.get("/{patient_id}", dependencies=[Depends(get_tenant_context)])
 def get_patient(
     patient_id: str,
     request: Request,
     user: User = Depends(require_baa_acceptance),
     repo: PatientRepository = Depends(get_patient_repository),
     coverage: PatientCoverageRepository = Depends(_coverage_repo_factory),
+    next_visit: NextVisit = Depends(get_next_visit),
     audit: AuditService = Depends(get_audit_service),
 ) -> PatientResponse:
     """
@@ -460,7 +392,7 @@ def get_patient(
     - **patient_id**: The patient's unique identifier
 
     Returns the patient if found and belongs to the current user.
-    next_session_date is denormalized on the patient document.
+    next_session_date is the earliest upcoming appointment, read now.
     """
     patient = repo.get(patient_id, user.id)
 
@@ -473,6 +405,9 @@ def get_patient(
     response.abilities = [a.value for a in permissions.abilities()]
     # The chart asks for coverage only when there is some; a 404 there is not an error.
     response.has_active_coverage = coverage.get_active(patient.id) is not None
+    # The stored date is recomputed only when a session is written, so it
+    # can name a visit that has passed and misses a calendar booking.
+    response.next_session_date = next_visit.at(patient.id, user.id)
     return response
 
 

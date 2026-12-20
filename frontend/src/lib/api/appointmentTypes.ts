@@ -12,9 +12,11 @@ import type {
   AppointmentTypeListResponse,
   AppointmentTypeResponse,
   CreateAppointmentTypeRequest,
+  ServiceWhenResponse,
   UpdateAppointmentTypeRequest,
+  WhenDay,
 } from "@/types/scheduling"
-import { del, get, patch, post } from "./client"
+import { del, get, patch, post, put } from "./client"
 
 const ENDPOINT = "/api/appointment-types"
 
@@ -35,6 +37,17 @@ export async function updateAppointmentType(
   token?: string
 ): Promise<AppointmentTypeResponse> {
   return patch<AppointmentTypeResponse>(`${ENDPOINT}/${appointmentTypeId}`, data, token)
+}
+
+export async function getServiceWhen(appointmentTypeId: string): Promise<ServiceWhenResponse> {
+  return get<ServiceWhenResponse>(`${ENDPOINT}/${appointmentTypeId}/when`)
+}
+
+export async function saveServiceWhen(
+  appointmentTypeId: string,
+  days: WhenDay[]
+): Promise<ServiceWhenResponse> {
+  return put<ServiceWhenResponse>(`${ENDPOINT}/${appointmentTypeId}/when`, { days })
 }
 
 export async function deleteAppointmentType(

@@ -49,8 +49,9 @@ export function consentScript(retentionDays: number, visit: SessionWords): strin
 }
 
 /**
- * A button that opens the read-aloud script. Renders nothing when the practice
- * does not ask clients, or before the setting has loaded.
+ * A button that opens the read-aloud script. Renders nothing unless the
+ * practice asks clients and takes a spoken answer, or before the setting has
+ * loaded.
  */
 export function AiNotesConsentScriptButton({ className }: { className?: string }) {
   const { data: setting } = useAiNotesConsentSetting()
@@ -58,7 +59,7 @@ export function AiNotesConsentScriptButton({ className }: { className?: string }
   const people = usePeopleTerm()
   const visit = useSessionWords()
 
-  if (!setting?.ask_clients_about_ai_notes) return null
+  if (!setting?.ask_clients_about_ai_notes || !setting.accept_verbal_ai_notes_consent) return null
 
   return (
     <>

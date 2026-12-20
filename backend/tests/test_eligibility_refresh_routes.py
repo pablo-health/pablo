@@ -202,9 +202,14 @@ def test_the_report_audits_each_client_it_shows_and_logs_only_counts(
         resp = harness["client"].get("/api/eligibility/refresh-runs/run-1/report")
     assert resp.status_code == 200
     assert [r["patient_id"] for r in resp.json()["rows"]] == ["pat-a", "pat-b"]
-    audited = [(e.action, e.resource_id, e.changes) for e in harness["audit"].all()]
+    audited = [(e.action, e.resource_id, e.changes, e.via) for e in harness["audit"].all()]
     assert audited == [
-        ("patient_coverage_viewed", p, {"run_id": "run-1", "report_group": "coverage_ended"})
+        (
+            "patient_coverage_viewed",
+            p,
+            {"run_id": "run-1", "report_group": "coverage_ended"},
+            "list",
+        )
         for p in ("pat-a", "pat-b")
     ]
     assert "Client" not in caplog.text

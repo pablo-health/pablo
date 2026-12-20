@@ -79,6 +79,7 @@ it("shows each superseded version's own edited body", async () => {
     signature: second,
     versions: [first, second],
     addenda: [],
+    can_unlock: false,
   }
   const note = createMockNote({
     finalized_at: second.signed_at,
@@ -107,6 +108,7 @@ it("shows a version signed straight from the draft as the draft", async () => {
     signature: null,
     versions: [{ ...only, unlocked_at: "2026-10-06T14:00:00Z", unlock_reason: "Typo" }],
     addenda: [],
+    can_unlock: false,
   }
   render(
     <NoteSignaturePanel

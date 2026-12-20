@@ -3,10 +3,11 @@
 "use client"
 
 /**
- * Practice > Import. Bring clients and notes across from another EHR.
+ * Practice > Import. Bring clients and notes across from another EHR, or from
+ * another Pablo practice.
  *
- * Upload a SimplePractice export (the folder it downloads, zipped). The
- * server reads it in the background and comes back with a preview: what it
+ * Upload a SimplePractice export (the folder it downloads, zipped) or a Pablo
+ * export (the practice's, or one chart's). The server reads it in the background and comes back with a preview: what it
  * will add, what can't come across yet, and any question it needs answered
  * first. Import lands it; history lists every run, and an applied run can be
  * undone. Uploading the same export again adds only what is new.
@@ -27,6 +28,7 @@ import {
   undoImport,
   type ImportDecisions,
   type ImportRunDetail,
+  type ImportSource,
 } from "@/lib/api/migration"
 import { CoverageImportCard } from "../import/CoverageImportCard"
 import { ImportHistory } from "../import/ImportHistory"
@@ -75,11 +77,16 @@ function Receipt({ run }: { run: ImportRunDetail }) {
         <Link href="/dashboard/patients" className="underline underline-offset-2">
           See your {people.many}
         </Link>
-        . Upcoming appointments come from your calendar, not the export —{" "}
-        <Link href="/dashboard/settings/calendar" className="underline underline-offset-2">
-          connect it here
-        </Link>
         .
+        {run.source_system === "simplepractice" && (
+          <>
+            {" "}Upcoming appointments come from your calendar, not the export —{" "}
+            <Link href="/dashboard/settings/calendar" className="underline underline-offset-2">
+              connect it here
+            </Link>
+            .
+          </>
+        )}
       </p>
     </div>
   )
@@ -108,6 +115,7 @@ export function ImportPage() {
   // The run a link asked for, shown open in history.
   const [openId, setOpenId] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [source, setSource] = useState<ImportSource>("simplepractice")
   // Opens a protected export; sent with the upload, kept nowhere.
   const [password, setPassword] = useState("")
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -134,7 +142,8 @@ export function ImportPage() {
     setUploading(true)
     setError(null)
     try {
-      const started = await startImport(file, "both", password.trim() || undefined)
+      const secret = source === "simplepractice" ? password.trim() || undefined : undefined
+      const started = await startImport(file, "both", secret, source)
       queryClient.setQueryData(importKeys.run(started.id), started)
       setActiveId(started.id)
       await queryClient.invalidateQueries({ queryKey: importKeys.runs() })
@@ -194,28 +203,55 @@ export function ImportPage() {
         <RunFromLink onRun={setOpenId} />
       </Suspense>
       <SettingsCard
-        title="Import from SimplePractice"
-        description={`Upload your SimplePractice export to bring your ${people.many} and notes across. You can upload a newer export later; only what's new is added.`}
+        title={source === "simplepractice" ? "Import from SimplePractice" : "Import a Pablo export"}
+        description={
+          source === "simplepractice"
+            ? `Upload your SimplePractice export to bring your ${people.many} and notes across. You can upload a newer export later; only what's new is added.`
+            : `Upload an export from another Pablo practice, or one ${people.one}'s chart export, to bring those records here. Uploading it again adds only what's new.`
+        }
       >
+        <fieldset className="mb-4 space-y-1">
+          <legend className="text-sm font-medium text-foreground">Where is the export from?</legend>
+          {(
+            [
+              ["simplepractice", "SimplePractice"],
+              ["pablo_export", "A Pablo export"],
+            ] as const
+          ).map(([value, label]) => (
+            <label key={value} className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="import-source"
+                value={value}
+                checked={source === value}
+                onChange={() => setSource(value)}
+                data-testid={`import-source-${value}`}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
         {/* SimplePractice protects every export with a password and shows it
             beside the download. It opens the zip once and is kept nowhere. */}
-        <div className="mb-4 max-w-sm space-y-1">
-          <label htmlFor="import-export-password" className="text-sm font-medium text-foreground">
-            Export password
-          </label>
-          <input
-            id="import-export-password"
-            type="password"
-            autoComplete="off"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            data-testid="import-archive-password"
-            className="border-input focus-visible:border-ring focus-visible:ring-ring/50 flex h-9 w-full rounded-md border bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
-          />
-          <p className="text-xs text-muted-foreground">
-            SimplePractice shows it when the export is ready to download.
-          </p>
-        </div>
+        {source === "simplepractice" && (
+          <div className="mb-4 max-w-sm space-y-1">
+            <label htmlFor="import-export-password" className="text-sm font-medium text-foreground">
+              Export password
+            </label>
+            <input
+              id="import-export-password"
+              type="password"
+              autoComplete="off"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              data-testid="import-archive-password"
+              className="border-input focus-visible:border-ring focus-visible:ring-ring/50 flex h-9 w-full rounded-md border bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
+            />
+            <p className="text-xs text-muted-foreground">
+              SimplePractice shows it when the export is ready to download.
+            </p>
+          </div>
+        )}
         <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
           {uploading && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           {uploading ? "Uploading" : "Upload export (.zip)"}

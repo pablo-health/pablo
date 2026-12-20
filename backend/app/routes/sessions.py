@@ -125,6 +125,7 @@ from ..services import (
     get_audit_service,
 )
 from ..services.audio_retention import AudioOnSigning
+from ..services.declined_recording import DECLINED_MESSAGE, ConsentRepo, discard_if_declined
 from ..services.document_ai_ocr import DocumentAiOcrClient, get_document_ocr_client
 from ..services.file_storage import FileTooLargeError, UploadTarget
 from ..services.http_structured_llm_gateway import HttpStructuredLLMGateway
@@ -984,16 +985,8 @@ def get_today_sessions(
                 updated_at=s.updated_at,
             )
         )
-    # This view discloses patient names and free-text session notes, so each
-    # row is a per-record content read — audit one session_viewed per session,
-    # matching GET /api/sessions. The read-coalescing gate collapses repeats
-    # of the same session within the window so polling doesn't flood the sink;
-    # the batch writes the day's rows in one trip.
-    with audit.batched():
-        for s in sessions:
-            audit.log_session_action(
-                AuditAction.SESSION_VIEWED, user, request, s, patients.get(s.patient_id)
-            )
+    # Names and free-text session notes for every session today.
+    audit.log_session_list(user, request, "today_sessions", sessions)
 
     return TodaySessionListResponse(data=data, total=len(data))
 
@@ -1704,6 +1697,7 @@ async def upload_audio(
     client_audio: UploadFile,
     http_request: Request,
     response: Response,
+    consents: ConsentRepo,
     _ctx: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_baa_acceptance),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
@@ -1753,6 +1747,8 @@ async def upload_audio(
     session = session_repo.get(session_id, user.id)
     if not session:
         raise NotFoundError("Session not found")
+    if discard_if_declined(session, consents, session_repo, user, http_request, audit):
+        return {"id": session.id, "status": session.status, "message": DECLINED_MESSAGE}
 
     _retryable_statuses = {
         SessionStatus.RECORDING_COMPLETE,
@@ -2029,6 +2025,7 @@ def finalize_audio_upload(
     session_id: str,
     http_request: Request,
     response: Response,
+    consents: ConsentRepo,
     user: User = Depends(require_baa_acceptance),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -2053,6 +2050,10 @@ def finalize_audio_upload(
     session = session_repo.get(session_id, user.id)
     if not session:
         raise NotFoundError("Session not found")
+    if discard_if_declined(session, consents, session_repo, user, http_request, audit):
+        return _AudioFinalizeResponse(
+            id=session.id, status=session.status, provider="", queue="", message=DECLINED_MESSAGE
+        )
 
     _retryable_statuses = {
         SessionStatus.RECORDING_COMPLETE,
