@@ -1019,7 +1019,7 @@ def update_coverage(
     auto_check: AutoCheck,
     audit: AuditService = Depends(get_audit_service),
 ) -> CoverageResponse:
-    """Edit the active coverage. Partial: an omitted field keeps its value.
+    """Edit the active coverage. Partial: an omitted field, or one sent unchanged, keeps its value.
 
     A changed plan is a different question to the payer, so the stored
     eligibility answer is cleared and (with auto-check on) asked again.
@@ -1027,14 +1027,14 @@ def update_coverage(
     create would.
 
     The copay override is the exception: it says what this practice
-    collects, not who the payer is or what was asked of them, so editing it
-    leaves the stored answer where it is. Clearing it there would throw away
+    collects, not who the payer is, so editing it keeps the stored answer:
     the very figure the override falls back to.
     """
     visible_patient(patients, patient_id, user.id, client_not_found)
     active = _require_active_coverage(coverage, patient_id)
 
-    changes = payload.model_dump(exclude_unset=True)
+    sent = payload.model_dump(exclude_unset=True)
+    changes = {k: v for k, v in sent.items() if getattr(active, k) != v}
     if changes.get("payer_id") is not None:
         _require_payer(payers, changes["payer_id"])
     asks_again = bool(set(changes) - _ANSWER_KEEPING_FIELDS)
