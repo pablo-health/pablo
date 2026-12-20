@@ -21,6 +21,11 @@ const mockList = vi.fn()
 const mockStatus = vi.fn()
 const mockConnect = vi.fn()
 const mockReturn = vi.fn()
+const deployment = vi.hoisted(() => ({ customDomains: true }))
+
+vi.mock("@/lib/featureGates", () => ({
+  useFeature: (name: string) => name === "custom_domains" && deployment.customDomains,
+}))
 
 vi.mock("@/lib/api/practiceDomains", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/practiceDomains")>()),
@@ -86,6 +91,7 @@ const CONNECT: DomainConnectList = {
 describe("DomainsPage one-click setup", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    deployment.customDomains = true
     window.history.replaceState({}, "", "/dashboard/settings/domains")
     mockStatus.mockResolvedValue({ is_practice_owner: true, is_practice_admin: true })
     mockList.mockResolvedValue({
@@ -134,6 +140,31 @@ describe("DomainsPage one-click setup", () => {
     expect(await screen.findByText("Only the practice owner or a practice admin can change domains.")).toBeVisible()
     expect(mockConnect).not.toHaveBeenCalled()
     expect(screen.queryByRole("link", { name: /Set up with/ })).toBeNull()
+  })
+
+  it("offers no way to add a domain where the deployment has them off, and keeps the ones there", async () => {
+    deployment.customDomains = false
+    mockList.mockResolvedValue({
+      domains: [host("portal.example.com"), host("www.portal.example.com", { status: "active" })],
+      hosted: { portal_host: "acme.portal.hosted.example", portal_on: true, site_host: "acme.hosted.example", site_live: false },
+    })
+    renderWithProviders(<DomainsPage />)
+
+    const row = await screen.findByTestId("domain-row-portal.example.com")
+    expect(within(row).getByText("Waiting for DNS")).toBeVisible()
+    expect(within(row).getByRole("button", { name: "Remove" })).toBeVisible()
+    const active = screen.getByTestId("domain-row-www.portal.example.com")
+    expect(within(active).getByText("Active")).toBeVisible()
+    expect(within(active).getByRole("button", { name: "Make primary" })).toBeVisible()
+    expect(screen.getByRole("button", { name: "Check now" })).toBeVisible()
+    expect(screen.getByTestId("hosted-address-portal")).toBeVisible()
+
+    expect(screen.queryByText("Add a domain")).toBeNull()
+    expect(screen.queryByRole("link", { name: /Set up with/ })).toBeNull()
+    expect(mockConnect).not.toHaveBeenCalled()
+    // The website section has no domains and no way to add one, so it is gone.
+    expect(screen.queryByText("Addresses for your practice's website.")).toBeNull()
+    expect(screen.queryByText("No domains yet.")).toBeNull()
   })
 
   it("on return, hands the state to the server and shows what the check found", async () => {

@@ -19,6 +19,9 @@ const mockCheck = vi.fn()
 const mockStatus = vi.fn()
 const mockWriteText = vi.fn()
 
+// The deployment lets a practice add its own domains.
+vi.mock("@/lib/featureGates", () => ({ useFeature: (name: string) => name === "custom_domains" }))
+
 vi.mock("@/lib/api/practiceDomains", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/practiceDomains")>()),
   listPracticeDomains: (...a: unknown[]) => mockList(...a),
