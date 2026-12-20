@@ -861,4 +861,6 @@ def test_a_decline_during_the_session_discards_its_upload(
         )
         conn.rollback()
     assert tuple(row) == ("scheduled", None)
-    assert purged == [{"source": "client_declined", "objects": 2}]
+    assert purged == [
+        {"source": "client_declined", "objects": 2, "transcripts": 0, "transcripts_kept": 0}
+    ]
