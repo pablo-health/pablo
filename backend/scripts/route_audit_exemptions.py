@@ -418,8 +418,9 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("post", "/api/appointment-types"),  # creates an appointment type
         ("patch", "/api/appointment-types/{appointment_type_id}"),  # updates an appointment type
         ("delete", "/api/appointment-types/{appointment_type_id}"),  # deletes an appointment type
-        ("get", "/api/appointment-types/{appointment_type_id}/when"),  # a service's hours, no client
-        ("put", "/api/appointment-types/{appointment_type_id}/when"),  # replaces those hours, no client
+        # when a service is offered, read and saved; no client
+        ("get", "/api/appointment-types/{appointment_type_id}/when"),
+        ("put", "/api/appointment-types/{appointment_type_id}/when"),
         # what connecting can be limited to, generated from provider declarations
         ("get", "/api/google-calendar/consent-options"),
         ("get", "/api/google-calendar/authorize"),  # OAuth start, returns auth URL
