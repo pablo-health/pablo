@@ -137,20 +137,23 @@ class TestOwnWeek:
 
 
 class TestAColleaguesWeek:
+    # OUTSIDER pins 403 before 404: a non-admin must not learn who is in the practice.
+    @pytest.mark.parametrize("target", [COLLEAGUE, OUTSIDER])
     def test_a_clinician_who_is_not_an_admin_is_403_on_read_and_save(
         self,
         client: TestClient,
         rules: InMemoryAvailabilityRuleRepository,  # noqa: F811 — the imported fixture
         office: str,
+        target: str,
     ) -> None:
-        read = client.get(f"{WEEK}?user_id={COLLEAGUE}")
+        read = client.get(f"{WEEK}?user_id={target}")
         assert read.status_code == 403
         assert _code(read) == "NOT_PRACTICE_ADMIN"
 
-        saved = _put(client, COLLEAGUE, office)
+        saved = _put(client, target, office)
         assert saved.status_code == 403
         assert _code(saved) == "NOT_PRACTICE_ADMIN"
-        assert rules.list_by_user(COLLEAGUE) == []
+        assert rules.list_by_user(target) == []
         assert rules.list_by_user(ME) == []
 
     @pytest.mark.parametrize("role", ["as_admin", "as_owner"])
