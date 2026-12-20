@@ -985,8 +985,8 @@ class AvailabilityEngine:
         ]
         if any(claimed & _window_minutes(r) for r in rival_claims):
             warnings.append(
-                f"This window overlaps one another appointment type already claims on "
-                f"{day}. Neither type is offered the overlapping minutes."
+                f"This time overlaps one another service already keeps on "
+                f"{day}. Neither is offered the overlap."
             )
 
         practice_hours: set[int] = set()
@@ -995,7 +995,7 @@ class AvailabilityEngine:
                 practice_hours |= _window_minutes(r)
         all_claims = claimed.union(*(_window_minutes(r) for r in rival_claims))
         if practice_hours and not practice_hours - all_claims:
-            warnings.append(f"This leaves no {day} availability for any other appointment type.")
+            warnings.append(f"This leaves no {day} time for any other service.")
         return warnings
 
     def _get_max_per_day(self, rules: list[AvailabilityRule]) -> tuple[int, str] | None:

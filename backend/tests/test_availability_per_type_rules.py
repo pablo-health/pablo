@@ -354,7 +354,7 @@ class TestCreationWarnings:
         claim = _hours("09:00", "17:00", appointment_type_id=INTAKE, allow_other_types=False)
 
         warnings = engine.exclusivity_warnings(claim)
-        assert any("no Wednesday availability" in w for w in warnings)
+        assert any("no Wednesday time for any other service" in w for w in warnings)
 
     def test_a_claim_overlapping_another_type_s_claim_warns(
         self, rule_repo: InMemoryAvailabilityRuleRepository, engine: AvailabilityEngine
@@ -366,8 +366,8 @@ class TestCreationWarnings:
         claim = _hours("09:00", "12:00", appointment_type_id=INTAKE, allow_other_types=False)
 
         warnings = engine.exclusivity_warnings(claim)
-        assert any("overlapping minutes" in w for w in warnings)
-        assert not any("no Wednesday availability" in w for w in warnings)
+        assert any("another service already keeps on Wednesday" in w for w in warnings)
+        assert not any("no Wednesday time for any other service" in w for w in warnings)
 
     def test_a_claim_that_leaves_room_warns_about_nothing(
         self, rule_repo: InMemoryAvailabilityRuleRepository, engine: AvailabilityEngine
