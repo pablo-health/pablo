@@ -327,18 +327,31 @@ class TestSeedIdempotency:
         from app.diagnostics.seed import seed_diagnostic_reference_data
         from sqlalchemy.orm import Session as OrmSession
 
+        # One column per code, so each term of the upsert's changed-row test is pinned.
         with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "UPDATE platform.icd10_codes SET description = 'stale', billable = false "
-                    "WHERE code = 'L60.0'"
-                )
-            )
+            for drift in (
+                "UPDATE platform.icd10_codes SET description = 'stale' WHERE code = 'L60.0'",
+                "UPDATE platform.icd10_codes SET billable = false WHERE code = 'M79.671'",
+                "UPDATE platform.icd10_codes SET category = 'stale' WHERE code = 'L60'",
+            ):
+                conn.execute(text(drift))
         with OrmSession(bind=engine) as session:
             seed_diagnostic_reference_data(session)
             session.commit()
         with engine.connect() as conn:
-            row = conn.execute(
-                text("SELECT description, billable FROM platform.icd10_codes WHERE code = 'L60.0'")
-            ).one()
-        assert tuple(row) == ("Ingrowing nail", True)
+            rows = conn.execute(
+                text(
+                    "SELECT code, description, billable, category FROM platform.icd10_codes "
+                    "WHERE code IN ('L60', 'L60.0', 'M79.671') ORDER BY code"
+                )
+            ).all()
+        assert [tuple(r) for r in rows] == [
+            ("L60", "Nail disorders", False, "Nail disorders"),
+            ("L60.0", "Ingrowing nail", True, "Nail disorders"),
+            (
+                "M79.671",
+                "Pain in right foot",
+                True,
+                "Other and unspecified soft tissue disorders, not elsewhere classified",
+            ),
+        ]
