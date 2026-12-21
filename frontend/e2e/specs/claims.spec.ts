@@ -192,14 +192,10 @@ test.describe.serial("filing a claim", () => {
       .toBe(1)
     const [submission] = (await clearinghouse.submissions()).filter(carries)
     const sent = submission.json as {
-      claimInformation: {
-        healthCareCodeInformation: { diagnosisTypeCode: string; diagnosisCode: string }[]
-      }
+      encounter: { primaryDiagnosisCode: string; additionalDiagnosisCodes?: string[] }
     }
-    expect(sent.claimInformation.healthCareCodeInformation).toEqual([
-      { diagnosisTypeCode: "ABK", diagnosisCode: "L600" },
-      { diagnosisTypeCode: "ABF", diagnosisCode: "M79671" },
-    ])
+    expect(sent.encounter.primaryDiagnosisCode).toBe("L600")
+    expect(sent.encounter.additionalDiagnosisCodes).toEqual(["M79671"])
   })
 
   // Last: the claim it queues is sent on the pipeline's own interval, and the
