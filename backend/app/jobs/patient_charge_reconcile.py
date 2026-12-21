@@ -31,7 +31,7 @@ from datetime import timedelta
 from ..db import get_engine
 from ..db.migrate_tenants import list_active_practice_registry
 from ..logging_config import configure_job_logging
-from ..payments.provider import get_payment_credential_provider
+from ..payments.provider import PaymentCredentialProvider, get_payment_credential_provider
 from ..payments.sweep import (
     DEFAULT_GRACE_SECONDS,
     DEFAULT_STUCK_AFTER_SECONDS,
@@ -61,7 +61,6 @@ def _positive_seconds(raw: str) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The job's flags, shared by any deployment wrapper that runs the same sweep."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--dry-run", action="store_true", help="read and log; write nothing")
     parser.add_argument("--as-of", default=None, help="ISO-8601 'now' (UTC)")
@@ -72,24 +71,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def log_summary(summary: ChargeSweepSummary, **extra: object) -> None:
-    """The run's one summary line: counts only."""
-    counts = " ".join(f"{name}={value}" for name, value in extra.items())
-    logger.info(
-        "patient_charge_reconcile_done %s checked=%d corrected=%d still_pending=%d stale=%d "
-        "skipped_no_intent=%d stuck=%d errors=%d",
-        counts,
-        summary.checked,
-        summary.corrected,
-        summary.still_pending,
-        summary.stale,
-        summary.skipped_no_intent,
-        summary.stuck,
-        summary.errors,
-    )
-
-
-def run(argv: list[str] | None = None) -> int:
+def run(argv: list[str] | None = None, *, provider: PaymentCredentialProvider | None = None) -> int:
+    """Sweep every active practice; ``provider`` defaults to the registered one."""
     configure_job_logging()
     args = build_parser().parse_args(argv)
     now = _parse_as_of(args.as_of)
@@ -100,7 +83,7 @@ def run(argv: list[str] | None = None) -> int:
         logger.exception("patient_charge_reconcile_bootstrap_failed")
         return 1
 
-    provider = get_payment_credential_provider()
+    provider = provider or get_payment_credential_provider()
     total = ChargeSweepSummary()
     skipped_no_credentials = 0
     for schema_name, practice_id in practices:
@@ -123,11 +106,20 @@ def run(argv: list[str] | None = None) -> int:
             total.errors += 1
             logger.exception("patient_charge_reconcile_practice_failed schema=%s", schema_name)
 
-    log_summary(
-        total,
-        tenants=len(practices),
-        skipped_no_credentials=skipped_no_credentials,
-        dry_run=args.dry_run,
+    logger.info(
+        "patient_charge_reconcile_done tenants=%d skipped_no_credentials=%d dry_run=%s "
+        "checked=%d corrected=%d still_pending=%d stale=%d skipped_no_intent=%d stuck=%d "
+        "errors=%d",
+        len(practices),
+        skipped_no_credentials,
+        args.dry_run,
+        total.checked,
+        total.corrected,
+        total.still_pending,
+        total.stale,
+        total.skipped_no_intent,
+        total.stuck,
+        total.errors,
     )
     return 0
 

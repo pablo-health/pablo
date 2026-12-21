@@ -389,15 +389,13 @@ def test_the_job_sweeps_each_practice_with_its_own_credentials(
         ],
     )
     monkeypatch.setattr(patient_charge_reconcile, "get_engine", lambda: None)
-    monkeypatch.setattr(
-        patient_charge_reconcile,
-        "get_payment_credential_provider",
-        lambda: _Provider({"a": _CREDS, "none": None, "broken": _CREDS, "b": other}),
-    )
     monkeypatch.setattr(patient_charge_reconcile, "sweep_practice_charges", _sweep_one)
 
     with caplog.at_level(logging.INFO, logger=patient_charge_reconcile.logger.name):
-        code = patient_charge_reconcile.run(["--dry-run", "--as-of", "2026-12-21T12:00:00Z"])
+        code = patient_charge_reconcile.run(
+            ["--dry-run", "--as-of", "2026-12-21T12:00:00Z"],
+            provider=_Provider({"a": _CREDS, "none": None, "broken": _CREDS, "b": other}),
+        )
 
     assert code == 0
     assert calls == [
