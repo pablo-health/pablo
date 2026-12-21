@@ -357,12 +357,14 @@ def _apply_acknowledgment(
 def _apply_remittance(route: ClaimRoute, fetched: FetchedRemittance) -> WebhookOutcome | None:
     with tenant_db_session(route.schema, route.user_id) as session:
         pipeline = _pipeline_for(route, session)
+        charges = PostgresPatientPaymentRepository(session)
         outcomes = [
             apply_remittance(
                 pipeline,
                 detail,
                 transaction_id=fetched.transaction_id,
                 occurred_at=fetched.processed_at,
+                charges=charges,
             )[0]
             for remittance in fetched.remittances
             for detail in remittance.claims

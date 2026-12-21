@@ -10,15 +10,26 @@ overstated.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from app.claims.clearinghouse import ClearinghouseUnavailableError
-from app.claims.remittance import apply_posting, post_remittances, posting_for
+from app.claims.remittance import (
+    apply_posting,
+    apply_remittance,
+    post_remittances,
+    posting_for,
+)
+from app.claims.responses import parse_835
 from app.models.claims_timeline import ClaimTimeline, TimelinePayment
 
-from .claims_pipeline_fakes import make_harness, restore_listeners
+from .claims_pipeline_fakes import RecordingLedger, make_harness, restore_listeners
+
+if TYPE_CHECKING:
+    from app.models.claims_responses import RemittanceClaim
 
 _EARLIER = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
 _LATER = datetime(2026, 9, 8, 12, 0, tzinfo=UTC)
@@ -326,42 +337,11 @@ class TestApplyingAPosting:
         assert stored.state == "partial"
 
 
-class _Ledger:
-    """Just enough of the charge repository to see what was written.
-
-    Reads back what it wrote, because the posting now asks: what it puts on a
-    client's ledger is the difference from what that claim already billed.
-    """
-
-    def __init__(self) -> None:
-        self.rows: list[dict] = []
-
-    def add_ledger_row(self, **row):
-        self.rows.append(row)
-        return row
-
-    def list_charges(self, patient_id: str):
-        return [
-            SimpleNamespace(
-                amount_cents=row["amount_cents"],
-                claim_id=row.get("claim_id"),
-                kind=row["kind"],
-            )
-            for row in self.rows
-            if row["patient_id"] == patient_id
-        ]
-
-    @property
-    def total_billed(self) -> int:
-        """What the client is left owing across every row written."""
-        return sum(row["amount_cents"] for row in self.rows)
-
-
 class TestTheClientsShareReachesTheirLedger:
     def test_what_the_payer_says_the_client_owes_becomes_a_ledger_row(self, harness) -> None:
         """Otherwise the money stops at the claim and nobody bills the client."""
         claim = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
-        ledger = _Ledger()
+        ledger = RecordingLedger()
         timeline = _timeline(_payment(disposition="paid", paid=8000, responsibility=2000))
         posting = posting_for(timeline, charged_cents=CHARGED)
         assert posting is not None
@@ -377,7 +357,7 @@ class TestTheClientsShareReachesTheirLedger:
 
     def test_a_client_who_owes_nothing_gets_no_row(self, harness) -> None:
         claim = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
-        ledger = _Ledger()
+        ledger = RecordingLedger()
         timeline = _timeline(_payment(disposition="paid", paid=CHARGED, responsibility=None))
         posting = posting_for(timeline, charged_cents=CHARGED)
         assert posting is not None
@@ -389,7 +369,7 @@ class TestTheClientsShareReachesTheirLedger:
     def test_reading_the_same_remittance_twice_bills_the_client_once(self, harness) -> None:
         """The receipt's idempotency has to cover the ledger write too."""
         claim = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
-        ledger = _Ledger()
+        ledger = RecordingLedger()
         timeline = _timeline(_payment(disposition="paid", paid=8000, responsibility=2000))
         posting = posting_for(timeline, charged_cents=CHARGED)
         assert posting is not None
@@ -401,7 +381,7 @@ class TestTheClientsShareReachesTheirLedger:
 
     def test_the_whole_charge_going_to_deductible_bills_the_whole_charge(self, harness) -> None:
         claim = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
-        ledger = _Ledger()
+        ledger = RecordingLedger()
         timeline = _timeline(_payment(disposition="paid", paid=0, responsibility=CHARGED))
         posting = posting_for(timeline, charged_cents=CHARGED)
         assert posting is not None
@@ -443,7 +423,7 @@ class TestASecondPayerDoesNotBillTheClientTwice:
         owes nothing — which means writing a credit, not leaving $30 standing.
         """
         claim = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
-        ledger = _Ledger()
+        ledger = RecordingLedger()
 
         after_primary = self._post(harness, claim, ledger, responsibility=3000, entry="clp_1")
         self._post(harness, after_primary, ledger, responsibility=0, entry="clp_2")
@@ -454,7 +434,7 @@ class TestASecondPayerDoesNotBillTheClientTwice:
     def test_a_secondary_that_assigns_less_leaves_only_its_own_share(self, harness) -> None:
         """Primary says $30, secondary says $10. The client owes $10, not $40."""
         claim = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
-        ledger = _Ledger()
+        ledger = RecordingLedger()
 
         after_primary = self._post(harness, claim, ledger, responsibility=3000, entry="clp_1")
         self._post(harness, after_primary, ledger, responsibility=1000, entry="clp_2")
@@ -463,7 +443,7 @@ class TestASecondPayerDoesNotBillTheClientTwice:
 
     def test_a_secondary_that_assigns_more_bills_only_the_difference(self, harness) -> None:
         claim = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
-        ledger = _Ledger()
+        ledger = RecordingLedger()
 
         after_primary = self._post(harness, claim, ledger, responsibility=1000, entry="clp_1")
         self._post(harness, after_primary, ledger, responsibility=3000, entry="clp_2")
@@ -474,7 +454,7 @@ class TestASecondPayerDoesNotBillTheClientTwice:
     def test_a_remittance_that_changes_nothing_writes_nothing(self, harness) -> None:
         """A second payer agreeing with the first is not a second bill."""
         claim = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
-        ledger = _Ledger()
+        ledger = RecordingLedger()
 
         after_primary = self._post(harness, claim, ledger, responsibility=3000, entry="clp_1")
         self._post(harness, after_primary, ledger, responsibility=3000, entry="clp_2")
@@ -485,7 +465,7 @@ class TestASecondPayerDoesNotBillTheClientTwice:
     def test_another_claims_rows_are_not_counted_against_this_one(self, harness) -> None:
         """The same client can have two claims open; each carries its own
         balance and one must not offset the other."""
-        ledger = _Ledger()
+        ledger = RecordingLedger()
         first = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
         second = harness.add(state="payer_accepted", total_charge_cents=CHARGED)
         assert first.patient_id == second.patient_id
@@ -494,6 +474,77 @@ class TestASecondPayerDoesNotBillTheClientTwice:
         self._post(harness, second, ledger, responsibility=2000, entry="clp_2")
 
         assert ledger.total_billed == 5000
+
+
+def _captured_partial() -> RemittanceClaim:
+    """The test payer's 835 for $90 paid of $150: CO-45 $30 and PR-2 $30."""
+    path = Path(__file__).parent / "fixtures" / "clearinghouse" / "835_report_partially_paid.json"
+    return parse_835(json.loads(path.read_text()))[0].claims[0]
+
+
+class TestTheWebhookBillsTheClient:
+    """The 835 webhook usually posts first, and the pass after it skips the claim.
+
+    So the webhook's posting is the one that has to reach the client's ledger.
+    """
+
+    def _claim(self, harness, detail: RemittanceClaim):
+        return harness.add(
+            state="payer_accepted",
+            total_charge_cents=detail.total_charge_cents,
+            control_number=detail.patient_control_number,
+        )
+
+    def _deliver(self, harness, detail: RemittanceClaim, ledger: RecordingLedger):
+        return apply_remittance(
+            harness.pipeline, detail, transaction_id="tx1", occurred_at=_LATER, charges=ledger
+        )
+
+    def test_a_partial_payment_bills_the_clients_share_once(self, harness) -> None:
+        detail = _captured_partial()
+        assert detail.patient_responsibility_cents == 3000
+        claim = self._claim(harness, detail)
+        ledger = RecordingLedger()
+
+        outcome, _ = self._deliver(harness, detail, ledger)
+        assert outcome == "moved"
+        again, _ = self._deliver(harness, detail, ledger)
+
+        assert again == "duplicate"
+        assert len(ledger.rows) == 1
+        assert ledger.rows[0]["kind"] == "patient_resp"
+        assert ledger.rows[0]["amount_cents"] == 3000
+        assert ledger.rows[0]["claim_id"] == claim.id
+
+    def test_the_periodic_pass_after_the_webhook_bills_nothing_more(self, harness) -> None:
+        detail = _captured_partial()
+        claim = self._claim(harness, detail)
+        ledger = RecordingLedger()
+        self._deliver(harness, detail, ledger)
+        assert ledger.total_billed == 3000
+
+        # The same adjudication read off the timeline, under its own entry id.
+        timeline = _timeline(
+            _payment(disposition="paid", paid=detail.paid_cents, responsibility=3000)
+        )
+        stored = harness.get(claim.id).model_copy(update={"vendor_claim_id": "v1"})
+        post_remittances(harness.pipeline, _Timelines(v1=timeline), [stored], charges=ledger)
+
+        assert len(harness.receipts.list_for_claim(claim.id)) == 2, "the pass posted too"
+        assert len(ledger.rows) == 1
+        assert ledger.total_billed == 3000
+
+    def test_a_remittance_that_disagrees_holds_and_bills_nothing(self, harness) -> None:
+        # Stated as $45 owed while its lines itemise $30 to the client.
+        detail = _captured_partial().model_copy(update={"patient_responsibility_cents": 4500})
+        self._claim(harness, detail)
+        ledger = RecordingLedger()
+
+        outcome, _ = self._deliver(harness, detail, ledger)
+
+        assert outcome == "moved"
+        assert len(harness.holds.list_open()) == 1
+        assert ledger.rows == []
 
 
 class _Timelines:
