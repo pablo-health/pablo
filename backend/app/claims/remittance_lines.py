@@ -60,6 +60,10 @@ DENIED = "4"
 #: the patient-responsibility cross-check below.
 REVERSAL = "22"
 
+#: ``CLP02`` for a payer pricing a claim it has not adjudicated. Its amounts
+#: look like a payment, but nobody owes or was paid anything.
+PREDETERMINATION = "25"
+
 
 @dataclass(frozen=True, slots=True)
 class LinePosting:

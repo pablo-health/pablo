@@ -21,6 +21,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pytest
@@ -186,6 +187,37 @@ def remittance_report(
     return report
 
 
+class RecordingLedger:
+    """Just enough of the charge repository to see what was written.
+
+    Reads back what it wrote, because the posting now asks: what it puts on a
+    client's ledger is the difference from what that claim already billed.
+    """
+
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def add_ledger_row(self, **row):
+        self.rows.append(row)
+        return row
+
+    def list_charges(self, patient_id: str):
+        return [
+            SimpleNamespace(
+                amount_cents=row["amount_cents"],
+                claim_id=row.get("claim_id"),
+                kind=row["kind"],
+            )
+            for row in self.rows
+            if row["patient_id"] == patient_id
+        ]
+
+    @property
+    def total_billed(self) -> int:
+        """What the client is left owing across every row written."""
+        return sum(row["amount_cents"] for row in self.rows)
+
+
 class FakeClearinghouse:
     """The pipeline's half of the clearinghouse protocol, answered from fixtures.
 
@@ -341,6 +373,7 @@ class PipelineHarness:
     payers: InMemoryPayerRepository
     holds: InMemoryRemittanceHoldRepository
     listener: RecordingListener
+    ledger: RecordingLedger = field(default_factory=RecordingLedger)
     commits: list[str] = field(default_factory=list)
     account: SubmissionAccount = ACCOUNT
 
