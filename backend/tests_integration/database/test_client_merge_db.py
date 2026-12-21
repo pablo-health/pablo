@@ -535,7 +535,8 @@ def test_a_claim_going_out_closes_undo(engine: Engine, superuser: Engine, world:
 
 #: Two client-keyed tables a deployment might add, storing the client id as text.
 _TEXT_TABLES = {
-    "merge_text_move": "(id uuid PRIMARY KEY, client_ref varchar(36))",
+    "merge_text_move": "(id uuid PRIMARY KEY, client_ref varchar(36),"
+    " created_at timestamptz NOT NULL DEFAULT now())",
     "merge_text_slot": "(id uuid PRIMARY KEY, client_ref varchar(36), slot text NOT NULL,"
     " UNIQUE (client_ref, slot))",
 }
@@ -608,12 +609,26 @@ def test_text_keyed_columns_move_keep_one_per_key_and_come_back(
     only = row("merge_text_slot", newer, "b")
     before = _text_rows(superuser, world)
 
+    from app.patients.merge_preview import preview_merge
+
+    with _session_as(engine, world.schema, world.owner) as s:
+        counts = preview_merge(
+            s, caller_id=world.owner, first_id=older, second_id=newer, readable={older, newer}
+        )["counts"]
+        s.rollback()
+    assert (counts.get("merge_text_move"), counts.get("merge_text_slot")) == (1, 2)
+
     merge_id = _merge(engine, world, older, newer)
     after = _text_rows(superuser, world)
-    assert (moved, older) in after["merge_text_move"]
+    assert (moved, older) in [r[:2] for r in after["merge_text_move"]]
     assert {r[0]: r[1] for r in after["merge_text_slot"]} == {kept: older, only: older}
     assert lost not in {r[0] for r in after["merge_text_slot"]}
+    added = row("merge_text_move", older)
 
     undone = _undo_result(engine, world, merge_id)
     assert undone.skipped == {}
-    assert _text_rows(superuser, world) == before
+    assert undone.added_since == {"merge_text_move": 1}
+    final = _text_rows(superuser, world)
+    assert [r[:2] for r in final["merge_text_move"] if r[0] == added] == [(added, older)]
+    final["merge_text_move"] = [r for r in final["merge_text_move"] if r[0] != added]
+    assert final == before
