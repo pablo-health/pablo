@@ -292,8 +292,10 @@ class TestSeedIdempotency:
             ).scalar()
             return n_codes, n_defs
 
+        xmin_sql = text("SELECT xmin::text FROM platform.icd10_codes WHERE code = 'L60.0'")
         with engine.connect() as conn:
             before_codes, before_defs = _counts(conn)
+            before_xmin = conn.execute(xmin_sql).scalar()
 
         # env.py already seeded once during `command.upgrade(head)`. Seed again
         # and assert counts are unchanged (upsert, not insert).
@@ -308,12 +310,48 @@ class TestSeedIdempotency:
             present = conn.execute(
                 text(
                     "SELECT count(*) FROM platform.icd10_codes "
-                    "WHERE code IN ('F32.9', 'F41.1', 'Z63.0')"
+                    "WHERE code IN ('F32.9', 'F41.1', 'Z63.0', 'L60.0', 'M79.671')"
                 )
             ).scalar()
+            after_xmin = conn.execute(xmin_sql).scalar()
 
         assert after_codes == before_codes
         assert after_defs == before_defs
-        assert after_codes > 1000  # full bundled catalog, not just the baseline
+        assert after_codes == 98186  # the whole FY2026 release
         assert after_defs == len(BASELINE_DEFINITIONS)
-        assert present == 3
+        assert present == 5
+        # An unchanged row is not rewritten, so a redeploy leaves the table alone.
+        assert after_xmin == before_xmin
+
+    def test_seed_restores_a_changed_row(self, engine: Engine) -> None:
+        from app.diagnostics.seed import seed_diagnostic_reference_data
+        from sqlalchemy.orm import Session as OrmSession
+
+        # One column per code, so each term of the upsert's changed-row test is pinned.
+        with engine.begin() as conn:
+            for drift in (
+                "UPDATE platform.icd10_codes SET description = 'stale' WHERE code = 'L60.0'",
+                "UPDATE platform.icd10_codes SET billable = false WHERE code = 'M79.671'",
+                "UPDATE platform.icd10_codes SET category = 'stale' WHERE code = 'L60'",
+            ):
+                conn.execute(text(drift))
+        with OrmSession(bind=engine) as session:
+            seed_diagnostic_reference_data(session)
+            session.commit()
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT code, description, billable, category FROM platform.icd10_codes "
+                    "WHERE code IN ('L60', 'L60.0', 'M79.671') ORDER BY code"
+                )
+            ).all()
+        assert [tuple(r) for r in rows] == [
+            ("L60", "Nail disorders", False, "Nail disorders"),
+            ("L60.0", "Ingrowing nail", True, "Nail disorders"),
+            (
+                "M79.671",
+                "Pain in right foot",
+                True,
+                "Other and unspecified soft tissue disorders, not elsewhere classified",
+            ),
+        ]

@@ -154,6 +154,50 @@ test.describe.serial("filing a claim", () => {
     expect(paid.total_paid_cents).toBe(paid.total_charge_cents)
   })
 
+  // A diagnosis outside the mental-health chapter is saved through the editor
+  // and reaches the payer, so every code in the release is a code a visit can carry.
+  test("a visit coded outside mental health files with those codes", async ({
+    api,
+    signedInPage: page,
+  }) => {
+    await givePracticeReadyToBill(api)
+    const patient = await giveInsurablePatient(api, { rate_cents: RATE_CENTS })
+    await giveCoverage(api, patient.id)
+    // L60 is a category, so the scrub stops on it and offers the codes editor.
+    await giveVisitReadyToBill(api, patient.id, { ...ROUTINE_VISIT, diagnosis_codes: ["L60"] })
+
+    await page.goto("/dashboard/billing")
+    const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })
+    await row.getByTestId("file-claim").click()
+
+    const dialog = page.getByRole("dialog")
+    const file = page.getByTestId("review-and-file")
+    await expect(file).toBeDisabled()
+    const codes = dialog.getByTestId("visit-codes")
+    await codes.getByLabel("Diagnoses").fill("L60.0, M79.671")
+    await codes.getByRole("button", { name: "Save codes" }).click()
+
+    // Saving rebuilds the claim; the rebuilt one is clean, so the editor closes.
+    await expect(file).toBeEnabled()
+    await file.click()
+
+    // The pipeline sends on its own interval; the submission is picked out by
+    // its codes, since the case above sent one too.
+    const carries = (r: { json: unknown }) => JSON.stringify(r.json).includes('"L600"')
+    await expect
+      .poll(async () => (await clearinghouse.submissions()).filter(carries).length, {
+        timeout: 120_000,
+        intervals: [3_000],
+      })
+      .toBe(1)
+    const [submission] = (await clearinghouse.submissions()).filter(carries)
+    const sent = submission.json as {
+      encounter: { primaryDiagnosisCode: string; additionalDiagnosisCodes?: string[] }
+    }
+    expect(sent.encounter.primaryDiagnosisCode).toBe("L600")
+    expect(sent.encounter.additionalDiagnosisCodes).toEqual(["M79671"])
+  })
+
   // Last: the claim it queues is sent on the pipeline's own interval, and the
   // cases above count what reaches the clearinghouse.
   test("a visit with no service code is coded from the review, then files", async ({
