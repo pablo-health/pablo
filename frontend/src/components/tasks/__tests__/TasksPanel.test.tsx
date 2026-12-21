@@ -282,10 +282,21 @@ describe("TasksPanel", () => {
     expect(screen.queryByRole("button", { name: /mark done/i })).not.toBeInTheDocument()
   })
 
+  it("in read-only mode, the Tasks page header offers no add", () => {
+    readOnlyMode.readOnly = true
+    given([SOON_LICENCE, RENT])
+    renderPanel({ variant: "page" })
+
+    expect(screen.getByTestId("compliance-item-soon")).toHaveTextContent("NY LMHC renewal")
+    expect(screen.queryByRole("button", { name: /add a task/i })).not.toBeInTheDocument()
+  })
+
   it("in read-only mode, offers no first task", () => {
     readOnlyMode.readOnly = true
     given([])
     renderPanel()
+    expect(screen.getByText("No tasks yet.")).toBeInTheDocument()
+    expect(screen.queryByText(/add your license/i)).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /add a task/i })).not.toBeInTheDocument()
   })
 })

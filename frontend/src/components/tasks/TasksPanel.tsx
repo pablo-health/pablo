@@ -319,17 +319,21 @@ function EmptyState({ onStart }: { onStart: () => void }) {
         height={96}
         priority
       />
-      <p className="font-display text-lg text-neutral-900 mt-3">
-        Let&apos;s set up your reminders
-      </p>
-      <p className="text-sm text-neutral-600 mt-1 max-w-sm">
-        Add your license, insurance and attestations, or anything else with a
-        date. Pablo shows each one here as it comes due.
-      </p>
-      {!readOnly && (
-        <Button className="mt-4" onClick={onStart}>
-          Add a task
-        </Button>
+      {readOnly ? (
+        <p className="text-sm text-neutral-600 mt-3">No tasks yet.</p>
+      ) : (
+        <>
+          <p className="font-display text-lg text-neutral-900 mt-3">
+            Let&apos;s set up your reminders
+          </p>
+          <p className="text-sm text-neutral-600 mt-1 max-w-sm">
+            Add your license, insurance and attestations, or anything else with a
+            date. Pablo shows each one here as it comes due.
+          </p>
+          <Button className="mt-4" onClick={onStart}>
+            Add a task
+          </Button>
+        </>
       )}
     </div>
   )
