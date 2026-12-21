@@ -40,16 +40,6 @@ _KEY = "key-for-tests"
 
 
 @pytest.fixture(scope="module")
-def superuser() -> Iterator[Engine]:
-    url = os.environ.get("INTEGRATION_SUPERUSER_DATABASE_URL")
-    if not url:
-        pytest.skip("INTEGRATION_SUPERUSER_DATABASE_URL is not set")
-    eng = create_engine(url)
-    yield eng
-    eng.dispose()
-
-
-@pytest.fixture(scope="module")
 def tenant_schema(engine: Engine) -> Iterator[str]:
     from tests_integration.database.test_tenant_resolution_db import _seeded_practice
 
@@ -107,19 +97,25 @@ def _event_count(superuser: Engine) -> int:
 
 
 @pytest.fixture
-def job_engine(
-    monkeypatch: pytest.MonkeyPatch, superuser: Engine, tenant_schema: str
-) -> Iterator[Engine]:
-    """The sweep and its writes on the bypassing role; an empty ledger; no event recorded."""
+def job_engine(monkeypatch: pytest.MonkeyPatch, tenant_schema: str) -> Iterator[Engine]:
+    """The sweep and its writes on a role that bypasses row security, as the job runs.
+
+    Starts from an empty ledger and checks no processed event was recorded.
+    """
     from app.payments import reconcile, sweep
 
-    monkeypatch.setattr(sweep, "get_engine", lambda: superuser)
-    monkeypatch.setattr(reconcile, "get_engine", lambda: superuser)
-    with superuser.begin() as conn:
+    url = os.environ.get("INTEGRATION_SUPERUSER_DATABASE_URL")
+    if not url:
+        pytest.skip("INTEGRATION_SUPERUSER_DATABASE_URL is not set")
+    bypassing = create_engine(url)
+    monkeypatch.setattr(sweep, "get_engine", lambda: bypassing)
+    monkeypatch.setattr(reconcile, "get_engine", lambda: bypassing)
+    with bypassing.begin() as conn:
         conn.execute(text(f"DELETE FROM {tenant_schema}.patient_charges"))  # noqa: S608
-    events_before = _event_count(superuser)
-    yield superuser
-    assert _event_count(superuser) == events_before
+    events_before = _event_count(bypassing)
+    yield bypassing
+    assert _event_count(bypassing) == events_before
+    bypassing.dispose()
 
 
 def _seed_charge(
