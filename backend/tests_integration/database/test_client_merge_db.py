@@ -531,3 +531,89 @@ def test_a_claim_going_out_closes_undo(engine: Engine, superuser: Engine, world:
             {"m": merge_id},
         ).scalar_one()
     assert reason == "claim_submitted"
+
+
+#: Two client-keyed tables a deployment might add, storing the client id as text.
+_TEXT_TABLES = {
+    "merge_text_move": "(id uuid PRIMARY KEY, client_ref varchar(36))",
+    "merge_text_slot": "(id uuid PRIMARY KEY, client_ref varchar(36), slot text NOT NULL,"
+    " UNIQUE (client_ref, slot))",
+}
+
+
+@pytest.fixture
+def text_tables(engine: Engine, world: World, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The two tables, registered as text, under the move arm and nothing else."""
+    from app.db.rls_inference.client_merge import move_arm_statements
+    from app.patients import merge_registry
+    from app.patients.merge_registry import MergeRule, move_arms, register_client_merge_table
+
+    monkeypatch.setattr(merge_registry, "_REGISTRY", dict(merge_registry._REGISTRY))
+    register_client_merge_table("merge_text_move", "client_ref", text_id=True)
+    register_client_merge_table(
+        "merge_text_slot", "client_ref", MergeRule.KEEP_ONE, key="slot", text_id=True
+    )
+    schema = f'"{world.schema}"'
+    with engine.begin() as conn:
+        for table, columns in _TEXT_TABLES.items():
+            conn.execute(text(f"CREATE TABLE {schema}.{table} {columns}"))
+            conn.execute(text(f"ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY"))
+            conn.execute(text(f"ALTER TABLE {schema}.{table} FORCE ROW LEVEL SECURITY"))
+            for statement in move_arm_statements(
+                world.schema, table, move_arms()[table], frozenset({"client_merges"})
+            ):
+                conn.execute(text(statement))
+    yield
+    with engine.begin() as conn:
+        conn.execute(text(f"DROP TABLE {schema}.merge_text_move, {schema}.merge_text_slot"))
+
+
+def _text_rows(superuser: Engine, world: World) -> dict[str, list[tuple[str, ...]]]:
+    with superuser.connect() as conn:
+        return {
+            table: sorted(
+                tuple(str(v) for v in row)
+                for row in conn.execute(text(f'SELECT * FROM "{world.schema}".{table}'))  # noqa: S608
+            )
+            for table in _TEXT_TABLES
+        }
+
+
+@pytest.mark.usefixtures("text_tables")
+def test_text_keyed_columns_move_keep_one_per_key_and_come_back(
+    engine: Engine, superuser: Engine, world: World
+) -> None:
+    # A fresh pair: earlier tests leave X and Y merged with undo closed.
+    pair = []
+    for clinician, created in ((world.a, datetime(2024, 1, 1, tzinfo=UTC)), (world.b, None)):
+        with _session_as(engine, world.schema, clinician) as s:
+            pair.append(seed_patient_row(s, clinician))
+            s.commit()
+        if created:
+            _su(superuser, world, "UPDATE {s}.patients SET created_at = :c"
+                " WHERE id = CAST(:p AS uuid)", c=created, p=pair[-1])  # fmt: skip
+    older, newer = pair
+
+    def row(table: str, client: str, slot: str | None = None) -> str:
+        row_id = str(uuid.uuid4())
+        _su(superuser, world, f"INSERT INTO {{s}}.{table} (id, client_ref"  # noqa: S608
+            f"{', slot' if slot else ''}) VALUES (:i, :c{', :slot' if slot else ''})",
+            i=row_id, c=client, slot=slot)  # fmt: skip
+        return row_id
+
+    row("merge_text_move", older)
+    moved = row("merge_text_move", newer)
+    kept = row("merge_text_slot", older, "a")
+    lost = row("merge_text_slot", newer, "a")
+    only = row("merge_text_slot", newer, "b")
+    before = _text_rows(superuser, world)
+
+    merge_id = _merge(engine, world, older, newer)
+    after = _text_rows(superuser, world)
+    assert (moved, older) in after["merge_text_move"]
+    assert {r[0]: r[1] for r in after["merge_text_slot"]} == {kept: older, only: older}
+    assert lost not in {r[0] for r in after["merge_text_slot"]}
+
+    undone = _undo_result(engine, world, merge_id)
+    assert undone.skipped == {}
+    assert _text_rows(superuser, world) == before

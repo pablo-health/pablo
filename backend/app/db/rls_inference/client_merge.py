@@ -26,6 +26,8 @@ class MoveArm(NamedTuple):
 
     columns: frozenset[str]
     commands: frozenset[str] = frozenset()
+    #: Client columns stored as text: the merge's ids are cast to meet them.
+    text_columns: frozenset[str] = frozenset()
 
 
 #: Every policy name this module creates, so a table that leaves the registry sheds them.
@@ -207,11 +209,14 @@ def move_arm_statements(
         f"SELECT 1 FROM {schema_name}.{MERGES} m "  # noqa: S608
         f"WHERE m.id::text = current_setting('app.client_merge_id', true) AND m.moving"
     )
-    reach = " OR ".join(f"{qualified}.{c} IN (m.survivor_id, m.merged_id)" for c in cols)
-    stays = " AND ".join(
-        f"({qualified}.{c} IS NULL OR {qualified}.{c} IN (m.survivor_id, m.merged_id))"
+    ids = {
+        c: "(m.survivor_id::text, m.merged_id::text)"
+        if c in arm.text_columns
+        else "(m.survivor_id, m.merged_id)"
         for c in cols
-    )
+    }
+    reach = " OR ".join(f"{qualified}.{c} IN {ids[c]}" for c in cols)
+    stays = " AND ".join(f"({qualified}.{c} IS NULL OR {qualified}.{c} IN {ids[c]})" for c in cols)
     using = f"{_ARMED} AND EXISTS ({merge} AND ({reach}))"
     check = f"{_ARMED} AND EXISTS ({merge} AND {stays})"
     names = MOVE_ARM_POLICIES

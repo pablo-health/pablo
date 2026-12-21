@@ -22,6 +22,8 @@ from ..repositories.postgres.patient_clinicians import as_clinician
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from .merge_registry import ClientColumn
+
 
 def jsonb(value: Any) -> str:
     """A Python value as a JSON string a ``CAST(:x AS jsonb)`` accepts."""
@@ -107,16 +109,16 @@ class Ledger:
 
     def move(
         self,
-        table: str,
-        column: str,
+        entry: ClientColumn,
         *,
         away: str,
         survivor: str,
         as_user: str | None = None,
     ) -> int:
+        table, column = entry.table, entry.column
         changes = self.run(
-            f"UPDATE {table} AS t SET {column} = CAST(:s AS uuid)"  # noqa: S608
-            f" WHERE t.{column} = CAST(:a AS uuid)"
+            f"UPDATE {table} AS t SET {column} = {entry.client_id('s')}"  # noqa: S608
+            f" WHERE t.{column} = {entry.client_id('a')}"
             f" RETURNING jsonb_build_object('pk', {self.pk_json(table)})",
             {"s": survivor, "a": away},
             as_user=as_user,

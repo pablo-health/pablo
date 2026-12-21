@@ -48,6 +48,14 @@ class ClientColumn(NamedTuple):
     table: str
     column: str
     rule: MergeRule = MergeRule.MOVE
+    #: KEEP_ONE: the column naming what a client has one row of (a group session's attendance).
+    key: str | None = None
+    #: The column holds the client id as text, not uuid.
+    text_id: bool = False
+
+    def client_id(self, param: str) -> str:
+        """The client id bound to *param*, in this column's type: the column is never cast."""
+        return f"CAST(:{param} AS {'text' if self.text_id else 'uuid'})"
 
 
 _RULES: dict[str, MergeRule] = {
@@ -124,8 +132,12 @@ _PATIENT_ID_TABLES: tuple[str, ...] = (
     "waitlist_entries",
 )
 
+_KEYS: dict[str, str] = {"group_attendance": "group_session_id"}
+
 _REGISTRY: dict[tuple[str, str], ClientColumn] = {
-    (table, "patient_id"): ClientColumn(table, "patient_id", _RULES.get(table, MergeRule.MOVE))
+    (table, "patient_id"): ClientColumn(
+        table, "patient_id", _RULES.get(table, MergeRule.MOVE), _KEYS.get(table)
+    )
     for table in _PATIENT_ID_TABLES
 }
 _REGISTRY["patient_documents", "uploaded_by_patient_id"] = ClientColumn(
@@ -145,14 +157,30 @@ STAYS: dict[tuple[str, str], str] = {
 _DELETES = {MergeRule.CHART_HISTORY, MergeRule.KEEP_ONE}
 
 
-def register_client_merge_table(table: str, column: str, rule: MergeRule = MergeRule.MOVE) -> None:
-    """Have a merge move *table*'s rows by *column*. Call at startup, before the RLS reconcile."""
-    _REGISTRY[table, column] = ClientColumn(table, column, rule)
+def register_client_merge_table(
+    table: str,
+    column: str,
+    rule: MergeRule = MergeRule.MOVE,
+    *,
+    key: str | None = None,
+    text_id: bool = False,
+) -> None:
+    """Have a merge move *table*'s rows by *column*. Call at startup, before the RLS reconcile.
+
+    *text_id* says the column stores the client id as text; *key* gives KEEP_ONE
+    one row per client and key instead of one per client.
+    """
+    _REGISTRY[table, column] = ClientColumn(table, column, rule, key, text_id)
 
 
 def client_columns() -> list[ClientColumn]:
     """Every registered client column, in a stable order."""
     return sorted(_REGISTRY.values())
+
+
+def client_column(table: str, column: str) -> ClientColumn:
+    """The registration of *table*.*column*; a uuid column if it is no longer registered."""
+    return _REGISTRY.get((table, column), ClientColumn(table, column))
 
 
 def move_arms() -> dict[str, MoveArm]:
@@ -164,16 +192,23 @@ def move_arms() -> dict[str, MoveArm]:
     practice directory role reads, which has no grant on ``client_merges``.
     """
     columns: dict[str, set[str]] = {}
+    text_columns: dict[str, set[str]] = {}
     commands: dict[str, set[str]] = {}
     for entry in _REGISTRY.values():
         if entry.rule is MergeRule.GRANT or entry.table in DIRECTORY_READ_TABLES:
             continue
         columns.setdefault(entry.table, set()).add(entry.column)
+        if entry.text_id:
+            text_columns.setdefault(entry.table, set()).add(entry.column)
         if entry.rule in _DELETES:
             commands.setdefault(entry.table, set()).update({"delete", "insert"})
     # A chart-history field that loses is kept as a revision row, which undo deletes.
     commands.setdefault("patient_chart_history_revisions", set()).update({"delete", "insert"})
     return {
-        table: MoveArm(frozenset(cols), frozenset(commands.get(table, ())))
+        table: MoveArm(
+            frozenset(cols),
+            frozenset(commands.get(table, ())),
+            frozenset(text_columns.get(table, ())),
+        )
         for table, cols in columns.items()
     }
