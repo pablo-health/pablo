@@ -9,7 +9,8 @@ test makes its own pair of A's and B's clients, so nothing carries over.
 What each test would catch: a role that may merge refused, or one that may not
 let through; an undo open to anyone but the owner; a merge without the typed
 last name; a pending record merged; a merged-away chart that 200s, restores, or
-shows in the archived list; and a name in the audit rows.
+shows in the archived list; a chart's merges listed, or its read audited, for a
+client outside the practice; and a name in the audit rows.
 """
 
 from __future__ import annotations
@@ -22,11 +23,13 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import text
 
+from tests_integration.api.conftest import acting_as
 from tests_integration.api.test_coverage import _scoped
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy.engine import Engine
 
@@ -47,10 +50,22 @@ _CLINICIANS = {
     _C: ("merge-c@example.com", "Casey Cho"),
     _OUT: ("merge-out@example.com", "Ola Outlander"),
 }
+#: The owner of another practice, who holds MERGE there and nothing here.
+_RIVAL = str(uuid.uuid4())
+_RIVALS = {_RIVAL: ("merge-rival@example.com", "Riley Rival")}
 
 
 @pytest.fixture(scope="module")
 def tenant_schema(engine: Engine) -> Iterator[str]:
+    yield from _practice(engine, _OWNER, _CLINICIANS)
+
+
+@pytest.fixture(scope="module")
+def rival_schema(engine: Engine) -> Iterator[str]:
+    yield from _practice(engine, _RIVAL, _RIVALS)
+
+
+def _practice(engine: Engine, owner: str, clinicians: dict[str, tuple[str, str]]) -> Iterator[str]:
     from app.db.platform_models import EmailTenantMappingRow, PlatformUserRow, PracticeRow
     from app.db.provisioning import create_practice_schema
     from sqlalchemy.orm import Session as OrmSession
@@ -65,12 +80,12 @@ def tenant_schema(engine: Engine) -> Iterator[str]:
                 id=practice_id,
                 name="Merges",
                 schema_name=schema,
-                owner_email=_CLINICIANS[_OWNER][0],
-                owner_user_id=_OWNER,
+                owner_email=clinicians[owner][0],
+                owner_user_id=owner,
                 created_at=now,
             )
         )
-        for user_id, (email, name) in _CLINICIANS.items():
+        for user_id, (email, name) in clinicians.items():
             session.add(PlatformUserRow(id=user_id, email=email, name=name, created_at=now))
             session.add(
                 EmailTenantMappingRow(
@@ -78,18 +93,19 @@ def tenant_schema(engine: Engine) -> Iterator[str]:
                 )
             )
         session.commit()
-    with engine.begin() as conn:
-        _scoped(conn, schema, _OWNER)
-        conn.execute(
-            text(
-                "INSERT INTO practice_admins (user_id, granted_by, granted_at)"
-                " VALUES (CAST(:u AS uuid), CAST(:o AS uuid), now())"
-            ),
-            {"u": _ADMIN, "o": _OWNER},
-        )
+    if _ADMIN in clinicians:
+        with engine.begin() as conn:
+            _scoped(conn, schema, owner)
+            conn.execute(
+                text(
+                    "INSERT INTO practice_admins (user_id, granted_by, granted_at)"
+                    " VALUES (CAST(:u AS uuid), CAST(:o AS uuid), now())"
+                ),
+                {"u": _ADMIN, "o": owner},
+            )
     yield schema
     with OrmSession(engine) as session:
-        for user_id, (email, _name) in _CLINICIANS.items():
+        for user_id, (email, _name) in clinicians.items():
             session.query(EmailTenantMappingRow).filter_by(email=email).delete()
             session.query(PlatformUserRow).filter_by(id=user_id).delete()
         session.query(PracticeRow).filter_by(id=practice_id).delete()
@@ -401,9 +417,51 @@ def test_undo_until_is_null_once_the_window_has_passed(
     assert closed["undo_until"] is None
 
 
-def _audit(engine: Engine, schema: str, action: str, pid: str) -> list[dict]:
+def test_merges_of_a_client_outside_the_practice_is_404_and_not_audited(
+    api: TestClient,
+    acting: dict[str, str],
+    engine: Engine,
+    tenant_schema: str,
+    rival_schema: str,
+    pair: tuple[str, str],
+    fastapi_app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    x, y = pair
+    acting["id"] = _OWNER
+    status, body = _merge(api, x, y)
+    assert status == 200, body
+    made_up = str(uuid.uuid4())
+    # The owner treats neither client and still sees the merge; a made-up id is a 404.
+    assert [m["merge_id"] for m in api.get(f"/api/patients/{x}/merges").json()] == [
+        body["merge_id"]
+    ]
+    missing = api.get(f"/api/patients/{made_up}/merges")
+    assert missing.status_code == 404, missing.text
+
+    rival = acting_as(fastapi_app, monkeypatch, rival_schema, _RIVALS, _RIVAL)
+    next(rival)
+    try:
+        for pid in (x, y, made_up):
+            foreign = api.get(f"/api/patients/{pid}/merges")
+            assert foreign.status_code == 404, foreign.text
+            assert foreign.json()["error"]["details"] == {"patient_id": pid}
+        merge_id = body["merge_id"]
+        assert api.get(f"/api/patient-merges/{merge_id}/undo-preview").status_code == 404
+        assert api.post(f"/api/patient-merges/{merge_id}/undo").status_code == 404
+    finally:
+        rival.close()
+
+    for pid in (x, y, made_up):
+        assert _audit(engine, rival_schema, "patient_viewed", pid, as_user=_RIVAL) == []
+    assert _audit(engine, tenant_schema, "patient_viewed", made_up) == []
+
+
+def _audit(
+    engine: Engine, schema: str, action: str, pid: str, *, as_user: str = _OWNER
+) -> list[dict]:
     with engine.begin() as conn:
-        _scoped(conn, schema, _OWNER)
+        _scoped(conn, schema, as_user)
         rows = conn.execute(
             text(
                 "SELECT user_id, changes FROM audit_logs"
