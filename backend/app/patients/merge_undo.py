@@ -33,7 +33,7 @@ from .merge import (
     write_patient,
 )
 from .merge_ledger import Ledger, carrier, clinician_grants, jsonb
-from .merge_registry import client_columns
+from .merge_registry import client_column, client_columns
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -127,7 +127,13 @@ def refuse_undo(session: Session, merge: dict[str, Any], *, now: datetime) -> No
 def added_since(session: Session, merge: dict[str, Any]) -> dict[str, int]:
     """Rows on the survivor created after the merge, by table. Run under the move arm."""
     found: dict[str, int] = {}
-    tables = {e.table for e in client_columns()} - DIRECTORY_READ_TABLES - {"patient_clinicians"}
+    skip = DIRECTORY_READ_TABLES | {"patient_clinicians"}
+    columns: dict[str, list[str]] = {}
+    for e in client_columns():
+        if e.table not in skip:
+            survivor = "m.survivor_id::text" if e.text_id else "m.survivor_id"
+            columns.setdefault(e.table, []).append(f"t.{e.column} = {survivor}")
+    tables = set(columns)
     has_created = set(
         session.execute(
             text(
@@ -141,7 +147,7 @@ def added_since(session: Session, merge: dict[str, Any]) -> dict[str, int]:
         count = session.execute(
             text(
                 f"SELECT count(*) FROM {table} t, client_merges m WHERE m.id = CAST(:m AS uuid)"  # noqa: S608
-                " AND t.patient_id = m.survivor_id AND t.created_at > m.merged_at"
+                f" AND ({' OR '.join(columns[table])}) AND t.created_at > m.merged_at"
             ),
             {"m": str(merge["id"])},
         ).scalar_one()
@@ -275,9 +281,10 @@ class _Replay:
         params: dict[str, Any] = {"pk": [pk]}
         match = self.ledger.pk_match(table)
         if kind == "moved":
+            entry = client_column(table, column)
             sql = (
-                f"UPDATE {table} AS t SET {column} = CAST(:a AS uuid) WHERE {match}"  # noqa: S608
-                f" AND t.{column} = CAST(:s AS uuid) RETURNING to_jsonb(true)"
+                f"UPDATE {table} AS t SET {column} = {entry.client_id('a')} WHERE {match}"  # noqa: S608
+                f" AND t.{column} = {entry.client_id('s')} RETURNING to_jsonb(true)"
             )
             params |= {"s": self.ids[0], "a": self.ids[1]}
         elif kind == "updated":
