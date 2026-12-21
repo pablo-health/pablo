@@ -187,7 +187,7 @@ UserDep = Annotated[User, Depends(get_current_user)]
 # As in the compliance router: the template catalog stays open, and tasks and
 # their documents are practice records that read-only access reads but not writes.
 SubscriptionExemptDep = Annotated[None, Depends(subscription_exempt)]
-SubscriptionGateDep = Annotated[User, Depends(require_active_subscription)]
+GATED = [Depends(require_active_subscription)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 StorageDep = Annotated[ComplianceStorageBackend, Depends(get_compliance_documents_storage)]
 PatientsDep = Annotated[PatientRepository, Depends(get_patient_repository)]
@@ -206,14 +206,13 @@ def list_task_templates(
     ]
 
 
-@router.get("", response_model=list[TaskResponse])
+@router.get("", response_model=list[TaskResponse], dependencies=GATED)
 def list_tasks(
     request: Request,
     user: UserDep,
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _gate: SubscriptionGateDep,
     category: Annotated[TaskCategory | None, Query()] = None,
     parent_task_id: Annotated[str | None, Query()] = None,
     goal_key: Annotated[str | None, Query()] = None,
@@ -241,7 +240,7 @@ def list_tasks(
     return [_to_response(t, clients) for t in tasks]
 
 
-@router.get("/{task_id}", response_model=TaskResponse)
+@router.get("/{task_id}", response_model=TaskResponse, dependencies=GATED)
 def get_task(
     task_id: str,
     request: Request,
@@ -249,7 +248,6 @@ def get_task(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _gate: SubscriptionGateDep,
 ) -> TaskResponse:
     task = repo.get(task_id, user.id)
     if task is None:
@@ -259,7 +257,7 @@ def get_task(
     return _to_response(task, clients)
 
 
-@router.post("", response_model=TaskResponse, status_code=201)
+@router.post("", response_model=TaskResponse, status_code=201, dependencies=GATED)
 def create_task(
     payload: TaskPayload,
     request: Request,
@@ -267,7 +265,6 @@ def create_task(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _gate: SubscriptionGateDep,
 ) -> TaskResponse:
     item_type = _item_type_for(payload, user)
     task_service.validate_parent(repo, user.id, None, payload.parent_task_id)
@@ -296,7 +293,7 @@ def create_task(
     return _to_response(created, clients)
 
 
-@router.put("/{task_id}", response_model=TaskResponse)
+@router.put("/{task_id}", response_model=TaskResponse, dependencies=GATED)
 def update_task(
     task_id: str,
     payload: TaskPayload,
@@ -305,7 +302,6 @@ def update_task(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _gate: SubscriptionGateDep,
 ) -> TaskResponse:
     """Replace a task's editable fields. Where it came from (``source``) is kept."""
     existing = repo.get(task_id, user.id)
@@ -328,7 +324,7 @@ def update_task(
     return _to_response(updated, clients)
 
 
-@router.post("/{task_id}/complete", response_model=TaskResponse)
+@router.post("/{task_id}/complete", response_model=TaskResponse, dependencies=GATED)
 def complete_task(
     task_id: str,
     request: Request,
@@ -336,7 +332,6 @@ def complete_task(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _gate: SubscriptionGateDep,
 ) -> TaskResponse:
     """Mark a task done. A dated repeating task files its next occurrence."""
     existing = repo.get(task_id, user.id)
@@ -348,8 +343,8 @@ def complete_task(
     return _to_response(done, clients)
 
 
-@router.delete("/{task_id}", status_code=204)
-def delete_task(task_id: str, user: UserDep, repo: RepoDep, _gate: SubscriptionGateDep) -> None:
+@router.delete("/{task_id}", status_code=204, dependencies=GATED)
+def delete_task(task_id: str, user: UserDep, repo: RepoDep) -> None:
     """Delete a task, and with it any steps it has."""
     if not repo.delete(task_id, user.id):
         raise NotFoundError(_NOT_FOUND)
@@ -360,7 +355,12 @@ def delete_task(task_id: str, user: UserDep, repo: RepoDep, _gate: SubscriptionG
 # ---------------------------------------------------------------------------
 
 
-@router.post("/{task_id}/documents", response_model=ComplianceDocumentResponse, status_code=201)
+@router.post(
+    "/{task_id}/documents",
+    response_model=ComplianceDocumentResponse,
+    status_code=201,
+    dependencies=GATED,
+)
 async def upload_task_document(
     task_id: str,
     file: UploadFile,
@@ -370,7 +370,6 @@ async def upload_task_document(
     doc_repo: DocRepoDep,
     storage: StorageDep,
     settings: SettingsDep,
-    _gate: SubscriptionGateDep,
     description: Annotated[str | None, Form()] = None,
 ) -> ComplianceDocumentResponse:
     """Attach an evidence document (PDF, PNG or JPEG) to one of the caller's tasks."""
@@ -389,13 +388,14 @@ async def upload_task_document(
     return doc_to_response(doc)
 
 
-@router.get("/{task_id}/documents", response_model=list[ComplianceDocumentResponse])
+@router.get(
+    "/{task_id}/documents", response_model=list[ComplianceDocumentResponse], dependencies=GATED
+)
 def list_task_documents(
     task_id: str,
     user: UserDep,
     repo: RepoDep,
     doc_repo: DocRepoDep,
-    _gate: SubscriptionGateDep,
 ) -> list[ComplianceDocumentResponse]:
     """Evidence documents on the caller's task, newest first."""
     docs = task_service.list_documents(
@@ -404,14 +404,13 @@ def list_task_documents(
     return [doc_to_response(d) for d in docs]
 
 
-@router.get("/documents/{document_id}/file")
+@router.get("/documents/{document_id}/file", dependencies=GATED)
 def download_task_document(
     document_id: str,
     user: UserDep,
     doc_repo: DocRepoDep,
     storage: StorageDep,
     repo: RepoDep,
-    _gate: SubscriptionGateDep,
 ) -> StreamingResponse:
     """Stream an evidence document's bytes, as an attachment, to the task's owner."""
     doc, stream = task_service.open_document(
@@ -420,14 +419,13 @@ def download_task_document(
     return attachment_response(doc, stream)
 
 
-@router.delete("/documents/{document_id}", status_code=204)
+@router.delete("/documents/{document_id}", status_code=204, dependencies=GATED)
 def delete_task_document(
     document_id: str,
     user: UserDep,
     doc_repo: DocRepoDep,
     storage: StorageDep,
     repo: RepoDep,
-    _gate: SubscriptionGateDep,
 ) -> None:
     """Delete an evidence document: the stored object best-effort, the row always."""
     task_service.delete_document(
