@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from ..api_errors import NotFoundError
 from ..auth.route_access import subscription_exempt
-from ..auth.service import get_current_user, get_tenant_context
+from ..auth.service import get_current_user, get_tenant_context, require_active_subscription
 from ..compliance import ComplianceTemplate, list_templates_for_edition
 from ..models import User
 from ..repositories import get_compliance_document_repository, get_compliance_item_repository
@@ -162,7 +162,11 @@ DocRepoDep = Annotated[
     PostgresComplianceDocumentRepository, Depends(get_compliance_document_repository)
 ]
 UserDep = Annotated[User, Depends(get_current_user)]
+# The template catalog holds no practice data, so it stays open in every access
+# level. The items and their documents are practice records: read-only access
+# keeps reading them and stops recording new ones.
 SubscriptionExemptDep = Annotated[None, Depends(subscription_exempt)]
+SubscriptionGateDep = Annotated[User, Depends(require_active_subscription)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 StorageDep = Annotated[ComplianceStorageBackend, Depends(get_compliance_documents_storage)]
 
@@ -189,7 +193,7 @@ def list_compliance_templates(
 
 @router.get("", response_model=list[ComplianceItemResponse])
 def list_compliance_items(
-    user: UserDep, repo: RepoDep, _exempt: SubscriptionExemptDep
+    user: UserDep, repo: RepoDep, _gate: SubscriptionGateDep
 ) -> list[ComplianceItemResponse]:
     """List the caller's compliance tasks, oldest first."""
     return [_to_response(i) for i in repo.list_by_user(user.id)]
@@ -197,7 +201,7 @@ def list_compliance_items(
 
 @router.post("", response_model=ComplianceItemResponse, status_code=201)
 def create_compliance_item(
-    payload: ComplianceItemPayload, user: UserDep, repo: RepoDep, _exempt: SubscriptionExemptDep
+    payload: ComplianceItemPayload, user: UserDep, repo: RepoDep, _gate: SubscriptionGateDep
 ) -> ComplianceItemResponse:
     """Create a compliance task for the caller."""
     task_service.validate_compliance_type(payload.item_type, user)
@@ -224,7 +228,7 @@ def update_compliance_item(
     payload: ComplianceItemPayload,
     user: UserDep,
     repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> ComplianceItemResponse:
     """Replace a task's compliance fields; what this shape doesn't carry is kept."""
     task_service.validate_compliance_type(payload.item_type, user)
@@ -241,7 +245,7 @@ def update_compliance_item(
 
 @router.post("/{item_id}/complete", response_model=ComplianceItemResponse)
 def complete_compliance_item(
-    item_id: str, user: UserDep, repo: RepoDep, _exempt: SubscriptionExemptDep
+    item_id: str, user: UserDep, repo: RepoDep, _gate: SubscriptionGateDep
 ) -> ComplianceItemResponse:
     """Mark a task done (attestation filed, training renewed)."""
     existing = repo.get(item_id, user.id)
@@ -252,7 +256,7 @@ def complete_compliance_item(
 
 @router.delete("/{item_id}", status_code=204)
 def delete_compliance_item(
-    item_id: str, user: UserDep, repo: RepoDep, _exempt: SubscriptionExemptDep
+    item_id: str, user: UserDep, repo: RepoDep, _gate: SubscriptionGateDep
 ) -> None:
     if not repo.delete(item_id, user.id):
         raise NotFoundError(_NOT_FOUND)
@@ -273,7 +277,7 @@ async def upload_compliance_document(
     doc_repo: DocRepoDep,
     storage: StorageDep,
     settings: SettingsDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
     description: Annotated[str | None, Form()] = None,
 ) -> ComplianceDocumentResponse:
     """Attach an evidence document to one of the caller's tasks.
@@ -303,7 +307,7 @@ def list_compliance_documents(
     user: UserDep,
     repo: RepoDep,
     doc_repo: DocRepoDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> list[ComplianceDocumentResponse]:
     """List evidence documents attached to the caller's task, newest first."""
     docs = task_service.list_documents(
@@ -319,7 +323,7 @@ def download_compliance_document(
     doc_repo: DocRepoDep,
     storage: StorageDep,
     repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> StreamingResponse:
     """Stream an evidence document's bytes, as an attachment, to the task's owner."""
     doc, stream = task_service.open_document(
@@ -341,7 +345,7 @@ def delete_compliance_document(
     doc_repo: DocRepoDep,
     storage: StorageDep,
     repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> None:
     """Delete an evidence document: the stored object best-effort, the row always."""
     task_service.delete_document(

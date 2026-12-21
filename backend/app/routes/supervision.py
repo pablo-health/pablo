@@ -23,8 +23,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ..api_errors import NotFoundError
-from ..auth.route_access import subscription_exempt
-from ..auth.service import get_current_user, get_tenant_context
+from ..auth.service import get_current_user, get_tenant_context, require_active_subscription
 from ..models import User
 from ..repositories import get_supervision_repository
 from ..repositories.postgres.supervision import (
@@ -37,16 +36,16 @@ from ..utcnow import utc_now
 # The ``supervision_*`` tables live in the tenant schema with RLS keyed on
 # ``app.current_user_id``. Declaring ``get_tenant_context`` as a router-level
 # dependency ensures the GUC is armed before any handler touches the repo,
-# matching the pattern used by compliance.py.
+# matching the pattern used by compliance.py. Relationships and hours are
+# practice records, so read-only access keeps reading them and stops new writes.
 router = APIRouter(
     prefix="/api/supervision",
     tags=["supervision"],
-    dependencies=[Depends(get_tenant_context)],
+    dependencies=[Depends(get_tenant_context), Depends(require_active_subscription)],
 )
 
 RepoDep = Annotated[PostgresSupervisionRepository, Depends(get_supervision_repository)]
 UserDep = Annotated[User, Depends(get_current_user)]
-SubscriptionExemptDep = Annotated[None, Depends(subscription_exempt)]
 
 
 # ---------------------------------------------------------------------------
@@ -179,9 +178,7 @@ def _hours_to_response(entry: SupervisionHours) -> SupervisionHoursResponse:
 
 @router.get("", response_model=list[SupervisionRelationshipResponse])
 def list_supervision_relationships(
-    user: UserDep,
-    repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    user: UserDep, repo: RepoDep
 ) -> list[SupervisionRelationshipResponse]:
     """List the caller's supervision relationships, oldest first."""
     return [_relationship_to_response(r) for r in repo.list_by_user(user.id)]
@@ -189,10 +186,7 @@ def list_supervision_relationships(
 
 @router.post("", response_model=SupervisionRelationshipResponse, status_code=201)
 def create_supervision_relationship(
-    payload: SupervisionRelationshipPayload,
-    user: UserDep,
-    repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    payload: SupervisionRelationshipPayload, user: UserDep, repo: RepoDep
 ) -> SupervisionRelationshipResponse:
     """Create a supervision relationship.
 
@@ -235,11 +229,7 @@ def create_supervision_relationship(
 
 @router.put("/{relationship_id}", response_model=SupervisionRelationshipResponse)
 def update_supervision_relationship(
-    relationship_id: str,
-    payload: SupervisionRelationshipPayload,
-    user: UserDep,
-    repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    relationship_id: str, payload: SupervisionRelationshipPayload, user: UserDep, repo: RepoDep
 ) -> SupervisionRelationshipResponse:
     """Update an existing supervision relationship (full replace of editable fields)."""
     existing = repo.get(relationship_id, user.id)
@@ -264,12 +254,7 @@ def update_supervision_relationship(
 
 
 @router.delete("/{relationship_id}", status_code=204)
-def delete_supervision_relationship(
-    relationship_id: str,
-    user: UserDep,
-    repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
-) -> None:
+def delete_supervision_relationship(relationship_id: str, user: UserDep, repo: RepoDep) -> None:
     """Delete a supervision relationship and all its linked hour entries."""
     if not repo.delete(relationship_id, user.id):
         raise NotFoundError("Supervision relationship not found")
@@ -281,12 +266,7 @@ def delete_supervision_relationship(
 
 
 @router.get("/{relationship_id}/hours", response_model=AccrualResponse)
-def list_supervision_hours(
-    relationship_id: str,
-    user: UserDep,
-    repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
-) -> AccrualResponse:
+def list_supervision_hours(relationship_id: str, user: UserDep, repo: RepoDep) -> AccrualResponse:
     """List accrued-hour entries for a relationship and return the running total.
 
     Returns 404 when the relationship does not exist or belongs to another user.
@@ -311,11 +291,7 @@ def list_supervision_hours(
 
 @router.post("/{relationship_id}/hours", response_model=SupervisionHoursResponse, status_code=201)
 def add_supervision_hours(
-    relationship_id: str,
-    payload: SupervisionHoursPayload,
-    user: UserDep,
-    repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    relationship_id: str, payload: SupervisionHoursPayload, user: UserDep, repo: RepoDep
 ) -> SupervisionHoursResponse:
     """Log an accrued-hours entry against a supervision relationship.
 

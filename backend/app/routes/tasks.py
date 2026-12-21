@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from ..api_errors import NotFoundError
 from ..auth.route_access import subscription_exempt
-from ..auth.service import get_current_user, get_tenant_context
+from ..auth.service import get_current_user, get_tenant_context, require_active_subscription
 from ..compliance import list_templates_for_edition
 from ..models import AuditAction, Patient, User
 from ..models.audit import ResourceType
@@ -183,7 +183,10 @@ DocRepoDep = Annotated[
     PostgresComplianceDocumentRepository, Depends(get_compliance_document_repository)
 ]
 UserDep = Annotated[User, Depends(get_current_user)]
+# As in the compliance router: the template catalog stays open, and tasks and
+# their documents are practice records that read-only access reads but not writes.
 SubscriptionExemptDep = Annotated[None, Depends(subscription_exempt)]
+SubscriptionGateDep = Annotated[User, Depends(require_active_subscription)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 StorageDep = Annotated[ComplianceStorageBackend, Depends(get_compliance_documents_storage)]
 PatientsDep = Annotated[PatientRepository, Depends(get_patient_repository)]
@@ -209,7 +212,7 @@ def list_tasks(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
     category: Annotated[TaskCategory | None, Query()] = None,
     parent_task_id: Annotated[str | None, Query()] = None,
     goal_key: Annotated[str | None, Query()] = None,
@@ -245,7 +248,7 @@ def get_task(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> TaskResponse:
     task = repo.get(task_id, user.id)
     if task is None:
@@ -263,7 +266,7 @@ def create_task(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> TaskResponse:
     item_type = _item_type_for(payload, user)
     task_service.validate_parent(repo, user.id, None, payload.parent_task_id)
@@ -301,7 +304,7 @@ def update_task(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> TaskResponse:
     """Replace a task's editable fields. Where it came from (``source``) is kept."""
     existing = repo.get(task_id, user.id)
@@ -332,7 +335,7 @@ def complete_task(
     repo: RepoDep,
     patients: PatientsDep,
     audit: Annotated[AuditService, Depends(get_audit_service)],
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> TaskResponse:
     """Mark a task done. A dated repeating task files its next occurrence."""
     existing = repo.get(task_id, user.id)
@@ -345,7 +348,7 @@ def complete_task(
 
 
 @router.delete("/{task_id}", status_code=204)
-def delete_task(task_id: str, user: UserDep, repo: RepoDep, _exempt: SubscriptionExemptDep) -> None:
+def delete_task(task_id: str, user: UserDep, repo: RepoDep, _gate: SubscriptionGateDep) -> None:
     """Delete a task, and with it any steps it has."""
     if not repo.delete(task_id, user.id):
         raise NotFoundError(_NOT_FOUND)
@@ -366,7 +369,7 @@ async def upload_task_document(
     doc_repo: DocRepoDep,
     storage: StorageDep,
     settings: SettingsDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
     description: Annotated[str | None, Form()] = None,
 ) -> ComplianceDocumentResponse:
     """Attach an evidence document (PDF, PNG or JPEG) to one of the caller's tasks."""
@@ -391,7 +394,7 @@ def list_task_documents(
     user: UserDep,
     repo: RepoDep,
     doc_repo: DocRepoDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> list[ComplianceDocumentResponse]:
     """Evidence documents on the caller's task, newest first."""
     docs = task_service.list_documents(
@@ -407,7 +410,7 @@ def download_task_document(
     doc_repo: DocRepoDep,
     storage: StorageDep,
     repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> StreamingResponse:
     """Stream an evidence document's bytes, as an attachment, to the task's owner."""
     doc, stream = task_service.open_document(
@@ -429,7 +432,7 @@ def delete_task_document(
     doc_repo: DocRepoDep,
     storage: StorageDep,
     repo: RepoDep,
-    _exempt: SubscriptionExemptDep,
+    _gate: SubscriptionGateDep,
 ) -> None:
     """Delete an evidence document: the stored object best-effort, the row always."""
     task_service.delete_document(
