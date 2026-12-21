@@ -7,6 +7,9 @@ import { TasksPanel } from "../TasksPanel"
 import type { ComplianceTemplate } from "@/types/compliance"
 import type { Task } from "@/types/tasks"
 
+const { readOnlyMode } = vi.hoisted(() => ({ readOnlyMode: { readOnly: false } }))
+vi.mock("@/lib/access/readOnlyMode", () => ({ useReadOnlyMode: () => readOnlyMode }))
+
 const useTasks = vi.hoisted(() => vi.fn())
 const useTaskTemplates = vi.hoisted(() => vi.fn())
 const useCompleteTask = vi.hoisted(() => vi.fn())
@@ -87,6 +90,7 @@ describe("TasksPanel", () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
+    readOnlyMode.readOnly = false
   })
 
   it("names the client on a task tied to one, and nobody on the rest", () => {
@@ -264,5 +268,24 @@ describe("TasksPanel", () => {
       "aria-checked",
       "true",
     )
+  })
+
+  it("in read-only mode, lists tasks and their documents with no add, edit or mark-done", () => {
+    readOnlyMode.readOnly = true
+    given([SOON_LICENCE, RENT])
+    renderPanel()
+
+    expect(screen.getByTestId("compliance-item-soon")).toHaveTextContent("NY LMHC renewal")
+    expect(screen.getByRole("button", { name: "Documents for NY LMHC renewal" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /add a task/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^edit/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /mark done/i })).not.toBeInTheDocument()
+  })
+
+  it("in read-only mode, offers no first task", () => {
+    readOnlyMode.readOnly = true
+    given([])
+    renderPanel()
+    expect(screen.queryByRole("button", { name: /add a task/i })).not.toBeInTheDocument()
   })
 })

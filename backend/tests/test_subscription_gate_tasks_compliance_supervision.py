@@ -10,7 +10,6 @@ and stay open at every level.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +27,8 @@ from app.settings import get_settings
 from fastapi.testclient import TestClient
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from app.settings import Settings
 
 SUBSCRIPTION_MODULE = f"{auth_service.__package__.rsplit('.', 1)[0]}.routes.subscription"
