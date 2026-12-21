@@ -31,7 +31,7 @@ from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Form, Query, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse  # noqa: TC002 - FastAPI reads it at runtime
 from pydantic import BaseModel, Field
 
 from ..api_errors import NotFoundError
@@ -58,6 +58,7 @@ from ._deps import patient_not_found, visible_patient
 from .compliance import (
     ComplianceDocumentResponse,
     ComplianceTemplateResponse,
+    attachment_response,
     doc_to_response,
     template_to_response,
 )
@@ -416,13 +417,7 @@ def download_task_document(
     doc, stream = task_service.open_document(
         document_id=document_id, user=user, repo=repo, doc_repo=doc_repo, storage=storage
     )
-    return StreamingResponse(
-        stream,
-        media_type=doc.mime_type,
-        headers={
-            "Content-Disposition": f'attachment; filename="{task_service.download_filename(doc)}"'
-        },
-    )
+    return attachment_response(doc, stream)
 
 
 @router.delete("/documents/{document_id}", status_code=204)

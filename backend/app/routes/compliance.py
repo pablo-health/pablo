@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Form, UploadFile
 from fastapi.responses import StreamingResponse
@@ -49,6 +49,9 @@ from ..services.compliance_storage import ComplianceStorageBackend
 from ..services.tasks import get_compliance_documents_storage
 from ..settings import Settings, get_settings
 from ..utcnow import utc_now
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # The task table lives in the tenant schema with row-level security keyed on
 # ``app.current_user_id``. That GUC is only set as a side effect of
@@ -141,6 +144,17 @@ class ComplianceDocumentResponse(BaseModel):
     description: str | None
     uploaded_at: str
     uploaded_by_user_id: str
+
+
+def attachment_response(doc: ComplianceDocument, stream: Iterator[bytes]) -> StreamingResponse:
+    """An evidence document's bytes as a download, under a header-safe filename."""
+    return StreamingResponse(
+        stream,
+        media_type=doc.mime_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{task_service.download_filename(doc)}"'
+        },
+    )
 
 
 def doc_to_response(doc: ComplianceDocument) -> ComplianceDocumentResponse:
@@ -329,13 +343,7 @@ def download_compliance_document(
     doc, stream = task_service.open_document(
         document_id=document_id, user=user, repo=repo, doc_repo=doc_repo, storage=storage
     )
-    return StreamingResponse(
-        stream,
-        media_type=doc.mime_type,
-        headers={
-            "Content-Disposition": f'attachment; filename="{task_service.download_filename(doc)}"'
-        },
-    )
+    return attachment_response(doc, stream)
 
 
 @router.delete("/documents/{document_id}", status_code=204)
