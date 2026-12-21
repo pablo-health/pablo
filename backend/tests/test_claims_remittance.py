@@ -495,9 +495,9 @@ class TestTheWebhookBillsTheClient:
             control_number=detail.patient_control_number,
         )
 
-    def _deliver(self, harness, detail: RemittanceClaim, ledger: RecordingLedger):
+    def _deliver(self, harness, detail: RemittanceClaim, ledger: RecordingLedger, tx: str = "tx1"):
         return apply_remittance(
-            harness.pipeline, detail, transaction_id="tx1", occurred_at=_LATER, charges=ledger
+            harness.pipeline, detail, transaction_id=tx, occurred_at=_LATER, charges=ledger
         )
 
     def test_a_partial_payment_bills_the_clients_share_once(self, harness) -> None:
@@ -545,6 +545,83 @@ class TestTheWebhookBillsTheClient:
         assert outcome == "moved"
         assert len(harness.holds.list_open()) == 1
         assert ledger.rows == []
+
+    def test_a_reversal_and_its_correction_in_one_835_leave_the_share_owed(self, harness) -> None:
+        original = _captured_partial()
+        claim = self._claim(harness, original)
+        ledger = RecordingLedger()
+        self._deliver(harness, original, ledger)
+
+        outcomes = [
+            self._deliver(harness, _reversal_of(original), ledger, tx="tx2")[0],
+            self._deliver(harness, original, ledger, tx="tx2")[0],
+        ]
+
+        assert outcomes == ["moved", "moved"], "the correction was skipped"
+        assert len(harness.receipts.list_for_claim(claim.id)) == 3
+        assert [row["amount_cents"] for row in ledger.rows] == [3000]
+
+    def test_a_correction_that_changes_the_share_bills_the_difference(self, harness) -> None:
+        original = _captured_partial()
+        self._claim(harness, original)
+        ledger = RecordingLedger()
+        self._deliver(harness, original, ledger)
+
+        self._deliver(harness, _reversal_of(original), ledger, tx="tx2")
+        self._deliver(harness, _with_patient_share(original, 4500), ledger, tx="tx2")
+
+        assert [row["amount_cents"] for row in ledger.rows] == [3000, 1500]
+        assert ledger.total_billed == 4500
+
+    def test_a_predetermination_bills_nothing(self, harness) -> None:
+        estimate = _captured_partial().model_copy(update={"claim_status_code": "25"})
+        self._claim(harness, estimate)
+        ledger = RecordingLedger()
+
+        self._deliver(harness, estimate, ledger)
+
+        assert ledger.rows == []
+
+
+def _reversal_of(detail: RemittanceClaim) -> RemittanceClaim:
+    """The payer taking ``detail`` back: CLP02 22, every amount negated."""
+    return detail.model_copy(
+        update={
+            "claim_status_code": "22",
+            "total_charge_cents": -detail.total_charge_cents,
+            "paid_cents": -detail.paid_cents,
+            "patient_responsibility_cents": -detail.patient_responsibility_cents,
+            "lines": [
+                line.model_copy(
+                    update={
+                        "charge_cents": -line.charge_cents,
+                        "paid_cents": -line.paid_cents,
+                        "adjustments": [
+                            a.model_copy(update={"amount_cents": -a.amount_cents})
+                            for a in line.adjustments
+                        ],
+                    }
+                )
+                for line in detail.lines
+            ],
+        }
+    )
+
+
+def _with_patient_share(detail: RemittanceClaim, cents: int) -> RemittanceClaim:
+    """``detail`` re-adjudicated so the client owes ``cents``; CO takes the rest."""
+    (line,) = detail.lines
+    written_off = line.charge_cents - line.paid_cents - cents
+    adjustments = [
+        a.model_copy(update={"amount_cents": cents if a.group_code == "PR" else written_off})
+        for a in line.adjustments
+    ]
+    return detail.model_copy(
+        update={
+            "patient_responsibility_cents": cents,
+            "lines": [line.model_copy(update={"adjustments": adjustments})],
+        }
+    )
 
 
 class _Timelines:

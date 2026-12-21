@@ -28,7 +28,7 @@ from . import holds
 from .clearinghouse import ClearinghouseError
 from .hold_receiver import hand_over
 from .receipts import announce, record
-from .remittance_lines import DENIED, applied_to, disagreement_in
+from .remittance_lines import DENIED, PREDETERMINATION, REVERSAL, applied_to, disagreement_in
 from .remittance_routing import routing_for
 from .transitions import advance, next_state
 
@@ -178,12 +178,20 @@ def apply_remittance(
     claim = pipeline.claims.get_by_control_number(detail.patient_control_number)
     if claim is None:
         return "unmatched", None
+    # A reversal usually arrives with its correction, in the same 835 under the
+    # same control number: its own key lets the correction post too.
+    source_id = f"835:{transaction_id}:{detail.patient_control_number}"
+    if detail.claim_status_code == REVERSAL:
+        source_id += ":reversal"
     posting = posting_from_detail(
-        detail,
-        adjudicated_at=occurred_at or pipeline.now(),
-        source_id=f"835:{transaction_id}:{detail.patient_control_number}",
+        detail, adjudicated_at=occurred_at or pipeline.now(), source_id=source_id
     )
-    _, moved = apply_posting(pipeline, claim, posting, charges=charges, detail=detail)
+    # A reversal's negated share is not a balance, and a predetermination's is
+    # an estimate: neither bills. A correction bills from what is already there.
+    bills = detail.claim_status_code not in (REVERSAL, PREDETERMINATION)
+    _, moved = apply_posting(
+        pipeline, claim, posting, charges=charges if bills else None, detail=detail
+    )
     if moved:
         return "moved", claim
     # apply_posting declines for two unrelated reasons and used to report
