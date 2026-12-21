@@ -37,6 +37,11 @@ vi.mock("@/lib/config", () => ({
   useConfig: () => ({ dataMode: "api" }),
 }))
 
+const readOnlyMode = { readOnly: false }
+vi.mock("@/lib/access/readOnlyMode", () => ({
+  useReadOnlyMode: () => readOnlyMode,
+}))
+
 function wrap() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -61,6 +66,7 @@ beforeEach(() => {
   APPOINTMENTS.length = 0
   RULES.length = 0
   updateMutate.mockReset()
+  readOnlyMode.readOnly = false
 })
 
 describe("EditorialCalendar", () => {
@@ -357,6 +363,64 @@ describe("EditorialCalendar", () => {
     expect(
       screen.getByText("Couldn't update the appointment. Please try again."),
     ).toBeInTheDocument()
+  })
+})
+
+describe("EditorialCalendar in read-only mode", () => {
+  function pushTenAm() {
+    const start = new Date()
+    start.setHours(10, 0, 0, 0)
+    APPOINTMENTS.push({
+      id: "a1",
+      patient_id: "p1",
+      title: "Jane Doe — Individual",
+      start_at: start.toISOString(),
+      end_at: new Date(start.getTime() + 50 * 60_000).toISOString(),
+      duration_minutes: 50,
+      status: "confirmed",
+      session_type: "individual",
+      video_link: null,
+      notes: null,
+    } as AppointmentResponse)
+  }
+
+  function dragDownAnHour() {
+    const event = document.querySelector('[data-event="1"]') as HTMLElement
+    fireEvent.pointerDown(event, { clientX: 0, clientY: 0, pointerId: 1, button: 0 })
+    fireEvent.pointerMove(window, { clientX: 0, clientY: 54, pointerId: 1 })
+    fireEvent.pointerUp(window, { clientX: 0, clientY: 54, pointerId: 1 })
+  }
+
+  function markNoShow() {
+    const event = document.querySelector('[data-event="1"]') as HTMLElement
+    fireEvent.contextMenu(event)
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /no-show/i }))
+  }
+
+  it.each([
+    ["a drag-to-reschedule", dragDownAnHour],
+    ["a context-menu status change", markNoShow],
+  ])("sends no update for %s", (_name, gesture) => {
+    readOnlyMode.readOnly = true
+    pushTenAm()
+    render(<EditorialCalendar {...defaults()} defaultView="day" />, { wrapper: wrap() })
+
+    gesture()
+
+    expect(updateMutate).not.toHaveBeenCalled()
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ["a drag-to-reschedule", dragDownAnHour],
+    ["a context-menu status change", markNoShow],
+  ])("still sends the update for %s when writable", (_name, gesture) => {
+    pushTenAm()
+    render(<EditorialCalendar {...defaults()} defaultView="day" />, { wrapper: wrap() })
+
+    gesture()
+
+    expect(updateMutate).toHaveBeenCalledTimes(1)
   })
 })
 
