@@ -40,6 +40,8 @@ _REVIEWED = {
     "jobs/hard_purge_cron.py": 7,
     "jobs/hipaa_attestation.py": 1,
     "payments/reconcile.py": 1,
+    # A bare Connection from engine.begin(), for the pending-charge listing.
+    "payments/sweep.py": 1,
 }
 
 
