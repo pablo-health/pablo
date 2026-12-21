@@ -17,6 +17,7 @@ import { useGroupSessions } from "@/hooks/useGroups"
 import { useAvailabilityRules } from "@/hooks/useAvailability"
 import { summarize } from "@/components/settings/availabilitySummary"
 import { useToast } from "@/components/ui/Toast"
+import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { ApiError } from "@/lib/api/client"
 import type { CalendarGroupSession } from "@/types/groups"
 import type {
@@ -140,6 +141,7 @@ export function EditorialCalendar({
   )
   const { data: patientData } = usePatientList()
   const updateAppointment = useUpdateAppointment()
+  const { readOnly } = useReadOnlyMode()
   const { showToast } = useToast()
 
   const handleUpdateError = useCallback(
@@ -310,7 +312,7 @@ export function EditorialCalendar({
 
   const handleSetStatus = useCallback(
     (appointment: AppointmentResponse, status: AppointmentStatus) => {
-      if (status !== appointment.status) {
+      if (!readOnly && status !== appointment.status) {
         updateAppointment.mutate(
           {
             appointmentId: appointment.id,
@@ -321,11 +323,13 @@ export function EditorialCalendar({
       }
       setCtxMenu(null)
     },
-    [updateAppointment, handleUpdateError],
+    [readOnly, updateAppointment, handleUpdateError],
   )
 
   const handleMove = useCallback(
     (appointment: AppointmentResponse, newStartIso: string) => {
+      // The API refuses writes in read-only mode; don't spend the gesture.
+      if (readOnly) return
       // Preserve the original duration; the new start arrives already snapped
       // and clamped within its day by the event wrapper.
       const newEnd = new Date(
@@ -340,7 +344,7 @@ export function EditorialCalendar({
         { onError: handleUpdateError },
       )
     },
-    [updateAppointment, handleUpdateError],
+    [readOnly, updateAppointment, handleUpdateError],
   )
 
   const peekPatientName = peek

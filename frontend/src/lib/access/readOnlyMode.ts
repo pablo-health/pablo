@@ -16,6 +16,11 @@
  * source the same boolean from its own runtime signal (it can call its own
  * hooks here, since every call site is a client component).
  *
+ * What a replacement may rely on: every call site renders beneath the app's
+ * root providers, so the React Query client and the signed-in user's auth
+ * context are in scope. A replacement that fetches owns its own tests:
+ * nothing in the base build exercises its loading path.
+ *
  * Two rules the replacements must keep:
  *   * Fail open. While the answer is still loading, return `false` — the API
  *     is the enforcement boundary, and a flash of hidden buttons on every
