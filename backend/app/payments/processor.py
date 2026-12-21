@@ -171,6 +171,14 @@ class PaymentProcessor(Protocol):
         """Confirm the payment: the card is charged here, or declined."""
         ...
 
+    def read_charge(self, credentials: PaymentCredentials, payment_id: str) -> LedgerUpdate | None:
+        """Read a payment's settled state back from the processor, without changing it.
+
+        ``None`` while the processor is still working on it. For the reconcile
+        sweep, which settles ledger rows whose confirm or event never arrived.
+        """
+        ...
+
     # --- Webhook events -----------------------------------------------------
 
     def verify_event(self, body: bytes, headers: Mapping[str, str], settings: Settings) -> bool:
