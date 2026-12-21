@@ -1257,10 +1257,9 @@ class PlatformAuditLogRow(PlatformBase):
 class Icd10CodeRow(PlatformBase):
     """Public-domain ICD-10-CM code catalog (US gov work, NCHS/CMS).
 
-    Reference data shared across all practices: the diagnostic engine offers
-    and validates determined codes against this catalog. Seeded from
-    ``app.diagnostics.baseline`` (a curated subset for the bundled diagnoses);
-    a managed deployment may seed the full catalog. See PABLO-6xj.
+    Reference data shared across all practices: every code in the fiscal
+    year's release, seeded at bootstrap from the snapshot
+    :mod:`app.diagnostics.catalog` bundles.
     """
 
     __tablename__ = "icd10_codes"

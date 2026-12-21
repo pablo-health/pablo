@@ -292,8 +292,10 @@ class TestSeedIdempotency:
             ).scalar()
             return n_codes, n_defs
 
+        xmin_sql = text("SELECT xmin::text FROM platform.icd10_codes WHERE code = 'L60.0'")
         with engine.connect() as conn:
             before_codes, before_defs = _counts(conn)
+            before_xmin = conn.execute(xmin_sql).scalar()
 
         # env.py already seeded once during `command.upgrade(head)`. Seed again
         # and assert counts are unchanged (upsert, not insert).
@@ -308,12 +310,35 @@ class TestSeedIdempotency:
             present = conn.execute(
                 text(
                     "SELECT count(*) FROM platform.icd10_codes "
-                    "WHERE code IN ('F32.9', 'F41.1', 'Z63.0')"
+                    "WHERE code IN ('F32.9', 'F41.1', 'Z63.0', 'L60.0', 'M79.671')"
                 )
             ).scalar()
+            after_xmin = conn.execute(xmin_sql).scalar()
 
         assert after_codes == before_codes
         assert after_defs == before_defs
-        assert after_codes > 1000  # full bundled catalog, not just the baseline
+        assert after_codes == 98186  # the whole FY2026 release
         assert after_defs == len(BASELINE_DEFINITIONS)
-        assert present == 3
+        assert present == 5
+        # An unchanged row is not rewritten, so a redeploy leaves the table alone.
+        assert after_xmin == before_xmin
+
+    def test_seed_restores_a_changed_row(self, engine: Engine) -> None:
+        from app.diagnostics.seed import seed_diagnostic_reference_data
+        from sqlalchemy.orm import Session as OrmSession
+
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE platform.icd10_codes SET description = 'stale', billable = false "
+                    "WHERE code = 'L60.0'"
+                )
+            )
+        with OrmSession(bind=engine) as session:
+            seed_diagnostic_reference_data(session)
+            session.commit()
+        with engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT description, billable FROM platform.icd10_codes WHERE code = 'L60.0'")
+            ).one()
+        assert tuple(row) == ("Ingrowing nail", True)

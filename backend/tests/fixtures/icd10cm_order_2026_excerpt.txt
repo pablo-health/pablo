@@ -1,0 +1,7 @@
+05998 F41     0 Other anxiety disorders                                      Other anxiety disorders
+06000 F411    1 Generalized anxiety disorder                                 Generalized anxiety disorder
+15354 L60     0 Nail disorders                                               Nail disorders
+15355 L600    1 Ingrowing nail                                               Ingrowing nail
+21559 M79     0 Oth and unsp soft tissue disorders, not elsewhere classified Other and unspecified soft tissue disorders, not elsewhere classified
+21602 M7967   0 Pain in foot and toes                                        Pain in foot and toes
+21603 M79671  1 Pain in right foot                                           Pain in right foot
