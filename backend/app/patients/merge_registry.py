@@ -79,6 +79,7 @@ _PATIENT_ID_TABLES: tuple[str, ...] = (
     "claim_reminders",
     "claims",
     "client_ai_consent_events",
+    "client_email_consent_events",
     "companion_auth_challenges",
     "companion_sessions",
     "diagnostic_assessments",

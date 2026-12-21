@@ -197,6 +197,26 @@ CLIENT_DETAILS = Starter(
     ),
 )
 
+# The default email wording: the practice's disclaimer and the question the
+# card's buttons answer. A practice edits its own copy like any document.
+_EMAIL_CONSENT_BODY = """\
+# Email communication consent
+
+We do not recommend sending sensitive health information by email, but it is \
+your choice. Do you consent?
+"""
+
+#: The wording the portal shows when a client is asked about email. The
+#: practice's copy is the published document that has carried this title,
+#: made by adopting this starter and edited like any other. Not offered on a
+#: form yet, so it is not in :data:`STARTERS`.
+EMAIL_CONSENT = Starter(
+    key="email_consent",
+    title="Email communication consent",
+    body_markdown=_EMAIL_CONSENT_BODY,
+    document_item_key="email_consent_document",
+)
+
 #: The built-in starters, in the order the editor lists them.
 STARTERS: tuple[Starter, ...] = (AI_TOOLS_CONSENT, CLIENT_DETAILS)
 
@@ -249,7 +269,7 @@ def register_intake_starter(chosen: Starter) -> None:
     two starters sharing one would share a document.
     """
     check_starter(chosen)
-    for existing in intake_starters():
+    for existing in (*intake_starters(), EMAIL_CONSENT):
         if existing.key == chosen.key:
             raise ValueError(f"There is already a starter named {chosen.key!r}.")
         if existing.title == chosen.title:
@@ -263,8 +283,8 @@ def intake_starters() -> tuple[Starter, ...]:
 
 
 def starter(key: str) -> Starter | None:
-    """The starter named *key*, or ``None``."""
-    return next((s for s in intake_starters() if s.key == key), None)
+    """The starter named *key*, or ``None``; the email wording is one too."""
+    return next((s for s in (*intake_starters(), EMAIL_CONSENT) if s.key == key), None)
 
 
 def clear_registered_intake_starters() -> None:
@@ -278,6 +298,7 @@ __all__ = [
     "AI_TRANSCRIPTION_DECISIONS",
     "AI_TRANSCRIPTION_ITEM_KEY",
     "CLIENT_DETAILS",
+    "EMAIL_CONSENT",
     "STARTERS",
     "TELEHEALTH_DOCUMENT_ITEM_KEY",
     "TELEHEALTH_LOCATION_ITEM_KEY",

@@ -44,6 +44,9 @@ PATIENT_DELETABLE_TABLES: frozenset[str] = frozenset(
 # practice asked for, which is a row they may not write.
 PATIENT_WRITE_NARROWING: dict[str, str] = {
     "patient_intake_review_events": "kind = 'corrected'",
+    # A client answers the email question for themselves in the portal; an
+    # answer staff recorded or an intake form carried is not theirs to write.
+    "client_email_consent_events": "source = 'portal'",
 }
 
 

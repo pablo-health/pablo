@@ -224,12 +224,24 @@ def test_merge_moves_every_row_and_undo_puts_every_row_back(
         conn.execute(
             text(
                 f"UPDATE \"{world.schema}\".patients SET allergy_status = 'recorded',"  # noqa: S608
-                " allergies = CAST(:al AS jsonb), email = :e, phi_email_consent = :c"
-                " WHERE id = CAST(:p AS uuid)"
+                " allergies = CAST(:al AS jsonb), email = :e, phi_email_consent = :c,"
+                " phi_email_consent_source = :src WHERE id = CAST(:p AS uuid)"
             ),
             [
-                {"p": world.x, "al": '["penicillin"]', "e": "old@example.com", "c": False},
-                {"p": world.y, "al": '["latex"]', "e": "new@example.com", "c": True},
+                {
+                    "p": world.x,
+                    "al": '["penicillin"]',
+                    "e": "old@example.com",
+                    "c": False,
+                    "src": "staff",
+                },
+                {
+                    "p": world.y,
+                    "al": '["latex"]',
+                    "e": "new@example.com",
+                    "c": True,
+                    "src": "portal",
+                },
             ],
         )
     before = _snapshot(superuser, world.schema)
@@ -250,7 +262,8 @@ def test_merge_moves_every_row_and_undo_puts_every_row_back(
     assert away["merged_at"] == away["deleted_at"]
     kept = _patient(superuser, world.schema, world.x)
     assert sorted(kept["allergies"]) == ["latex", "penicillin"]
-    assert (kept["email"], kept["phi_email_consent"]) == ("new@example.com", True)
+    consent = ("email", "phi_email_consent", "phi_email_consent_source")
+    assert tuple(kept[c] for c in consent) == ("new@example.com", True, "portal")
 
     with _session_as(engine, world.schema, world.owner) as s:
         undone = undo_merge(s, merge_id=result.merge_id, caller_id=world.owner)
