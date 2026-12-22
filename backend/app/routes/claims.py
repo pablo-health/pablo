@@ -208,7 +208,7 @@ def get_claim_sources(
         clinician_profiles=clinician_profiles,
         users=users,
         billing_profile=lambda: billing_profile,
-        is_staff=lambda user_id: practice_roles.is_staff(get_db_session(), user_id),
+        is_staff=practice_roles.is_staff_here,
         timezone=_practice_timezone(users, user.id),
         claim_source=claim_source,
     )

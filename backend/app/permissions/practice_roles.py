@@ -52,6 +52,11 @@ def is_staff(session: Session, user_id: str) -> bool:
     return session.get(PracticeStaffRow, user_id) is not None
 
 
+def is_staff_here(user_id: str) -> bool:
+    """:func:`is_staff`, on the request's practice."""
+    return is_staff(get_db_session(), user_id)
+
+
 def kind_of(session: Session, user_id: str) -> MemberKind:
     return "staff" if is_staff(session, user_id) else "clinician"
 
@@ -147,6 +152,6 @@ def clear_member(session: Session, user_id: str) -> tuple[list[str], bool]:
 
 def require_clinician(user: User = Depends(require_baa_acceptance)) -> User:
     """FastAPI dependency: 403 for a staff member, who never records a session or writes a note."""
-    if is_staff(get_db_session(), user.id):
+    if is_staff_here(user.id):
         raise ForbiddenError("Staff members don't see clients clinically", code="NOT_A_CLINICIAN")
     return user
