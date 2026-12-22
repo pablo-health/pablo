@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { REFRESH_TOKEN_HEADER_NAME } from "next-firebase-auth-edge/next/cookies"
 
 const push = vi.hoisted(() => vi.fn())
 const sendEmailVerification = vi.hoisted(() => vi.fn())
@@ -82,7 +83,10 @@ describe("VerifyEmailForm", () => {
       "/api/login",
       expect.objectContaining({
         method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer fresh-token" }),
+        headers: expect.objectContaining({
+          Authorization: "Bearer fresh-token",
+          [REFRESH_TOKEN_HEADER_NAME]: "refresh",
+        }),
       }),
     )
   })
