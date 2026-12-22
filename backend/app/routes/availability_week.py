@@ -6,26 +6,19 @@ Practice setup with no patient data, so not an ``AuditService`` surface. A save
 replaces the practice-wide hours and recurring breaks and nothing else (see
 ``painted_week``). The week is the caller's own unless ``user_id`` names a
 colleague; then only the practice owner or an admin may read or save it, and
-the work runs as that colleague so row security keeps it to their rules.
+the work runs as that colleague (``schedule_owner``).
 """
 
 from __future__ import annotations
 
 import contextlib
-import functools
 import uuid
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 
-from ..api_errors import NotFoundError
-from ..auth.service import (
-    TenantContext,
-    get_current_user,
-    get_tenant_context,
-    require_active_subscription,
-)
+from ..auth.service import get_current_user, require_active_subscription
 from ..db import get_db_session
 from ..db.platform_models import PracticeRow  # noqa: TC001 - FastAPI reads it at runtime
 from ..models import User  # noqa: TC001 - FastAPI reads it at runtime
@@ -41,7 +34,6 @@ from ..portal.clinicians import practice_clinicians
 from ..practice_locations.block_write import check_block_write
 from ..practice_locations.repository import PracticeLocationRepository  # noqa: TC001
 from ..repositories import UserRepository, get_user_repository
-from ..repositories.postgres.patient_clinicians import acting_as
 from ..scheduling_engine.models.availability import AvailabilityRule, RuleType
 from ..scheduling_engine.repositories.availability_rule import (
     AvailabilityRuleRepository,  # noqa: TC001 - FastAPI reads it at runtime
@@ -54,6 +46,7 @@ from ..scheduling_engine.services.painted_week import (
 )
 from ..utcnow import utc_now
 from .practice_locations import get_practice_location_repository
+from .schedule_owner import ScheduleOwner, get_schedule_owner
 from .scheduling import _owner_timezone, get_availability_rule_repository, get_savepoint
 from .users import require_practice_admin
 
@@ -62,33 +55,6 @@ router = APIRouter(
     tags=["scheduling"],
     dependencies=[Depends(require_active_subscription)],
 )
-
-
-@dataclass(frozen=True)
-class WeekOwner:
-    """Whose week the request is about, and how to run as them."""
-
-    user_id: str
-    acting: Callable[[], contextlib.AbstractContextManager[object]]
-
-
-def get_week_owner(
-    user_id: str | None = Query(None, description="A colleague's week; omitted for your own"),
-    ctx: TenantContext = Depends(get_tenant_context),
-    caller: User = Depends(get_current_user),
-) -> WeekOwner:
-    """The caller, or a colleague when the caller owns the practice or is its admin.
-
-    403 ``NOT_PRACTICE_ADMIN`` before 404 ``NOT_A_CLINICIAN``, so a clinician
-    who may not look learns nothing about which ids are in the practice.
-    """
-    if user_id is None or user_id == ctx.user_id:
-        return WeekOwner(ctx.user_id, contextlib.nullcontext)
-    practice = require_practice_admin(caller)
-    session = get_db_session()
-    if user_id not in practice_clinicians(session, practice.schema_name):
-        raise NotFoundError("No clinician with that id in this practice", code="NOT_A_CLINICIAN")
-    return WeekOwner(user_id, functools.partial(acting_as, session, user_id))
 
 
 def _name(user: User | None) -> str:
@@ -138,7 +104,7 @@ def list_week_clinicians(
 
 @router.get("", response_model=WeekResponse)
 def get_week(
-    owner: WeekOwner = Depends(get_week_owner),
+    owner: ScheduleOwner = Depends(get_schedule_owner),
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
     offices: PracticeLocationRepository = Depends(get_practice_location_repository),
     users: UserRepository = Depends(get_user_repository),
@@ -151,7 +117,7 @@ def get_week(
 @router.put("", response_model=WeekResponse)
 def save_week(
     request: SaveWeekRequest,
-    owner: WeekOwner = Depends(get_week_owner),
+    owner: ScheduleOwner = Depends(get_schedule_owner),
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
     offices: PracticeLocationRepository = Depends(get_practice_location_repository),
     users: UserRepository = Depends(get_user_repository),

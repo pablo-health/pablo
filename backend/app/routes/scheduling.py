@@ -21,6 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Qu
 from ..api_errors import (
     BadRequestError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     UnprocessableEntityError,
 )
@@ -211,6 +212,7 @@ from ._appointment_type import apply_appointment_type, own_appointment_type
 from ._deps import patient_not_found, visible_patient
 from ._seed_appointment_types import ensure_default_appointment_types
 from .practice_locations import get_practice_location_repository
+from .schedule_owner import ScheduleOwner, get_schedule_owner
 from .users import require_practice_admin
 
 #: Where an authorization code may be delivered. Shared with every other
@@ -1974,13 +1976,29 @@ def check_conflicts(
     )
 
 
+# The rules an owner or admin may add or remove for a colleague; the rest stay the clinician's own.
+COLLEAGUE_RULE_TYPES = frozenset({RuleType.BLOCK_DATE_RANGE, RuleType.BLOCK_SPECIFIC_DATES})
+
+
+def _check_colleague_rule(owner: ScheduleOwner, rule_type: str) -> None:
+    if owner.colleague and rule_type not in COLLEAGUE_RULE_TYPES:
+        raise ForbiddenError(
+            "For a colleague, only time off can be added or removed", code="TIME_OFF_ONLY"
+        )
+
+
 @router.get("/api/availability/rules", response_model=AvailabilityRuleListResponse)
 def list_availability_rules(
-    ctx: TenantContext = Depends(get_tenant_context),
+    owner: ScheduleOwner = Depends(get_schedule_owner),
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
 ) -> AvailabilityRuleListResponse:
-    """List all availability rules for the current user."""
-    rules = rule_repo.list_by_user(ctx.user_id)
+    """List the caller's availability rules, or only a colleague's time off."""
+    with owner.acting():
+        rules = [
+            rule
+            for rule in rule_repo.list_by_user(owner.user_id)
+            if not owner.colleague or rule.rule_type in COLLEAGUE_RULE_TYPES
+        ]
     return AvailabilityRuleListResponse(
         data=[_rule_to_response(r) for r in rules],
         total=len(rules),
@@ -1994,13 +2012,13 @@ def list_availability_rules(
 )
 def create_availability_rule(
     request: CreateAvailabilityRuleRequest,
-    ctx: TenantContext = Depends(get_tenant_context),
+    owner: ScheduleOwner = Depends(get_schedule_owner),
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
     type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
     engine: AvailabilityEngine = Depends(get_availability_engine),
     offices: PracticeLocationRepository = Depends(get_practice_location_repository),
 ) -> AvailabilityRuleResponse:
-    """Create a new availability rule.
+    """Create a new availability rule; for a colleague, only time off (403 otherwise).
 
     A rule that claims its window for one appointment type comes back with
     ``warnings`` describing what that costs the others — it is still
@@ -2010,23 +2028,25 @@ def create_availability_rule(
     ``request`` is the tagged union, so params that don't match the rule
     type never reach here — FastAPI has already answered 422.
     """
-    if request.appointment_type_id:
-        own_appointment_type(type_repo, request.appointment_type_id, ctx.user_id)
-    now = utc_now()
-    rule = AvailabilityRule(
-        id=str(uuid.uuid4()),
-        user_id=ctx.user_id,
-        rule_type=request.rule_type,
-        enforcement=request.enforcement,
-        params=request.params.model_dump(exclude_none=True),
-        appointment_type_id=request.appointment_type_id,
-        allow_other_types=request.allow_other_types,
-        created_at=now,
-        updated_at=now,
-    )
-    rule.params = check_block_write(rule, rules=rule_repo, offices=offices)
-    created = rule_repo.create(rule)
-    return _rule_to_response(created, engine.exclusivity_warnings(created))
+    _check_colleague_rule(owner, request.rule_type)
+    with owner.acting():
+        if request.appointment_type_id:
+            own_appointment_type(type_repo, request.appointment_type_id, owner.user_id)
+        now = utc_now()
+        rule = AvailabilityRule(
+            id=str(uuid.uuid4()),
+            user_id=owner.user_id,
+            rule_type=request.rule_type,
+            enforcement=request.enforcement,
+            params=request.params.model_dump(exclude_none=True),
+            appointment_type_id=request.appointment_type_id,
+            allow_other_types=request.allow_other_types,
+            created_at=now,
+            updated_at=now,
+        )
+        rule.params = check_block_write(rule, rules=rule_repo, offices=offices)
+        created = rule_repo.create(rule)
+        return _rule_to_response(created, engine.exclusivity_warnings(created))
 
 
 @router.patch(
@@ -2095,13 +2115,18 @@ def update_availability_rule(
 )
 def delete_availability_rule(
     rule_id: str,
-    ctx: TenantContext = Depends(get_tenant_context),
+    owner: ScheduleOwner = Depends(get_schedule_owner),
     rule_repo: AvailabilityRuleRepository = Depends(get_availability_rule_repository),
 ) -> None:
-    """Delete an availability rule."""
-    deleted = rule_repo.delete(rule_id, ctx.user_id)
-    if not deleted:
-        raise NotFoundError(f"Rule not found: {rule_id}")
+    """Delete an availability rule; for a colleague, only time off (403 otherwise)."""
+    with owner.acting():
+        if owner.colleague:
+            rule = rule_repo.get(rule_id, owner.user_id)
+            if rule is None:
+                raise NotFoundError(f"Rule not found: {rule_id}")
+            _check_colleague_rule(owner, rule.rule_type)
+        if not rule_repo.delete(rule_id, owner.user_id):
+            raise NotFoundError(f"Rule not found: {rule_id}")
 
 
 def get_availability_rule_parse_service() -> AvailabilityRuleParseService:
