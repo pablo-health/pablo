@@ -28,7 +28,7 @@
 import type { ReactNode } from "react"
 import type { AppointmentTypeResponse, UpdateAppointmentTypeRequest } from "@/types/scheduling"
 
-/** Extra cards on Practice > Availability, below the working-hours grid. */
+/** Extra cards on Practice > Availability, below the week. */
 export function AvailabilityExtras(): ReactNode {
   return null
 }

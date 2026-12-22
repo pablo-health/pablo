@@ -34,6 +34,7 @@ export type FreshPracticeName =
   | "hosted"
   | "reserved"
   | "hours"
+  | "week"
   | "consent"
   | "retention"
   | "admins"

@@ -1,129 +1,67 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
+import type { Page } from "@playwright/test"
 import { test, expect } from "../fixtures/auth"
+import type { ApiClient } from "../fixtures/api"
+import { BROWSER_TIME_ZONE } from "../fixtures/clock"
+import { signInToFreshPractice } from "../fixtures/freshPractice"
 import { giveAvailabilityRule, type AvailabilityRule } from "../fixtures/scenarios"
 
-type Slots = { slots: Array<{ start: string; end: string }> }
+// One practice of its own: saving a week replaces all of a clinician's hours,
+// so these run one at a time and each starts from an empty week.
+test.describe.configure({ mode: "serial" })
 
-function nextFriday(): string {
+type Slots = { slots: Array<{ start: string; end: string }> }
+type Office = { id: string; name: string; archived_at: string | null }
+
+function nextMonday(): string {
   const date = new Date()
-  date.setUTCDate(date.getUTCDate() + ((5 - date.getUTCDay() + 7) % 7 || 7))
+  date.setUTCDate(date.getUTCDate() + ((1 - date.getUTCDay() + 7) % 7 || 7))
   return date.toISOString().slice(0, 10)
 }
 
-test("the working-hours selects show the longest time label in full, on desktop and phone", async ({
-  api,
-  signedInPage: page,
-}) => {
-  // "12:30 PM" is the widest label the grid offers. A select sized for the
-  // old shorter labels clipped it, and every other time, mid-letter.
-  const sunday = await giveAvailabilityRule(api, "working_hours", {
-    day_of_week: 6,
-    start: "12:30",
-    end: "21:30",
-  })
-
-  try {
-    for (const viewport of [
-      { width: 1440, height: 900 },
-      { width: 375, height: 812 },
-    ]) {
-      await page.setViewportSize(viewport)
-      await page.goto("/dashboard/settings/availability")
-
-      const sundayStart = page.getByRole("combobox", { name: "Sunday start" })
-      await expect(sundayStart).toHaveText("12:30 PM")
-      await expect(page.getByRole("combobox", { name: "Sunday end" })).toHaveText("9:30 PM")
-
-      const triggers = page.getByTestId("working-hours-grid").getByRole("combobox")
-      for (const trigger of await triggers.all()) {
-        const fit = await trigger.evaluate((el) => {
-          const value = el.querySelector<HTMLElement>("[data-slot=select-value]")
-          const grid = el.closest("[data-testid=working-hours-grid]")
-          return {
-            label: value?.textContent ?? "",
-            clipped: !value || value.scrollWidth > value.clientWidth,
-            right: el.getBoundingClientRect().right,
-            gridRight: grid?.getBoundingClientRect().right ?? 0,
-          }
-        })
-        expect(fit.clipped, `"${fit.label}" is cut off at ${viewport.width}px`).toBe(false)
-        // Measured against the grid, not the window: the app shell's sidebar
-        // stays open at phone width, so the card is narrower than the screen.
-        expect(fit.right, `"${fit.label}" spills out of the card at ${viewport.width}px`).toBeLessThanOrEqual(
-          fit.gridRight + 1,
-        )
-      }
-    }
-  } finally {
-    await api.delete(`/api/availability/rules/${sunday.id}`)
+async function emptyWeek(api: ApiClient): Promise<void> {
+  await api.put("/api/availability/week", { repeats: "every_week", blocks: [] })
+  const { data: rules } = await api.get<{ data: AvailabilityRule[] }>("/api/availability/rules")
+  for (const rule of rules.filter((r) => r.rule_type === "floating_block")) {
+    await api.delete(`/api/availability/rules/${rule.id}`)
   }
-})
+}
 
-test("a weekday block removes only that day's available slots", async ({ api }) => {
-  const friday = nextFriday()
-  const saturdayDate = new Date(`${friday}T00:00:00Z`)
-  saturdayDate.setUTCDate(saturdayDate.getUTCDate() + 1)
-  const saturday = saturdayDate.toISOString().slice(0, 10)
+/** The named office, made the first time it is asked for. */
+async function office(api: ApiClient, name: string): Promise<Office> {
+  const { data } = await api.get<{ data: Office[] }>("/api/practice/locations")
+  return data.find((o) => o.name === name) ?? api.post<Office>("/api/practice/locations", { name })
+}
 
-  const fridayHours = await giveAvailabilityRule(api, "working_hours", {
-    day_of_week: 4,
-    start: "09:00",
-    end: "17:00",
-  })
-  const saturdayHours = await giveAvailabilityRule(api, "working_hours", {
-    day_of_week: 5,
-    start: "09:00",
-    end: "17:00",
-  })
-  let blockId: string | undefined
+/** Press on one half-hour cell, drag to another and let go. */
+async function drag(page: Page, day: number, fromMinute: number, toMinute: number): Promise<void> {
+  const from = await page.getByTestId(`cell-${day}-${fromMinute}`).boundingBox()
+  const to = await page.getByTestId(`cell-${day}-${toMinute}`).boundingBox()
+  if (!from || !to) throw new Error("cell not on screen")
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 5 })
+  await page.mouse.up()
+}
 
-  try {
-    const before = await api.get<Slots>(`/api/availability/slots?date=${friday}&duration=50`)
-    expect(before.slots.length).toBeGreaterThan(0)
-
-    blockId = (await giveAvailabilityRule(api, "block_day_of_week", { day_of_week: 4 })).id
-    expect((await api.get<Slots>(`/api/availability/slots?date=${friday}&duration=50`)).slots).toEqual(
-      [],
-    )
-    expect(
-      (await api.get<Slots>(`/api/availability/slots?date=${saturday}&duration=50`)).slots.length,
-    ).toBeGreaterThan(0)
-  } finally {
-    if (blockId) await api.delete(`/api/availability/rules/${blockId}`)
-    await api.delete(`/api/availability/rules/${fridayHours.id}`)
-    await api.delete(`/api/availability/rules/${saturdayHours.id}`)
-  }
-})
-
-test("a lunch block added in Settings leaves the same gap in the hours grid and the week view", async ({
-  api,
-  signedInPage: page,
+test("hours with a lunch block show the same gap on the week and on the calendar, with nothing to save", async ({
+  browser,
 }) => {
-  const wednesday = await giveAvailabilityRule(api, "working_hours", {
-    day_of_week: 2,
-    start: "09:00",
-    end: "17:00",
-  })
-
+  const { page, context, api } = await signInToFreshPractice(browser, "week", { timezoneId: BROWSER_TIME_ZONE })
   try {
+    await emptyWeek(api)
+    await giveAvailabilityRule(api, "working_hours", { day_of_week: 0, start: "09:00", end: "17:00" })
+    await giveAvailabilityRule(api, "block_time_range", { start: "12:00", end: "13:00" })
+
     await page.goto("/dashboard/settings/availability")
-    await page.getByRole("button", { name: "Block time" }).click()
-    await page.getByRole("combobox", { name: "Rule type" }).click()
-    await page.getByRole("option", { name: "Block a time range" }).click()
-    await page.getByLabel("Start", { exact: true }).fill("12:00")
-    await page.getByLabel("End", { exact: true }).fill("13:00")
-    await page.getByRole("button", { name: "Add rule" }).click()
-    await expect(page.getByText("12:00 PM – 1:00 PM blocked every day")).toBeVisible()
+    await expect(page.getByTestId("day-line-0")).toHaveText(
+      /Monday: 9:00 AM – 12:00 PM .+, 1:00 PM – 5:00 PM /,
+    )
+    await expect(page.getByText("You have changes that aren't saved.")).toHaveCount(0)
 
-    const bar = page.getByTestId("working-hours-bar-2")
-    await expect(bar.locator("[data-testid=working-hours-segment][data-end-min='720']")).toHaveCount(1)
-    await expect(bar.locator("[data-testid=working-hours-segment][data-start-min='780']")).toHaveCount(1)
-
-    // The week view draws in the browser's zone, so look for the hour-long
-    // gap inside Wednesday rather than at a fixed clock time.
     await page.goto("/dashboard/calendar")
-    const column = page.getByLabel(/^Wednesday .* schedule\./)
+    const column = page.getByLabel(/^Monday .* schedule\./)
     await expect(column).toBeVisible()
     const gaps = await column
       .getByTestId("off-hours")
@@ -132,10 +70,89 @@ test("a lunch block added in Settings leaves the same gap in the hours grid and 
       )
     expect(gaps).toContain(60)
   } finally {
-    const { data: rules } = await api.get<{ data: AvailabilityRule[] }>("/api/availability/rules")
-    for (const rule of rules.filter((r) => r.rule_type === "block_time_range" && r.params.start === "12:00")) {
-      await api.delete(`/api/availability/rules/${rule.id}`)
-    }
-    await api.delete(`/api/availability/rules/${wednesday.id}`)
+    await context.close()
+  }
+})
+
+test("painting Monday in two offices saves both, and no time between them is offered", async ({ browser }) => {
+  const { page, context, api } = await signInToFreshPractice(browser, "week", { timezoneId: BROWSER_TIME_ZONE })
+  try {
+    await emptyWeek(api)
+    await office(api, "Westside office")
+    await office(api, "Midtown office")
+
+    await page.goto("/dashboard/settings/availability")
+    await page.getByRole("radio", { name: "Westside office" }).click()
+    await drag(page, 0, 9 * 60, 11 * 60 + 30)
+    await page.getByRole("radio", { name: "Midtown office" }).click()
+    await drag(page, 0, 13 * 60, 16 * 60 + 30)
+    await expect(page.getByText("You have changes that aren't saved.")).toBeVisible()
+    await page.getByRole("button", { name: "Save week" }).click()
+    await expect(page.getByText("Saved.")).toBeVisible()
+
+    await page.reload()
+    await expect(page.getByTestId("day-line-0")).toHaveText(
+      /Monday: 9:00 AM – 12:00 PM Westside office, 1:00 PM – 5:00 PM Midtown office/,
+    )
+
+    const { timezone } = await api.get<{ timezone: string }>("/api/availability/week")
+    const { slots } = await api.get<Slots>(`/api/availability/slots?date=${nextMonday()}&duration=50`)
+    expect(slots.length).toBeGreaterThan(0)
+    const wall = (iso: string) =>
+      new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(
+        new Date(iso),
+      )
+    const inTheGap = slots.filter((s) => wall(s.end) > "12:00" && wall(s.start) < "13:00")
+    expect(inTheGap).toEqual([])
+  } finally {
+    await context.close()
+  }
+})
+
+test("on a phone the day editor changes the week and stays inside the card", async ({ browser }) => {
+  const { page, context, api } = await signInToFreshPractice(browser, "week", { timezoneId: BROWSER_TIME_ZONE })
+  try {
+    await emptyWeek(api)
+    await giveAvailabilityRule(api, "working_hours", { day_of_week: 1, start: "09:00", end: "17:00" })
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto("/dashboard/settings/availability")
+
+    await page.getByRole("button", { name: "Edit Tuesday" }).click()
+    await page.getByLabel("Tuesday hours 1 end").fill("15:30")
+    await page.getByRole("button", { name: "Save week" }).click()
+    await expect(page.getByText("Saved.")).toBeVisible()
+    await expect(page.getByTestId("day-line-1")).toContainText("Tuesday: 9:00 AM – 3:30 PM")
+
+    const spill = await page.getByTestId("day-line-1").evaluate((line) => {
+      const card = line.closest("section") ?? line.parentElement!
+      const right = card.getBoundingClientRect().right
+      return Array.from(line.querySelectorAll("*"))
+        .filter((el) => el.getBoundingClientRect().right > right + 1)
+        .map((el) => el.outerHTML.slice(0, 80))
+    })
+    expect(spill).toEqual([])
+  } finally {
+    await context.close()
+  }
+})
+
+test("a flexible break shows on the week with its label", async ({ browser }) => {
+  const { page, context, api } = await signInToFreshPractice(browser, "week", { timezoneId: BROWSER_TIME_ZONE })
+  try {
+    await emptyWeek(api)
+    await giveAvailabilityRule(api, "working_hours", { day_of_week: 2, start: "09:00", end: "17:00" })
+    await giveAvailabilityRule(api, "floating_block", {
+      label: "Lunch",
+      duration_minutes: 30,
+      window_start: "11:00",
+      window_end: "13:00",
+      days_of_week: [2],
+    })
+
+    await page.goto("/dashboard/settings/availability")
+    await expect(page.getByTestId("painted-day-2").getByText("Lunch, 30 min")).toBeVisible()
+    await expect(page.getByTestId("painted-day-1").getByTestId("painted-band")).toHaveCount(0)
+  } finally {
+    await context.close()
   }
 })

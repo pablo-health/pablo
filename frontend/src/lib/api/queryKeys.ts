@@ -183,6 +183,9 @@ const baseQueryKeys = {
     // Under `availability.all`, so removing a rule from anywhere rereads it.
     serviceWhen: (appointmentTypeId: string) =>
       [...baseQueryKeys.availability.all, "service-when", appointmentTypeId] as const,
+    // Under `availability.all`, so a time off or flexible break edit rereads the week.
+    week: () => [...baseQueryKeys.availability.all, "week"] as const,
+    offices: () => [...baseQueryKeys.availability.all, "offices"] as const,
   },
 
   // User query keys
