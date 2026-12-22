@@ -105,6 +105,14 @@ _TRANSACTION_KEYS: dict[str, str] = {
     "835": "claimPayment",
 }
 
+#: The payer directory's key for each transaction type in
+#: ``enrollment.transactionEnrollmentProcesses``, which names them differently.
+_PROCESS_KEYS: dict[str, str] = {
+    "837P": "professionalClaim",
+    "270": "eligibilityInquiry",
+    "835": "claimPayment",
+}
+
 #: Statuses a request can still move out of on its own; the refresh polls
 #: these and leaves ``live`` / ``rejected`` / ``canceled`` alone.
 OPEN_REQUEST_STATUSES: frozenset[str] = frozenset(
@@ -347,7 +355,7 @@ TIN_LEVEL = "TIN"
 
 def enrollment_process(entry: Payer, transaction_type: str) -> EnrollmentProcess | None:
     """What the directory says enrolling this transaction with this payer takes."""
-    return entry.enrollment.transactionEnrollmentProcesses.get(_TRANSACTION_KEYS[transaction_type])
+    return entry.enrollment.transactionEnrollmentProcesses.get(_PROCESS_KEYS[transaction_type])
 
 
 def moves_every_npi_under_the_tax_id(entry: Payer, transaction_type: str) -> bool:

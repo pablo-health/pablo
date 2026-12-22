@@ -22,6 +22,7 @@ appears in any fixture.
 | `835_report_denied.json` | the 835 for a claim the test payer denies: claim status `4`, $0 paid, `CO-31` (patient cannot be identified as our insured) for the whole charge, payment method `NON`, handling code `H`. Captured 2026-12-08 the same way, with `memberId` `STEDI_DENIED_123456789` |
 | `enrollment_create_provider.json`, `enrollment_create_enrollment_835.json` | provider record and a transaction enrollment that went live |
 | `payer_search_test_payer.json` | the payer directory's answer to a search for the test payer |
+| `payer_search_highmark_pa.json` | one real payer's directory entry (Highmark of Pennsylvania, `54771`), unchanged. Captured 2026-12-22 from the vendor's public payer network page, which embeds the same `payer` records the search API returns; the test payer has no claims or eligibility enrollment process to read. Public directory data about a payer, no person in it |
 | `eligibility_271_active.json` | a 271 for the vendor's documented mock "active coverage" member. Asking with `encounter.serviceTypeCodes: ["MH"]` returns this same body, byte-for-byte apart from ids (checked 2026-09-06), so one recording serves both the plan-level and the mental-health inquiry |
 | `eligibility_271_inactive.json` | a 271 for the vendor's documented mock "inactive coverage" member (`planStatus` code 6), asked with service type `MH` |
 | `eligibility_271_aaa_invalid_member_id.json` | HTTP 200 with no `planStatus` and a top-level `errors[]` carrying AAA 72, for a made-up member id the mock payer does not know |
