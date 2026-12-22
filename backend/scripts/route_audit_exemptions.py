@@ -138,6 +138,11 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/admin/practices/{practice_id}/hold"),  # a practice's active hold
         ("post", "/api/admin/practices/{practice_id}/hold"),  # holds a practice
         ("post", "/api/admin/practices/{practice_id}/hold/release"),  # releases it
+        ("post", "/api/practice/hold/verify"),  # the member's own details, checked
+        # diagnostics/router.py — the catalog of diagnostic definitions and their
+        # reference material; the same for every client, no client data.
+        ("get", "/api/diagnostic-definitions"),
+        ("get", "/api/diagnostic-definitions/{code}/prescribing-support"),
         # auth.py — auth tokens only
         ("post", "/api/auth/native/code"),  # mints a short-lived native auth code
         ("get", "/api/auth/session"),  # caller's own idle-session liveness, no PHI
