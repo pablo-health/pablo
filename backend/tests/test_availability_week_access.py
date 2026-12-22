@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from app.routes import availability_week
+from app.routes import availability_week, schedule_owner
 
 from tests.test_availability_week_routes import (  # noqa: F401 — rules is a fixture, used by name
     _block,
@@ -74,15 +74,14 @@ def members(
 
     session = MagicMock()
     session.get.return_value = practice
+    clinicians = sorted([OWNER, ME, COLLEAGUE])
     with (
         patch("app.auth.service._resolve_practice", return_value=(practice.id, SCHEMA)),
         patch("app.db.get_db_session", return_value=session),
         patch.object(availability_week, "get_db_session", return_value=session),
-        patch.object(
-            availability_week,
-            "practice_clinicians",
-            return_value=sorted([OWNER, ME, COLLEAGUE]),
-        ),
+        patch.object(schedule_owner, "get_db_session", return_value=session),
+        patch.object(availability_week, "practice_clinicians", return_value=clinicians),
+        patch.object(schedule_owner, "practice_clinicians", return_value=clinicians),
     ):
         yield session
 
