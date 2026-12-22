@@ -229,6 +229,7 @@ def harness() -> dict[str, Any]:
         "patients": patients,
         "coverage": coverage,
         "claims": claims,
+        "receipts": receipts,
         "audit": audit_repo,
         "billing_profile": billing_profile,
         "enrollment": enrollment,
@@ -678,6 +679,17 @@ class TestValidate:
         assert harness["claims"].get(built["id"]).state == "draft"
         assert [row.action for row in _audit_rows(harness)] == ["claim_created"]
 
+    def test_a_refused_validate_records_no_sent_receipt(self, harness: dict[str, Any]) -> None:
+        appointment = harness["appointments"].get(_APPOINTMENT_ID, _USER_ID)
+        appointment.place_of_service = "11"
+        harness["appointments"].update(appointment)
+        built = _build(harness)
+
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+
+        assert resp.status_code == 422, resp.text
+        assert harness["receipts"].list_for_claim(built["id"]) == []
+
     def test_a_draft_whose_visit_was_paid_since_is_409_and_stays_a_draft(
         self, harness: dict[str, Any]
     ) -> None:
@@ -919,3 +931,79 @@ class TestBillerWithNoGrant:
         assert harness["client"].get(f"/api/claims/{built['id']}").status_code == 404
         assert harness["client"].post(f"/api/claims/{built['id']}/void").status_code == 404
         assert harness["client"].get("/api/claims").json()["data"] == []
+
+
+# ---------------------------------------------------------------------------
+# Who sent the claim on, and over which warnings
+# ---------------------------------------------------------------------------
+
+
+def _sent_receipt(harness: dict[str, Any], claim_id: str) -> Any:
+    (receipt,) = harness["receipts"].list_for_claim(claim_id)
+    assert receipt.kind == "validated"
+    return receipt
+
+
+class TestSentOnReceipt:
+    def test_a_clean_claim_records_who_sent_it_and_no_warnings(
+        self, harness: dict[str, Any]
+    ) -> None:
+        built = _build(harness)
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 200, resp.text
+
+        receipt = _sent_receipt(harness, built["id"])
+        assert (receipt.from_state, receipt.to_state) == ("draft", "validated")
+        assert receipt.detail == {"user_id": _USER_ID}
+
+    def test_standing_warnings_are_recorded_by_code_and_field(
+        self, harness: dict[str, Any]
+    ) -> None:
+        appointment = harness["appointments"].get(_APPOINTMENT_ID, _USER_ID)
+        appointment.modifiers = []
+        harness["appointments"].update(appointment)
+        _bill_as_new_patient(harness)
+        built = _build(harness)
+        harness["last_seen"]["date"] = date(2025, 2, 3)
+        harness["enrollment"]["status"] = "credentialed"
+
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 200, resp.text
+
+        receipt = _sent_receipt(harness, built["id"])
+        assert receipt.detail == {
+            "user_id": _USER_ID,
+            "warnings": [
+                {"code": "telehealth_modifier_missing", "field": "lines[0].modifiers"},
+                {"code": "rendering_not_in_network", "field": "rendering_provider"},
+                {"code": "new_patient_seen_before", "field": "lines[0].cpt"},
+            ],
+        }
+        # The messages name the clinician and the earlier visit's date; neither is kept.
+        stored = json.dumps(receipt.detail)
+        for finding in resp.json()["findings"]:
+            assert finding["message"] not in stored
+        assert "02/03/2025" not in stored
+
+    def test_the_detail_names_the_person_who_sent_it(self, harness: dict[str, Any]) -> None:
+        users = InMemoryUserRepository()
+        users.update(_user())
+        harness["app"].dependency_overrides[get_user_repository] = lambda: users
+        claim = _validated(harness)
+
+        body = harness["client"].get(f"/api/claims/{claim['id']}").json()
+
+        (receipt,) = body["receipts"]
+        assert receipt["kind"] == "validated"
+        assert receipt["user_name"] == "Jane Smith"
+        assert [hop["kind"] for hop in body["hops"] if hop["reached"]] == ["built"]
+
+    def test_a_sender_no_longer_on_file_leaves_the_name_empty(
+        self, harness: dict[str, Any]
+    ) -> None:
+        claim = _validated(harness)
+
+        (receipt,) = harness["client"].get(f"/api/claims/{claim['id']}").json()["receipts"]
+
+        assert receipt["user_name"] is None
+        assert receipt["detail"]["user_id"] == _USER_ID

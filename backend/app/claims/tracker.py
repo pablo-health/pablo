@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..models.claims import ClaimHop
+from ..models.claims import ClaimHop, ClaimReceiptResponse
 
 if TYPE_CHECKING:
     from ..models.claims import Claim, ClaimReceipt, NextAction
+    from ..repositories.user import UserRepository
 
 _NEXT_ACTIONS: dict[str, NextAction] = {
     "draft": "review_and_file",
@@ -85,3 +86,21 @@ def hops(claim: Claim, receipts: list[ClaimReceipt]) -> list[ClaimHop]:
             kind="adjudicated", reached=claim.adjudicated_at is not None, at=claim.adjudicated_at
         ),
     ]
+
+
+def named_receipts(
+    receipts: list[ClaimReceipt], users: UserRepository
+) -> list[ClaimReceiptResponse]:
+    """The receipts, each with the name of the person who took its step, when one did."""
+    names: dict[str, str | None] = {}
+
+    def name(receipt: ClaimReceipt) -> str | None:
+        user_id = receipt.detail.get("user_id")
+        if not isinstance(user_id, str):
+            return None
+        if user_id not in names:
+            account = users.get(user_id)
+            names[user_id] = account.formal_name if account else None
+        return names[user_id]
+
+    return [ClaimReceiptResponse(**r.model_dump(), user_name=name(r)) for r in receipts]

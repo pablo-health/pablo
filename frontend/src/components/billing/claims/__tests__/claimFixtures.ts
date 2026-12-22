@@ -88,6 +88,7 @@ export function receipt(
     vendor_transaction_id: null,
     detail: {},
     occurred_at: "2026-09-02T15:00:00Z",
+    user_name: null,
     ...overrides,
   }
 }

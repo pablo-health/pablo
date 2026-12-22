@@ -241,6 +241,10 @@ class Claim(BaseModel):
 
 
 ClaimReceiptKind = Literal[
+    # A person sent the draft on. ``detail`` names them (``user_id``) and the
+    # scrub warnings still standing (``warnings``: code and field only, since
+    # some warning messages quote a name or a visit date).
+    "validated",
     "submitted",
     "ch_accepted",
     "payer_accepted",
@@ -262,8 +266,8 @@ ClaimReceiptKind = Literal[
 class ClaimReceipt(BaseModel):
     """One hop the claim took, or one alert raised about it, with its moment.
 
-    ``detail`` carries codes and vendor identifiers only — never a member
-    id, a diagnosis or a name — so the tracker can show it as it is.
+    ``detail`` carries codes and identifiers only — never a member id, a
+    diagnosis or a name — so the tracker can show it as it is.
     """
 
     id: str
@@ -392,6 +396,12 @@ class ClaimHop(BaseModel):
     at: datetime | None = None
 
 
+class ClaimReceiptResponse(ClaimReceipt):
+    """A receipt as the detail view shows it, with the name of the person who took the step."""
+
+    user_name: str | None = None
+
+
 class ClaimDetailResponse(ClaimResponse):
     """One claim as the tracker's detail view sees it.
 
@@ -409,7 +419,7 @@ class ClaimDetailResponse(ClaimResponse):
     findings: list[FindingResponse] = Field(default_factory=list)
     hops: list[ClaimHop] = Field(default_factory=list)
     deadlines: ClaimDeadlinesResponse = Field(default_factory=ClaimDeadlinesResponse)
-    receipts: list[ClaimReceipt] = Field(default_factory=list)
+    receipts: list[ClaimReceiptResponse] = Field(default_factory=list)
     next_action: NextAction | None = None
 
 

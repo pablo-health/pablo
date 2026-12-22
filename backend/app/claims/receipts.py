@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from ..models.claims import Claim, ClaimReceiptKind
+    from ..models.claims import Claim, ClaimReceiptKind, FindingResponse
     from ..repositories.claim_receipts import ClaimReceiptRepository
     from ..repositories.claims import ClaimRepository
     from ..repositories.remittance_hold import RemittanceHoldRepository
@@ -135,6 +135,27 @@ def move(  # noqa: PLR0913 — the receipt's fields, keyword-only
         )
     )
     return saved
+
+
+def sent_on(
+    draft: Claim, sent: Claim, user_id: str, warnings: Sequence[FindingResponse], now: datetime
+) -> ClaimReceipt:
+    """The receipt for a person sending a draft on, and the warnings that still stood.
+
+    Code and field only: some warning messages quote a name or a visit date.
+    """
+    detail: dict[str, object] = {"user_id": user_id}
+    if warnings:
+        detail["warnings"] = [{"code": w.code, "field": w.field} for w in warnings]
+    return ClaimReceipt(
+        id=str(uuid.uuid4()),
+        claim_id=sent.id,
+        kind="validated",
+        from_state=draft.state,
+        to_state=sent.state,
+        detail=detail,
+        occurred_at=now,
+    )
 
 
 def record(  # noqa: PLR0913 — the receipt's fields, keyword-only
