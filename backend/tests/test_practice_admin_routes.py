@@ -109,7 +109,7 @@ def app(
         patch.object(practice_admin_routes, "get_db_session", return_value=session),
         patch.object(
             practice_admin_routes,
-            "practice_clinicians",
+            "practice_members",
             return_value=sorted([OWNER_ID, COLLEAGUE_ID, THIRD_ID]),
         ),
     ):
@@ -180,7 +180,7 @@ class TestTheOwner:
     ) -> None:
         response = client.put(f"{URL}/{OUTSIDER_ID}")
         assert response.status_code == 404
-        assert _code(response) == "NOT_A_CLINICIAN"
+        assert _code(response) == "NOT_A_MEMBER"
         assert practice_admins.list_admin_ids() == set()
 
 

@@ -44,12 +44,7 @@ from ..calendar_providers.oauth_state import OAuthStateError
 from ..calendar_providers.pkce_store import PkceStoreDownError, PkceStoreUnavailableError
 from ..db import get_db_session, release_db_connection
 from ..db.tenant_session import tenant_db_session
-from ..models import (
-    AuditAction,
-    ScheduleSessionRequest,
-    SessionResponse,
-    User,
-)
+from ..models import AuditAction, ScheduleSessionRequest, SessionResponse, User
 from ..models.audit import ResourceType
 from ..models.audit_via import VIA_CALENDAR
 from ..models.availability_rule_params import (
@@ -102,6 +97,7 @@ from ..models.scheduling import (
 from ..notes import NoteTypeAuthorizer, get_default_registry, get_note_type_authorizer
 from ..notes.practice_types import validate_note_inputs
 from ..permissions.clinician_roles import BILLING_CODE_FIELDS, require_visit_coding
+from ..permissions.practice_roles import require_clinician
 from ..practice_locations.block_write import check_block_write
 from ..problems.dependencies import get_problem_service
 from ..rate_limit import get_availability_parse_limiter
@@ -1030,7 +1026,7 @@ def create_appointment(
     http_request: Request,
     background: BackgroundTasks,
     _ctx: TenantContext = Depends(get_tenant_context),
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     service: SchedulingService = Depends(get_scheduling_service),
     audit: AuditService = Depends(get_audit_service),
     gcal_service: GoogleCalendarService = Depends(get_google_calendar_service),
@@ -1546,7 +1542,7 @@ def start_session_from_appointment(
     appointment_id: str,
     http_request: Request,
     body: StartSessionFromAppointmentRequest | None = Body(default=None),
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     service: SchedulingService = Depends(get_scheduling_service),
     session_service: SessionService = Depends(_get_session_service),
     audit: AuditService = Depends(get_audit_service),
@@ -1673,7 +1669,7 @@ def create_recurring_appointment(
     request: CreateRecurringAppointmentRequest,
     http_request: Request,
     _ctx: TenantContext = Depends(get_tenant_context),
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     service: SchedulingService = Depends(get_scheduling_service),
     audit: AuditService = Depends(get_audit_service),
     patient_repo: PatientRepository = Depends(get_patient_repository),

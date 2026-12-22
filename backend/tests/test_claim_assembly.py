@@ -22,6 +22,7 @@ from app.claims.assembly import (
     NoActiveCoverageError,
     RenderingClinicianNotFoundError,
     RenderingProfileUnreadableError,
+    StaffRenderingProviderError,
     assemble_draft,
     build_claim_from_session,
     build_corrected_claim,
@@ -399,6 +400,7 @@ def sources() -> ClaimSources:
         clinician_profiles=profiles,
         users=users,
         billing_profile=lambda: _BILLING_PROFILE,
+        is_staff=lambda _user_id: False,
         timezone=_EASTERN,
     )
 
@@ -493,6 +495,20 @@ def test_a_session_whose_clinician_has_no_user_record_is_refused(sources: ClaimS
     )
     with pytest.raises(RenderingClinicianNotFoundError):
         build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, _user(), sources)
+
+
+@pytest.mark.parametrize("read", ["by_grant", "billing_read"])
+def test_a_visit_under_a_staff_member_is_refused(sources: ClaimSources, read: str) -> None:
+    """A staff member never renders a visit, however the visit is read."""
+    _colleagues_session(sources)
+    owner = _user(id="owner-with-no-grant")
+    builder, built = (
+        (_user(), sources) if read == "by_grant" else (owner, _billing_read(sources)[0])
+    )
+    staffed = dataclasses.replace(built, is_staff=lambda user_id: user_id == _COLLEAGUE_ID)
+    with pytest.raises(StaffRenderingProviderError):
+        build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, builder, staffed, now=_NOW)
+    assert build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, builder, built, now=_NOW)
 
 
 def test_a_grant_holder_who_cannot_read_the_colleagues_profile_is_refused(

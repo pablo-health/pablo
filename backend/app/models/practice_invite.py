@@ -8,11 +8,22 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
 
+from ..permissions.practice_roles import MemberKind, registered_roles
+
 
 class CreatePracticeInviteRequest(BaseModel):
-    """Who to invite: the address the link is sent to."""
+    """Who to invite: the address the link is sent to, and what they join as."""
 
     email: str = Field(min_length=3, max_length=255)
+    kind: MemberKind = "clinician"
+    roles: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("roles")
+    @classmethod
+    def _registered(cls, value: list[str]) -> list[str]:
+        if set(value) - set(registered_roles()):
+            raise ValueError("No such role")
+        return sorted(set(value))
 
     @field_validator("email")
     @classmethod
@@ -29,6 +40,8 @@ class PracticeInvite(BaseModel):
 
     id: str
     email: str
+    kind: MemberKind
+    roles: list[str]
     invited_by: str | None
     created_at: datetime
     expires_at: datetime

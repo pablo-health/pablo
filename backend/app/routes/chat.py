@@ -50,6 +50,7 @@ from ..models import (
 )
 from ..models.audit import ResourceType
 from ..models.audit_via import VIA_LIST
+from ..permissions.practice_roles import require_clinician
 from ..rate_limit import get_chat_send_limiter
 from ..repositories import (
     ChatRepository,
@@ -668,7 +669,7 @@ def save_message_as_note(
     conversation_id: str,
     message_id: str,
     http_request: Request,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     chat_service: ChatService = Depends(get_chat_service),
     note_service: NoteService = Depends(get_note_service),
     audit: AuditService = Depends(get_audit_service),

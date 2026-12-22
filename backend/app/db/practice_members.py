@@ -50,7 +50,7 @@ MEMBERSHIP_DISAGREES_EVENT = "practice_membership_disagrees"
 
 
 #: What happened to a membership, as a membership hook is told it.
-type MembershipChange = Literal["joined", "left"]
+type MembershipChange = Literal["joined", "left", "became_staff", "became_clinician"]
 type MembershipHook = Callable[[str, str, MembershipChange], None]
 
 # Hooks called after a membership change has committed, as
@@ -64,7 +64,8 @@ def register_membership_hook(hook: MembershipHook) -> None:
     ``app.db.provisioning.register_post_provision_hook``.
 
     Called with ``change='joined'`` after an invitation is redeemed and
-    committed; a pending invitation changes nothing a hook sees. Registering
+    committed, and ``'became_staff'`` or ``'became_clinician'`` after a
+    member's kind changes; a pending invitation changes nothing a hook sees. Registering
     the same hook twice calls it twice; the registering code guards against
     that.
     """
