@@ -20,7 +20,7 @@ from ..db.practice_directory_definitions import DIRECTORY_READ_TABLES
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres.patient_clinicians import as_clinician
 from .merge_ledger import Ledger, carrier, clinician_grants, jsonb
-from .merge_registry import MergeRule, client_columns
+from .merge_registry import ClientColumn, MergeRule, client_columns
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -48,7 +48,7 @@ CHOOSABLE_FIELDS: tuple[str, ...] = (
 _DEFAULT_MERGED = ("email", "phone")
 #: Consent to email was given for an address, so it goes with the address chosen.
 _FOLLOWS_EMAIL = ("phi_email_consent", "phi_email_consent_at", "phi_email_consent_doc",
-                  "phi_email_consent_by")  # fmt: skip
+                  "phi_email_consent_by", "phi_email_consent_source")  # fmt: skip
 _ALLERGY_RANK = {"recorded": 2, "nkda": 1, "not_recorded": 0}
 UNDO_DAYS = 30
 
@@ -339,19 +339,16 @@ class _Merger:
                 # Each clinician's own appointments, as them: the table takes no move arm.
                 for clinician in self.clinicians:
                     self.ledger.move(
-                        entry.table, entry.column, away=self.pair.a, survivor=self.pair.s,
-                        as_user=clinician,
-                    )  # fmt: skip
+                        entry, away=self.pair.a, survivor=self.pair.s, as_user=clinician
+                    )
                 continue
             as_user = carrier_id if entry.table in DIRECTORY_READ_TABLES else None
-            self.resolve(entry.table, entry.rule, as_user)
-            self.ledger.move(
-                entry.table, entry.column, away=self.pair.a, survivor=self.pair.s, as_user=as_user
-            )
+            self.resolve(entry, as_user)
+            self.ledger.move(entry, away=self.pair.a, survivor=self.pair.s, as_user=as_user)
 
-    def resolve(self, table: str, rule: MergeRule, as_user: str | None) -> None:
+    def resolve(self, entry: ClientColumn, as_user: str | None) -> None:
         """Clear the way for the move where both records hold the row a unique key allows one of."""
-        ledger, p = self.ledger, self.params
+        ledger, p, table, rule = self.ledger, self.params, entry.table, entry.rule
         if rule is MergeRule.COVERAGE:
             loser = "s" if self.choices.coverage == "merged" else "a"
             both = self._both_have(table, "active", as_user=as_user)
@@ -383,7 +380,7 @@ class _Merger:
         elif rule is MergeRule.CHART_HISTORY:
             self._chart_history(table)
         elif rule is MergeRule.KEEP_ONE:
-            self._keep_one(table)
+            self._keep_one(entry)
 
     def _both_have(self, table: str, where: str, *, as_user: str | None) -> bool:
         rows = self.ledger.run(
@@ -414,15 +411,15 @@ class _Merger:
         )  # fmt: skip
         ledger.delete(table, "patient_id", loser, params)
 
-    def _keep_one(self, table: str) -> None:
-        keyed = {"group_attendance": "group_session_id"}.get(table)
+    def _keep_one(self, entry: ClientColumn) -> None:
+        table, col, key = entry.table, entry.column, entry.key
         loser = "s" if table == "patient_payment_methods" and self.choices.card == "merged" else "a"
         winner = "a" if loser == "s" else "s"
-        same = f" AND k.{keyed} = t.{keyed}" if keyed else ""
+        same = f" AND k.{key} = t.{key}" if key else ""
         self.ledger.delete(
-            table, "patient_id",
-            f"t.patient_id = CAST(:{loser} AS uuid) AND EXISTS (SELECT 1 FROM {table} k"  # noqa: S608
-            f" WHERE k.patient_id = CAST(:{winner} AS uuid){same})", self.params,
+            table, col,
+            f"t.{col} = {entry.client_id(loser)} AND EXISTS (SELECT 1 FROM {table} k"  # noqa: S608
+            f" WHERE k.{col} = {entry.client_id(winner)}{same})", self.params,
         )  # fmt: skip
 
 

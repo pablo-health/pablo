@@ -28,7 +28,7 @@ from . import holds
 from .clearinghouse import ClearinghouseError
 from .hold_receiver import hand_over
 from .receipts import announce, record
-from .remittance_lines import DENIED, applied_to, disagreement_in
+from .remittance_lines import DENIED, PREDETERMINATION, REVERSAL, applied_to, disagreement_in
 from .remittance_routing import routing_for
 from .transitions import advance, next_state
 
@@ -165,25 +165,33 @@ def apply_remittance(
     *,
     transaction_id: str,
     occurred_at: datetime | None,
+    charges: PatientPaymentRepository | None = None,
 ) -> tuple[Literal["moved", "duplicate", "not_applicable", "unmatched"], Claim | None]:
     """Post one claim's 835 detail the moment the webhook delivers it.
 
     The periodic pipeline reaches the same claim later through the vendor's
-    claim-timeline API, on its own schedule; this is the fast path, reading
-    the remittance itself instead of waiting. Both go through
-    :func:`apply_posting`, which is idempotent on the vendor entry id — here,
-    the transaction plus the claim it names — so whichever runs second
-    writes nothing.
+    claim-timeline API; this is the fast path, reading the remittance itself
+    instead of waiting. Both go through :func:`apply_posting`, which writes
+    the client's share to ``charges`` as a difference from what the claim
+    already billed, so whichever runs second bills nothing more.
     """
     claim = pipeline.claims.get_by_control_number(detail.patient_control_number)
     if claim is None:
         return "unmatched", None
+    # A reversal usually arrives with its correction, in the same 835 under the
+    # same control number: its own key lets the correction post too.
+    source_id = f"835:{transaction_id}:{detail.patient_control_number}"
+    if detail.claim_status_code == REVERSAL:
+        source_id += ":reversal"
     posting = posting_from_detail(
-        detail,
-        adjudicated_at=occurred_at or pipeline.now(),
-        source_id=f"835:{transaction_id}:{detail.patient_control_number}",
+        detail, adjudicated_at=occurred_at or pipeline.now(), source_id=source_id
     )
-    _, moved = apply_posting(pipeline, claim, posting, detail=detail)
+    # A reversal's negated share is not a balance, and a predetermination's is
+    # an estimate: neither bills. A correction bills from what is already there.
+    bills = detail.claim_status_code not in (REVERSAL, PREDETERMINATION)
+    _, moved = apply_posting(
+        pipeline, claim, posting, charges=charges if bills else None, detail=detail
+    )
     if moved:
         return "moved", claim
     # apply_posting declines for two unrelated reasons and used to report
@@ -292,9 +300,8 @@ def apply_posting(
             follow_up=routing.follow_up,
             amount_cents=posting.paid_cents,
         )
-    # Asked independently of whether this caller writes to the ledger: the
-    # webhook path passes no ``charges`` but usually sees the document
-    # first, and a hold it skipped is a hold that never happens.
+    # Asked independently of whether this caller writes to the ledger: a
+    # caller without ``charges`` still raises the hold.
     disagreement = None
     if detail is not None:
         disagreement = disagreement_in(detail)

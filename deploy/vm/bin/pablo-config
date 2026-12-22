@@ -12,16 +12,25 @@
 # so an edit to it lasts until the next one. local.env is read after it
 # wherever config.env is read, and only this command writes it.
 #
-# Only keys in ALLOWED can be set. It is empty until a setting needs to be
-# changed on the VM; the change that starts reading a key adds it here, so a
-# key in local.env always means something. Unset takes any key, so one that
+# Only keys in ALLOWED can be set: the plain settings render_env_files
+# (lib/env.sh, OPTIONAL_SETTINGS) writes when they have a value, so a key in
+# local.env always means something. Never a secret: local.env is mode 0644,
+# and secrets come from Secret Manager. Unset takes any key, so one that
 # leaves the list can still be cleared.
 
 set -euo pipefail
 
 readonly CONFIG=/etc/pablo/config.env
 readonly LOCAL=/etc/pablo/local.env
-readonly -a ALLOWED=()
+readonly -a ALLOWED=(
+    EMAIL_BACKEND SMTP_HOST SMTP_PORT SMTP_USERNAME SMTP_FROM
+    STRIPE_PATIENT_BILLING_PUBLISHABLE_KEY
+    TELEHEALTH_PROVIDERS_ENABLED ZOOM_CLIENT_ID
+    ENABLE_PATIENT_PORTAL PORTAL_WEB_BASE_URL PORTAL_INVITE_DELIVERY
+    PUBLIC_BOOKING_ENABLED
+    GOOGLE_DRIVE_CLIENT_ID
+    AI_MODELS AI_FALLBACKS ANTHROPIC_DIRECT_FEATURES
+)
 
 usage() {
     cat >&2 <<'EOF'

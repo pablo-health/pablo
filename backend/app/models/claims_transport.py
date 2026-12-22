@@ -299,8 +299,8 @@ class PayerEnrollment(BaseModel):
     model_config = WIRE_MODEL_CONFIG
 
     ptanRequired: bool = False
-    #: Keyed by the vendor's transaction names — the same keys
-    #: ``transactionSupport`` uses.
+    #: Keyed by the directory's process names (``professionalClaim``,
+    #: ``eligibilityInquiry``, ``claimPayment``), not the ``transactionSupport`` keys.
     transactionEnrollmentProcesses: dict[str, EnrollmentProcess] = {}
 
 

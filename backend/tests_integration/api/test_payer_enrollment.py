@@ -725,7 +725,7 @@ class TestFilingOrder:
     def test_one_click_goes_before_multi_step(self) -> None:
         entry = _entry(
             claimPayment={"type": "MULTI_STEP", "timeframe": "INSTANT"},
-            professionalClaimSubmission={"type": "ONE_CLICK", "timeframe": "WEEKS"},
+            professionalClaim={"type": "ONE_CLICK", "timeframe": "WEEKS"},
         )
 
         # Needing nothing from her outranks answering quickly: a form she has
@@ -735,7 +735,7 @@ class TestFilingOrder:
     def test_quicker_answers_go_first_among_equals(self) -> None:
         entry = _entry(
             claimPayment={"type": "ONE_CLICK", "timeframe": "OVER_4_WEEKS"},
-            eligibilityCheck={"type": "ONE_CLICK", "timeframe": "INSTANT"},
+            eligibilityInquiry={"type": "ONE_CLICK", "timeframe": "INSTANT"},
         )
 
         assert filing_order(entry, ["835", "270"]) == ["270", "835"]
@@ -753,7 +753,7 @@ class TestFilingOrder:
     def test_an_unrecognised_timeframe_is_not_treated_as_fast(self) -> None:
         entry = _entry(
             claimPayment={"type": "ONE_CLICK", "timeframe": "SOMEDAY"},
-            eligibilityCheck={"type": "ONE_CLICK", "timeframe": "WEEKS"},
+            eligibilityInquiry={"type": "ONE_CLICK", "timeframe": "WEEKS"},
         )
 
         assert filing_order(entry, ["835", "270"]) == ["270", "835"]

@@ -28,6 +28,7 @@ from ..away.service import clinician_zone
 from ..db import read_once_as
 from ..db.group_session_models import GroupRow, GroupSessionRow
 from ..db.models import AppointmentRow, AppointmentTypeRow, PatientClinicianRow
+from ..db.staff_guards import lock_members
 from ..models.enums import ClinicianRole
 from ..permissions.clinician_roles import ClinicianAction, caller_is_owner_or_admin, for_clients
 from ..portal.clinicians import practice_clinicians
@@ -276,6 +277,7 @@ class GroupService:
     def _give(
         self, group_id: str, pairs: list[tuple[str, str]], now: datetime
     ) -> list[tuple[str, str]]:
+        lock_members(self.session, self.schema, (leader for leader, _ in pairs))
         for leader, patient in pairs:
             grant(self.session, leader, [patient], ClinicianRole.CO_TREATING, group_id, now)
         return pairs
@@ -285,6 +287,8 @@ class GroupService:
     ) -> list[tuple[str, str]]:
         """End the group's grant for each leader, or hand it on to another group they lead."""
         ended: list[tuple[str, str]] = []
+        leaders = list(leaders)
+        lock_members(self.session, self.schema, leaders)
         for leader in leaders:
             if not self._holds_group_grant(leader, patient, group_id):
                 continue

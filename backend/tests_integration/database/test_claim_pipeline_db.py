@@ -416,6 +416,72 @@ class TestOutboxOnPostgres:
         finally:
             restarted.close()
 
+    def test_a_sent_on_receipt_is_stored_and_the_outbox_still_files_the_claim(
+        self, engine: Engine, tenant_schema: str, patient_id: str, coverage_ids: tuple[str, str]
+    ) -> None:
+        from app.claims.receipts import sent_on
+        from app.models.claims import FindingResponse
+        from tests.claims_pipeline_fakes import FakeClearinghouse
+
+        warning = FindingResponse(
+            severity="warning",
+            code="taxonomy_missing",
+            message="The rendering provider has no taxonomy code on their profile.",
+            field="rendering_provider.taxonomy_code",
+        )
+        scoped = _TenantSession(engine, tenant_schema, _CLINICIAN_A)
+        try:
+            created = _validated_claim(scoped, patient_id, coverage_ids)
+            pipeline = _pipeline(scoped, _CLINICIAN_A)
+            draft = created.model_copy(update={"state": "draft"})
+            sent_at = datetime.now(UTC) - timedelta(minutes=5)
+            pipeline.receipts.add(sent_on(draft, created, _CLINICIAN_A, [warning], sent_at))
+            scoped.session.commit()
+
+            _submit(scoped, FakeClearinghouse())
+            scoped.session.commit()
+
+            saved = pipeline.claims.get(created.id)
+            assert saved is not None
+            assert saved.state == "submitted"
+            sent, submitted = pipeline.receipts.list_for_claim(created.id)
+            assert (sent.kind, submitted.kind) == ("validated", "submitted")
+            assert sent.detail == {
+                "user_id": _CLINICIAN_A,
+                "warnings": [
+                    {"code": "taxonomy_missing", "field": "rendering_provider.taxonomy_code"}
+                ],
+            }
+        finally:
+            scoped.close()
+
+    def test_the_kind_check_takes_a_held_claims_receipt(
+        self, engine: Engine, tenant_schema: str, patient_id: str, coverage_ids: tuple[str, str]
+    ) -> None:
+        from app.models.claims import ClaimReceipt
+
+        scoped = _TenantSession(engine, tenant_schema, _CLINICIAN_A)
+        try:
+            created = _validated_claim(scoped, patient_id, coverage_ids, state="in_review")
+            pipeline = _pipeline(scoped, _CLINICIAN_A)
+            pipeline.receipts.add(
+                ClaimReceipt(
+                    id=str(uuid.uuid4()),
+                    claim_id=created.id,
+                    kind="held_for_review",
+                    from_state="validated",
+                    to_state="in_review",
+                    detail={"reasons": ["first_claim_to_payer"]},
+                    occurred_at=datetime.now(UTC),
+                )
+            )
+            scoped.session.commit()
+
+            [held] = pipeline.receipts.list_for_claim(created.id)
+            assert held.kind == "held_for_review"
+        finally:
+            scoped.close()
+
 
 class TestAcknowledgementsOnPostgres:
     def test_a_redelivered_event_moves_nothing_and_the_database_refuses_a_second_row(

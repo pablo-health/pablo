@@ -90,11 +90,15 @@ def _translate_deadlock(exc: OperationalError, *, outside_event_taken: bool = Fa
     overlaps. Two overlapping bookings that each insert before the other
     commits can wait on each other, and Postgres breaks the cycle by aborting
     one with deadlock_detected instead of an exclusion violation. The aborted
-    one lost the same race, so it gets the same error. Anything else is left
-    for the caller to re-raise.
+    one lost the same race, so it gets the same error. A cycle through a
+    member's advisory lock (:mod:`app.db.staff_guards`) is a lock-order bug,
+    not a lost slot, so it is left, like anything else, for the caller to
+    re-raise.
     """
     diag = getattr(exc.orig, "diag", None)
     if getattr(diag, "sqlstate", None) != _DEADLOCK_DETECTED:
+        return
+    if "advisory lock" in (getattr(diag, "message_detail", None) or ""):
         return
     if outside_event_taken:
         raise OutsideEventAlreadyBookedError("That outside event is already booked") from exc

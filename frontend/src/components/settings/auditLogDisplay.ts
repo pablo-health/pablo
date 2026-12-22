@@ -154,6 +154,7 @@ const ACTIVITY_PHRASES: Record<string, string> = {
   patient_access_recovery_requested: "asked for a new sign-in link",
   patient_profile_updated: "updated their profile",
   patient_profile_contact_changed: "changed their contact details",
+  patient_email_consent_recorded: "recorded an email choice",
   patient_message_thread_created: "started a conversation",
   patient_message_sent: "sent a message",
   patient_message_thread_read: "read a message",

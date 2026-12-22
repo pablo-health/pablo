@@ -142,6 +142,7 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "claim_lines",
         "patient_charges",
         "practice_admins",
+        "practice_member_roles",
     ):
         assert sql.count(f" ON practice_x.{table} TO {DIRECTORY_ROLE};") == 1
     for function in (
@@ -152,6 +153,7 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "practice_calendar(timestamp with time zone, timestamp with time zone)",
         "practice_clinician_summary(timestamp with time zone, timestamp with time zone, "
         "timestamp with time zone)",
+        "practice_staff_guard()",
     ):
         assert f"ALTER FUNCTION practice_x.{function} OWNER TO {DIRECTORY_ROLE};" in sql
         assert (
@@ -159,7 +161,7 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
             "SET search_path = pg_catalog, practice_x, pg_temp;" in sql
         )
     # The role may create in the schema only while it is being made an owner.
-    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 6
+    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 7
     assert sql.rstrip().endswith(f"REVOKE CREATE ON SCHEMA practice_x FROM {DIRECTORY_ROLE};")
 
 

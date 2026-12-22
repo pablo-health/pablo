@@ -154,17 +154,15 @@ class PatientRow(Base):
     # ``deleted_at``, never off this.
     chart_closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     chart_closure_reason: Mapped[str | None] = mapped_column(Text)
-    # Whether email is a consented PHI channel for this patient — anything
-    # clinical in an email is a disclosure over an external channel.
-    # Three states: NULL never asked, True consented, False declined. The
-    # current decision lives here; the grant/withdrawal history is in the
-    # audit trail, since recording a change is an audited event.
+    # Whether email is a consented PHI channel for this patient: NULL never
+    # asked, True consented, False declined. The current decision lives here;
+    # each answer is a ``client_email_consent_events`` row. ``_doc`` names the
+    # wording shown, ``_source`` who gave it (staff, portal, intake_form).
     phi_email_consent: Mapped[bool | None] = mapped_column(Boolean)
     phi_email_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # A signed consent document backing the attestation. NULL when consent was
-    # recorded as a clinician attestation with nothing attached.
     phi_email_consent_doc: Mapped[str | None] = mapped_column(Text)
     phi_email_consent_by: Mapped[str | None] = mapped_column(String(128))
+    phi_email_consent_source: Mapped[str | None] = mapped_column(String(20))
     # Per-patient rate override in cents. NULL falls through to the appointment
     # type's default (app.scheduling_engine.services.rate_resolver). A real
     # column because sliding-scale arrangements are per-person, not a note
@@ -963,6 +961,38 @@ class PracticeAdminRow(Base):
     __tablename__ = "practice_admins"
 
     user_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    granted_by: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class PracticeStaffRow(Base):
+    """A member of the practice who is staff, not a clinician.
+
+    A member with no row is a clinician. Staff never hold a client, keep a
+    calendar, record a session or write a note: a trigger on each table that
+    names the clinician refuses a staff member (:mod:`app.db.staff_guards`).
+    Not-row-scoped like ``practice_admins``: whoever sets a member's kind reads
+    every row.
+    """
+
+    __tablename__ = "practice_staff"
+
+    user_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    made_by: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class PracticeMemberRoleRow(Base):
+    """A per-practice role a member holds (:mod:`app.permissions.practice_roles`).
+
+    A role the running deployment has not registered grants nothing.
+    Not-row-scoped like ``practice_admins``, for the same reason.
+    """
+
+    __tablename__ = "practice_member_roles"
+
+    user_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
     granted_by: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -4961,6 +4991,8 @@ CLAIM_EVENT_KINDS: tuple[str, ...] = (
     "status_checked",
     "deadline_approaching",
     "deadline_missed",
+    "held_for_review",
+    "validated",
     # The payer said what it did with the claim. One kind rather than three,
     # because paid / partially paid / denied is the claim's state and the
     # state already records it; what the receipt adds is the amounts and the
@@ -4972,20 +5004,17 @@ CLAIM_EVENT_KINDS: tuple[str, ...] = (
 class ClaimEventRow(Base):
     """One receipt on a claim: a hop it took, or an alert raised about it.
 
-    The claims tracker shows every hop with the moment its receipt arrived, and
-    this is where those moments live. It is also what makes the acknowledgement
-    paths idempotent: a clearinghouse webhook delivery is keyed by
-    ``vendor_event_id`` (unique, so a redelivery cannot move the claim twice) and
-    a deadline alert by ``(claim, kind, deadline kind, rung)`` (unique, so a
-    restarted watchdog cannot re-raise it).
+    The claims tracker shows every hop with the moment its receipt arrived. The
+    acknowledgement paths are idempotent through it: a webhook delivery is keyed
+    by ``vendor_event_id`` and a deadline alert by ``(claim, kind, deadline kind,
+    rung)``, both unique, so a redelivery or a restarted watchdog cannot act twice.
 
-    Carries ``patient_id`` beside ``claim_id`` for the same reason
-    ``claim_lines`` does: the row is isolated by its claim's
-    ``has_patient_access`` policy without the policy engine learning a join.
+    ``patient_id`` sits beside ``claim_id``, as in ``claim_lines``, so the
+    claim's ``has_patient_access`` policy isolates the row without a join.
 
-    ``detail`` holds codes and vendor identifiers only — clearinghouse edit
-    codes or 277CA status codes behind a rejection, correlation and trace ids
-    behind a filing. Never a member id, a diagnosis or a name.
+    ``detail`` holds codes and identifiers only: clearinghouse edit codes, 277CA
+    status codes, correlation and trace ids, the user who sent a claim on. Never
+    a member id, a diagnosis or a name.
     """
 
     __tablename__ = "claim_events"
@@ -5308,6 +5337,7 @@ class ClaimReminderRow(Base):
 
 # Tables kept in their own module, imported here so they are on ``Base``.
 from . import (  # noqa: E402, F401
+    client_email_consent_models,
     client_merge_models,
     coverage_upload_models,
     drive_copy_models,

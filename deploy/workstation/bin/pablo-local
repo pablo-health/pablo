@@ -3,7 +3,7 @@
 #
 # Backups for Pablo on your own machine, to the project's backup bucket.
 #
-#   pablo-local nightly        the retention jobs, then a backup (scheduled)
+#   pablo-local nightly        the scheduled jobs, then a backup (scheduled)
 #   pablo-local backup         dump the database to Cloud Storage
 #   pablo-local restore-drill  restore the latest dump into a scratch
 #                              database, check it answers, then delete it
@@ -31,12 +31,20 @@ log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [pablo-local] $*"; }
 case "${1:-}" in
     nightly)
         # Clients archived past the 7-year retention are purged, then audit
-        # entries past it, then expired coverage list uploads are deleted. A
-        # failed job still gets the night's backup, and the run still fails.
+        # entries past it, then expired coverage list uploads are deleted,
+        # then the daily upkeep jobs run. A failed job still gets the night's
+        # backup, and the run still fails.
         failed=0
-        for job in hard_purge_cron audit_retention_cron coverage_upload_expiry; do
+        jobs=(hard_purge_cron audit_retention_cron coverage_upload_expiry
+            client_merge_prune good_faith_estimate_drafts payer_enrollment_refresh)
+        # Weekly by the last success, not by weekday, so a Mac asleep that day
+        # does not skip a week; 167 hours so the nightly start time can drift.
+        drive_stamp="${HERE}/drive-copy.last"
+        [ -n "$(find "$drive_stamp" -mmin -$((167 * 60)) 2>/dev/null)" ] || jobs+=(practice_drive_copy)
+        for job in "${jobs[@]}"; do
             if compose run --rm tool -m "app.jobs.${job}"; then
                 log "${job} done"
+                [ "$job" != practice_drive_copy ] || touch "$drive_stamp"
             else
                 log "${job} failed"
                 failed=1

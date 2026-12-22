@@ -10,6 +10,41 @@
 secret() { gcloud secrets versions access latest --secret="$1" --project="$PROJECT_ID"; }
 optional_secret() { secret "$1" 2>/dev/null || true; }
 
+# Optional backend settings, each written only when it has a value, so an
+# install that sets none renders the same file as before. Plain settings come
+# from config.env or local.env (pablo-config's ALLOWED lists the same keys);
+# secrets come from Secret Manager under the setting's own name, never from
+# local.env, which any user on the VM can read.
+OPTIONAL_SETTINGS=(
+    EMAIL_BACKEND SMTP_HOST SMTP_PORT SMTP_USERNAME SMTP_FROM
+    STRIPE_PATIENT_BILLING_PUBLISHABLE_KEY
+    TELEHEALTH_PROVIDERS_ENABLED ZOOM_CLIENT_ID
+    ENABLE_PATIENT_PORTAL PORTAL_WEB_BASE_URL PORTAL_INVITE_DELIVERY
+    PUBLIC_BOOKING_ENABLED
+    GOOGLE_DRIVE_CLIENT_ID
+    AI_MODELS AI_FALLBACKS ANTHROPIC_DIRECT_FEATURES
+)
+OPTIONAL_SECRETS=(
+    SMTP_PASSWORD
+    STRIPE_SECRET_KEY STRIPE_PATIENT_BILLING_WEBHOOK_SECRET
+    CLEARINGHOUSE_API_KEY CLEARINGHOUSE_WEBHOOK_SECRET
+    ZOOM_CLIENT_SECRET TELEHEALTH_DOXY_WEBHOOK_SECRET
+    PORTAL_TOKEN_SIGNING_KEY
+    GOOGLE_DRIVE_CLIENT_SECRET GOOGLE_DRIVE_ENCRYPTION_KEY
+    ANTHROPIC_DIRECT_API_KEY
+)
+
+# Compose reads backend.env as dotenv, not literally: it expands $, cuts an
+# unquoted value at " #", trims spaces and takes a leading quote as quoting.
+compose_safe() {
+    case "$2" in
+        *'$'* | *[[:space:]]'#'* | [\'\"]* | *$'\n'* | [[:space:]]* | *[[:space:]]) ;;
+        *) return 0 ;;
+    esac
+    echo "$1 holds something Docker Compose would change: \$, \" #\", a leading quote, a line break or a space at either end. Choose a value without one." >&2
+    return 1
+}
+
 # render_env_files <dir> <origin> <database host> <frontend's API URL> [update dir]
 #
 # <origin> is the address clinicians and Cloud Tasks reach (https://...).
@@ -28,7 +63,7 @@ render_env_files() {
     # Read up front: a failed lookup inside the heredocs below would not stop
     # the script, and would write an empty secret.
     local db_password calendar_key assemblyai_key auth_secret cookie_key client_secret
-    local forward_secret
+    local forward_secret key value optional=""
     db_password="$(secret pablo-db-password)"
     calendar_key="$(secret GOOGLE_CALENDAR_ENCRYPTION_KEY)"
     assemblyai_key="$(optional_secret pablo-assemblyai-api-key)"
@@ -40,6 +75,17 @@ render_env_files() {
     forward_secret="$(optional_secret FRONTEND_FORWARD_SECRET)"
     # Empty when the install chose email and password only.
     client_secret="$(optional_secret GOOGLE_CLIENT_SECRET)"
+    for key in "${OPTIONAL_SETTINGS[@]}"; do
+        [ -n "${!key:-}" ] || continue
+        compose_safe "$key" "${!key}" || return 1
+        optional+="${key}=${!key}"$'\n'
+    done
+    for key in "${OPTIONAL_SECRETS[@]}"; do
+        value="$(optional_secret "$key")"
+        [ -n "$value" ] || continue
+        compose_safe "$key" "$value" || return 1
+        optional+="${key}=${value}"$'\n'
+    done
     # The clinician's one OAuth client serves Google sign-in and Google Calendar.
     local calendar_enabled=false
     [ -z "$GOOGLE_CLIENT_ID" ] || calendar_enabled=true
@@ -89,6 +135,7 @@ GOOGLE_CALENDAR_CLIENT_SECRET=${client_secret}
 ASSEMBLYAI_API_KEY=${assemblyai_key}
 FRONTEND_FORWARD_SECRET=${forward_secret}
 ENV
+        printf '%s' "$optional" >> "${dir}/backend.env"
 
         cat > "${dir}/frontend.env" <<ENV
 PORT=3000

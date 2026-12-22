@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import {
   useDeleteTaskDocument,
   useTaskDocuments,
@@ -38,6 +39,7 @@ export interface DocumentsDialogProps {
  * a copy, or remove one. Wraps the /api/compliance/{id}/documents endpoints.
  */
 export function DocumentsDialog({ open, onOpenChange, item }: DocumentsDialogProps) {
+  const { readOnly } = useReadOnlyMode()
   const { data: documents = [], isLoading } = useTaskDocuments(item.id, open)
   const upload = useUploadTaskDocument(item.id)
   const remove = useDeleteTaskDocument(item.id)
@@ -85,26 +87,28 @@ export function DocumentsDialog({ open, onOpenChange, item }: DocumentsDialogPro
           </DialogDescription>
         </DialogHeader>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={COMPLIANCE_DOC_ALLOWED_MIME_TYPES.join(",")}
-          onChange={handleFile}
-          className="hidden"
-          aria-label="Choose a document to upload"
-        />
+        {!readOnly && (
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={COMPLIANCE_DOC_ALLOWED_MIME_TYPES.join(",")}
+            onChange={handleFile}
+            className="hidden"
+            aria-label="Choose a document to upload"
+          />
+        )}
 
         {isLoading ? (
           <p className="text-sm text-neutral-500 py-6 text-center">Loading…</p>
         ) : documents.length === 0 ? (
-          <EmptyState />
+          <EmptyState readOnly={readOnly} />
         ) : (
           <ul className="space-y-1.5 max-h-72 overflow-y-auto" role="list">
             {documents.map((doc) => (
               <DocumentRow
                 key={doc.id}
                 doc={doc}
-                onDelete={() => remove.mutate(doc.id)}
+                onDelete={readOnly ? undefined : () => remove.mutate(doc.id)}
                 deleting={remove.isPending && remove.variables === doc.id}
               />
             ))}
@@ -117,14 +121,16 @@ export function DocumentsDialog({ open, onOpenChange, item }: DocumentsDialogPro
           </p>
         )}
 
-        <Button onClick={handlePick} disabled={upload.isPending} className="w-full">
-          {upload.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-          ) : (
-            <Upload className="h-4 w-4" aria-hidden />
-          )}
-          {upload.isPending ? "Uploading…" : "Upload document"}
-        </Button>
+        {!readOnly && (
+          <Button onClick={handlePick} disabled={upload.isPending} className="w-full">
+            {upload.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Upload className="h-4 w-4" aria-hidden />
+            )}
+            {upload.isPending ? "Uploading…" : "Upload document"}
+          </Button>
+        )}
       </DialogContent>
     </Dialog>
   )
@@ -136,7 +142,8 @@ function DocumentRow({
   deleting,
 }: {
   doc: ComplianceDocument
-  onDelete: () => void
+  /** Omitted in read-only mode, which hides the remove button. */
+  onDelete?: () => void
   deleting: boolean
 }) {
   const [downloading, setDownloading] = useState(false)
@@ -180,29 +187,31 @@ function DocumentRow({
           <Download className="h-4 w-4" aria-hidden />
         )}
       </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onDelete}
-        disabled={deleting}
-        aria-label={`Remove ${doc.filename}`}
-      >
-        {deleting ? (
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-        ) : (
-          <Trash2 className="h-4 w-4 text-rose-500" aria-hidden />
-        )}
-      </Button>
+      {onDelete && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onDelete}
+          disabled={deleting}
+          aria-label={`Remove ${doc.filename}`}
+        >
+          {deleting ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          ) : (
+            <Trash2 className="h-4 w-4 text-rose-500" aria-hidden />
+          )}
+        </Button>
+      )}
     </li>
   )
 }
 
-function EmptyState() {
+function EmptyState({ readOnly }: { readOnly: boolean }) {
   return (
     <div className="flex flex-col items-center text-center py-6 text-neutral-500">
       <FileText className="h-8 w-8 text-neutral-300" aria-hidden />
       <p className="text-sm mt-2">
-        No documents yet. Upload the proof for this credential.
+        {readOnly ? "No documents yet." : "No documents yet. Upload the proof for this credential."}
       </p>
     </div>
   )

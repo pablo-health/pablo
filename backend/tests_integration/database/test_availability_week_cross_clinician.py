@@ -7,6 +7,8 @@ route runs the colleague's week as the colleague. These cases prove what that
 means on real rows: the saved rows are the colleague's, the colleague reads
 them, the owner's own week is untouched, and afterwards the request session is
 the owner again and sees only the owner's rules. A refused save changes nothing.
+The owner's adds and removes of a colleague's time off (``/api/availability/rules``)
+are held to the same.
 
 Run: ``make test-integration``.
 """
@@ -33,7 +35,7 @@ from app.models import User
 from app.practice_locations.model import PracticeLocation
 from app.practice_locations.postgres import PostgresPracticeLocationRepository
 from app.repositories.postgres.availability_rule import PostgresAvailabilityRuleRepository
-from app.routes import availability_week, scheduling
+from app.routes import availability_week, schedule_owner, scheduling
 from app.scheduling_engine.models.availability import AvailabilityRule, RuleType
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -66,6 +68,7 @@ _COLLEAGUE_EMAIL = f"colleague-{_SUFFIX}@example.test"
 _OFFICE = str(uuid.uuid4())
 _NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 _WEEK = "/api/availability/week"
+_RULES = "/api/availability/rules"
 
 OWNER = User(
     id=_OWNER,
@@ -203,6 +206,7 @@ def _owner_request(weeks: Engine) -> Iterator[tuple[TestClient, Session]]:
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(availability_week.router)
+    app.include_router(scheduling.router)
     app.dependency_overrides[get_current_user] = lambda: OWNER
     app.dependency_overrides[require_active_subscription] = lambda: OWNER
     app.dependency_overrides[get_tenant_context] = lambda: TenantContext(
@@ -212,6 +216,7 @@ def _owner_request(weeks: Engine) -> Iterator[tuple[TestClient, Session]]:
         patch("app.auth.service._resolve_practice", return_value=(_PRACTICE_ID, _SCHEMA)),
         patch("app.db.get_db_session", return_value=session),
         patch.object(availability_week, "get_db_session", return_value=session),
+        patch.object(schedule_owner, "get_db_session", return_value=session),
         patch.object(scheduling, "get_db_session", return_value=session),
     ):
         try:
@@ -278,3 +283,53 @@ def test_a_refused_save_leaves_the_colleagues_week_as_it_was(
 
     assert _read_as(weeks, _COLLEAGUE) == [(_COLLEAGUE, 0, "10:00", "11:00")]
     assert _read_as(weeks, _OWNER) == [(_OWNER, 1, "08:00", "10:00")]
+
+
+def _rule_types_as(engine: Engine, user_id: str) -> list[tuple[str, str]]:
+    """Every rule *user_id* can see on their own connection: (owner, rule type)."""
+    conn = armed(engine, _SCHEMA, user_id)
+    rows = conn.execute(text("SELECT user_id, rule_type FROM availability_rules")).all()
+    conn.close()
+    return sorted((str(owner), rule_type) for owner, rule_type in rows)
+
+
+def _principal_is_the_owners(session: Session) -> None:
+    assert (
+        session.execute(text("SELECT current_setting('app.current_user_id', true)")).scalar()
+        == _OWNER
+    )
+    assert [
+        str(row)
+        for row in session.execute(text("SELECT user_id FROM availability_rules")).scalars()
+    ] == [_OWNER]
+
+
+def test_the_owner_adds_and_removes_a_colleagues_time_off_as_the_colleague(
+    weeks: Engine, owner_request: tuple[TestClient, Session]
+) -> None:
+    client, session = owner_request
+    added = client.post(
+        f"{_RULES}?user_id={_COLLEAGUE}",
+        json={"rule_type": "block_specific_dates", "params": {"dates": ["2027-03-01"]}},
+    )
+    assert added.status_code == 201, added.text
+    assert added.json()["user_id"] == _COLLEAGUE
+    listed = client.get(f"{_RULES}?user_id={_COLLEAGUE}")
+    assert listed.status_code == 200, listed.text
+    assert [rule["id"] for rule in listed.json()["data"]] == [added.json()["id"]]
+    _principal_is_the_owners(session)
+    session.commit()
+
+    assert _rule_types_as(weeks, _COLLEAGUE) == [
+        (_COLLEAGUE, "block_specific_dates"),
+        (_COLLEAGUE, "working_hours"),
+    ]
+    assert _rule_types_as(weeks, _OWNER) == [(_OWNER, "working_hours")]
+
+    removed = client.delete(f"{_RULES}/{added.json()['id']}?user_id={_COLLEAGUE}")
+    assert removed.status_code == 204, removed.text
+    _principal_is_the_owners(session)
+    session.commit()
+
+    assert _rule_types_as(weeks, _COLLEAGUE) == [(_COLLEAGUE, "working_hours")]
+    assert _rule_types_as(weeks, _OWNER) == [(_OWNER, "working_hours")]

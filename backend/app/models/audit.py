@@ -437,6 +437,9 @@ class AuditAction(StrEnum):
     # without the log becoming a second copy of the patient's contact book.
     PATIENT_PROFILE_CONTACT_CHANGED = "patient_profile_contact_changed"
 
+    # An answer about email was recorded; the payload is decision and source, never the wording.
+    PATIENT_EMAIL_CONSENT_RECORDED = "patient_email_consent_recorded"
+
     # A patient submitted their intake form. The actor is the patient
     # themselves, so this is a write by the subject rather than a
     # clinician disclosure; the payload carries the submission id and the
