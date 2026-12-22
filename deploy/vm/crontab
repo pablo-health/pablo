@@ -25,6 +25,19 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Coverage list uploads past their keep-until date are deleted daily.
 30 4 * * *         root  pablo-job coverage_upload_expiry
 
+# The old values kept to undo a client merge, once its undo has closed.
+30 1 * * *         root  pablo-job client_merge_prune
+
+# Good Faith Estimate drafts are due from the start of a day in the practice's
+# time zone; 10:30 UTC is past midnight in every US zone.
+30 10 * * *        root  pablo-job good_faith_estimate_drafts
+
+# Payer enrollment status, from each practice's clearinghouse.
+30 6 * * *         root  pablo-job payer_enrollment_refresh
+
+# The weekly copy into each practice's connected Google Drive.
+0 5 * * 0          root  pablo-job practice_drive_copy
+
 # The latest published release, for the update notice admins see in the app.
 30 8 * * 1   root  pablo-update --check
 
