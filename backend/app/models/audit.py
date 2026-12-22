@@ -201,18 +201,14 @@ class AuditAction(StrEnum):
     ONBOARDING_PRACTICE_AGREEMENT_NOTICE_SEEN = "onboarding_practice_agreement_notice_seen"
     ONBOARDING_COMPLETED = "onboarding_completed"
 
-    # The practice owner changing the practice's display name, and choosing to
-    # sign the current BAA again outside onboarding (typically after a rename,
-    # so the agreement names the practice as it is now called). Neither touches
-    # PHI; ``changes`` carries the old/new name or the BAA version.
+    # The owner renaming the practice, or signing the current BAA again (often after a
+    # rename). No PHI; ``changes`` carries the old/new name or the BAA version.
     PRACTICE_RENAMED = "practice_renamed"
     BAA_RESIGNED = "baa_resigned"
 
-    # The owner making a clinician a practice admin, or taking that away; the clinician's id only.
+    # Admin (the owner's to give), per-practice roles and a member's kind; ids, roles, kinds.
     PRACTICE_ADMIN_GRANTED = "practice_admin_granted"
     PRACTICE_ADMIN_REVOKED = "practice_admin_revoked"
-    # A per-practice role granted or revoked, or a member made staff or a
-    # clinician (app.routes.practice_roles). Ids, the role and the kinds only.
     PRACTICE_ROLE_GRANTED = "practice_role_granted"
     PRACTICE_ROLE_REVOKED = "practice_role_revoked"
     PRACTICE_MEMBER_KIND_CHANGED = "practice_member_kind_changed"

@@ -28,6 +28,7 @@ from sqlalchemy import text
 
 from tests_integration.api import test_remove_practice_member as removal
 from tests_integration.api.test_coverage import _scoped
+from tests_integration.api.test_practice_invites import _code
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -77,10 +78,6 @@ def member(engine: Engine, practice: tuple[str, str]) -> Iterator[str]:
 def _as(api: TestClient, acting: dict[str, str], who: str) -> TestClient:
     acting["id"] = who
     return api
-
-
-def _code(response: Any) -> str:
-    return str(response.json()["error"]["code"])
 
 
 def _listed(api: TestClient, acting: dict[str, str], user_id: str) -> dict[str, Any]:

@@ -286,18 +286,15 @@ class PracticeMemberRow(PlatformBase):
 
 
 class PracticeInviteRow(PlatformBase):
-    """An invitation for a clinician to join a practice, until it is redeemed.
+    """An invitation to join a practice as a clinician or staff, until it is redeemed.
 
-    Created by the practice's owner or an admin
-    (``app.services.practice_invites``). The link carries a random token; only
-    its sha256 is stored here, so a copy of this table opens nothing. The
-    account that redeems the link joins the practice, whatever address it signs
-    in with: ``email`` is where the link was sent, as the inviter typed it.
+    Created by the owner or an admin (``app.services.practice_invites``). Only the
+    sha256 of the link's token is stored, so a copy of this table opens nothing. The
+    account that redeems the link joins, whatever address it signs in with; ``email``
+    is where the link was sent. Open until redeemed, revoked or past ``expires_at``,
+    and never reopened. Redeem applies ``kind`` and ``roles``.
 
-    An invitation is open until it is redeemed, revoked or past
-    ``expires_at``, whichever comes first, and is never reopened.
-
-    No PHI: ids, times, a hash, a member's work address, and their kind and roles.
+    No PHI: ids, times, a hash, a member's work address, a kind and role keys.
     """
 
     __tablename__ = "practice_invites"
@@ -327,11 +324,8 @@ class PracticeInviteRow(PlatformBase):
         ForeignKey(f"{PLATFORM_SCHEMA}.users.id", ondelete="SET NULL"),
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    #: What the invitee joins as, applied on redeem (``app.permissions.practice_roles``).
     kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="clinician")
-    roles: Mapped[list[str]] = mapped_column(
-        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
-    )
+    roles: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
 
 
 class ClaimRouteRow(PlatformBase):
