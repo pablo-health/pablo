@@ -19,7 +19,7 @@ written through :mod:`app.repositories.postgres.patient_clinicians`.
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from ..api_errors import ConflictError, NotFoundError, UnprocessableEntityError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..db import get_db_session
+from ..db.staff_guards import lock_members
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
 from ..models.enums import ClinicianRole
@@ -36,6 +37,9 @@ from ..portal.clinicians import clinician_name, practice_clinicians
 from ..repositories.postgres.patient_clinicians import expire, grant, live_grants
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/api/patients", tags=["patients"])
 
@@ -210,6 +214,37 @@ def remove_patient_clinician(
     return client.response()
 
 
+def write_transfer(
+    session: Session,
+    schema: str,
+    patient_id: str,
+    previous: str | None,
+    receiver: str,
+    *,
+    keep_previous: bool,
+    by: str,
+) -> None:
+    """Make *receiver* primary; end *previous*'s grant or keep them as co-treating."""
+    now = utc_now()
+    # Both members' locks before either write, so opposite transfers cannot deadlock.
+    lock_members(session, schema, [m for m in (previous, receiver) if m is not None])
+    try:
+        # One savepoint: a 409 still commits the request, so neither write may survive alone.
+        # The old primary row leaves the one-live-primary index before the new one enters it.
+        with session.begin_nested():
+            if previous is not None:
+                if keep_previous:
+                    grant(session, previous, [patient_id], ClinicianRole.CO_TREATING, by, now)
+                else:
+                    expire(session, patient_id, previous, now)
+            grant(session, receiver, [patient_id], ClinicianRole.PRIMARY, by, now)
+    except IntegrityError as exc:
+        raise ConflictError(
+            "Someone else changed this client's clinicians; reload and try again",
+            code="PRIMARY_CHANGED",
+        ) from exc
+
+
 @router.post("/{patient_id}/transfer")
 def transfer_patient(
     patient_id: uuid.UUID,
@@ -220,38 +255,23 @@ def transfer_patient(
     audit: AuditService = Depends(get_audit_service),
 ) -> PatientCliniciansResponse:
     """Make another clinician of the practice this client's primary clinician."""
-    client = _Client(user, _schema(tenant_ctx), patient_id)
+    schema = _schema(tenant_ctx)
+    client = _Client(user, schema, patient_id)
     client.require_manager(ClinicianAction.TRANSFER)
     receiver = str(body.to_user_id)
     client.require_member(receiver)
     previous = client.primary()
     if receiver == previous:
         return client.response()
-    now = utc_now()
-    try:
-        # One savepoint: a 409 still commits the request, so neither write may survive alone.
-        # The old primary row leaves the one-live-primary index before the new one enters it.
-        with client.session.begin_nested():
-            if previous is not None:
-                if body.keep_previous_as_co_treating:
-                    grant(
-                        client.session,
-                        previous,
-                        [client.patient_id],
-                        ClinicianRole.CO_TREATING,
-                        user.id,
-                        now,
-                    )
-                else:
-                    expire(client.session, client.patient_id, previous, now)
-            grant(
-                client.session, receiver, [client.patient_id], ClinicianRole.PRIMARY, user.id, now
-            )
-    except IntegrityError as exc:
-        raise ConflictError(
-            "Someone else changed this client's clinicians; reload and try again",
-            code="PRIMARY_CHANGED",
-        ) from exc
+    write_transfer(
+        client.session,
+        schema,
+        client.patient_id,
+        previous,
+        receiver,
+        keep_previous=body.keep_previous_as_co_treating,
+        by=user.id,
+    )
     audit.log(
         AuditAction.PATIENT_TRANSFERRED,
         user,

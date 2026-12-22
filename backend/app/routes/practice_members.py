@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from ..auth.service import require_baa_acceptance
 from ..db import get_db_session
 from ..db.practice_members import notify_membership_change
+from ..db.staff_guards import lock_members
 from ..groups.service import GroupService
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
@@ -149,6 +150,9 @@ def remove_member(
     removal.check_group_leaders(led, group_leaders, allowed)
     now = utc_now()
     with session.begin_nested():
+        # Every member this touches, locked before the first write, in one order.
+        members = {leaver.user.id, *plan.values(), *group_leaders.values()}
+        lock_members(session, practice.schema_name, members)
         groups = GroupService(session, user, practice.schema_name)
         given = removal.hand_over_groups(groups, led, leaver.user.id, group_leaders, now)
         ended = removal.remove(session, leaver, plan, user.id, now)

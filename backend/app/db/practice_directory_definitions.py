@@ -4,6 +4,8 @@
 
 from typing import NamedTuple
 
+from .staff_guards import HOLDS_CLIENTS, lock_sql
+
 #: The role that owns the directory functions. Created by the platform chain.
 DIRECTORY_ROLE = "pablo_practice_directory"
 DIRECTORY_FUNCTION = "practice_client_directory"
@@ -122,7 +124,10 @@ SUMMARY_CHARGE_COLUMNS = (
 #: names no role, so the directory role evaluates it on every read of those
 #: tables and needs these, with no policy of its own. Its read of
 #: ``platform.practices`` is granted on the platform chain.
-POLICY_READS = (("practice_admins", ("user_id",)),)
+POLICY_READS = (
+    ("practice_admins", ("user_id",)),
+    ("practice_member_roles", ("user_id", "role")),
+)
 
 #: The read policy on each table a directory function reads, for the role alone.
 DIRECTORY_POLICY = "rls_practice_directory_read"
@@ -306,6 +311,47 @@ _ENROLLMENT_SQL = """
 # Every live visit overlapping the window, whoever holds it. The client is
 # named only when the armed caller holds a grant on them now, by the same
 # test every row policy makes, so a grant revoked mid-window hides every block.
+#: Not a lookup: the trigger that refuses to make a member staff while they
+#: hold a client or a future visit. It runs as the directory role so it sees
+#: every grant and visit, whoever makes the change. The lock and the codes
+#: are :mod:`app.db.staff_guards`'s.
+_STAFF_GUARD_SQL = """
+    CREATE OR REPLACE FUNCTION __SCHEMA__.practice_staff_guard()
+    RETURNS trigger
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+    BEGIN
+        -- The role reads these tables only for an armed user, so an unarmed
+        -- write would find nothing and let the change through.
+        IF coalesce(current_setting('app.current_user_id', true), '') = '' THEN
+            RAISE EXCEPTION USING
+                MESSAGE = 'practice_staff: no user is armed, so the member''s clients '
+                    || 'cannot be checked',
+                ERRCODE = 'insufficient_privilege';
+        END IF;
+        PERFORM __LOCK__;
+        IF EXISTS (
+            SELECT 1 FROM __SCHEMA__.patient_clinicians g
+            WHERE g.user_id = NEW.user_id
+              AND (g.expires_at IS NULL OR g.expires_at > now())
+        ) OR EXISTS (
+            SELECT 1 FROM __SCHEMA__.appointments a
+            WHERE a.user_id = NEW.user_id
+              AND a.start_at > now()
+              AND a.status <> 'cancelled'
+        ) THEN
+            RAISE EXCEPTION USING
+                MESSAGE = '__HOLDS_CLIENTS__: a member with a client or a future visit '
+                    || 'cannot be made staff',
+                ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+    END;
+    $$
+""".replace("__LOCK__", lock_sql("TG_TABLE_SCHEMA", "NEW.user_id::text")).replace(
+    "__HOLDS_CLIENTS__", HOLDS_CLIENTS
+)
 _CALENDAR_SQL = """
     CREATE OR REPLACE FUNCTION __SCHEMA__.practice_calendar(
         p_start timestamp with time zone, p_end timestamp with time zone
@@ -494,7 +540,25 @@ _SUMMARY = _Definer(
         ("patient_charges", SUMMARY_CHARGE_COLUMNS),
     ),
 )
-_DEFINERS = (_DIRECTORY, _OUTSIDE_APPOINTMENT, _CLAIM_SOURCE, _ENROLLMENT, _CALENDAR, _SUMMARY)
+STAFF_GUARD_FUNCTION = "practice_staff_guard"
+_STAFF_GUARD = _Definer(
+    STAFF_GUARD_FUNCTION,
+    "()",
+    _STAFF_GUARD_SQL,
+    (
+        ("patient_clinicians", ("user_id", "expires_at")),
+        ("appointments", ("user_id", "start_at", "status")),
+    ),
+)
+_DEFINERS = (
+    _DIRECTORY,
+    _OUTSIDE_APPOINTMENT,
+    _CLAIM_SOURCE,
+    _ENROLLMENT,
+    _CALENDAR,
+    _SUMMARY,
+    _STAFF_GUARD,
+)
 
 #: Every table a directory function reads; a policy on one must name only what the role may read.
 DIRECTORY_READ_TABLES: frozenset[str] = frozenset(t for d in _DEFINERS for t, _ in d.reads)
