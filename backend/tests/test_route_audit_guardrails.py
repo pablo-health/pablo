@@ -17,6 +17,10 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pytest
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_route_audit.py"
 _spec = importlib.util.spec_from_file_location("check_route_audit", _SCRIPT)
@@ -143,6 +147,18 @@ def test_a_path_it_cannot_read_fails(tmp_path: Path) -> None:
         "routes.py::no_path",
     ]
     assert not guardrail._iter_route_handlers([route])
+
+
+def test_the_gate_fails_on_a_path_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(guardrail, "ROUTE_ROOTS", (tmp_path,))
+    route = _write(
+        tmp_path / "routes.py",
+        "from fastapi import APIRouter\nrouter = APIRouter()\n@router.get(make())\ndef h(): ...\n",
+    )
+    assert any("can't read" in v for v in guardrail.find_violations([route]))
+    assert guardrail.main([str(route)]) == 1
 
 
 def test_every_group_notes_route_is_held_to_its_audit_call(tmp_path: Path) -> None:
