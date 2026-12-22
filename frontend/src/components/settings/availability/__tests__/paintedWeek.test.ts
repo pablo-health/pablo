@@ -3,6 +3,8 @@
 import { describe, it, expect } from "vitest"
 import type { PracticeLocation, WeekBlock } from "@/types/availability"
 import {
+  OFFICE_COLORS,
+  VIDEO_COLOR,
   axisOf,
   isDirty,
   mergeBlocks,
@@ -128,9 +130,33 @@ describe("placeLook", () => {
     expect(look).toEqual({
       label: "Midtown (closed)",
       color: "#db2777",
-      closedNote: "This office is closed. These hours are offered by video only.",
+      closedNote: "Office closed: video only",
     })
     const noVideo = placeLook({ ...office("office-m", "09:00", "10:00"), video_from_office: false }, offices, true)
-    expect(noVideo.closedNote).toBe("This office is closed, so these hours aren't offered.")
+    expect(noVideo.closedNote).toBe("Office closed: not offered")
+  })
+})
+
+/** CIE76 distance in Lab: about 2 is a just-noticeable difference. */
+function labDistance(a: string, b: string): number {
+  const lab = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    })
+    const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116)
+    const x = f((0.4124 * r + 0.3576 * g + 0.1805 * bl) / 0.95047)
+    const y = f(0.2126 * r + 0.7152 * g + 0.0722 * bl)
+    const z = f((0.0193 * r + 0.1192 * g + 0.9505 * bl) / 1.08883)
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)]
+  }
+  const [p, q] = [lab(a), lab(b)]
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])
+}
+
+describe("VIDEO_COLOR", () => {
+  // The old cyan sat 28 from the first office's teal and read as the same colour.
+  it.each(OFFICE_COLORS)("is far from office colour %s", (office) => {
+    expect(labDistance(VIDEO_COLOR, office)).toBeGreaterThanOrEqual(40)
   })
 })

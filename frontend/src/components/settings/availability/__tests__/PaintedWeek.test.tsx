@@ -17,6 +17,12 @@ vi.mock("@/hooks/useAvailabilityWeek", () => ({
   useSaveAvailabilityWeek: () => ({ mutate: saveMutate, isPending: false }),
 }))
 
+let peopleTerm: "clients" | "patients" = "clients"
+vi.mock("@/hooks/usePeopleTerm", async () => {
+  const { sessionWords } = await import("@/lib/peopleTerm")
+  return { useSessionWords: () => sessionWords(peopleTerm) }
+})
+
 vi.mock("@/hooks/usePreferences", () => ({
   usePreferences: () => ({ data: { timezone: "America/New_York" } }),
   useUpdatePreferences: () => ({ mutate: vi.fn(), isPending: false }),
@@ -62,6 +68,7 @@ const paletteNames = () =>
 describe("WeekCard", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    peopleTerm = "clients"
     offices = { data: [WESTSIDE, MIDTOWN, UPTOWN], total: 3, choose_office: true }
     week = makeWeek([block(0, "09:00", "12:00", "office-w"), block(2, "08:15", "11:45", null)])
   })
@@ -71,9 +78,24 @@ describe("WeekCard", () => {
     render(<WeekCard />)
 
     expect(paletteNames()).toEqual(["Westside", "Midtown", "Video", "Erase"])
-    const closed = screen.getAllByTestId("painted-block")[0]
-    expect(closed).toHaveTextContent("Uptown (closed)")
-    expect(closed).toHaveAttribute("title", "This office is closed. These hours are offered by video only.")
+    expect(screen.getAllByTestId("painted-block")[0]).toHaveTextContent("Uptown (closed)")
+    expect(screen.getByTestId("day-line-1")).toHaveTextContent(
+      "Tuesday: 9:00 AM – 12:00 PM Uptown (closed) · Office closed: video only",
+    )
+  })
+
+  it("says a closed office's hours aren't offered when they take no video", () => {
+    week = makeWeek([
+      { ...block(1, "09:00", "10:00", "office-u"), video_from_office: false },
+      { ...block(1, "11:00", "12:00", "office-u"), video_from_office: false },
+    ])
+    render(<WeekCard />)
+
+    const line = screen.getByTestId("day-line-1")
+    expect(line).toHaveTextContent(
+      "Tuesday: 9:00 AM – 10:00 AM Uptown (closed), 11:00 AM – 12:00 PM Uptown (closed) · Office closed: not offered",
+    )
+    expect(within(line).getAllByText(/Office closed/)).toHaveLength(1)
   })
 
   it("offers In office, Video and Erase with one office open", () => {
@@ -217,7 +239,7 @@ describe("WeekCard", () => {
     const weekA = (video: boolean) => ({ ...block(0, "09:00", "12:00", "office-w"), video_from_office: video, week: "a" as const })
     const weekB = { ...block(1, "09:00", "12:00", "office-m"), video_from_office: false, week: "b" as const }
     const twoWeeks = (a: WeekBlock) => makeWeek([a, weekB], { repeats: "two_weeks", week_a_start: "2026-12-07" })
-    const question = () => screen.getByRole("radiogroup", { name: "In the office, also take video visits?" })
+    const question = () => screen.getByRole("radiogroup", { name: "Take video sessions during office hours?" })
 
     it("reads the answer from Week A's blocks", () => {
       week = twoWeeks(weekA(true))
@@ -238,12 +260,19 @@ describe("WeekCard", () => {
     })
   })
 
+  it("asks the office video question in the practice's word", () => {
+    peopleTerm = "patients"
+    render(<WeekCard />)
+
+    expect(screen.getByRole("radiogroup", { name: "Take video appointments during office hours?" })).toBeInTheDocument()
+  })
+
   it("offers to set Monday to Friday 9 to 5 on an empty week", async () => {
     week = makeWeek([])
     const user = userEvent.setup()
     render(<WeekCard />)
 
-    expect(screen.getByText("No hours yet. Drag across the week to add some.")).toBeInTheDocument()
+    expect(screen.getByText("No hours yet.")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Set Monday to Friday, 9 to 5" }))
 
     expect(screen.getByTestId("day-line-4")).toHaveTextContent("Friday: 9:00 AM – 5:00 PM Westside")

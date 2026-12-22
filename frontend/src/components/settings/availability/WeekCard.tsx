@@ -55,6 +55,7 @@ function bandRule(band: WeekBand): AvailabilityRule {
  */
 export function WeekCard() {
   const visit = useSessionWords()
+  const officeVideoQuestion = `Take video ${visit.many} during office hours?`
   const { data: week, isLoading, error } = useAvailabilityWeek()
   const { data: officeList } = usePracticeLocations()
   const save = useSaveAvailabilityWeek()
@@ -144,7 +145,7 @@ export function WeekCard() {
 
       {visible.length === 0 && (
         <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-          <span>No hours yet. Drag across the week to add some.</span>
+          <span>No hours yet.</span>
           {editable && (
             <Button
               size="sm"
@@ -170,9 +171,9 @@ export function WeekCard() {
 
       {hasOffice && editable && (
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm">In the office, also take video visits?</span>
+          <span className="text-sm">{officeVideoQuestion}</span>
           <SegmentedControl
-            label="In the office, also take video visits?"
+            label={officeVideoQuestion}
             value={videoFromOffice ? "yes" : "no"}
             options={[
               { value: "yes", label: "Yes" },
