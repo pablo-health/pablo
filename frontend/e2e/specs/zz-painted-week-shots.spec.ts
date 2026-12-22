@@ -35,9 +35,15 @@ function isoDaysAhead(days: number): string {
 
 test("painted week screenshots", async ({ browser }, testInfo) => {
   const { page, context, api } = await signInToFreshPractice(browser, "week", { timezoneId: BROWSER_TIME_ZONE })
-  const shot = async (name: string, full = true) => {
-    await page.waitForTimeout(400)
-    await page.screenshot({ path: testInfo.outputPath(`${name}.png`), fullPage: full })
+  const shot = async (name: string, p: Page = page, width = 1440) => {
+    // The shell scrolls inside a container, so fullPage alone stops at the fold.
+    for (let i = 0; i < 2; i++) {
+      const h = await p.evaluate(() => Math.max(...Array.from(document.querySelectorAll("*")).map((e) => e.scrollHeight)))
+      await p.setViewportSize({ width, height: Math.min(Math.max(h, 900), 5000) })
+      await p.waitForTimeout(400)
+    }
+    await p.screenshot({ path: testInfo.outputPath(`${name}.png`), fullPage: true })
+    await p.setViewportSize({ width, height: 900 })
   }
   const open = async () => {
     await page.goto("/dashboard/settings/availability")
@@ -103,11 +109,18 @@ test("painted week screenshots", async ({ browser }, testInfo) => {
     await expect(page.getByText("Limits & buffers")).toBeVisible()
     await shot("7-time-off-more-options")
 
-    // 6. Phone width, day editor open.
-    await page.setViewportSize({ width: 375, height: 812 })
-    await open()
-    await page.getByRole("button", { name: "Edit Monday" }).click()
-    await shot("6-phone-day-editor")
+    // 6. Phone width, day editor open, in a real mobile context.
+    const phone = await signInToFreshPractice(browser, "week", {
+      timezoneId: BROWSER_TIME_ZONE, viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2,
+    } as { timezoneId: string })
+    try {
+      await phone.page.goto("/dashboard/settings/availability")
+      await expect(phone.page.getByRole("button", { name: "Edit Monday" })).toBeVisible()
+      await phone.page.getByRole("button", { name: "Edit Monday" }).click()
+      await shot("6-phone-day-editor", phone.page, 375)
+    } finally {
+      await phone.context.close()
+    }
   } finally {
     await context.close()
   }
