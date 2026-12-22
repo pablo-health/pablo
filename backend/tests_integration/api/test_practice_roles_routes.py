@@ -75,6 +75,23 @@ def member(engine: Engine, practice: tuple[str, str]) -> Iterator[str]:
         session.commit()
 
 
+@pytest.fixture
+def outsider(engine: Engine) -> Iterator[str]:
+    """An account on the platform that belongs to no practice."""
+    from app.db.platform_models import PlatformUserRow
+    from sqlalchemy.orm import Session as OrmSession
+
+    user_id = str(uuid.uuid4())
+    with OrmSession(engine) as session:
+        email, now = f"outsider-{user_id[:8]}@example.com", datetime.now(UTC)
+        session.add(PlatformUserRow(id=user_id, email=email, name="Out Sider", created_at=now))
+        session.commit()
+    yield user_id
+    with OrmSession(engine) as session:
+        session.query(PlatformUserRow).filter_by(id=user_id).delete()
+        session.commit()
+
+
 def _as(api: TestClient, acting: dict[str, str], who: str) -> TestClient:
     acting["id"] = who
     return api
@@ -199,6 +216,22 @@ class TestRoles:
         ):
             assert (response.status_code, _code(response)) == (400, "PRACTICE_OWNER")
 
+    def test_an_account_outside_the_practice_gets_no_role_and_no_kind(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        outsider: str,
+    ) -> None:
+        client = _as(api, acting, _ADMIN)
+        for response in (
+            client.put(f"{_ROLES}/{outsider}/biller"),
+            client.put(f"{_ROLES}/{outsider}/kind", json={"kind": "staff"}),
+        ):
+            assert (response.status_code, _code(response)) == (404, "NOT_A_MEMBER"), response.text
+        assert _staff(engine, practice[1], outsider) == (False, [], False)
+
 
 class TestKind:
     def test_an_admin_with_no_grant_changes_kind_both_ways_and_seats_are_told(
@@ -281,6 +314,8 @@ class TestStaffNeverActsAsAClinician:
             ("get", "/api/sessions"),
             ("post", "/api/sessions/schedule"),
             ("post", "/api/appointments"),
+            ("post", "/api/appointments/recurring"),
+            ("post", f"/api/appointments/{uuid.uuid4()}/start-session"),
             ("post", f"/api/patients/{uuid.uuid4()}/notes"),
         ):
             response = api.request(method, path, json={})
@@ -302,8 +337,10 @@ class TestStaffNeverActsAsAClinician:
         schema = practice[1]
         chart = removal._chart(engine, schema, removal._C, "Yara")
         _make_staff(api, acting, member)
-        added = _as(api, acting, _OWNER).put(f"/api/patients/{chart}/clinicians/{member}")
-        assert added.status_code == 422, added.text
+        added = _as(api, acting, _OWNER).put(
+            f"/api/patients/{chart}/clinicians/{member}", json={"role": "co_treating"}
+        )
+        assert (added.status_code, _code(added)) == (422, "NOT_A_CLINICIAN"), added.text
         for role in ClinicianRole:
             with OrmSession(engine) as session, session.begin():
                 _scoped(session.connection(), schema, _OWNER)

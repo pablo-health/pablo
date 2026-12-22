@@ -79,7 +79,9 @@ test.describe("@practice-staff a staff member never acts as a clinician", () => 
       "made primary",
     ).toEqual([422, "NOT_A_CLINICIAN"])
     expect(
-      await refusal(owner.put(`/api/patients/${client.id}/clinicians/${member.user_id}`, {})),
+      await refusal(owner.put(`/api/patients/${client.id}/clinicians/${member.user_id}`, {
+          role: "co_treating",
+        })),
       "made co-treating",
     ).toEqual([422, "NOT_A_CLINICIAN"])
     expect(await refusal(staff.post("/api/appointments", {})), "books as themselves").toEqual([

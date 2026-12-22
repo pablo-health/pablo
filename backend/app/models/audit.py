@@ -201,8 +201,7 @@ class AuditAction(StrEnum):
     ONBOARDING_PRACTICE_AGREEMENT_NOTICE_SEEN = "onboarding_practice_agreement_notice_seen"
     ONBOARDING_COMPLETED = "onboarding_completed"
 
-    # The owner renaming the practice, or signing the current BAA again (often after a
-    # rename). No PHI; ``changes`` carries the old/new name or the BAA version.
+    # The owner renaming the practice or re-signing the BAA; ``changes``: old/new name or version.
     PRACTICE_RENAMED = "practice_renamed"
     BAA_RESIGNED = "baa_resigned"
 

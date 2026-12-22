@@ -713,6 +713,12 @@ def test_a_staff_invitation_joins_a_staff_member_holding_its_roles(harness: _Har
     assert created.status_code == 201, created.text
     assert (created.json()["kind"], created.json()["roles"]) == ("staff", ["biller"])
     token = harness.sender.sent[-1].text.split("/invite#", 1)[1].split()[0]
+    # A role this deployment stopped registering after the invite was made grants nothing.
+    with harness.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE platform.practice_invites SET roles = roles || '{juggler}' WHERE id = :i"),
+            {"i": created.json()["id"]},
+        )
 
     bee = harness.sign_in(body["email"])
     assert harness.redeem(token).status_code == 200
