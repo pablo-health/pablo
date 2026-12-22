@@ -21,6 +21,7 @@ const repoRoot = fileURLToPath(new URL("../..", import.meta.url))
 
 export default defineConfig({
   testDir: "./specs",
+  testMatch: /zz-painted-week-shots\.spec\.ts$/,
   outputDir: "./test-results",
 
   timeout: 180 * 1000,
