@@ -98,7 +98,7 @@ describe("office video", () => {
   it("reads yes only when every office block takes video, and sets them all", () => {
     const week = [office("office-w", "09:00", "12:00"), { ...office("office-m", "13:00", "17:00"), video_from_office: false }]
     expect(officeVideo(week)).toBe(false)
-    const on = setOfficeVideo(week, true)
+    const on = setOfficeVideo(week, null, true)
     expect(officeVideo(on)).toBe(true)
     expect(on.every((b) => b.video_from_office === true)).toBe(true)
   })

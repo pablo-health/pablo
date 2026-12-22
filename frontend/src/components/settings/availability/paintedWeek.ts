@@ -123,8 +123,11 @@ export function officeVideo(blocks: WeekBlock[]): boolean {
   return blocks.filter((b) => b.place === "office").every((b) => b.video_from_office !== false)
 }
 
-export function setOfficeVideo(blocks: WeekBlock[], on: boolean): WeekBlock[] {
-  return mergeBlocks(blocks.map((b) => (b.place === "office" ? { ...b, video_from_office: on } : b)))
+/** Sets the answer on the office blocks of one week; the other week's blocks keep theirs. */
+export function setOfficeVideo(blocks: WeekBlock[], week: WeekTag, on: boolean): WeekBlock[] {
+  return mergeBlocks(
+    blocks.map((b) => (b.place === "office" && tagOf(b) === week ? { ...b, video_from_office: on } : b)),
+  )
 }
 
 function canonical(blocks: WeekBlock[]): string {

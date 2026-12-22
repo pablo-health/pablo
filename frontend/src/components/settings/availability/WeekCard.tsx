@@ -88,7 +88,7 @@ export function WeekCard() {
   const visible = blocks.filter((b) => (b.week ?? null) === shown)
   const dirty = draft !== null && isDirty(week.blocks, draft)
   const hasOffice = visible.some((b) => b.place === "office")
-  const videoFromOffice = officeVideo(blocks)
+  const videoFromOffice = officeVideo(visible)
   const editable = week.can_edit
 
   function change(next: WeekBlock[]) {
@@ -178,7 +178,7 @@ export function WeekCard() {
               { value: "yes", label: "Yes" },
               { value: "no", label: "No" },
             ]}
-            onChange={(value) => change(setOfficeVideo(blocks, value === "yes"))}
+            onChange={(value) => change(setOfficeVideo(blocks, shown, value === "yes"))}
           />
         </div>
       )}

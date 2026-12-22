@@ -5,7 +5,7 @@ import { test, expect } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
 import { BROWSER_TIME_ZONE } from "../fixtures/clock"
 import { signInToFreshPractice } from "../fixtures/freshPractice"
-import { giveAvailabilityRule, type AvailabilityRule } from "../fixtures/scenarios"
+import { giveAvailabilityRule, markCalendarSetupComplete, type AvailabilityRule } from "../fixtures/scenarios"
 
 // One practice of its own: saving a week replaces all of a clinician's hours,
 // so these run one at a time and each starts from an empty week.
@@ -60,6 +60,7 @@ test("hours with a lunch block show the same gap on the week and on the calendar
     )
     await expect(page.getByText("You have changes that aren't saved.")).toHaveCount(0)
 
+    await markCalendarSetupComplete(api)
     await page.goto("/dashboard/calendar")
     const column = page.getByLabel(/^Monday .* schedule\./)
     await expect(column).toBeVisible()

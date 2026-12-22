@@ -213,6 +213,31 @@ describe("WeekCard", () => {
     )
   })
 
+  describe("on a two-week week, the office video question is about Week A only", () => {
+    const weekA = (video: boolean) => ({ ...block(0, "09:00", "12:00", "office-w"), video_from_office: video, week: "a" as const })
+    const weekB = { ...block(1, "09:00", "12:00", "office-m"), video_from_office: false, week: "b" as const }
+    const twoWeeks = (a: WeekBlock) => makeWeek([a, weekB], { repeats: "two_weeks", week_a_start: "2026-12-07" })
+    const question = () => screen.getByRole("radiogroup", { name: "In the office, also take video visits?" })
+
+    it("reads the answer from Week A's blocks", () => {
+      week = twoWeeks(weekA(true))
+      render(<WeekCard />)
+
+      expect(within(question()).getByRole("radio", { name: "Yes" })).toHaveAttribute("aria-checked", "true")
+    })
+
+    it("sets Week A's blocks and sends Week B back as it was", async () => {
+      week = twoWeeks(weekA(false))
+      const user = userEvent.setup()
+      render(<WeekCard />)
+
+      await user.click(within(question()).getByRole("radio", { name: "Yes" }))
+      await user.click(screen.getByRole("button", { name: "Save week" }))
+
+      expect(saveMutate.mock.calls[0][0].blocks).toEqual([weekA(true), weekB])
+    })
+  })
+
   it("offers to set Monday to Friday 9 to 5 on an empty week", async () => {
     week = makeWeek([])
     const user = userEvent.setup()

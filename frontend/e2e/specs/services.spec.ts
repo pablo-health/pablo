@@ -155,7 +155,7 @@ test.describe("Services", () => {
 
     // Neither is the practice's: Wednesday stays off, and More rules lists neither.
     await page.goto("/dashboard/settings/availability")
-    await expect(page.getByRole("switch", { name: "Wednesday on" })).toHaveAttribute("aria-checked", "false")
+    await expect(page.getByTestId("day-line-2")).toContainText("Wednesday: off")
     await expect(page.getByText("Max 2 appointments per week")).toHaveCount(0)
 
     await openIntake(page)
