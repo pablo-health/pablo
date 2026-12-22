@@ -69,6 +69,7 @@ class TestTheTemplateCarriesTheAccess:
                 ("practice_clinician_summary", _ROLE, path),
                 ("practice_enrollment_status", _ROLE, path),
                 ("practice_outside_appointment", _ROLE, path),
+                ("practice_staff_guard", _ROLE, path),
             ]
             assert provisioned["columns"] == sorted(
                 {

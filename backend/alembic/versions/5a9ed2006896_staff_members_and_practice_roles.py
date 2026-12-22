@@ -101,8 +101,40 @@ def downgrade() -> None:
 
     bind = op.get_bind()
     schema = _schema(bind)
+    _restore_group_session_policy(bind, schema)
     for statement in drop_guard_statements(schema):
         bind.execute(text(statement))
     bind.execute(text(f"DROP TRIGGER IF EXISTS practice_staff_guard ON {schema}.practice_staff"))
     drop_staff_guard_function(bind, schema)
     op.execute("DROP TABLE IF EXISTS practice_member_roles; DROP TABLE IF EXISTS practice_staff;")
+
+
+def _restore_group_session_policy(bind: Connection, schema: str) -> None:
+    """Put back the group-session policy as it was before this revision.
+
+    The reconcile pass made it read ``practice_staff``, so the table cannot
+    be dropped under it. Written out, not generated: a later change to the
+    planner must not change this revision.
+    """
+    present = bind.execute(
+        text(
+            "SELECT 1 FROM pg_policies WHERE schemaname = :s"
+            " AND tablename = 'group_sessions' AND policyname = 'rls_group_session_access'"
+        ),
+        {"s": schema},
+    ).scalar()
+    if not present:
+        return
+    armed = "current_setting('app.current_user_id', true)"
+    table = f"{schema}.group_sessions"
+    bind.execute(text(f"DROP POLICY rls_group_session_access ON {table}"))
+    bind.execute(
+        text(
+            f"CREATE POLICY rls_group_session_access ON {table} USING ("  # noqa: S608 — validated
+            f"EXISTS (SELECT 1 FROM {schema}.group_leaders gl "
+            f"WHERE gl.group_id = {table}.group_id AND gl.user_id::text = {armed}) "
+            f"OR EXISTS (SELECT 1 FROM {schema}.practice_admins pa WHERE pa.user_id::text = {armed}) "
+            f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
+            f"AND to_regclass(p.schema_name || '.group_sessions') = '{table}'::regclass))"
+        )
+    )
