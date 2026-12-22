@@ -44,37 +44,32 @@ the tenant sink would otherwise pass while writing to the wrong, PHI-free log.
 
 Run: ``python backend/scripts/check_route_audit.py`` (exits 1 with the list of
 violations, 0 if clean). Optional args are file paths; any that are not under
-``app/routes/`` are ignored, so it is safe to pass an edited file straight
-through from a hook.
+``app/`` or ``saas/`` are ignored, so it is safe to pass an edited file straight
+through from a hook. A route whose path it can't read (anything but a literal,
+a module-level string constant, or an f-string or ``+`` of those) fails.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
+import re
 import runpy
 import sys
+from contextvars import ContextVar
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _BACKEND = Path(__file__).resolve().parent.parent
 
-# Route modules live under app/routes/ in the OSS engine and are scattered
-# across saas/**/ in the SaaS overlay. Auto-detect whichever roots exist so
-# the identical engine is portable to both repos; the per-repo copy only tunes
-# PHI_PATH_MARKERS and AUDIT_EXEMPT_PHI_ROUTES below.
+# Every module under app/ and saas/ is scanned, so a router built in its own
+# package (app/medications/, say) is seen wherever it lives. Only the roots
+# that exist are used, so the identical engine runs in both repos.
 ROUTE_ROOTS: tuple[Path, ...] = tuple(
-    d
-    for d in (
-        _BACKEND / "app" / "routes",
-        # The portal's routes live in their own package rather than under
-        # app/routes/, and they are the one surface that mints a credential
-        # for a caller who had none. Named explicitly so moving them out of
-        # app/routes/ did not quietly move them out of this check too.
-        _BACKEND / "app" / "portal",
-        # A practice's website, managed and served from its own package.
-        _BACKEND / "app" / "sites",
-        _BACKEND / "saas",
-    )
-    if d.is_dir()
+    d for d in (_BACKEND / "app", _BACKEND / "saas") if d.is_dir()
 )
 
 # Path substrings that signal a route touches PHI or PHI-adjacent data.
@@ -112,11 +107,19 @@ PHI_PATH_MARKERS: tuple[str, ...] = (
     "/patient/homework",
     # Who is waiting for a time with the clinician, and what they want.
     "/waitlist",
+    # A client's medications, scored outcome measures and diagnostic
+    # assessments, read and written by id outside the /patients prefix.
+    "/medications",
+    "/outcome-measures",
+    "/diagnostic-assessments",
 )
 
 FORBIDDEN_UNDERSCORE_PARAMS: frozenset[str] = frozenset({"_audit", "_http_request"})
 
 HTTP_METHODS: frozenset[str] = frozenset({"get", "post", "patch", "put", "delete"})
+# Text a route decorator can't be written without: most modules lack it, and
+# skipping them unparsed is most of a scan's speed.
+_ROUTE_DECORATOR = re.compile(rf"@[\s\\]*\w+[\s\\]*\.[\s\\]*(?:{'|'.join(HTTP_METHODS)})\b")
 
 # The two exemption tables, each entry with its reason. Loaded by path so this
 # script works however it is imported (run directly, by file, or as a package).
@@ -125,8 +128,70 @@ AUDIT_EXEMPT_PHI_ROUTES: frozenset[tuple[str, str]] = _TABLES["AUDIT_EXEMPT_PHI_
 AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = _TABLES["AUDIT_EXEMPT_NON_PHI_ROUTES"]
 
 
-def _router_prefixes(tree: ast.Module) -> dict[str, str]:
-    """Map each ``X = APIRouter(prefix="...")`` variable to its prefix.
+def _string_value(node: ast.expr | None, consts: dict[str, str]) -> str | None:
+    """The string ``node`` always evaluates to, or ``None`` if it can't be read.
+
+    Reads a literal, a name in ``consts``, an f-string or ``+`` made of those.
+    """
+    parts: list[ast.expr | None]
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.Name):
+        return consts.get(node.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        parts = [node.left, node.right]
+    elif isinstance(node, ast.JoinedStr):
+        parts = [_plain_field(value) for value in node.values]
+    else:
+        return None
+    values = [_string_value(part, consts) for part in parts]
+    return None if None in values else "".join(v for v in values if v is not None)
+
+
+def _plain_field(node: ast.expr) -> ast.expr | None:
+    """An f-string piece, unwrapped; ``None`` for a ``{x!r}`` or ``{x:>8}`` field."""
+    if not isinstance(node, ast.FormattedValue):
+        return node
+    if node.conversion != -1 or node.format_spec is not None:
+        return None
+    return node.value
+
+
+def _local_string_consts(tree: ast.Module, consts: dict[str, str]) -> dict[str, str]:
+    """``consts`` plus every top-level ``NAME = <string>`` this module binds, in order."""
+    out = dict(consts)
+    for node in tree.body:
+        if alias := _alias_target(node):
+            name, value = alias[0], _string_value(alias[1], out)
+            if value is not None:
+                out[name] = value
+            else:
+                out.pop(name, None)
+    return out
+
+
+def _module_string_consts(py_file: Path, tree: ast.Module) -> dict[str, str]:
+    """String constants usable in ``py_file``: its own, plus those it imports by
+    name from another module under a route root (one hop)."""
+    imported: dict[str, str] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        source = next(
+            (s for root in ROUTE_ROOTS if (s := _resolve_import(py_file, node, root))), None
+        )
+        if source is None:
+            continue
+        theirs = _own_string_consts(source.read_text())
+        imported.update(
+            {a.asname or a.name: theirs[a.name] for a in node.names if a.name in theirs}
+        )
+    return _local_string_consts(tree, imported)
+
+
+def _router_prefixes(tree: ast.Module, consts: dict[str, str]) -> dict[str, str | None]:
+    """Map each ``X = APIRouter(prefix=...)`` variable to its prefix (``None`` if
+    the prefix can't be read).
 
     Route files use two styles: some put the full path in the decorator
     (``@router.get("/api/sessions")``), others use a router prefix plus a
@@ -134,7 +199,7 @@ def _router_prefixes(tree: ast.Module) -> dict[str, str]:
     Resolving the prefix lets PHI-marker matching see the *mounted* path in
     both styles — without it, every prefixed router is invisible to the check.
     """
-    prefixes: dict[str, str] = {}
+    prefixes: dict[str, str | None] = {}
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
             continue
@@ -144,54 +209,150 @@ def _router_prefixes(tree: ast.Module) -> dict[str, str]:
         )
         if not is_router_ctor:
             continue
-        prefix = ""
+        prefix: str | None = ""
         for kw in node.value.keywords:
-            if kw.arg == "prefix" and isinstance(kw.value, ast.Constant):
-                prefix = kw.value.value if isinstance(kw.value.value, str) else ""
+            if kw.arg == "prefix":
+                prefix = _string_value(kw.value, consts)
         for target in node.targets:
             if isinstance(target, ast.Name):
                 prefixes[target.id] = prefix
     return prefixes
 
 
+def _decorator_path(dec: ast.Call, consts: dict[str, str]) -> str | None:
+    if dec.args:
+        return _string_value(dec.args[0], consts)
+    path_kw = next((kw.value for kw in dec.keywords if kw.arg == "path"), None)
+    return _string_value(path_kw, consts)
+
+
+_Handler = ast.FunctionDef | ast.AsyncFunctionDef
+
+# One scan reads each module many times; the memo lives only for that scan,
+# since the app imports this module and should not keep every tree.
+_SCAN_MEMO: ContextVar[dict[tuple[str, str], Any] | None] = ContextVar("_SCAN_MEMO", default=None)
+
+
+def _one_scan[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+    """Run ``fn`` inside a scan, sharing the caller's if there is one."""
+
+    @functools.wraps(fn)
+    def scanned(*args: P.args, **kwargs: P.kwargs) -> R:
+        if _SCAN_MEMO.get() is not None:
+            return fn(*args, **kwargs)
+        token = _SCAN_MEMO.set({})
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _SCAN_MEMO.reset(token)
+
+    return scanned
+
+
+def _per_scan[R](fn: Callable[[str], R]) -> Callable[[str], R]:
+    """Memoize ``fn(source)`` for the current scan."""
+
+    @functools.wraps(fn)
+    def memoized(source: str) -> R:
+        memo = _SCAN_MEMO.get()
+        if memo is None:
+            return fn(source)
+        key = (fn.__name__, source)
+        if key not in memo:
+            memo[key] = fn(source)
+        result: R = memo[key]
+        return result
+
+    return memoized
+
+
+@_per_scan
+def _parse(source: str) -> ast.Module:
+    return ast.parse(source)
+
+
+@_per_scan
+def _own_string_consts(source: str) -> dict[str, str]:
+    """``_local_string_consts`` of a module with nothing imported. Shared: don't mutate."""
+    return _local_string_consts(ast.parse(source), {})
+
+
+@_per_scan
+def _route_decorators(source: str) -> tuple[tuple[_Handler, ast.Call, str, str], ...]:
+    """``(function, decorator, router name, method)`` for every ``@<router>.<method>(...)``."""
+    if not _ROUTE_DECORATOR.search(source):
+        return ()
+    tree = ast.parse(source)
+    routers = _router_prefixes(tree, {})
+    found: list[tuple[_Handler, ast.Call, str, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for dec in node.decorator_list:
+            if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
+                continue
+            if not isinstance(dec.func.value, ast.Name):
+                continue
+            router_name = dec.func.value.id
+            # A decorator receiver counts as a router if it was assigned an
+            # APIRouter in this file (robust to any variable name across the
+            # SaaS overlay's many routers), with a name-convention fallback
+            # for routers imported from elsewhere.
+            if (
+                router_name not in routers
+                and router_name != "router"
+                and not router_name.endswith("_router")
+            ):
+                continue
+            if dec.func.attr in HTTP_METHODS:
+                found.append((node, dec, router_name, dec.func.attr))
+    return tuple(found)
+
+
+def _iter_all_route_handlers(
+    files: list[Path],
+) -> list[tuple[str | None, str, _Handler, Path]]:
+    """Return (mounted_path, method, function_node, file) for every
+    ``@router.<method>`` handler in ``files``; the path is ``None`` when the
+    prefix or the decorator's path can't be read statically."""
+    handlers: list[tuple[str | None, str, _Handler, Path]] = []
+    for py_file in files:
+        source = py_file.read_text()
+        found = _route_decorators(source)
+        if not found:
+            continue
+        tree = _parse(source)
+        consts = _module_string_consts(py_file, tree)
+        prefixes = _router_prefixes(tree, consts)
+        for node, dec, router_name, method in found:
+            prefix = prefixes.get(router_name, "")
+            path = _decorator_path(dec, consts)
+            full_path = None if prefix is None or path is None else prefix + path
+            handlers.append((full_path, method, node, py_file))
+    return handlers
+
+
 def _iter_route_handlers(
     files: list[Path],
 ) -> list[tuple[str, str, ast.FunctionDef | ast.AsyncFunctionDef, Path]]:
-    """Return (mounted_path, method, function_node, file) for every
-    ``@router.<method>`` handler in ``files``."""
-    handlers: list[tuple[str, str, ast.FunctionDef | ast.AsyncFunctionDef, Path]] = []
-    for py_file in files:
-        tree = ast.parse(py_file.read_text())
-        prefixes = _router_prefixes(tree)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                continue
-            for dec in node.decorator_list:
-                if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
-                    continue
-                if not isinstance(dec.func.value, ast.Name):
-                    continue
-                router_name = dec.func.value.id
-                # A decorator receiver counts as a router if it was assigned an
-                # APIRouter in this file (robust to any variable name across the
-                # SaaS overlay's many routers), with a name-convention fallback
-                # for routers imported from elsewhere.
-                if (
-                    router_name not in prefixes
-                    and router_name != "router"
-                    and not router_name.endswith("_router")
-                ):
-                    continue
-                if dec.func.attr not in HTTP_METHODS:
-                    continue
-                if not dec.args or not isinstance(dec.args[0], ast.Constant):
-                    continue
-                path = dec.args[0].value
-                if not isinstance(path, str):
-                    continue
-                full_path = prefixes.get(router_name, "") + path
-                handlers.append((full_path, dec.func.attr, node, py_file))
-    return handlers
+    """The handlers whose mounted path is known; the rest fail ``unreadable_path_violations``."""
+    return [
+        (path, method, func, py_file)
+        for path, method, func, py_file in _iter_all_route_handlers(files)
+        if path is not None
+    ]
+
+
+@_one_scan
+def unreadable_path_violations(files: list[Path]) -> list[str]:
+    """Fail-closed: a route whose path this check can't read is never skipped."""
+    return [
+        f"{py_file.name}::{func.name} ({method.upper()}) has a path this check can't "
+        f"read. Use a string literal, a module-level string constant, or an f-string "
+        f"made of those"
+        for path, method, func, py_file in _iter_all_route_handlers(files)
+        if path is None
+    ]
 
 
 def _param_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
@@ -257,6 +418,7 @@ def _route_files(paths: list[Path] | None) -> list[Path]:
     return [p.resolve() for p in paths if _is_route_file(p)]
 
 
+@_one_scan
 def underscore_param_violations(files: list[Path]) -> list[str]:
     out: list[str] = []
     for path, method, func, py_file in _iter_route_handlers(files):
@@ -480,6 +642,7 @@ def _app_files(paths: list[Path] | None, root: Path = APP_ROOT) -> list[Path]:
     return [p.resolve() for p in paths if p.suffix == ".py" and resolved in p.resolve().parents]
 
 
+@_one_scan
 def injected_but_uncalled_violations(files: list[Path]) -> list[str]:
     out: list[str] = []
     for path, method, func, py_file in _iter_route_handlers(files):
@@ -494,6 +657,7 @@ def injected_but_uncalled_violations(files: list[Path]) -> list[str]:
     return out
 
 
+@_one_scan
 def fail_closed_audit_violations(files: list[Path]) -> list[str]:
     """Every handler must audit, be a reviewed PHI-marker exemption, or be an
     explicit non-PHI classification. Anything else is a fail-closed violation."""
@@ -539,6 +703,7 @@ def _exempt_config_violations() -> list[str]:
     return out
 
 
+@_one_scan
 def iter_route_paths(paths: list[Path] | None = None) -> list[tuple[str, str]]:
     """Return sorted (method, mounted_path) pairs for every route handler.
 
@@ -549,6 +714,7 @@ def iter_route_paths(paths: list[Path] | None = None) -> list[tuple[str, str]]:
     return sorted({(method, path) for path, method, _func, _file in _iter_route_handlers(files)})
 
 
+@_one_scan
 def find_violations(paths: list[Path] | None = None) -> list[str]:
     # Rule 5 covers every module under app/, not just route files, and checks
     # the baseline for stale lines only on a full scan (a hook passes one file).
@@ -562,6 +728,7 @@ def find_violations(paths: list[Path] | None = None) -> list[str]:
     return [
         *depends,
         *_exempt_config_violations(),
+        *unreadable_path_violations(files),
         *underscore_param_violations(files),
         *injected_but_uncalled_violations(files),
         *fail_closed_audit_violations(files),
