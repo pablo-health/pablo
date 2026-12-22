@@ -9,7 +9,8 @@ member's grants and visits even so, which a plain trigger under the caller's
 row policies would not.
 
 What each test would catch: a guarded column left without its trigger; a
-guard that reads under the caller's policies; an unarmed write let through; a
+guard that reads under the caller's policies; an unarmed write let through;
+an update that makes a staff member's old visit or grant live again; a
 guard that checks before it waits for the member's lock (the interleavings);
 a transfer that locks its two members in the order it writes them.
 """
@@ -222,7 +223,29 @@ class TestTheGuardFunction:
                 ),
                 {"t": f"{schema}.{table}", "n": f"{table}_staff_guard"},
             ).scalar_one()
-        assert args == f"{column}\\000"
+        assert args.split("\\000")[0] == column
+
+    @pytest.mark.parametrize(
+        ("table", "watched"),
+        [
+            ("appointments", ["user_id", "start_at", "status"]),
+            ("patient_clinicians", ["user_id", "starts_at", "expires_at"]),
+            ("notes", ["author_user_id"]),
+        ],
+    )
+    def test_the_trigger_watches_the_columns_that_make_a_row_live(
+        self, engine: Engine, schema: str, table: str, watched: list[str]
+    ) -> None:
+        with engine.begin() as conn:
+            columns = conn.execute(
+                text(
+                    "SELECT a.attname FROM pg_trigger t"
+                    " JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = ANY(t.tgattr)"
+                    " WHERE t.tgrelid = to_regclass(:t) AND t.tgname = :n"
+                ),
+                {"t": f"{schema}.{table}", "n": f"{table}_staff_guard"},
+            ).scalars()
+            assert sorted(columns) == sorted(watched)
 
 
 class TestMakingStaff:
@@ -324,6 +347,97 @@ class TestAStaffMember:
         pid = _client(engine, schema, _B)
         with engine.begin() as conn:
             _book(conn, schema, _B, pid, _future(9))
+
+
+class TestUpdatingAStaffMembersOldRows:
+    """A staff member keeps past visits, cancelled visits and ended grants.
+
+    An update that leaves such a row past, cancelled or ended is allowed; one
+    that makes it live again is refused, whichever columns its SET names.
+    """
+
+    @pytest.fixture
+    def rows(self, engine: Engine, schema: str) -> dict[str, str]:
+        member = str(uuid.uuid4())
+        pid = _client(engine, schema, member)
+        with engine.begin() as conn:
+            _book(conn, schema, member, pid, _future(-3))
+            _book(conn, schema, member, pid, _future(5))
+        _end_everything(engine, schema, member)
+        with engine.begin() as conn:
+            _make_staff(conn, schema, member)
+            _as(conn, schema, member)
+            past, cancelled = (
+                str(i)
+                for i in conn.execute(
+                    text("SELECT id FROM appointments WHERE user_id = :m ORDER BY start_at"),
+                    {"m": member},
+                ).scalars()
+            )
+        return {"member": member, "patient": pid, "past": past, "cancelled": cancelled}
+
+    def _update(self, engine: Engine, schema: str, rows: dict[str, str], sql: str) -> None:
+        with engine.begin() as conn:
+            _as(conn, schema, rows["member"])
+            result = conn.execute(text(sql), rows)
+            assert result.rowcount == 1
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            # restore_appointment's write: the SET does not name user_id.
+            "UPDATE appointments SET status = 'confirmed', cancelled_at = NULL"
+            " WHERE id = CAST(:cancelled AS uuid)",
+            "UPDATE appointments SET start_at = start_at + interval '10 days',"
+            " end_at = end_at + interval '10 days' WHERE id = CAST(:past AS uuid)",
+            "UPDATE patient_clinicians SET expires_at = NULL"
+            " WHERE user_id = :member AND patient_id = CAST(:patient AS uuid)",
+        ],
+        ids=["restore-cancelled", "move-past-to-future", "unexpire-grant"],
+    )
+    def test_making_a_row_live_again_is_refused(
+        self, engine: Engine, schema: str, rows: dict[str, str], sql: str
+    ) -> None:
+        with pytest.raises(DBAPIError, match=_STAFF):
+            self._update(engine, schema, rows, sql)
+        assert not _holds_anything(engine, schema, rows["member"])
+
+    def test_handing_a_colleagues_past_visit_to_them_is_refused(
+        self, engine: Engine, schema: str, rows: dict[str, str]
+    ) -> None:
+        pid = _client(engine, schema, _B)
+        with engine.begin() as conn:
+            _book(conn, schema, _B, pid, _future(-4))
+        with engine.begin() as conn:
+            _as(conn, schema, _B)
+            with pytest.raises(DBAPIError, match=_STAFF):
+                conn.execute(
+                    text(
+                        "UPDATE appointments SET user_id = CAST(:m AS uuid)"
+                        " WHERE user_id = CAST(:b AS uuid) AND patient_id = CAST(:p AS uuid)"
+                    ),
+                    {"m": rows["member"], "b": _B, "p": pid},
+                )
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "UPDATE appointments SET status = 'cancelled', cancelled_at = now()"
+            " WHERE id = CAST(:cancelled AS uuid)",
+            "UPDATE appointments SET status = 'no_show' WHERE id = CAST(:past AS uuid)",
+            "UPDATE patient_clinicians SET expires_at = now() - interval '1 day'"
+            " WHERE user_id = :member AND patient_id = CAST(:patient AS uuid)",
+            "UPDATE appointments SET start_at = start_at + interval '1 day',"
+            " end_at = end_at + interval '1 day', user_id = user_id"
+            " WHERE id = CAST(:cancelled AS uuid)",
+        ],
+        ids=["cancel-again", "past-no-show", "expire-grant", "edit-cancelled"],
+    )
+    def test_keeping_a_row_past_cancelled_or_ended_is_allowed(
+        self, engine: Engine, schema: str, rows: dict[str, str], sql: str
+    ) -> None:
+        self._update(engine, schema, rows, sql)
+        assert not _holds_anything(engine, schema, rows["member"])
 
 
 def _interleave(

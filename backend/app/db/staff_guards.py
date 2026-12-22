@@ -39,6 +39,20 @@ GUARDED_COLUMNS: tuple[tuple[str, str], ...] = (
     ("session_dictations", "author_user_id"),
 )
 
+#: The rows a staff member may keep, as ``practice_staff_guard`` reads "holds":
+#: (columns that decide it, predicate over the new row as ``$1``). An update to
+#: one of these stays allowed while the row stays past, cancelled or expired.
+LIVE_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
+    "appointments": (
+        ("start_at", "status"),
+        "($1).start_at > now() AND ($1).status <> 'cancelled'",
+    ),
+    "patient_clinicians": (
+        ("starts_at", "expires_at"),
+        "($1).expires_at IS NULL OR ($1).expires_at > now()",
+    ),
+}
+
 #: Raised by both guards; the app maps it to a clean error where it can.
 STAFF_ACTS_AS_CLINICIAN = "STAFF_CANNOT_ACT_AS_CLINICIAN"
 HOLDS_CLIENTS = "HOLDS_CLIENTS"
@@ -56,10 +70,19 @@ _GUARD_SQL = """
     AS $$
     DECLARE
         member text;
+        before text;
+        live boolean;
     BEGIN
         EXECUTE format('SELECT ($1).%I::text', TG_ARGV[0]) USING NEW INTO member;
         IF member IS NULL THEN
             RETURN NEW;
+        END IF;
+        IF TG_OP = 'UPDATE' AND TG_NARGS > 1 THEN
+            EXECUTE format('SELECT ($1).%I::text', TG_ARGV[0]) USING OLD INTO before;
+            EXECUTE 'SELECT ' || TG_ARGV[1] USING NEW INTO live;
+            IF before IS NOT DISTINCT FROM member AND live IS NOT TRUE THEN
+                RETURN NEW;
+            END IF;
         END IF;
         PERFORM __LOCK__;
         IF EXISTS (SELECT 1 FROM __SCHEMA__.practice_staff s WHERE s.user_id::text = member) THEN
@@ -103,10 +126,12 @@ def guard_statements(schema: str) -> list[str]:
     ]
     for table, column in GUARDED_COLUMNS:
         trigger = f"{table}_staff_guard"
+        watched, live = LIVE_WHEN.get(table, ((), ""))
+        args = f"'{column}'" + (", '{}'".format(live.replace("'", "''")) if live else "")
         statements += [
             f"DROP TRIGGER IF EXISTS {trigger} ON {schema}.{table}",
-            f"CREATE TRIGGER {trigger} BEFORE INSERT OR UPDATE OF {column} ON {schema}.{table} "
-            f"FOR EACH ROW EXECUTE FUNCTION {schema}.{GUARD_FUNCTION}('{column}')",
+            f"CREATE TRIGGER {trigger} BEFORE INSERT OR UPDATE OF {', '.join((column, *watched))}"
+            f" ON {schema}.{table} FOR EACH ROW EXECUTE FUNCTION {schema}.{GUARD_FUNCTION}({args})",
         ]
     return statements
 

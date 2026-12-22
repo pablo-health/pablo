@@ -334,10 +334,19 @@ CREATE FUNCTION __TENANT_SCHEMA__.staff_never_clinician() RETURNS trigger
     AS $_$
     DECLARE
         member text;
+        before text;
+        live boolean;
     BEGIN
         EXECUTE format('SELECT ($1).%I::text', TG_ARGV[0]) USING NEW INTO member;
         IF member IS NULL THEN
             RETURN NEW;
+        END IF;
+        IF TG_OP = 'UPDATE' AND TG_NARGS > 1 THEN
+            EXECUTE format('SELECT ($1).%I::text', TG_ARGV[0]) USING OLD INTO before;
+            EXECUTE 'SELECT ' || TG_ARGV[1] USING NEW INTO live;
+            IF before IS NOT DISTINCT FROM member AND live IS NOT TRUE THEN
+                RETURN NEW;
+            END IF;
         END IF;
         PERFORM pg_advisory_xact_lock(hashtextextended('practice_member:' || TG_TABLE_SCHEMA || ':' || member, 0));
         IF EXISTS (SELECT 1 FROM __TENANT_SCHEMA__.practice_staff s WHERE s.user_id::text = member) THEN
@@ -3851,7 +3860,7 @@ CREATE UNIQUE INDEX ux_tasks_source_ref ON __TENANT_SCHEMA__.tasks USING btree (
 
 
 
-CREATE TRIGGER appointments_staff_guard BEFORE INSERT OR UPDATE OF user_id ON __TENANT_SCHEMA__.appointments FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('user_id');
+CREATE TRIGGER appointments_staff_guard BEFORE INSERT OR UPDATE OF user_id, start_at, status ON __TENANT_SCHEMA__.appointments FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('user_id', '($1).start_at > now() AND ($1).status <> ''cancelled''');
 
 
 
@@ -3875,7 +3884,7 @@ CREATE TRIGGER notes_staff_guard BEFORE INSERT OR UPDATE OF author_user_id ON __
 
 
 
-CREATE TRIGGER patient_clinicians_staff_guard BEFORE INSERT OR UPDATE OF user_id ON __TENANT_SCHEMA__.patient_clinicians FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('user_id');
+CREATE TRIGGER patient_clinicians_staff_guard BEFORE INSERT OR UPDATE OF user_id, starts_at, expires_at ON __TENANT_SCHEMA__.patient_clinicians FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('user_id', '($1).expires_at IS NULL OR ($1).expires_at > now()');
 
 
 
