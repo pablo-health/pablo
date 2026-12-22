@@ -4991,9 +4991,7 @@ CLAIM_EVENT_KINDS: tuple[str, ...] = (
     "status_checked",
     "deadline_approaching",
     "deadline_missed",
-    # The submit worker held the claim for a person to read before filing.
     "held_for_review",
-    # A person sent the claim on: who, and the scrub warnings they sent it over.
     "validated",
     # The payer said what it did with the claim. One kind rather than three,
     # because paid / partially paid / denied is the claim's state and the
@@ -5006,20 +5004,17 @@ CLAIM_EVENT_KINDS: tuple[str, ...] = (
 class ClaimEventRow(Base):
     """One receipt on a claim: a hop it took, or an alert raised about it.
 
-    The claims tracker shows every hop with the moment its receipt arrived, and
-    this is where those moments live. It is also what makes the acknowledgement
-    paths idempotent: a clearinghouse webhook delivery is keyed by
-    ``vendor_event_id`` (unique, so a redelivery cannot move the claim twice) and
-    a deadline alert by ``(claim, kind, deadline kind, rung)`` (unique, so a
-    restarted watchdog cannot re-raise it).
+    The claims tracker shows every hop with the moment its receipt arrived. The
+    acknowledgement paths are idempotent through it: a webhook delivery is keyed
+    by ``vendor_event_id`` and a deadline alert by ``(claim, kind, deadline kind,
+    rung)``, both unique, so a redelivery or a restarted watchdog cannot act twice.
 
-    Carries ``patient_id`` beside ``claim_id`` for the same reason
-    ``claim_lines`` does: the row is isolated by its claim's
-    ``has_patient_access`` policy without the policy engine learning a join.
+    ``patient_id`` sits beside ``claim_id``, as in ``claim_lines``, so the
+    claim's ``has_patient_access`` policy isolates the row without a join.
 
-    ``detail`` holds codes and identifiers only — clearinghouse edit codes or
-    277CA status codes behind a rejection, correlation and trace ids behind a
-    filing, the user who sent a claim on. Never a member id, a diagnosis or a name.
+    ``detail`` holds codes and identifiers only: clearinghouse edit codes, 277CA
+    status codes, correlation and trace ids, the user who sent a claim on. Never
+    a member id, a diagnosis or a name.
     """
 
     __tablename__ = "claim_events"

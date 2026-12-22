@@ -776,9 +776,8 @@ def validate_claim(
     visits = {line.appointment_id for line in claim.lines if line.appointment_id is not None}
     if claim.frequency_code != "8" and any(visit_paid(charges, claim_source, v) for v in visits):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
-    now = utc_now()
     try:
-        validated = advance(claim, "validate", now=now)
+        validated = advance(claim, "validate", now=utc_now())
     except ClaimNotValidError as exc:
         raise UnprocessableEntityError(
             "The claim has blocking findings and stays a draft.",
@@ -794,7 +793,7 @@ def validate_claim(
         ]
     )
     saved = claims.update(validated)
-    receipts.add(sent_on(claim, saved, user.id, warnings, now))
+    receipts.add(sent_on(claim, saved, user.id, warnings, saved.updated_at))
     audit.log(
         AuditAction.CLAIM_VALIDATED,
         user,

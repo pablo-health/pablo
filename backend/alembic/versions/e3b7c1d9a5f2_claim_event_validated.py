@@ -59,6 +59,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Rows of the new kinds would fail the narrower constraint. The claim's
     # own state survives their loss.
-    op.execute(f"DELETE FROM {_TABLE} WHERE kind IN ('held_for_review', 'validated')")  # noqa: S608 - no interpolation
+    op.execute(f"DELETE FROM {_TABLE} WHERE kind IN ('held_for_review', 'validated')")  # noqa: S608 - constant table name
     op.drop_constraint(_CONSTRAINT, _TABLE, type_="check")
     op.create_check_constraint(_CONSTRAINT, _TABLE, f"kind IN ({_in_list(_KINDS_BEFORE)})")
