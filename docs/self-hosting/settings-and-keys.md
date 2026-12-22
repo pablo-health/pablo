@@ -25,10 +25,14 @@ and both survive updates and reboots:
 
   `pablo-config` accepts `EMAIL_BACKEND`, `SMTP_HOST`, `SMTP_PORT`,
   `SMTP_USERNAME`, `SMTP_FROM`, `STRIPE_PATIENT_BILLING_PUBLISHABLE_KEY`,
-  `TELEHEALTH_PROVIDERS_ENABLED`, `ENABLE_PATIENT_PORTAL`,
+  `TELEHEALTH_PROVIDERS_ENABLED`, `ZOOM_CLIENT_ID`, `ENABLE_PATIENT_PORTAL`,
   `PORTAL_WEB_BASE_URL`, `PORTAL_INVITE_DELIVERY`, `PUBLIC_BOOKING_ENABLED`,
-  `GOOGLE_DRIVE_CLIENT_ID` and `ANTHROPIC_DIRECT_FEATURES`.
-  `pablo-config list` shows what is set.
+  `GOOGLE_DRIVE_CLIENT_ID`, `AI_MODELS`, `AI_FALLBACKS` and
+  `ANTHROPIC_DIRECT_FEATURES`. `AI_MODELS` and `AI_FALLBACKS` take a JSON
+  object, for example `{"note_generation": "anthropic-direct:<model>"}`; a
+  direct model route needs one of them to name it, as well as
+  `ANTHROPIC_DIRECT_FEATURES` and its key. `pablo-config list` shows what is
+  set.
 
 - **Secrets**, in Secret Manager under the setting's own name:
 
@@ -39,10 +43,16 @@ and both survive updates and reboots:
 
   The names it reads are `SMTP_PASSWORD`, `STRIPE_SECRET_KEY`,
   `STRIPE_PATIENT_BILLING_WEBHOOK_SECRET`, `CLEARINGHOUSE_API_KEY`,
-  `CLEARINGHOUSE_WEBHOOK_SECRET`, `PORTAL_TOKEN_SIGNING_KEY`,
+  `CLEARINGHOUSE_WEBHOOK_SECRET`, `ZOOM_CLIENT_SECRET`,
+  `TELEHEALTH_DOXY_WEBHOOK_SECRET`, `PORTAL_TOKEN_SIGNING_KEY`,
   `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_ENCRYPTION_KEY` and
   `ANTHROPIC_DIRECT_API_KEY`. A secret never goes through `pablo-config`:
   `local.env` is readable by every user on the VM.
+
+Docker Compose reads `backend.env` with its own quoting rules, so a value
+can't hold `$`, a `#` after a space, a line break, a space at either end, or
+start with a quote. `pablo-update` stops on one before it writes `backend.env`
+or restarts anything, and names the setting; choose a value without one.
 
 To turn a feature off, `sudo pablo-config unset KEY` or delete the secret,
 then `sudo pablo-update`.

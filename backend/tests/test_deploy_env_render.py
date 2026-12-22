@@ -56,7 +56,9 @@ SETTINGS = _array(ENV_SH, "OPTIONAL_SETTINGS")
 SECRETS = _array(ENV_SH, "OPTIONAL_SECRETS")
 
 
-def _render(tmp_path: Path, local: dict[str, str], secrets: dict[str, str]) -> str:
+def _run(
+    tmp_path: Path, local: dict[str, str], secrets: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
     store = tmp_path / "secrets"
     store.mkdir(exist_ok=True)
     for name, value in {**dict.fromkeys(REQUIRED_SECRETS, "x"), **secrets}.items():
@@ -75,12 +77,19 @@ def _render(tmp_path: Path, local: dict[str, str], secrets: dict[str, str]) -> s
         source {shlex.quote(str(local_env))}
         render_env_files "$OUT" https://pablo.example.org host.docker.internal https://pablo.example.org
     """
-    subprocess.run(  # noqa: S603 — fixed argv, bash on PATH
+    return subprocess.run(  # noqa: S603 — fixed argv, bash on PATH
         ["bash", "-c", script],  # noqa: S607
         env={"PATH": "/usr/bin:/bin", "STORE": str(store), "OUT": str(out)},
-        check=True,
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    return (out / "backend.env").read_text()
+
+
+def _render(tmp_path: Path, local: dict[str, str], secrets: dict[str, str]) -> str:
+    result = _run(tmp_path, local, secrets)
+    assert result.returncode == 0, result.stderr
+    return (tmp_path / "out" / "backend.env").read_text()
 
 
 def test_nothing_optional_set_adds_nothing(tmp_path: Path) -> None:
@@ -103,6 +112,43 @@ def test_optional_settings_and_secrets_render_and_survive_a_second_render(
     for key, value in {**local, **secrets}.items():
         assert f"\n{key}={value}\n" in first
     assert second == first
+
+
+# Each is a value Compose's dotenv parser would rewrite or refuse.
+COMPOSE_CHANGES = [
+    "Tr0ub4dor$horse",
+    "Riverside Counseling #2 <office@example.org>",
+    "'quoted-start",
+    '"quoted-start',
+    "two\nlines",
+    " leading-space",
+    "trailing-space ",
+]
+
+
+@pytest.mark.parametrize("value", COMPOSE_CHANGES)
+@pytest.mark.parametrize("kind", ["setting", "secret"])
+def test_a_value_compose_would_change_stops_the_render_by_name(
+    tmp_path: Path, value: str, kind: str
+) -> None:
+    key = "SMTP_FROM" if kind == "setting" else "SMTP_PASSWORD"
+    local, secrets = ({key: value}, {}) if kind == "setting" else ({}, {key: value})
+
+    result = _run(tmp_path, local, secrets)
+
+    assert result.returncode != 0
+    assert key in result.stderr
+    assert value.strip() not in result.stderr
+    assert not (tmp_path / "out" / "backend.env").exists()
+
+
+def test_a_hash_or_quote_inside_a_value_is_kept(tmp_path: Path) -> None:
+    rendered = _render(
+        tmp_path, {"SMTP_FROM": 'Office#2 "Riverside"'}, {"SMTP_PASSWORD": "p@ss#w'rd"}
+    )
+
+    assert '\nSMTP_FROM=Office#2 "Riverside"\n' in rendered
+    assert "\nSMTP_PASSWORD=p@ss#w'rd\n" in rendered
 
 
 def test_pablo_config_allows_exactly_the_plain_settings() -> None:

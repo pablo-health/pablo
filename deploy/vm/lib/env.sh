@@ -18,20 +18,32 @@ optional_secret() { secret "$1" 2>/dev/null || true; }
 OPTIONAL_SETTINGS=(
     EMAIL_BACKEND SMTP_HOST SMTP_PORT SMTP_USERNAME SMTP_FROM
     STRIPE_PATIENT_BILLING_PUBLISHABLE_KEY
-    TELEHEALTH_PROVIDERS_ENABLED
+    TELEHEALTH_PROVIDERS_ENABLED ZOOM_CLIENT_ID
     ENABLE_PATIENT_PORTAL PORTAL_WEB_BASE_URL PORTAL_INVITE_DELIVERY
     PUBLIC_BOOKING_ENABLED
     GOOGLE_DRIVE_CLIENT_ID
-    ANTHROPIC_DIRECT_FEATURES
+    AI_MODELS AI_FALLBACKS ANTHROPIC_DIRECT_FEATURES
 )
 OPTIONAL_SECRETS=(
     SMTP_PASSWORD
     STRIPE_SECRET_KEY STRIPE_PATIENT_BILLING_WEBHOOK_SECRET
     CLEARINGHOUSE_API_KEY CLEARINGHOUSE_WEBHOOK_SECRET
+    ZOOM_CLIENT_SECRET TELEHEALTH_DOXY_WEBHOOK_SECRET
     PORTAL_TOKEN_SIGNING_KEY
     GOOGLE_DRIVE_CLIENT_SECRET GOOGLE_DRIVE_ENCRYPTION_KEY
     ANTHROPIC_DIRECT_API_KEY
 )
+
+# Compose reads backend.env as dotenv, not literally: it expands $, cuts an
+# unquoted value at " #", trims spaces and takes a leading quote as quoting.
+compose_safe() {
+    case "$2" in
+        *'$'* | *[[:space:]]'#'* | [\'\"]* | *$'\n'* | [[:space:]]* | *[[:space:]]) ;;
+        *) return 0 ;;
+    esac
+    echo "$1 holds something Docker Compose would change: \$, \" #\", a leading quote, a line break or a space at either end. Choose a value without one." >&2
+    return 1
+}
 
 # render_env_files <dir> <origin> <database host> <frontend's API URL> [update dir]
 #
@@ -64,11 +76,15 @@ render_env_files() {
     # Empty when the install chose email and password only.
     client_secret="$(optional_secret GOOGLE_CLIENT_SECRET)"
     for key in "${OPTIONAL_SETTINGS[@]}"; do
-        [ -z "${!key:-}" ] || optional+="${key}=${!key}"$'\n'
+        [ -n "${!key:-}" ] || continue
+        compose_safe "$key" "${!key}" || return 1
+        optional+="${key}=${!key}"$'\n'
     done
     for key in "${OPTIONAL_SECRETS[@]}"; do
         value="$(optional_secret "$key")"
-        [ -z "$value" ] || optional+="${key}=${value}"$'\n'
+        [ -n "$value" ] || continue
+        compose_safe "$key" "$value" || return 1
+        optional+="${key}=${value}"$'\n'
     done
     # The clinician's one OAuth client serves Google sign-in and Google Calendar.
     local calendar_enabled=false
