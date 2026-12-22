@@ -17,15 +17,51 @@ import { Check, Circle } from "lucide-react"
 import type { ClaimReceipt, ClaimReceiptKind } from "@/types/claims"
 
 const RECEIPT_LABELS: Record<ClaimReceiptKind, string> = {
+  validated: "Sent",
   submitted: "Taken by the clearinghouse",
   ch_accepted: "Accepted by the clearinghouse",
   payer_accepted: "Accepted by the payer",
   rejected: "Rejected",
   stalled: "No receipt in time",
+  held_for_review: "Set aside to be read before filing",
   acknowledged: "Acknowledged",
   status_checked: "Status checked",
   deadline_approaching: "Deadline approaching",
   deadline_missed: "Deadline passed",
+  adjudicated: "Payer decided",
+}
+
+/** Plain words for a scrub warning a claim was sent with; the receipt keeps only its code and field. */
+const WARNING_WORDS: Record<string, (line: string) => string> = {
+  telehealth_modifier_missing: (line) =>
+    `${line} was billed at a telehealth place of service without modifier 95.`,
+  taxonomy_missing: () => "The clinician's profile had no taxonomy code.",
+  rendering_not_in_network: () => "The clinician was not yet in network with this payer.",
+  new_patient_seen_before: (line) =>
+    `${line} billed a new-patient code for someone the practice had seen before.`,
+}
+
+interface SentWarning {
+  code: string
+  field: string | null
+}
+
+function warningWords({ code, field }: SentWarning): string {
+  const index = /^lines\[(\d+)\]/.exec(field ?? "")
+  const line = index ? `Line ${Number(index[1]) + 1}` : "A line"
+  return WARNING_WORDS[code]?.(line) ?? code
+}
+
+function sentWarnings(receipt: ClaimReceipt): SentWarning[] {
+  const warnings = receipt.detail.warnings
+  return Array.isArray(warnings) ? (warnings as SentWarning[]) : []
+}
+
+function label(receipt: ClaimReceipt, warnings: SentWarning[]): string {
+  if (receipt.kind !== "validated") return RECEIPT_LABELS[receipt.kind]
+  const by = receipt.user_name ? `Sent by ${receipt.user_name}` : "Sent"
+  if (warnings.length === 0) return by
+  return `${by} with ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}:`
 }
 
 /** A receipt that left the claim where it was moved nothing. */
@@ -65,6 +101,7 @@ export function ClaimHops({ receipts }: { receipts: ClaimReceipt[] }) {
       {ordered.map((receipt) => {
         const hop = movedTheClaim(receipt)
         const codes = detailCodes(receipt)
+        const warnings = sentWarnings(receipt)
         return (
           <li
             key={receipt.id}
@@ -78,7 +115,7 @@ export function ClaimHops({ receipts }: { receipts: ClaimReceipt[] }) {
               <Circle className="h-3 w-3 text-neutral-300" aria-label="Noted" />
             )}
             <span className={hop ? "text-neutral-900" : "text-neutral-500"}>
-              {RECEIPT_LABELS[receipt.kind]}
+              {label(receipt, warnings)}
             </span>
             <span className="text-xs text-neutral-500">{formatMoment(receipt.occurred_at)}</span>
             {codes.length > 0 && (
@@ -88,6 +125,13 @@ export function ClaimHops({ receipts }: { receipts: ClaimReceipt[] }) {
               <span className="font-mono text-xs text-neutral-400">
                 {receipt.vendor_transaction_id ?? receipt.vendor_event_id}
               </span>
+            )}
+            {warnings.length > 0 && (
+              <ul className="basis-full space-y-0.5 pl-7 text-neutral-700" data-testid="sent-warnings">
+                {warnings.map((warning, i) => (
+                  <li key={i}>{warningWords(warning)}</li>
+                ))}
+              </ul>
             )}
           </li>
         )

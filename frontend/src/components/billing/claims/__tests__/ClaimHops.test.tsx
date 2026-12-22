@@ -78,6 +78,52 @@ describe("ClaimHops", () => {
     expect(screen.getByText("status:A3:21")).toBeInTheDocument()
   })
 
+  it("names who sent the claim on and each warning it went with, in plain words", () => {
+    const sent = receipt("validated", {
+      from_state: "draft",
+      to_state: "validated",
+      user_name: "Jane Smith",
+      detail: {
+        user_id: "user-1",
+        warnings: [
+          { code: "telehealth_modifier_missing", field: "lines[1].modifiers" },
+          { code: "rendering_not_in_network", field: "rendering_provider" },
+        ],
+      },
+    })
+    render(<ClaimHops receipts={[sent]} />)
+    expect(screen.getByTestId("claim-hop").dataset.kind).toBe("validated")
+    expect(screen.getByText("Sent by Jane Smith with 2 warnings:")).toBeInTheDocument()
+    const items = within(screen.getByTestId("sent-warnings")).getAllByRole("listitem")
+    expect(items.map((el) => el.textContent)).toEqual([
+      "Line 2 was billed at a telehealth place of service without modifier 95.",
+      "The clinician was not yet in network with this payer.",
+    ])
+  })
+
+  it("says only who sent it when no warning stood", () => {
+    const sent = receipt("validated", {
+      from_state: "draft",
+      to_state: "validated",
+      user_name: "Jane Smith",
+      detail: { user_id: "user-1" },
+    })
+    render(<ClaimHops receipts={[sent]} />)
+    expect(screen.getByText("Sent by Jane Smith")).toBeInTheDocument()
+    expect(screen.queryByTestId("sent-warnings")).not.toBeInTheDocument()
+  })
+
+  it("says Sent when the sender is no longer on file, and shows a code it has no words for", () => {
+    const sent = receipt("validated", {
+      from_state: "draft",
+      to_state: "validated",
+      detail: { user_id: "user-1", warnings: [{ code: "some_new_rule", field: null }] },
+    })
+    render(<ClaimHops receipts={[sent]} />)
+    expect(screen.getByText("Sent with 1 warning:")).toBeInTheDocument()
+    expect(screen.getByText("some_new_rule")).toBeInTheDocument()
+  })
+
   it("says so when nothing has happened to the claim yet", () => {
     render(<ClaimHops receipts={[]} />)
     expect(screen.getByText("The claim has not left the practice yet.")).toBeInTheDocument()
