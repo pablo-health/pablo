@@ -38,6 +38,7 @@ const WARNING_WORDS: Record<string, (line: string) => string> = {
   taxonomy_missing: () => "The clinician's profile had no taxonomy code.",
   rendering_not_in_network: () => "The clinician was not yet in network with this payer.",
   new_patient_seen_before: (line) =>
+    // people-term-ok: "new-patient" is the name of the CPT code category
     `${line} billed a new-patient code for someone the practice had seen before.`,
 }
 
