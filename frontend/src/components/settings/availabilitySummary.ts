@@ -2,7 +2,7 @@
 
 /** One line of words for an availability rule, as the settings and the calendar show it. */
 
-import { formatCivilDate } from "@/lib/dates"
+import { MEDIUM_DATE, formatCivilDate } from "@/lib/dates"
 import { formatClockTime } from "@/lib/workingHours"
 import type { SessionWords } from "@/lib/peopleTerm"
 import type { AvailabilityRule } from "@/types/availability"
@@ -29,7 +29,6 @@ function timeRange(start: unknown, end: unknown): string {
 }
 
 const ONE_DAY: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric", year: "numeric" }
-const RANGE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" })
 
 function civil(value: unknown): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value))
@@ -51,7 +50,7 @@ export function timeOffDates(rule: AvailabilityRule): string {
   const end = civil(p.end_date)
   if (!start || !end) return `${p.start_date} – ${p.end_date}`
   if (start.getTime() === end.getTime()) return formatCivilDate(String(p.start_date), ONE_DAY, "en-US")
-  return RANGE.formatRange(start, end)
+  return new Intl.DateTimeFormat("en-US", MEDIUM_DATE).formatRange(start, end)
 }
 
 export function summarize(rule: AvailabilityRule, visit: SessionWords): string {
