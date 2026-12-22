@@ -2,9 +2,9 @@
 
 """Who may change the practice's practice-wide settings besides its owner.
 
-* ``GET /api/practice/admins`` — every clinician of the practice, with who is
-  the owner and who is an admin.
-* ``PUT /api/practice/admins/{user_id}`` — make a clinician of the practice an
+* ``GET /api/practice/admins`` — every member of the practice, staff included,
+  with who is the owner and who is an admin.
+* ``PUT /api/practice/admins/{user_id}`` — make a member of the practice an
   admin.
 * ``DELETE /api/practice/admins/{user_id}`` — take that away.
 
@@ -26,7 +26,7 @@ from ..db.platform_models import PracticeRow  # noqa: TC001 — annotation used 
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
 from ..models.practice_admin import PracticeAdminsResponse, PracticeClinician
-from ..portal.clinicians import practice_clinicians
+from ..portal.clinicians import practice_members
 from ..repositories import (
     PracticeAdminRepository,
     UserRepository,
@@ -41,9 +41,9 @@ router = APIRouter(prefix="/api/practice/admins", tags=["practice"])
 
 
 def _clinicians(practice: PracticeRow, user_repo: UserRepository) -> list[tuple[User, bool]]:
-    """The practice's clinicians, each with whether they own it."""
+    """The practice's members, staff included, each with whether they own it."""
     found: list[tuple[User, bool]] = []
-    for user_id in practice_clinicians(get_db_session(), practice.schema_name):
+    for user_id in practice_members(get_db_session(), practice.schema_name):
         member = user_repo.get(user_id)
         if member is not None:
             found.append((member, _is_practice_owner(practice, member)))
@@ -78,7 +78,7 @@ def _grantable(practice: PracticeRow, user_id: str, user_repo: UserRepository) -
                     code="PRACTICE_OWNER",
                 )
             return
-    raise NotFoundError("No clinician with that id in this practice", code="NOT_A_CLINICIAN")
+    raise NotFoundError("No member with that id in this practice", code="NOT_A_MEMBER")
 
 
 @router.get("")

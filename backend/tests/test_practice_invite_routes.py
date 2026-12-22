@@ -202,7 +202,19 @@ def test_the_owner_invites_by_email_and_the_response_never_carries_the_token(
     body = response.json()
     assert body["id"] == stored.id
     assert body["email_sent"] is True
-    assert set(body) == {"id", "email", "invited_by", "created_at", "expires_at", "email_sent"}
+    assert set(body) == {
+        "id",
+        "email",
+        "kind",
+        "roles",
+        "invited_by",
+        "created_at",
+        "expires_at",
+        "email_sent",
+    }
+    assert (body["kind"], body["roles"]) == ("clinician", []), (
+        "an address alone invites a clinician"
+    )
     assert [(e["action"], e["changes"]) for e in recording_audit.entries] == [
         (AuditAction.PRACTICE_INVITE_CREATED, {"invite_id": stored.id})
     ]

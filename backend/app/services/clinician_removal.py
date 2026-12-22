@@ -33,7 +33,7 @@ from ..db.platform_models import BookingLinkRow, PracticeMemberRow
 from ..db.practice_owner import is_owner, is_owner_or_admin
 from ..groups.repository import GroupRepository
 from ..models.enums import ClinicianRole
-from ..portal.clinicians import practice_clinicians
+from ..portal.clinicians import practice_clinicians, practice_members
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.allowlist import PostgresAllowlistRepository
 from ..repositories.postgres.patient_clinicians import acting_as, grant
@@ -183,8 +183,8 @@ def check_leaver(
             code="NOT_PRACTICE_ADMIN",
         )
     user = users.get(leaver_id)
-    if user is None or leaver_id not in practice_clinicians(session, practice.schema_name):
-        raise NotFoundError("No clinician with that id in this practice", code="NOT_A_CLINICIAN")
+    if user is None or leaver_id not in practice_members(session, practice.schema_name):
+        raise NotFoundError("No member with that id in this practice", code="NOT_A_MEMBER")
     if is_owner(practice, user):
         raise BadRequestError(
             "The practice owner can't be removed from the practice", code="PRACTICE_OWNER"

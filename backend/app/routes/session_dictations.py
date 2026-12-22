@@ -31,7 +31,6 @@ from pydantic import BaseModel
 from ..auth.service import (
     TenantContext,
     get_tenant_context,
-    require_baa_acceptance,
     require_cloud_tasks_invoker,
 )
 from ..chart_proposals.step import ChartProposalStep  # noqa: TC001 — runtime annotation
@@ -45,6 +44,7 @@ from ..models.session_dictation import (
     SessionDictationListResponse,
     SessionDictationResponse,
 )
+from ..permissions.practice_roles import require_clinician
 from ..rate_limit import get_audio_upload_limiter
 from ..repositories import (
     NotesRepository,
@@ -190,7 +190,7 @@ async def add_session_dictation(
     background: BackgroundTasks,
     duration_seconds: int | None = Form(default=None, ge=0, le=MAX_DICTATION_SECONDS + 60),
     edits: RedraftEdits | None = Form(default=None),
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     dictation_service: SessionDictationService = Depends(get_session_dictation_service),
     note_generation_service: NoteGenerationService = Depends(get_note_generation_service),
     audit: AuditService = Depends(get_audit_service),
@@ -255,7 +255,7 @@ async def add_session_dictation(
 def list_session_dictations(
     session_id: str,
     http_request: Request,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     dictation_service: SessionDictationService = Depends(get_session_dictation_service),
     audit: AuditService = Depends(get_audit_service),
 ) -> SessionDictationListResponse:

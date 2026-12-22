@@ -30,6 +30,7 @@ from app.utcnow import utc_now
 from tests.patient_seeds import seed_patient
 
 if TYPE_CHECKING:
+    import pytest
     from app.repositories import (
         InMemoryNotesRepository,
         InMemoryPatientRepository,
@@ -764,6 +765,28 @@ def _seed_assistant_message(
 
 
 class TestSaveMessageAsNote:
+    def test_a_staff_member_is_refused_and_no_note_is_written(
+        self,
+        client: TestClient,
+        mock_repo: InMemoryPatientRepository,
+        mock_user_id: str,
+        mock_chat_repo: InMemoryChatRepository,
+        mock_notes_repo: InMemoryNotesRepository,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.permissions import practice_roles
+
+        patient = seed_patient(mock_repo, mock_user_id)
+        created = client.post("/api/chat/conversations", json=_create_payload(patient.id))
+        conv_id = created.json()["id"]
+        msg = _seed_assistant_message(mock_chat_repo, conversation_id=conv_id, content="Kept.")
+        monkeypatch.setattr(practice_roles, "is_staff_here", lambda _user_id: True)
+
+        response = client.post(f"/api/chat/conversations/{conv_id}/messages/{msg.id}/save-as-note")
+        assert response.status_code == 403, response.text
+        assert response.json()["error"]["code"] == "NOT_A_CLINICIAN"
+        assert mock_notes_repo._notes == {}
+
     def test_saves_assistant_message_as_narrative_note(
         self,
         client: TestClient,

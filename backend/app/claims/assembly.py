@@ -89,6 +89,12 @@ class RenderingClinicianNotFoundError(ClaimBuildError):
     detail = "The clinician who held this session is no longer on file."
 
 
+class StaffRenderingProviderError(ClaimBuildError):
+    """The visit names a staff member, who can't be a claim's rendering provider."""
+
+    detail = "This visit is under a staff member, who can't be the rendering provider on a claim."
+
+
 class RenderingProfileUnreadableError(ClaimBuildError):
     """The builder cannot read the profile of the colleague who held the session.
 
@@ -159,6 +165,8 @@ class ClaimSources:
     clinician_profiles: ClinicianProfileRepository
     users: UserRepository
     billing_profile: Callable[[], Mapping[str, object]]
+    #: Whether a member is staff (``app.permissions.practice_roles``), who never renders a visit.
+    is_staff: Callable[[str], bool]
     timezone: tzinfo
     #: The billing read (``billing_access.read_claim_source``) when the builder
     #: may bill the practice; ``None`` keeps the build to the builder's grants.
@@ -310,6 +318,8 @@ def _rendering_clinician(clinician_id: str, user: User, sources: ClaimSources) -
     clinician = user if clinician_id == user.id else sources.users.get(clinician_id)
     if clinician is None:
         raise RenderingClinicianNotFoundError(clinician_id)
+    if sources.is_staff(clinician.id):
+        raise StaffRenderingProviderError(clinician.id)
     return clinician
 
 

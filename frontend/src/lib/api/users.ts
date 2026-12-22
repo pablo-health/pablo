@@ -83,6 +83,10 @@ export interface UserStatusBase {
    * the practice recorded as its owner. Undefined when no practice resolves.
    */
   can_view_record_activity?: boolean
+  /** Staff members never see clients clinically. Undefined when no practice resolves. */
+  member_kind?: 'clinician' | 'staff'
+  /** The per-practice roles this user holds, such as `biller`. Undefined when no practice resolves. */
+  practice_roles?: string[]
   practice_phone?: string | null
   /**
    * The practice's address, one free-text line as it was typed rather than

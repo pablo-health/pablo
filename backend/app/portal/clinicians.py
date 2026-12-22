@@ -26,6 +26,7 @@ from ..auth.service import TenantContext, get_tenant_context
 from ..db import get_db_session, read_once_as
 from ..db.models import PatientClinicianRow
 from ..db.platform_models import EmailTenantMappingRow, PlatformUserRow, PracticeRow
+from ..permissions.practice_roles import staff_ids
 from ..repositories.postgres._grants import grant_in_force
 
 if TYPE_CHECKING:
@@ -36,11 +37,17 @@ ClinicianName = Callable[[str], str | None]
 
 
 def practice_clinicians(session: Session, schema: str) -> list[str]:
-    """Every clinician user id this practice has: its members and its owner.
+    """Every clinician user id this practice has: its members and owner, less its staff."""
+    staff = staff_ids(session, schema)
+    return [user_id for user_id in practice_members(session, schema) if user_id not in staff]
+
+
+def practice_members(session: Session, schema: str) -> list[str]:
+    """Every member user id this practice has, staff included, and its owner.
 
     From the platform schema, which is where practice membership lives and
     which carries no row-level security of its own. Membership is the
-    address-to-practice mapping every clinician signs in through.
+    address-to-practice mapping every member signs in through.
     """
     members = session.execute(
         select(PlatformUserRow.id)
