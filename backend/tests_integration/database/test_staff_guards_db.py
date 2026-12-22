@@ -1,3303 +1,484 @@
-ERROR:  syntax error at or near "/"
-LINE 1: CREATE DATABASE /tmp/7l5f-int2.log OWNER pablo
-                        ^
-psql: error: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-Traceback (most recent call last):
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 149, in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 3335, in raw_connection
-    return self.pool.connect()
-           ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 463, in connect
-    return _ConnectionFairy._checkout(self)
-           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 1341, in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 727, in checkout
-    rec = pool._do_get()
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py", line 307, in _do_get
-    return self._create_connection()
-           ~~~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 404, in _create_connection
-    return _ConnectionRecord(self)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 689, in __init__
-    self.__connect()
-    ~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 936, in __connect
-    with util.safe_reraise():
-         ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py", line 122, in __exit__
-    raise exc_value.with_traceback(exc_tb)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 932, in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py", line 667, in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py", line 642, in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py", line 122, in connect
-    conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""The database keeps a staff member from acting as a clinician, races included.
+
+Runs as the NOBYPASSRLS ``pablo`` role on a schema built by the real
+``create_practice_schema``. The kind change is always made by ADMIN, who holds
+no grant on anybody's client: the ``practice_staff`` guard must see the
+member's grants and visits even so, which a plain trigger under the caller's
+row policies would not.
+
+What each test would catch: a guarded column left without its trigger; a
+guard that reads under the caller's policies; an unarmed write let through; a
+guard that checks before it waits for the member's lock (the interleavings);
+a transfer that locks its two members in the order it writes them.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+from tests_integration.database.test_group_sessions_rls import _as
+from tests_integration.database.test_practice_membership import _waits_on
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from sqlalchemy.engine import Connection, Engine
+
+_db_url = os.environ.get("DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(
+    not _db_url or os.environ.get("DATABASE_BACKEND") != "postgres",
+    reason="PostgreSQL not configured. Set DATABASE_URL and DATABASE_BACKEND=postgres.",
+)
+
+_OWNER, _ADMIN, _B, _C = (str(uuid.uuid4()) for _ in range(4))
+_STAFF = "STAFF_CANNOT_ACT_AS_CLINICIAN"
+_HOLDS = "HOLDS_CLIENTS"
 
 
-The above exception was the direct cause of the following exception:
+@pytest.fixture(scope="module")
+def schema(engine: Engine) -> Iterator[str]:
+    from app.db.provisioning import create_practice_schema
 
-Traceback (most recent call last):
-  File "<frozen runpy>", line 203, in _run_module_as_main
-  File "<frozen runpy>", line 88, in _run_code
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/alembic/__main__.py", line 4, in <module>
-    main(prog="alembic")
-    ~~~~^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/alembic/config.py", line 1039, in main
-    CommandLine(prog=prog).main(argv=argv)
-    ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/alembic/config.py", line 1029, in main
-    self.run_cmd(cfg, options)
-    ~~~~~~~~~~~~^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/alembic/config.py", line 963, in run_cmd
-    fn(
-    ~~^
-        config,
-        ^^^^^^^
-        *[getattr(options, k, None) for k in positional],
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        **{k: getattr(options, k, None) for k in kwarg},
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    name = f"practice_test_staff_{uuid.uuid4().hex[:8]}"
+    create_practice_schema(engine, name)
+    practice_id = f"test-practice-{uuid.uuid4().hex[:8]}"
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO platform.practices (id, name, schema_name, owner_email,"
+                " owner_user_id, product, status, is_active, created_at)"
+                " VALUES (:id, 'Staff Practice', :schema, 'owner@example.com',"
+                " CAST(:owner AS uuid), 'pablo', 'active', TRUE, now())"
+            ),
+            {"id": practice_id, "schema": name, "owner": _OWNER},
+        )
+        _as(conn, name, _OWNER)
+        conn.execute(
+            text(
+                "INSERT INTO practice_admins (user_id, granted_by, granted_at)"
+                " VALUES (:a, :o, now())"
+            ),
+            {"a": _ADMIN, "o": _OWNER},
+        )
+    yield name
+    with engine.begin() as conn:
+        conn.execute(text(f'DROP SCHEMA IF EXISTS "{name}" CASCADE'))
+        conn.execute(text("DELETE FROM platform.practices WHERE id = :id"), {"id": practice_id})
+
+
+def _grant(
+    conn: Connection, schema: str, user_id: str, pid: str, role: str = "co_treating"
+) -> None:
+    _as(conn, schema, user_id)
+    conn.execute(
+        text(
+            "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role)"
+            " VALUES (CAST(:p AS uuid), :u, :u, :role)"
+        ),
+        {"p": pid, "u": user_id, "role": role},
     )
-    ^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/alembic/command.py", line 487, in upgrade
-    script.run_env()
-    ~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/alembic/script/base.py", line 550, in run_env
-    util.load_python_file(self.dir, "env.py")
-    ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py", line 114, in load_python_file
-    module = load_module_py(module_id, path)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py", line 132, in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^
-  File "<frozen importlib._bootstrap_external>", line 759, in exec_module
-  File "<frozen importlib._bootstrap>", line 491, in _call_with_frames_removed
-  File "/home/seat/work/pablo-wt-7l5f/backend/alembic_platform/env.py", line 176, in <module>
-    run_migrations_online()
-    ~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/pablo-wt-7l5f/backend/alembic_platform/env.py", line 157, in run_migrations_online
-    with connectable.begin() as connection:
-         ~~~~~~~~~~~~~~~~~^^
-  File "/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py", line 141, in __enter__
-    return next(self.gen)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 3275, in begin
-    with self.connect() as conn:
-         ~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 3311, in connect
-    return self._connection_cls(self)
-           ~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 151, in __init__
-    Connection._handle_dbapi_exception_noconnection(
-    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
-        err, dialect, engine
-        ^^^^^^^^^^^^^^^^^^^^
+
+
+def _client(engine: Engine, schema: str, holder: str, role: str = "primary") -> str:
+    """A new client with *holder* granted *role* on it."""
+    pid = str(uuid.uuid4())
+    with engine.begin() as conn:
+        _as(conn, schema, holder)
+        conn.execute(
+            text(
+                "INSERT INTO patients (id, first_name, last_name, first_name_lower,"
+                " last_name_lower, status, session_count, created_at, updated_at)"
+                " VALUES (CAST(:p AS uuid), 'Sam', 'Client', 'sam', 'client', 'active', 0,"
+                " now(), now())"
+            ),
+            {"p": pid},
+        )
+        _grant(conn, schema, holder, pid, role)
+    return pid
+
+
+def _book(conn: Connection, schema: str, user_id: str, pid: str, start: datetime) -> None:
+    _as(conn, schema, user_id)
+    conn.execute(
+        text(
+            "INSERT INTO appointments (id, user_id, patient_id, title, start_at, end_at,"
+            " duration_minutes, status, session_type, is_exception, reminder_24h_sent,"
+            " reminder_1h_sent, created_at) VALUES (gen_random_uuid(), CAST(:u AS uuid),"
+            " CAST(:p AS uuid), 'Session', :s, :e, 50, 'confirmed', 'individual', false,"
+            " false, false, now())"
+        ),
+        {"u": user_id, "p": pid, "s": start, "e": start + timedelta(minutes=50)},
     )
-    ^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 2466, in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 149, in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 3335, in raw_connection
-    return self.pool.connect()
-           ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 463, in connect
-    return _ConnectionFairy._checkout(self)
-           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 1341, in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 727, in checkout
-    rec = pool._do_get()
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py", line 307, in _do_get
-    return self._create_connection()
-           ~~~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 404, in _create_connection
-    return _ConnectionRecord(self)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 689, in __init__
-    self.__connect()
-    ~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 936, in __connect
-    with util.safe_reraise():
-         ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py", line 122, in __exit__
-    raise exc_value.with_traceback(exc_tb)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 932, in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py", line 667, in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py", line 642, in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py", line 122, in connect
-    conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-(Background on this error at: https://sqlalche.me/e/20/e3q8)
-Traceback (most recent call last):
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 149, in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 3335, in raw_connection
-    return self.pool.connect()
-           ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/pablo-wt-7l5f/backend/app/db/pool_stats.py", line 105, in connect
-    conn = super().connect()
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 463, in connect
-    return _ConnectionFairy._checkout(self)
-           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 1341, in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 727, in checkout
-    rec = pool._do_get()
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py", line 178, in _do_get
-    with util.safe_reraise():
-         ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py", line 122, in __exit__
-    raise exc_value.with_traceback(exc_tb)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py", line 176, in _do_get
-    return self._create_connection()
-           ~~~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 404, in _create_connection
-    return _ConnectionRecord(self)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 689, in __init__
-    self.__connect()
-    ~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 936, in __connect
-    with util.safe_reraise():
-         ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py", line 122, in __exit__
-    raise exc_value.with_traceback(exc_tb)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 932, in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py", line 667, in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py", line 642, in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py", line 122, in connect
-    conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
 
 
-The above exception was the direct cause of the following exception:
-
-Traceback (most recent call last):
-  File "<string>", line 1, in <module>
-    from app.db import get_engine; from app.db.provisioning import ensure_schemas; ensure_schemas(get_engine())
-                                                                                   ~~~~~~~~~~~~~~^^^^^^^^^^^^^^
-  File "/home/seat/work/pablo-wt-7l5f/backend/app/db/provisioning.py", line 220, in ensure_schemas
-    with engine.connect() as conn:
-         ~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 3311, in connect
-    return self._connection_cls(self)
-           ~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 151, in __init__
-    Connection._handle_dbapi_exception_noconnection(
-    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
-        err, dialect, engine
-        ^^^^^^^^^^^^^^^^^^^^
+def _make_staff(conn: Connection, schema: str, member: str, *, armed_as: str = _ADMIN) -> None:
+    _as(conn, schema, armed_as)
+    conn.execute(
+        text("INSERT INTO practice_staff (user_id, made_by, made_at) VALUES (:m, :b, now())"),
+        {"m": member, "b": _ADMIN},
     )
-    ^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 2466, in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 149, in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py", line 3335, in raw_connection
-    return self.pool.connect()
-           ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/pablo-wt-7l5f/backend/app/db/pool_stats.py", line 105, in connect
-    conn = super().connect()
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 463, in connect
-    return _ConnectionFairy._checkout(self)
-           ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 1341, in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 727, in checkout
-    rec = pool._do_get()
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py", line 178, in _do_get
-    with util.safe_reraise():
-         ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py", line 122, in __exit__
-    raise exc_value.with_traceback(exc_tb)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py", line 176, in _do_get
-    return self._create_connection()
-           ~~~~~~~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 404, in _create_connection
-    return _ConnectionRecord(self)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 689, in __init__
-    self.__connect()
-    ~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 936, in __connect
-    with util.safe_reraise():
-         ~~~~~~~~~~~~~~~~~^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py", line 122, in __exit__
-    raise exc_value.with_traceback(exc_tb)
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py", line 932, in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ~~~~~~~~~~~~~~~~~~~~^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py", line 667, in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py", line 642, in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
-  File "/home/seat/work/oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py", line 122, in connect
-    conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
 
-(Background on this error at: https://sqlalche.me/e/20/e3q8)
-EEEEEEEEEEEE                                                             [100%]
-==================================== ERRORS ====================================
-_ ERROR at setup of TestGroupSessions.test_the_leaders_and_the_practices_admins_read_them[leader] _
 
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_the_leaders_and_the_practices_admins_read_them[admin] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_the_leaders_and_the_practices_admins_read_them[owner] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_no_one_else_does_even_with_access_to_every_member[colleague] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_no_one_else_does_even_with_access_to_every_member[stranger] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_no_one_else_does_even_with_access_to_every_member[other_leader] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_no_one_else_does_even_with_access_to_every_member[staff_admin] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_no_one_else_does_even_with_access_to_every_member[unarmed] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_a_leader_reads_only_their_own_groups _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestGroupSessions.test_a_colleague_cannot_change_or_add_one _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestMembersAndAttendance.test_follow_the_clients_grants[group_memberships] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-_ ERROR at setup of TestMembersAndAttendance.test_follow_the_clients_grants[group_attendance] _
-
-self = <sqlalchemy.engine.base.Connection object at 0xf7adaa7d5e80>
-engine = Engine(postgresql://pablo:***@127.0.0.1:55432//tmp/7l5f-int2.log)
-connection = None, _has_events = None, _allow_revalidate = True
-_allow_autobegin = True
-
-    def __init__(
-        self,
-        engine: Engine,
-        connection: Optional[PoolProxiedConnection] = None,
-        _has_events: Optional[bool] = None,
-        _allow_revalidate: bool = True,
-        _allow_autobegin: bool = True,
-    ):
-        """Construct a new Connection."""
-        self.engine = engine
-        self.dialect = dialect = engine.dialect
-    
-        if connection is None:
-            try:
->               self._dbapi_connection = engine.raw_connection()
-                                         ^^^^^^^^^^^^^^^^^^^^^^^
-
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       psycopg2.OperationalError: connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-
-The above exception was the direct cause of the following exception:
-
-    @pytest.fixture(scope="module")
-    def engine() -> Iterator[Engine]:
-        """The integration Postgres with the tenant chain at head; one engine per module.
-    
-        Module-scoped, as every copy of it was: each module gets a fresh pool, so
-        session-level state a module leaves on its connections (a ``search_path``,
-        a GUC set with ``is_local = false``) is disposed with it rather than handed
-        to the next module. A module that needs something else defines its own.
-        """
-        backend_dir = Path(__file__).resolve().parents[1]
-        cfg = Config(str(backend_dir / "alembic.ini"))
-        cfg.set_main_option("script_location", str(backend_dir / "alembic"))
->       command.upgrade(cfg, "head")
-
-tests_integration/conftest.py:401: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-../../oss-venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
-    script.run_env()
-../../oss-venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
-    util.load_python_file(self.dir, "env.py")
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
-    module = load_module_py(module_id, path)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
-    spec.loader.exec_module(module)  # type: ignore
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-alembic/env.py:150: in <module>
-    run_migrations_online()
-alembic/env.py:104: in run_migrations_online
-    with connectable.begin() as connection:
-         ^^^^^^^^^^^^^^^^^^^
-/opt/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
-    return next(self.gen)
-           ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3275: in begin
-    with self.connect() as conn:
-         ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3311: in connect
-    return self._connection_cls(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:151: in __init__
-    Connection._handle_dbapi_exception_noconnection(
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2466: in _handle_dbapi_exception_noconnection
-    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:149: in __init__
-    self._dbapi_connection = engine.raw_connection()
-                             ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3335: in raw_connection
-    return self.pool.connect()
-           ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:463: in connect
-    return _ConnectionFairy._checkout(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1341: in _checkout
-    fairy = _ConnectionRecord.checkout(pool)
-            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:727: in checkout
-    rec = pool._do_get()
-          ^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/impl.py:307: in _do_get
-    return self._create_connection()
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:404: in _create_connection
-    return _ConnectionRecord(self)
-           ^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:689: in __init__
-    self.__connect()
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:936: in __connect
-    with util.safe_reraise():
-         ^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:122: in __exit__
-    raise exc_value.with_traceback(exc_tb)
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
-    self.dbapi_connection = connection = pool._invoke_creator(self)
-                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:667: in connect
-    return dialect.connect(*cargs_tup, **cparams)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-../../oss-venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:642: in connect
-    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-dsn = 'host=127.0.0.1 dbname=/tmp/7l5f-int2.log user=pablo password=pablo_dev port=55432'
-connection_factory = None, cursor_factory = None
-kwargs = {'host': '127.0.0.1', 'dbname': '/tmp/7l5f-int2.log', 'user': 'pablo', 'password': 'pablo_dev', ...}
-
-    def connect(dsn=None, connection_factory=None, cursor_factory=None, **kwargs):
-        """
-        Create a new database connection.
-    
-        The connection parameters can be specified as a string:
-    
-            conn = psycopg2.connect("dbname=test user=postgres password=secret")
-    
-        or using a set of keyword arguments:
-    
-            conn = psycopg2.connect(database="test", user="postgres", password="secret")
-    
-        Or as a mix of both. The basic connection parameters are:
-    
-        - *dbname*: the database name
-        - *database*: the database name (only as keyword argument)
-        - *user*: user name used to authenticate
-        - *password*: password used to authenticate
-        - *host*: database host address (defaults to UNIX socket if not provided)
-        - *port*: connection port number (defaults to 5432 if not provided)
-    
-        Using the *connection_factory* parameter a different class or connections
-        factory can be specified. It should be a callable object taking a dsn
-        argument.
-    
-        Using the *cursor_factory* parameter, a new default cursor factory will be
-        used by cursor().
-    
-        Using *async*=True an asynchronous connection will be created. *async_* is
-        a valid alias (for Python versions where ``async`` is a keyword).
-    
-        Any other keyword parameter will be passed to the underlying client
-        library: the list of supported parameters depends on the library version.
-    
-        """
-        kwasync = {}
-        if 'async' in kwargs:
-            kwasync['async'] = kwargs.pop('async')
-        if 'async_' in kwargs:
-            kwasync['async_'] = kwargs.pop('async_')
-    
-        dsn = _ext.make_dsn(dsn, **kwargs)
->       conn = _connect(dsn, connection_factory=connection_factory, **kwasync)
-               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-E       sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) connection to server at "127.0.0.1", port 55432 failed: FATAL:  database "/tmp/7l5f-int2.log" does not exist
-E       
-E       (Background on this error at: https://sqlalche.me/e/20/e3q8)
-
-../../oss-venv/lib/python3.14/site-packages/psycopg2/__init__.py:122: OperationalError
-=========================== short test summary info ============================
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_the_leaders_and_the_practices_admins_read_them[leader]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_the_leaders_and_the_practices_admins_read_them[admin]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_the_leaders_and_the_practices_admins_read_them[owner]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_no_one_else_does_even_with_access_to_every_member[colleague]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_no_one_else_does_even_with_access_to_every_member[stranger]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_no_one_else_does_even_with_access_to_every_member[other_leader]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_no_one_else_does_even_with_access_to_every_member[staff_admin]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_no_one_else_does_even_with_access_to_every_member[unarmed]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_a_leader_reads_only_their_own_groups
-ERROR tests_integration/database/test_group_sessions_rls.py::TestGroupSessions::test_a_colleague_cannot_change_or_add_one
-ERROR tests_integration/database/test_group_sessions_rls.py::TestMembersAndAttendance::test_follow_the_clients_grants[group_memberships]
-ERROR tests_integration/database/test_group_sessions_rls.py::TestMembersAndAttendance::test_follow_the_clients_grants[group_attendance]
-12 errors in 1.22s
-EXIT=1
+def _future(days: int = 3) -> datetime:
+    return (datetime.now(UTC) + timedelta(days=days)).replace(microsecond=0)
+
+
+def _is_staff(engine: Engine, schema: str, member: str) -> bool:
+    with engine.begin() as conn:
+        _as(conn, schema, _ADMIN)
+        return bool(
+            conn.execute(
+                text("SELECT count(*) FROM practice_staff WHERE user_id = :m"), {"m": member}
+            ).scalar_one()
+        )
+
+
+def _holds_anything(engine: Engine, schema: str, member: str) -> bool:
+    """A live grant or a future visit, read as the member, who sees their own rows."""
+    with engine.begin() as conn:
+        _as(conn, schema, member)
+        grants = conn.execute(
+            text(
+                "SELECT count(*) FROM patient_clinicians WHERE user_id = :m"
+                " AND (expires_at IS NULL OR expires_at > now())"
+            ),
+            {"m": member},
+        ).scalar_one()
+        visits = conn.execute(
+            text(
+                "SELECT count(*) FROM appointments WHERE user_id = :m"
+                " AND start_at > now() AND status <> 'cancelled'"
+            ),
+            {"m": member},
+        ).scalar_one()
+    return bool(grants or visits)
+
+
+def _end_everything(engine: Engine, schema: str, member: str) -> None:
+    """End the member's grants and cancel their future visits, as the member."""
+    with engine.begin() as conn:
+        _as(conn, schema, member)
+        conn.execute(
+            text(
+                "UPDATE appointments SET status = 'cancelled'"
+                " WHERE start_at > now() AND user_id = :m"
+            ),
+            {"m": member},
+        )
+        conn.execute(
+            text("UPDATE patient_clinicians SET expires_at = now() WHERE user_id = :m"),
+            {"m": member},
+        )
+
+
+class TestTheGuardFunction:
+    def test_is_a_volatile_definer_owned_by_the_directory_role_with_a_pinned_path(
+        self, engine: Engine, schema: str
+    ) -> None:
+        with engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT provolatile, prosecdef, pg_get_userbyid(proowner), proconfig"
+                    " FROM pg_proc WHERE oid = to_regprocedure(:fn)"
+                ),
+                {"fn": f"{schema}.practice_staff_guard()"},
+            ).one()
+        assert row[0] == "v"
+        assert row[1] is True
+        assert row[2] == "pablo_practice_directory"
+        assert row[3] == [f"search_path=pg_catalog, {schema}, pg_temp"]
+
+    @pytest.mark.parametrize(
+        ("table", "column"),
+        [
+            ("patient_clinicians", "user_id"),
+            ("appointments", "user_id"),
+            ("therapy_sessions", "user_id"),
+            ("notes", "author_user_id"),
+            ("note_signatures", "signed_by"),
+            ("session_dictations", "author_user_id"),
+        ],
+    )
+    def test_every_column_naming_the_clinician_carries_the_trigger(
+        self, engine: Engine, schema: str, table: str, column: str
+    ) -> None:
+        with engine.begin() as conn:
+            args = conn.execute(
+                text(
+                    "SELECT encode(tgargs, 'escape') FROM pg_trigger"
+                    " WHERE tgrelid = to_regclass(:t) AND tgname = :n"
+                ),
+                {"t": f"{schema}.{table}", "n": f"{table}_staff_guard"},
+            ).scalar_one()
+        assert args == f"{column}\\000"
+
+
+class TestMakingStaff:
+    def test_refused_while_the_member_holds_a_client_the_admin_cannot_see(
+        self, engine: Engine, schema: str
+    ) -> None:
+        member = str(uuid.uuid4())
+        _client(engine, schema, member)
+        with engine.begin() as conn, pytest.raises(DBAPIError, match=_HOLDS):
+            _make_staff(conn, schema, member)
+        assert not _is_staff(engine, schema, member)
+
+    def test_refused_while_the_member_has_a_future_visit(self, engine: Engine, schema: str) -> None:
+        member = str(uuid.uuid4())
+        pid = _client(engine, schema, member)
+        with engine.begin() as conn:
+            _book(conn, schema, member, pid, _future())
+            conn.execute(
+                text("UPDATE patient_clinicians SET expires_at = now() WHERE user_id = :m"),
+                {"m": member},
+            )
+        with engine.begin() as conn, pytest.raises(DBAPIError, match=_HOLDS):
+            _make_staff(conn, schema, member)
+
+    def test_allowed_once_grants_ended_and_visits_are_past_or_cancelled(
+        self, engine: Engine, schema: str
+    ) -> None:
+        member = str(uuid.uuid4())
+        pid = _client(engine, schema, member)
+        with engine.begin() as conn:
+            _book(conn, schema, member, pid, _future(-3))
+            _book(conn, schema, member, pid, _future(5))
+        _end_everything(engine, schema, member)
+        with engine.begin() as conn:
+            _make_staff(conn, schema, member)
+        assert _is_staff(engine, schema, member)
+
+    def test_an_unarmed_write_is_refused(self, engine: Engine, schema: str) -> None:
+        member = str(uuid.uuid4())
+        _client(engine, schema, member)
+        with engine.begin() as conn, pytest.raises(DBAPIError, match="no user is armed"):
+            _make_staff(conn, schema, member, armed_as="")
+        assert not _is_staff(engine, schema, member)
+
+
+class TestAStaffMember:
+    @pytest.fixture
+    def staff(self, engine: Engine, schema: str) -> str:
+        member = str(uuid.uuid4())
+        with engine.begin() as conn:
+            _make_staff(conn, schema, member)
+        return member
+
+    @pytest.mark.parametrize("role", ["primary", "co_treating", "supervisor", "covering"])
+    def test_cannot_be_granted_a_client(
+        self, engine: Engine, schema: str, staff: str, role: str
+    ) -> None:
+        pid = _client(engine, schema, _B)
+        with engine.begin() as conn, pytest.raises(DBAPIError, match=_STAFF):
+            _grant(conn, schema, staff, pid, role)
+
+    def test_cannot_be_booked(self, engine: Engine, schema: str, staff: str) -> None:
+        pid = _client(engine, schema, _B)
+        with engine.begin() as conn, pytest.raises(DBAPIError, match=_STAFF):
+            _book(conn, schema, staff, pid, _future())
+
+    def test_cannot_record_a_session(self, engine: Engine, schema: str, staff: str) -> None:
+        pid = _client(engine, schema, _B)
+        with engine.begin() as conn:
+            _as(conn, schema, staff)
+            with pytest.raises(DBAPIError, match=_STAFF):
+                conn.execute(
+                    text(
+                        "INSERT INTO therapy_sessions (id, user_id, patient_id, session_date,"
+                        " session_number, status, transcript, created_at, updated_at)"
+                        " VALUES (gen_random_uuid(), CAST(:u AS uuid), CAST(:p AS uuid), now(),"
+                        " 1, 'pending_review', '{}'::jsonb, now(), now())"
+                    ),
+                    {"u": staff, "p": pid},
+                )
+
+    def test_cannot_author_a_note_even_on_a_colleagues_client(
+        self, engine: Engine, schema: str, staff: str
+    ) -> None:
+        pid = _client(engine, schema, _B)
+        with engine.begin() as conn:
+            _as(conn, schema, _B)
+            with pytest.raises(DBAPIError, match=_STAFF):
+                conn.execute(
+                    text(
+                        "INSERT INTO notes (id, patient_id, author_user_id, created_at,"
+                        " updated_at) VALUES (gen_random_uuid(), CAST(:p AS uuid),"
+                        " CAST(:u AS uuid), now(), now())"
+                    ),
+                    {"u": staff, "p": pid},
+                )
+
+    def test_a_clinician_is_unaffected(self, engine: Engine, schema: str) -> None:
+        pid = _client(engine, schema, _B)
+        with engine.begin() as conn:
+            _book(conn, schema, _B, pid, _future(9))
+
+
+def _interleave(
+    engine: Engine, first: Callable[[Connection], None], second: Callable[[Connection], None]
+) -> tuple[bool, Exception | None]:
+    """Run *second* while *first* is written and uncommitted; commit *first*, then let it finish.
+
+    Returns whether *second* waited for *first*, and what *second* raised.
+    """
+    outcome: list[Exception | None] = []
+
+    def run() -> None:
+        try:
+            with engine.begin() as conn:
+                second(conn)
+            outcome.append(None)
+        except Exception as exc:  # the caller asserts on it
+            outcome.append(exc)
+
+    racer = threading.Thread(target=run, daemon=True)
+    with engine.connect() as held:
+        pid = int(held.execute(text("SELECT pg_backend_pid()")).scalar_one())
+        first(held)
+        racer.start()
+        waited = _waits_on(engine, pid)
+        held.commit()
+    racer.join(timeout=30)
+    assert not racer.is_alive(), "the second write never finished"
+    return waited, outcome[0]
+
+
+class TestRaces:
+    def test_a_grant_made_while_the_kind_changes_is_refused(
+        self, engine: Engine, schema: str
+    ) -> None:
+        member = str(uuid.uuid4())
+        pid = _client(engine, schema, _B)
+
+        waited, raised = _interleave(
+            engine,
+            lambda conn: _make_staff(conn, schema, member),
+            lambda conn: _grant(conn, schema, member, pid),
+        )
+
+        assert waited
+        assert _STAFF in str(raised)
+        assert _is_staff(engine, schema, member)
+        assert not _holds_anything(engine, schema, member)
+
+    def test_a_kind_change_made_while_a_grant_is_written_is_refused(
+        self, engine: Engine, schema: str
+    ) -> None:
+        member = str(uuid.uuid4())
+        pid = _client(engine, schema, _B)
+
+        waited, raised = _interleave(
+            engine,
+            lambda conn: _grant(conn, schema, member, pid),
+            lambda conn: _make_staff(conn, schema, member),
+        )
+
+        assert waited
+        assert _HOLDS in str(raised)
+        assert not _is_staff(engine, schema, member)
+
+    def test_a_booking_made_while_the_kind_changes_is_refused(
+        self, engine: Engine, schema: str
+    ) -> None:
+        member = str(uuid.uuid4())
+        pid = _client(engine, schema, _B)
+
+        waited, raised = _interleave(
+            engine,
+            lambda conn: _make_staff(conn, schema, member),
+            lambda conn: _book(conn, schema, member, pid, _future()),
+        )
+
+        assert waited
+        assert _STAFF in str(raised)
+        assert not _holds_anything(engine, schema, member)
+
+    def test_a_kind_change_made_while_a_booking_is_written_is_refused(
+        self, engine: Engine, schema: str
+    ) -> None:
+        member = str(uuid.uuid4())
+        pid = _client(engine, schema, _B)
+
+        waited, raised = _interleave(
+            engine,
+            lambda conn: _book(conn, schema, member, pid, _future(4)),
+            lambda conn: _make_staff(conn, schema, member),
+        )
+
+        assert waited
+        assert _HOLDS in str(raised)
+        assert not _is_staff(engine, schema, member)
+
+
+def test_two_opposite_transfers_at_once_both_commit(
+    engine: Engine, schema: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """X goes from B to C while Y goes from C to B, each keeping the old primary on.
+
+    Each thread pauses after its first grant until the other has made one too,
+    or two seconds pass. Locking in write order, that pause is a deadlock;
+    locking both members up front, the second transfer waits for the first.
+    """
+    from app.routes import patient_clinicians as route
+
+    x, y = _client(engine, schema, _B), _client(engine, schema, _C)
+    after_first_grant = threading.Barrier(2)
+    real_grant = route.grant
+    calls = threading.local()
+
+    def pausing_grant(*args: object, **kwargs: object) -> list[str]:
+        written = real_grant(*args, **kwargs)  # type: ignore[arg-type]
+        if not getattr(calls, "paused", False):
+            calls.paused = True
+            with contextlib.suppress(threading.BrokenBarrierError):
+                after_first_grant.wait(timeout=2)
+        return written
+
+    monkeypatch.setattr(route, "grant", pausing_grant)
+    raised: list[Exception] = []
+
+    def transfer(pid: str, previous: str, receiver: str) -> None:
+        try:
+            with Session(engine) as session:
+                _as(session, schema, _OWNER)  # type: ignore[arg-type]
+                route.write_transfer(
+                    session, schema, pid, previous, receiver, keep_previous=True, by=_OWNER
+                )
+                session.commit()
+        except Exception as exc:  # the assertion below names it
+            raised.append(exc)
+
+    threads = [
+        threading.Thread(target=transfer, args=(x, _B, _C)),
+        threading.Thread(target=transfer, args=(y, _C, _B)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert raised == []
+    with engine.begin() as conn:
+        _as(conn, schema, _C)
+        roles = dict(
+            conn.execute(
+                text(
+                    "SELECT patient_id::text, role FROM patient_clinicians"
+                    " WHERE user_id = :u AND expires_at IS NULL"
+                ),
+                {"u": _C},
+            ).all()
+        )
+    assert roles == {x: "primary", y: "co_treating"}
