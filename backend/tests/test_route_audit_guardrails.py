@@ -81,6 +81,26 @@ def test_full_scan_is_clean() -> None:
     assert not guardrail.find_violations(None)
 
 
+def test_a_scan_keeps_no_parsed_modules_once_it_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app imports this check, so a scan's memo must not outlive the call."""
+    route = tmp_path / "r.py"
+    route.write_text('router = APIRouter()\n\n@router.get("/x")\ndef h(): ...\n')
+    seen: list[object] = []
+    real = guardrail._router_prefixes
+
+    def spy(tree: object, consts: dict[str, str]) -> object:
+        seen.append(guardrail._SCAN_MEMO.get())
+        return real(tree, consts)
+
+    monkeypatch.setattr(guardrail, "_router_prefixes", spy)
+    guardrail.unreadable_path_violations([route])
+    assert seen
+    assert all(seen)
+    assert guardrail._SCAN_MEMO.get() is None
+
+
 def _write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)

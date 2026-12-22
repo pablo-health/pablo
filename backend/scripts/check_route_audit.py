@@ -52,9 +52,16 @@ a module-level string constant, or an f-string or ``+`` of those) fails.
 from __future__ import annotations
 
 import ast
+import functools
+import re
 import runpy
 import sys
+from contextvars import ContextVar
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _BACKEND = Path(__file__).resolve().parent.parent
 
@@ -110,6 +117,9 @@ PHI_PATH_MARKERS: tuple[str, ...] = (
 FORBIDDEN_UNDERSCORE_PARAMS: frozenset[str] = frozenset({"_audit", "_http_request"})
 
 HTTP_METHODS: frozenset[str] = frozenset({"get", "post", "patch", "put", "delete"})
+# Text a route decorator can't be written without: most modules lack it, and
+# skipping them unparsed is most of a scan's speed.
+_ROUTE_DECORATOR = re.compile(rf"@[\s\\]*\w+[\s\\]*\.[\s\\]*(?:{'|'.join(HTTP_METHODS)})\b")
 
 # The two exemption tables, each entry with its reason. Loaded by path so this
 # script works however it is imported (run directly, by file, or as a package).
@@ -172,7 +182,7 @@ def _module_string_consts(py_file: Path, tree: ast.Module) -> dict[str, str]:
         )
         if source is None:
             continue
-        theirs = _local_string_consts(ast.parse(source.read_text()), {})
+        theirs = _own_string_consts(source.read_text())
         imported.update(
             {a.asname or a.name: theirs[a.name] for a in node.names if a.name in theirs}
         )
@@ -216,42 +226,109 @@ def _decorator_path(dec: ast.Call, consts: dict[str, str]) -> str | None:
     return _string_value(path_kw, consts)
 
 
+_Handler = ast.FunctionDef | ast.AsyncFunctionDef
+
+# One scan reads each module many times; the memo lives only for that scan,
+# since the app imports this module and should not keep every tree.
+_SCAN_MEMO: ContextVar[dict[tuple[str, str], Any] | None] = ContextVar("_SCAN_MEMO", default=None)
+
+
+def _one_scan[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+    """Run ``fn`` inside a scan, sharing the caller's if there is one."""
+
+    @functools.wraps(fn)
+    def scanned(*args: P.args, **kwargs: P.kwargs) -> R:
+        if _SCAN_MEMO.get() is not None:
+            return fn(*args, **kwargs)
+        token = _SCAN_MEMO.set({})
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _SCAN_MEMO.reset(token)
+
+    return scanned
+
+
+def _per_scan[R](fn: Callable[[str], R]) -> Callable[[str], R]:
+    """Memoize ``fn(source)`` for the current scan."""
+
+    @functools.wraps(fn)
+    def memoized(source: str) -> R:
+        memo = _SCAN_MEMO.get()
+        if memo is None:
+            return fn(source)
+        key = (fn.__name__, source)
+        if key not in memo:
+            memo[key] = fn(source)
+        result: R = memo[key]
+        return result
+
+    return memoized
+
+
+@_per_scan
+def _parse(source: str) -> ast.Module:
+    return ast.parse(source)
+
+
+@_per_scan
+def _own_string_consts(source: str) -> dict[str, str]:
+    """``_local_string_consts`` of a module with nothing imported. Shared: don't mutate."""
+    return _local_string_consts(ast.parse(source), {})
+
+
+@_per_scan
+def _route_decorators(source: str) -> tuple[tuple[_Handler, ast.Call, str, str], ...]:
+    """``(function, decorator, router name, method)`` for every ``@<router>.<method>(...)``."""
+    if not _ROUTE_DECORATOR.search(source):
+        return ()
+    tree = ast.parse(source)
+    routers = _router_prefixes(tree, {})
+    found: list[tuple[_Handler, ast.Call, str, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for dec in node.decorator_list:
+            if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
+                continue
+            if not isinstance(dec.func.value, ast.Name):
+                continue
+            router_name = dec.func.value.id
+            # A decorator receiver counts as a router if it was assigned an
+            # APIRouter in this file (robust to any variable name across the
+            # SaaS overlay's many routers), with a name-convention fallback
+            # for routers imported from elsewhere.
+            if (
+                router_name not in routers
+                and router_name != "router"
+                and not router_name.endswith("_router")
+            ):
+                continue
+            if dec.func.attr in HTTP_METHODS:
+                found.append((node, dec, router_name, dec.func.attr))
+    return tuple(found)
+
+
 def _iter_all_route_handlers(
     files: list[Path],
-) -> list[tuple[str | None, str, ast.FunctionDef | ast.AsyncFunctionDef, Path]]:
+) -> list[tuple[str | None, str, _Handler, Path]]:
     """Return (mounted_path, method, function_node, file) for every
     ``@router.<method>`` handler in ``files``; the path is ``None`` when the
     prefix or the decorator's path can't be read statically."""
-    handlers: list[tuple[str | None, str, ast.FunctionDef | ast.AsyncFunctionDef, Path]] = []
+    handlers: list[tuple[str | None, str, _Handler, Path]] = []
     for py_file in files:
-        tree = ast.parse(py_file.read_text())
+        source = py_file.read_text()
+        found = _route_decorators(source)
+        if not found:
+            continue
+        tree = _parse(source)
         consts = _module_string_consts(py_file, tree)
         prefixes = _router_prefixes(tree, consts)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                continue
-            for dec in node.decorator_list:
-                if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
-                    continue
-                if not isinstance(dec.func.value, ast.Name):
-                    continue
-                router_name = dec.func.value.id
-                # A decorator receiver counts as a router if it was assigned an
-                # APIRouter in this file (robust to any variable name across the
-                # SaaS overlay's many routers), with a name-convention fallback
-                # for routers imported from elsewhere.
-                if (
-                    router_name not in prefixes
-                    and router_name != "router"
-                    and not router_name.endswith("_router")
-                ):
-                    continue
-                if dec.func.attr not in HTTP_METHODS:
-                    continue
-                prefix = prefixes.get(router_name, "")
-                path = _decorator_path(dec, consts)
-                full_path = None if prefix is None or path is None else prefix + path
-                handlers.append((full_path, dec.func.attr, node, py_file))
+        for node, dec, router_name, method in found:
+            prefix = prefixes.get(router_name, "")
+            path = _decorator_path(dec, consts)
+            full_path = None if prefix is None or path is None else prefix + path
+            handlers.append((full_path, method, node, py_file))
     return handlers
 
 
@@ -266,6 +343,7 @@ def _iter_route_handlers(
     ]
 
 
+@_one_scan
 def unreadable_path_violations(files: list[Path]) -> list[str]:
     """Fail-closed: a route whose path this check can't read is never skipped."""
     return [
@@ -340,6 +418,7 @@ def _route_files(paths: list[Path] | None) -> list[Path]:
     return [p.resolve() for p in paths if _is_route_file(p)]
 
 
+@_one_scan
 def underscore_param_violations(files: list[Path]) -> list[str]:
     out: list[str] = []
     for path, method, func, py_file in _iter_route_handlers(files):
@@ -563,6 +642,7 @@ def _app_files(paths: list[Path] | None, root: Path = APP_ROOT) -> list[Path]:
     return [p.resolve() for p in paths if p.suffix == ".py" and resolved in p.resolve().parents]
 
 
+@_one_scan
 def injected_but_uncalled_violations(files: list[Path]) -> list[str]:
     out: list[str] = []
     for path, method, func, py_file in _iter_route_handlers(files):
@@ -577,6 +657,7 @@ def injected_but_uncalled_violations(files: list[Path]) -> list[str]:
     return out
 
 
+@_one_scan
 def fail_closed_audit_violations(files: list[Path]) -> list[str]:
     """Every handler must audit, be a reviewed PHI-marker exemption, or be an
     explicit non-PHI classification. Anything else is a fail-closed violation."""
@@ -622,6 +703,7 @@ def _exempt_config_violations() -> list[str]:
     return out
 
 
+@_one_scan
 def iter_route_paths(paths: list[Path] | None = None) -> list[tuple[str, str]]:
     """Return sorted (method, mounted_path) pairs for every route handler.
 
@@ -632,6 +714,7 @@ def iter_route_paths(paths: list[Path] | None = None) -> list[tuple[str, str]]:
     return sorted({(method, path) for path, method, _func, _file in _iter_route_handlers(files)})
 
 
+@_one_scan
 def find_violations(paths: list[Path] | None = None) -> list[str]:
     # Rule 5 covers every module under app/, not just route files, and checks
     # the baseline for stale lines only on a full scan (a hook passes one file).
