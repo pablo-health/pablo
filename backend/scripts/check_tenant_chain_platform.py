@@ -113,7 +113,7 @@ def _platform_uses(tree: ast.Module) -> list[int]:
         if isinstance(node, ast.Call) and _call_name(node) in _FK_CALLS:
             return  # FK targets only point at platform; they create nothing there
         if isinstance(node, ast.JoinedStr) and _policy_only_reads_platform(
-            "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
+            "".join(str(v.value) if isinstance(v, ast.Constant) else "{}" for v in node.values)
         ):
             return
         if (
