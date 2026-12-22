@@ -284,6 +284,18 @@ def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def members_are_clinicians(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nobody is staff: the mock session would read every member as one.
+
+    Staff members are tested against Postgres
+    (``tests_integration/api/test_practice_roles_routes.py``).
+    """
+    from app.permissions import practice_roles
+
+    monkeypatch.setattr(practice_roles, "is_staff", lambda _session, _user_id: False)
+
+
+@pytest.fixture(autouse=True)
 def no_client_merges(monkeypatch: pytest.MonkeyPatch) -> None:
     """No chart was merged away: the mock session holds no merge rows.
 

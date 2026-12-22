@@ -40,7 +40,6 @@ from ..api_errors import (
 from ..auth.service import (
     TenantContext,
     get_tenant_context,
-    require_baa_acceptance,
     require_cloud_tasks_invoker,
 )
 from ..chart_proposals.dependencies import get_chart_proposal_step
@@ -78,6 +77,7 @@ from ..notes import (
 )
 from ..notes.chart_context import ChartContext
 from ..people_term_lookup import worker_people_term_lookup
+from ..permissions.practice_roles import require_clinician
 from ..rate_limit import get_audio_upload_limiter
 from ..repositories import (
     NotesRepository,
@@ -353,7 +353,7 @@ def upload_session(
     http_request: Request,
     request: UploadSessionRequest,
     background: BackgroundTasks,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_service: SessionService = Depends(get_session_service),
     note_generation_service: NoteGenerationService = Depends(get_note_generation_service),
     audit: AuditService = Depends(get_audit_service),
@@ -727,7 +727,7 @@ async def import_session(
     session_date: str | None = Form(default=None),
     note_type: str = Form(default=DEFAULT_NOTE_TYPE),
     _ctx: TenantContext = Depends(get_tenant_context),
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_service: SessionService = Depends(get_session_service),
     note_import_service: NoteImportService = Depends(get_note_import_service),
     ocr: DocumentAiOcrClient = Depends(get_document_ocr_client),
@@ -860,7 +860,7 @@ def list_sessions(
             "30-day undo window instead of live sessions. Default lists only live sessions."
         ),
     ),
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     notes_repo: NotesRepository = Depends(get_notes_repository),
@@ -943,7 +943,7 @@ def list_sessions(
 def get_today_sessions(
     request: Request,
     timezone: str = Query("UTC", description="IANA timezone (e.g. America/New_York)"),
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -995,7 +995,7 @@ def get_today_sessions(
 def get_session(
     session_id: str,
     request: Request,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     notes_repo: NotesRepository = Depends(get_notes_repository),
@@ -1030,7 +1030,7 @@ def get_session(
 def restore_session(
     session_id: str,
     request: Request,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     notes_repo: NotesRepository = Depends(get_notes_repository),
@@ -1086,7 +1086,7 @@ def finalize_session(
     session_id: str,
     http_request: Request,
     request: FinalizeSessionRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_service: SessionService = Depends(get_session_service),
     audit: AuditService = Depends(get_audit_service),
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
@@ -1136,7 +1136,7 @@ def update_session_rating(
     session_id: str,
     http_request: Request,
     request: UpdateSessionRatingRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_service: SessionService = Depends(get_session_service),
     audit: AuditService = Depends(get_audit_service),
 ) -> SessionResponse:
@@ -1182,7 +1182,7 @@ def update_session_rating(
 def schedule_session(
     http_request: Request,
     request: ScheduleSessionRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_service: SessionService = Depends(get_session_service),
     audit: AuditService = Depends(get_audit_service),
     authorizer: NoteTypeAuthorizer = Depends(get_note_type_authorizer),
@@ -1230,7 +1230,7 @@ def update_session_status(
     session_id: str,
     http_request: Request,
     request: UpdateSessionStatusRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_service: SessionService = Depends(get_session_service),
     audit: AuditService = Depends(get_audit_service),
 ) -> SessionResponse:
@@ -1268,7 +1268,7 @@ def update_session_metadata(
     session_id: str,
     http_request: Request,
     request: UpdateSessionMetadataRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_service: SessionService = Depends(get_session_service),
     audit: AuditService = Depends(get_audit_service),
 ) -> SessionResponse:
@@ -1302,7 +1302,7 @@ def upload_transcript_to_session(
     http_request: Request,
     request: UploadTranscriptToSessionRequest,
     background: BackgroundTasks,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_service: SessionService = Depends(get_session_service),
     note_generation_service: NoteGenerationService = Depends(get_note_generation_service),
     audit: AuditService = Depends(get_audit_service),
@@ -1699,7 +1699,7 @@ async def upload_audio(
     response: Response,
     consents: ConsentRepo,
     _ctx: TenantContext = Depends(get_tenant_context),
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     audit: AuditService = Depends(get_audit_service),
     segment_index: int | None = Form(default=None, ge=0),
@@ -1938,7 +1938,7 @@ def _count_upload_start(
 def init_audio_upload(
     session_id: str,
     http_request: Request,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> _AudioInitResponse:
@@ -2026,7 +2026,7 @@ def finalize_audio_upload(
     http_request: Request,
     response: Response,
     consents: ConsentRepo,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     audit: AuditService = Depends(get_audit_service),
 ) -> _AudioFinalizeResponse:

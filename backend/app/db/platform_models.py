@@ -297,12 +297,13 @@ class PracticeInviteRow(PlatformBase):
     An invitation is open until it is redeemed, revoked or past
     ``expires_at``, whichever comes first, and is never reopened.
 
-    No PHI: ids, times, a hash, and a clinician's work address.
+    No PHI: ids, times, a hash, a member's work address, and their kind and roles.
     """
 
     __tablename__ = "practice_invites"
     __table_args__ = (  # type: ignore[assignment]  # PlatformBase types this dict-only; the tuple form is valid SQLAlchemy
         Index("ix_practice_invites_practice_id", "practice_id"),
+        CheckConstraint("kind IN ('clinician', 'staff')", name="ck_practice_invites_kind"),
         {"schema": PLATFORM_SCHEMA},
     )
 
@@ -326,6 +327,11 @@ class PracticeInviteRow(PlatformBase):
         ForeignKey(f"{PLATFORM_SCHEMA}.users.id", ondelete="SET NULL"),
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: What the invitee joins as, applied on redeem (``app.permissions.practice_roles``).
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="clinician")
+    roles: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
 
 
 class ClaimRouteRow(PlatformBase):

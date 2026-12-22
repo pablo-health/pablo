@@ -17,9 +17,11 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
+from ...api_errors import ConflictError
 from ...db import read_once_as
 from ...db.models import PatientClinicianRow, PatientRow
 from ...models.enums import ClinicianRole
+from ...permissions import practice_roles
 from ._grants import grant_in_force
 
 if TYPE_CHECKING:
@@ -84,6 +86,9 @@ def grant(  # noqa: PLR0913 — the row's columns
     """
     if not patient_ids:
         return []
+    if practice_roles.is_staff(session, user_id):
+        # The database refuses it too; this gives the caller a clean answer.
+        raise ConflictError("A staff member can't hold a client", code="STAFF_CANNOT_HOLD_CLIENTS")
     values = [
         {
             "patient_id": patient_id,

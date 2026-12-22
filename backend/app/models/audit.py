@@ -211,6 +211,11 @@ class AuditAction(StrEnum):
     # The owner making a clinician a practice admin, or taking that away; the clinician's id only.
     PRACTICE_ADMIN_GRANTED = "practice_admin_granted"
     PRACTICE_ADMIN_REVOKED = "practice_admin_revoked"
+    # A per-practice role granted or revoked, or a member made staff or a
+    # clinician (app.routes.practice_roles). Ids, the role and the kinds only.
+    PRACTICE_ROLE_GRANTED = "practice_role_granted"
+    PRACTICE_ROLE_REVOKED = "practice_role_revoked"
+    PRACTICE_MEMBER_KIND_CHANGED = "practice_member_kind_changed"
     # Joining and leaving (app.services.practice_invites, app.routes.practice_members). Ids only.
     PRACTICE_INVITE_CREATED = "practice_invite_created"
     PRACTICE_INVITE_REVOKED = "practice_invite_revoked"

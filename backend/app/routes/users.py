@@ -238,6 +238,7 @@ def get_user_status(
 
         from ..db import get_db_session
         from ..db.platform_models import PracticeRow
+        from ..permissions import practice_roles
 
         practice_row = get_db_session().get(PracticeRow, practice[0])
         if practice_row is not None:
@@ -248,18 +249,15 @@ def get_user_status(
             # Who may change practice-wide settings: the owner, or a
             # clinician the owner made a practice admin (_is_practice_admin).
             result["is_practice_admin"] = _is_practice_admin(practice_row, user)
-            # Who may read the activity on a client's record. The recorded
-            # owner only — the same test the route and the row policy make,
-            # which is narrower than the one above when a practice was
-            # registered under no email.
+            # Staff or clinician, and the per-practice roles held.
+            result.update(practice_roles.member_status(get_db_session(), user.id))
+            # Who may read a client's record activity: the recorded owner only, as the
+            # route and the row policy test it (narrower than the above for a blank email).
             from ..db.practice_owner import is_recorded_owner
 
             result["can_view_record_activity"] = is_recorded_owner(practice_row, user.id)
             result["practice_phone"] = practice_row.phone
-            # Free text as the professional-info step captured it: one
-            # line, unparsed. A practice that never filled it in reads
-            # as null rather than "", so a caller can tell "not set"
-            # from "set to nothing".
+            # One unparsed line, as captured; never filled in reads as null, not "".
             address = (practice_row.address or "").strip()
             result["practice_address"] = address or None
 

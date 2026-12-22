@@ -71,11 +71,7 @@ from ..claims.assembly import (
 from ..claims.deadlines import deadlines_for
 from ..claims.events import resolve_compliance_reminder
 from ..claims.hold_receiver import hand_over
-from ..claims.holds import (
-    PATIENT_RESPONSIBILITY_KIND,
-    settle,
-    withheld_cents,
-)
+from ..claims.holds import PATIENT_RESPONSIBILITY_KIND, settle, withheld_cents
 from ..claims.receipts import sent_on
 from ..claims.scrub import new_patient_seen_before, rendering_in_network, scrub
 from ..claims.tracker import hops, named_receipts, next_action_for
@@ -104,6 +100,7 @@ from ..models.claims_holds import (
     ResolveHoldRequest,
 )
 from ..people_term_lookup import practice_row_for
+from ..permissions import practice_roles
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -211,6 +208,7 @@ def get_claim_sources(
         clinician_profiles=clinician_profiles,
         users=users,
         billing_profile=lambda: billing_profile,
+        is_staff=lambda user_id: practice_roles.is_staff(get_db_session(), user_id),
         timezone=_practice_timezone(users, user.id),
         claim_source=claim_source,
     )
