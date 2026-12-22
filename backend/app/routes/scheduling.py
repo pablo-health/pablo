@@ -21,7 +21,6 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Qu
 from ..api_errors import (
     BadRequestError,
     ConflictError,
-    ForbiddenError,
     NotFoundError,
     UnprocessableEntityError,
 )
@@ -1976,17 +1975,6 @@ def check_conflicts(
     )
 
 
-# The rules an owner or admin may add or remove for a colleague; the rest stay the clinician's own.
-COLLEAGUE_RULE_TYPES = frozenset({RuleType.BLOCK_DATE_RANGE, RuleType.BLOCK_SPECIFIC_DATES})
-
-
-def _check_colleague_rule(owner: ScheduleOwner, rule_type: str) -> None:
-    if owner.colleague and rule_type not in COLLEAGUE_RULE_TYPES:
-        raise ForbiddenError(
-            "For a colleague, only time off can be added or removed", code="TIME_OFF_ONLY"
-        )
-
-
 @router.get("/api/availability/rules", response_model=AvailabilityRuleListResponse)
 def list_availability_rules(
     owner: ScheduleOwner = Depends(get_schedule_owner),
@@ -1994,11 +1982,7 @@ def list_availability_rules(
 ) -> AvailabilityRuleListResponse:
     """List the caller's availability rules, or only a colleague's time off."""
     with owner.acting():
-        rules = [
-            rule
-            for rule in rule_repo.list_by_user(owner.user_id)
-            if not owner.colleague or rule.rule_type in COLLEAGUE_RULE_TYPES
-        ]
+        rules = owner.visible(rule_repo.list_by_user(owner.user_id))
     return AvailabilityRuleListResponse(
         data=[_rule_to_response(r) for r in rules],
         total=len(rules),
@@ -2028,7 +2012,7 @@ def create_availability_rule(
     ``request`` is the tagged union, so params that don't match the rule
     type never reach here — FastAPI has already answered 422.
     """
-    _check_colleague_rule(owner, request.rule_type)
+    owner.check_rule_type(request.rule_type)
     with owner.acting():
         if request.appointment_type_id:
             own_appointment_type(type_repo, request.appointment_type_id, owner.user_id)
@@ -2120,11 +2104,7 @@ def delete_availability_rule(
 ) -> None:
     """Delete an availability rule; for a colleague, only time off (403 otherwise)."""
     with owner.acting():
-        if owner.colleague:
-            rule = rule_repo.get(rule_id, owner.user_id)
-            if rule is None:
-                raise NotFoundError(f"Rule not found: {rule_id}")
-            _check_colleague_rule(owner, rule.rule_type)
+        owner.check_deletable(rule_repo, rule_id)
         if not rule_repo.delete(rule_id, owner.user_id):
             raise NotFoundError(f"Rule not found: {rule_id}")
 
