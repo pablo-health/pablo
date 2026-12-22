@@ -295,6 +295,72 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_outside_appointment(p_source text, p_
 
 
 
+CREATE FUNCTION __TENANT_SCHEMA__.practice_staff_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    BEGIN
+        IF coalesce(current_setting('app.current_user_id', true), '') = '' THEN
+            RAISE EXCEPTION USING
+                MESSAGE = 'practice_staff: no user is armed, so the member''s clients '
+                    || 'cannot be checked',
+                ERRCODE = 'insufficient_privilege';
+        END IF;
+        PERFORM pg_advisory_xact_lock(hashtextextended('practice_member:' || TG_TABLE_SCHEMA || ':' || NEW.user_id::text, 0));
+        IF EXISTS (
+            SELECT 1 FROM __TENANT_SCHEMA__.patient_clinicians g
+            WHERE g.user_id = NEW.user_id
+              AND (g.expires_at IS NULL OR g.expires_at > now())
+        ) OR EXISTS (
+            SELECT 1 FROM __TENANT_SCHEMA__.appointments a
+            WHERE a.user_id = NEW.user_id
+              AND a.start_at > now()
+              AND a.status <> 'cancelled'
+        ) THEN
+            RAISE EXCEPTION USING
+                MESSAGE = 'HOLDS_CLIENTS: a member with a client or a future visit '
+                    || 'cannot be made staff',
+                ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+    END;
+    $$;
+
+
+
+CREATE FUNCTION __TENANT_SCHEMA__.staff_never_clinician() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+    DECLARE
+        member text;
+        before text;
+        live boolean;
+    BEGIN
+        EXECUTE format('SELECT ($1).%I::text', TG_ARGV[0]) USING NEW INTO member;
+        IF member IS NULL THEN
+            RETURN NEW;
+        END IF;
+        IF TG_OP = 'UPDATE' AND TG_NARGS > 1 THEN
+            EXECUTE format('SELECT ($1).%I::text', TG_ARGV[0]) USING OLD INTO before;
+            EXECUTE 'SELECT ' || TG_ARGV[1] USING NEW INTO live;
+            IF before IS NOT DISTINCT FROM member AND live IS NOT TRUE THEN
+                RETURN NEW;
+            END IF;
+        END IF;
+        PERFORM pg_advisory_xact_lock(hashtextextended('practice_member:' || TG_TABLE_SCHEMA || ':' || member, 0));
+        IF EXISTS (SELECT 1 FROM __TENANT_SCHEMA__.practice_staff s WHERE s.user_id::text = member) THEN
+            RAISE EXCEPTION USING
+                MESSAGE = 'STAFF_CANNOT_ACT_AS_CLINICIAN: ' || TG_TABLE_NAME || '.' || TG_ARGV[0]
+                    || ' cannot name a staff member',
+                ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+    END;
+    $_$;
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.alembic_version (
     version_num character varying(32) NOT NULL
 );
@@ -1980,6 +2046,15 @@ CREATE TABLE __TENANT_SCHEMA__.practice_locations (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.practice_member_roles (
+    user_id uuid NOT NULL,
+    role text NOT NULL,
+    granted_by uuid NOT NULL,
+    granted_at timestamp with time zone NOT NULL
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.practice_note_types (
     id uuid NOT NULL,
     key character varying(30) NOT NULL,
@@ -1988,6 +2063,14 @@ CREATE TABLE __TENANT_SCHEMA__.practice_note_types (
     created_by uuid NOT NULL,
     created_at timestamp with time zone NOT NULL,
     retired_at timestamp with time zone
+);
+
+
+
+CREATE TABLE __TENANT_SCHEMA__.practice_staff (
+    user_id uuid NOT NULL,
+    made_by uuid NOT NULL,
+    made_at timestamp with time zone NOT NULL
 );
 
 
@@ -2801,8 +2884,18 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.practice_locations
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.practice_member_roles
+    ADD CONSTRAINT practice_member_roles_pkey PRIMARY KEY (user_id, role);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.practice_note_types
     ADD CONSTRAINT practice_note_types_pkey PRIMARY KEY (id);
+
+
+
+ALTER TABLE ONLY __TENANT_SCHEMA__.practice_staff
+    ADD CONSTRAINT practice_staff_pkey PRIMARY KEY (user_id);
 
 
 
@@ -3767,6 +3860,10 @@ CREATE UNIQUE INDEX ux_tasks_source_ref ON __TENANT_SCHEMA__.tasks USING btree (
 
 
 
+CREATE TRIGGER appointments_staff_guard BEFORE INSERT OR UPDATE OF user_id, start_at, status ON __TENANT_SCHEMA__.appointments FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('user_id', '($1).start_at > now() AND ($1).status <> ''cancelled''');
+
+
+
 CREATE TRIGGER audit_logs_append_only BEFORE DELETE OR UPDATE ON __TENANT_SCHEMA__.audit_logs FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.audit_logs_append_only();
 
 
@@ -3776,6 +3873,30 @@ CREATE TRIGGER audit_logs_no_truncate BEFORE TRUNCATE ON __TENANT_SCHEMA__.audit
 
 
 CREATE TRIGGER client_merges_guard BEFORE UPDATE ON __TENANT_SCHEMA__.client_merges FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.client_merges_guard();
+
+
+
+CREATE TRIGGER note_signatures_staff_guard BEFORE INSERT OR UPDATE OF signed_by ON __TENANT_SCHEMA__.note_signatures FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('signed_by');
+
+
+
+CREATE TRIGGER notes_staff_guard BEFORE INSERT OR UPDATE OF author_user_id ON __TENANT_SCHEMA__.notes FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('author_user_id');
+
+
+
+CREATE TRIGGER patient_clinicians_staff_guard BEFORE INSERT OR UPDATE OF user_id, starts_at, expires_at ON __TENANT_SCHEMA__.patient_clinicians FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('user_id', '($1).expires_at IS NULL OR ($1).expires_at > now()');
+
+
+
+CREATE TRIGGER practice_staff_guard BEFORE INSERT OR UPDATE OF user_id ON __TENANT_SCHEMA__.practice_staff FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.practice_staff_guard();
+
+
+
+CREATE TRIGGER session_dictations_staff_guard BEFORE INSERT OR UPDATE OF author_user_id ON __TENANT_SCHEMA__.session_dictations FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('author_user_id');
+
+
+
+CREATE TRIGGER therapy_sessions_staff_guard BEFORE INSERT OR UPDATE OF user_id ON __TENANT_SCHEMA__.therapy_sessions FOR EACH ROW EXECUTE FUNCTION __TENANT_SCHEMA__.staff_never_clinician('user_id');
 
 
 
@@ -5498,13 +5619,15 @@ COMMENT ON POLICY rls_grant_read ON __TENANT_SCHEMA__.therapy_sessions IS 'rls-f
 
 CREATE POLICY rls_group_session_access ON __TENANT_SCHEMA__.group_sessions USING (((EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.group_leaders gl
-  WHERE ((gl.group_id = group_sessions.group_id) AND ((gl.user_id)::text = current_setting('app.current_user_id'::text, true))))) OR (EXISTS ( SELECT 1
+  WHERE ((gl.group_id = group_sessions.group_id) AND ((gl.user_id)::text = current_setting('app.current_user_id'::text, true))))) OR (((EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.practice_admins pa
   WHERE ((pa.user_id)::text = current_setting('app.current_user_id'::text, true)))) OR (EXISTS ( SELECT 1
    FROM platform.practices p
-  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.group_sessions'::text)))::oid = ('__TENANT_SCHEMA__.group_sessions'::regclass)::oid))))));
+  WHERE (((p.owner_user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((to_regclass(((p.schema_name)::text || '.group_sessions'::text)))::oid = ('__TENANT_SCHEMA__.group_sessions'::regclass)::oid))))) AND (NOT (EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.practice_staff ps
+  WHERE ((ps.user_id)::text = current_setting('app.current_user_id'::text, true))))))));
 
-COMMENT ON POLICY rls_group_session_access ON __TENANT_SCHEMA__.group_sessions IS 'rls-fingerprint-v1-97860ed71159795206a91fde356fda704a4a633d171fd2c595854f1fc316fa79';
+COMMENT ON POLICY rls_group_session_access ON __TENANT_SCHEMA__.group_sessions IS 'rls-fingerprint-v1-e35bea9c6f9b07b3fce8dfa4094f408a21a502ad061f449d2cebc932e913d206';
 
 CREATE POLICY rls_note_access ON __TENANT_SCHEMA__.notes USING ((((NOT restricted) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying)) OR (restricted AND ((author_user_id)::text = current_setting('app.current_user_id'::text, true)))));
 
@@ -6308,6 +6431,8 @@ GRANT SELECT (claim_id, appointment_id, line_number, paid_cents) ON __TENANT_SCH
 
 GRANT SELECT (user_id) ON __TENANT_SCHEMA__.practice_admins TO pablo_practice_directory;
 
+GRANT SELECT (user_id, role) ON __TENANT_SCHEMA__.practice_member_roles TO pablo_practice_directory;
+
 ALTER FUNCTION __TENANT_SCHEMA__.practice_client_directory() SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
 
 GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
@@ -6353,5 +6478,13 @@ ALTER FUNCTION __TENANT_SCHEMA__.practice_clinician_summary(timestamp with time 
 GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
 
 ALTER FUNCTION __TENANT_SCHEMA__.practice_clinician_summary(timestamp with time zone, timestamp with time zone, timestamp with time zone) OWNER TO pablo_practice_directory;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_staff_guard() SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_staff_guard() OWNER TO pablo_practice_directory;
 
 REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;

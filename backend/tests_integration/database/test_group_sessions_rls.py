@@ -9,8 +9,9 @@ client's grants like any chart row. Built with the real
 ``create_practice_schema`` under the NOBYPASSRLS ``pablo`` role.
 
 The cast: a LEADER and a COLLEAGUE who both treat the client, an ADMIN and the
-OWNER who do not, a STRANGER who is none of these, and an OTHER_LEADER who
-leads a second group with a session of its own.
+OWNER who do not, a STAFF_ADMIN (an admin who is staff, so reads no clinical
+text), a STRANGER who is none of these, and an OTHER_LEADER who leads a second
+group with a session of its own.
 """
 
 from __future__ import annotations
@@ -38,8 +39,8 @@ pytestmark = pytest.mark.skipif(
     ),
 )
 
-_LEADER, _COLLEAGUE, _ADMIN, _OWNER, _STRANGER, _OTHER_LEADER = (
-    str(uuid.uuid4()) for _ in range(6)
+_LEADER, _COLLEAGUE, _ADMIN, _OWNER, _STRANGER, _OTHER_LEADER, _STAFF_ADMIN = (
+    str(uuid.uuid4()) for _ in range(7)
 )
 _START = datetime(2026, 12, 7, 18, tzinfo=UTC)
 
@@ -101,11 +102,17 @@ def group(engine: Engine) -> Iterator[_Group]:
                 {"p": client, "u": user_id, "role": role},
             )
         _as(conn, schema, _LEADER)
+        for admin in (_ADMIN, _STAFF_ADMIN):
+            conn.execute(
+                text(
+                    "INSERT INTO practice_admins (user_id, granted_by, granted_at)"
+                    " VALUES (:a, :o, :t)"
+                ),
+                {"a": admin, "o": _OWNER, "t": now},
+            )
         conn.execute(
-            text(
-                "INSERT INTO practice_admins (user_id, granted_by, granted_at) VALUES (:a, :o, :t)"
-            ),
-            {"a": _ADMIN, "o": _OWNER, "t": now},
+            text("INSERT INTO practice_staff (user_id, made_by, made_at) VALUES (:a, :o, :t)"),
+            {"a": _STAFF_ADMIN, "o": _OWNER, "t": now},
         )
         for gid, leader in ((group_id, _LEADER), (other_group_id, _OTHER_LEADER)):
             _as(conn, schema, leader)
@@ -174,8 +181,8 @@ class TestGroupSessions:
 
     @pytest.mark.parametrize(
         "reader",
-        [_COLLEAGUE, _STRANGER, _OTHER_LEADER, ""],
-        ids=["colleague", "stranger", "other_leader", "unarmed"],
+        [_COLLEAGUE, _STRANGER, _OTHER_LEADER, _STAFF_ADMIN, ""],
+        ids=["colleague", "stranger", "other_leader", "staff_admin", "unarmed"],
     )
     def test_no_one_else_does_even_with_access_to_every_member(
         self, engine: Engine, group: _Group, reader: str

@@ -59,3 +59,19 @@ def test_any_other_operational_error_is_not_mistaken_for_a_conflict() -> None:
 def test_a_deadlock_over_an_outside_event_already_booked_names_the_event() -> None:
     with pytest.raises(OutsideEventAlreadyBookedError):
         appointment_repo._translate_deadlock(_operational_error("40P01"), outside_event_taken=True)
+
+
+def test_a_deadlock_through_a_member_lock_is_not_reported_as_a_conflict() -> None:
+    orig = Exception("deadlock detected")
+    orig.diag = SimpleNamespace(  # type: ignore[attr-defined]
+        sqlstate="40P01",
+        message_detail=(
+            "Process 1 waits for ExclusiveLock on advisory lock [16384,0,7,1]; "
+            "blocked by process 2.\nProcess 2 waits for ShareLock on transaction 9; "
+            "blocked by process 1."
+        ),
+    )
+    repo = _repo_whose_flush_raises(OperationalError("INSERT INTO appointments ...", {}, orig))
+
+    with pytest.raises(OperationalError):
+        repo.create_batch([])

@@ -15,6 +15,7 @@ from .practice_directory_definitions import (
     _ENROLLMENT,
     _OUTSIDE_APPOINTMENT,
     _SCHEMA,
+    _STAFF_GUARD,
     _SUMMARY,
     DIRECTORY_FUNCTION,
     DIRECTORY_ROLE,
@@ -95,6 +96,11 @@ def create_practice_overview_functions(db: Session | Connection, schema: str) ->
     _create(db, schema, _SUMMARY)
 
 
+def create_staff_guard_function(db: Session | Connection, schema: str) -> None:
+    """Create this schema's practice_staff guard; the same rules as the directory's."""
+    _create(db, schema, _STAFF_GUARD)
+
+
 def _create(db: Session | Connection, schema: str, definer: _Definer) -> None:
     if directory_function_owner(db, schema, definer.name) == DIRECTORY_ROLE:
         return
@@ -125,6 +131,11 @@ def drop_practice_overview_functions(db: Session | Connection, schema: str) -> N
     """Drop this schema's practice calendar and clinician summary, as their owner."""
     _drop(db, schema, _CALENDAR)
     _drop(db, schema, _SUMMARY)
+
+
+def drop_staff_guard_function(db: Session | Connection, schema: str) -> None:
+    """Drop this schema's practice_staff guard, as its owner when that is the role."""
+    _drop(db, schema, _STAFF_GUARD)
 
 
 def _drop(db: Session | Connection, schema: str, definer: _Definer) -> None:

@@ -965,6 +965,38 @@ class PracticeAdminRow(Base):
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class PracticeStaffRow(Base):
+    """A member of the practice who is staff, not a clinician.
+
+    A member with no row is a clinician. Staff never hold a client, keep a
+    calendar, record a session or write a note: a trigger on each table that
+    names the clinician refuses a staff member (:mod:`app.db.staff_guards`).
+    Not-row-scoped like ``practice_admins``: whoever sets a member's kind reads
+    every row.
+    """
+
+    __tablename__ = "practice_staff"
+
+    user_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    made_by: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class PracticeMemberRoleRow(Base):
+    """A per-practice role a member holds (:mod:`app.permissions.practice_roles`).
+
+    A role the running deployment has not registered grants nothing.
+    Not-row-scoped like ``practice_admins``, for the same reason.
+    """
+
+    __tablename__ = "practice_member_roles"
+
+    user_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    granted_by: Mapped[str] = mapped_column(Uuid(as_uuid=False), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class PracticeNoteTypeRow(Base):
     """One saved version of a note type the practice defined itself.
 

@@ -85,4 +85,5 @@ def test_the_practice_directory_reaches_the_renamed_schema(old_shape: Engine) ->
         ("practice_clinician_summary", "pablo_practice_directory", path),
         ("practice_enrollment_status", "pablo_practice_directory", path),
         ("practice_outside_appointment", "pablo_practice_directory", path),
+        ("practice_staff_guard", "pablo_practice_directory", path),
     ]

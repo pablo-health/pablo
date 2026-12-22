@@ -52,6 +52,9 @@ def test_legacy_allowlist_only_names_revisions_that_still_touch_platform() -> No
         '    op.execute("ALTER TABLE platform.users ADD COLUMN x int")\n',
         '    op.add_column("users", sa.Column("x", sa.Integer()), schema="platform")\n',
         '    op.create_index("ix", "users", ["id"], schema="platform")\n',
+        '    op.execute("CREATE POLICY p ON platform.practices USING (true)")\n',
+        '    op.execute(f"CREATE POLICY p ON {t} USING (x IN (SELECT 1 FROM platform.users));'
+        ' UPDATE platform.users SET x = 1")\n',
     ],
 )
 def test_platform_ddl_is_refused(tmp_path: Path, body: str) -> None:
@@ -65,7 +68,10 @@ def test_platform_ddl_is_refused(tmp_path: Path, body: str) -> None:
         '    op.create_table("t", sa.Column("u", sa.ForeignKey("platform.users.id")))\n',
         '    op.create_table("t", sa.ForeignKeyConstraint(["u"], ["platform.users.id"]))\n',
         '    op.execute("CREATE TABLE t (u uuid REFERENCES platform.users(id))")\n',
+        '    op.execute("CREATE POLICY p ON t USING (EXISTS (SELECT 1 FROM platform.x p))")\n',
+        '    op.execute(\n        f"CREATE POLICY p ON {t} USING ("\n'
+        '        f"EXISTS (SELECT 1 FROM platform.practices p WHERE p.x = {armed}))"\n    )\n',
     ],
 )
-def test_foreign_keys_into_platform_are_allowed(tmp_path: Path, body: str) -> None:
+def test_references_into_platform_are_allowed(tmp_path: Path, body: str) -> None:
     assert not _violations(tmp_path, body)
