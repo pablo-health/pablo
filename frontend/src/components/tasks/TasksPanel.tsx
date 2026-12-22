@@ -17,6 +17,7 @@ import {
 } from "@/components/compliance/horizons"
 import { PanelLoadError } from "@/components/support/PanelLoadError"
 import { Button } from "@/components/ui/button"
+import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { useCompleteTask, useTasks, useTaskTemplates } from "@/hooks/useTasks"
 import type { ComplianceTemplate } from "@/types/compliance"
 import type { Task, TaskCategory } from "@/types/tasks"
@@ -272,8 +273,9 @@ function PanelHeader({
   hasAny: boolean
   variant: "panel" | "page"
 }) {
+  const { readOnly } = useReadOnlyMode()
   if (variant === "page") {
-    if (!hasAny) return null
+    if (!hasAny || readOnly) return null
     return (
       <div className="flex justify-end mb-4">
         <Button variant="outline" size="sm" onClick={onAdd}>
@@ -290,7 +292,7 @@ function PanelHeader({
           Renewals, deadlines and anything else with a date.
         </p>
       </div>
-      {hasAny && (
+      {hasAny && !readOnly && (
         <Button variant="outline" size="sm" onClick={onAdd}>
           Add a task
         </Button>
@@ -307,6 +309,7 @@ const REMINDER_MONTHS = [
 function EmptyState({ onStart }: { onStart: () => void }) {
   // Pablo holds up a desk calendar showing the current month.
   const month = useMemo(() => REMINDER_MONTHS[new Date().getMonth()], [])
+  const { readOnly } = useReadOnlyMode()
   return (
     <div className="flex flex-col items-center text-center py-6">
       <Image
@@ -316,16 +319,22 @@ function EmptyState({ onStart }: { onStart: () => void }) {
         height={96}
         priority
       />
-      <p className="font-display text-lg text-neutral-900 mt-3">
-        Let&apos;s set up your reminders
-      </p>
-      <p className="text-sm text-neutral-600 mt-1 max-w-sm">
-        Add your license, insurance and attestations, or anything else with a
-        date. Pablo shows each one here as it comes due.
-      </p>
-      <Button className="mt-4" onClick={onStart}>
-        Add a task
-      </Button>
+      {readOnly ? (
+        <p className="text-sm text-neutral-600 mt-3">No tasks yet.</p>
+      ) : (
+        <>
+          <p className="font-display text-lg text-neutral-900 mt-3">
+            Let&apos;s set up your reminders
+          </p>
+          <p className="text-sm text-neutral-600 mt-1 max-w-sm">
+            Add your license, insurance and attestations, or anything else with a
+            date. Pablo shows each one here as it comes due.
+          </p>
+          <Button className="mt-4" onClick={onStart}>
+            Add a task
+          </Button>
+        </>
+      )}
     </div>
   )
 }
