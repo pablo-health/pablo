@@ -26,12 +26,12 @@ SERVICE_WINDOW_HAS_NO_PLACE = (
     "Hours set for one service have no place; the place comes from the clinician's own hours."
 )
 UNKNOWN_OFFICE = "That office does not exist."
-ARCHIVED_OFFICE = "That office is archived. Restore it first, or choose another place."
+ARCHIVED_OFFICE = "That office is closed. Choose another place."
 NO_ACTIVE_OFFICE = "Every office is archived. Restore one, or make these video hours."
 WEEK_OUT_OF_STEP = (
     "This two-week pattern starts on a different week from your other alternating hours."
 )
-TWO_PLACES_AT_ONCE = "These hours overlap hours you already have in a different place."
+TWO_PLACES_AT_ONCE = "Two places overlap on the same day. Change one, then save again."
 
 
 def check_block_write(

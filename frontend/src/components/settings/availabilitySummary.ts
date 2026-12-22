@@ -30,6 +30,11 @@ function timeRange(start: unknown, end: unknown): string {
 
 const ONE_DAY: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric", year: "numeric" }
 
+/** "Thu, Jan 21, 2027" for a "2027-01-21" date. */
+export function oneDay(date: string): string {
+  return formatCivilDate(date, ONE_DAY, "en-US")
+}
+
 function civil(value: unknown): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value))
   return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null
@@ -43,13 +48,13 @@ export function timeOffDates(rule: AvailabilityRule): string {
   const p = rule.params
   if (rule.rule_type === "block_specific_dates") {
     const dates = Array.isArray(p.dates) ? p.dates : []
-    return dates.map((d) => formatCivilDate(String(d), ONE_DAY, "en-US")).join(" · ")
+    return dates.map((d) => oneDay(String(d))).join(" · ")
   }
   if (rule.rule_type !== "block_date_range") return ""
   const start = civil(p.start_date)
   const end = civil(p.end_date)
   if (!start || !end) return `${p.start_date} – ${p.end_date}`
-  if (start.getTime() === end.getTime()) return formatCivilDate(String(p.start_date), ONE_DAY, "en-US")
+  if (start.getTime() === end.getTime()) return oneDay(String(p.start_date))
   return new Intl.DateTimeFormat("en-US", MEDIUM_DATE).formatRange(start, end)
 }
 

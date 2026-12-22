@@ -143,7 +143,6 @@ export function PaintedWeek({
                   data-testid="painted-block"
                   data-start={block.start}
                   data-end={block.end}
-                  title={look.closedNote ?? undefined}
                   className={cn(
                     "pointer-events-none absolute inset-x-0.5 overflow-hidden rounded-sm px-1 text-[10px] leading-tight text-white",
                     look.closedNote && "opacity-50",

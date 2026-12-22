@@ -130,10 +130,10 @@ describe("placeLook", () => {
     expect(look).toEqual({
       label: "Midtown (closed)",
       color: "#db2777",
-      closedNote: "This office is closed. These hours are offered by video only.",
+      closedNote: "Office closed: video only",
     })
     const noVideo = placeLook({ ...office("office-m", "09:00", "10:00"), video_from_office: false }, offices, true)
-    expect(noVideo.closedNote).toBe("This office is closed, so these hours aren't offered.")
+    expect(noVideo.closedNote).toBe("Office closed: not offered")
   })
 })
 

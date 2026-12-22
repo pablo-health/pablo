@@ -65,7 +65,10 @@ export function RuleListCard({ ruleTypes, empty, addLabel }: RuleListCardProps) 
   }
 
   function handleDelete(rule: AvailabilityRule) {
-    if (!window.confirm(`Remove this? ${summarize(rule, visit)}`)) return
+    const question = TIME_OFF_TYPES.includes(rule.rule_type)
+      ? `Remove time off for ${timeOffDates(rule)}?`
+      : `Remove this? ${summarize(rule, visit)}`
+    if (!window.confirm(question)) return
     setListError(null)
     deleteMutation.mutate(rule.id, { onError: (err) => setListError(errorMessage(err)) })
   }

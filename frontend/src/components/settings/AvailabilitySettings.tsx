@@ -28,7 +28,7 @@ import type {
   EnforcementLevel,
   RuleType,
 } from "@/types/availability"
-import { DAY_OPTIONS, WEEKDAYS } from "./availabilitySummary"
+import { DAY_OPTIONS, WEEKDAYS, oneDay } from "./availabilitySummary"
 import { SegmentedControl } from "./ui"
 
 export const RULE_TYPE_LABELS: Record<RuleType, string> = {
@@ -43,6 +43,12 @@ export const RULE_TYPE_LABELS: Record<RuleType, string> = {
   block_specific_dates: "Block specific dates",
   session_defaults: "Scheduling defaults",
   floating_block: "Keep time free inside a window",
+}
+
+// Time off asks what kind of time away it is, not which rule type.
+const TIME_OFF_CHOICES: Partial<Record<RuleType, string>> = {
+  block_date_range: "A stretch of days",
+  block_specific_dates: "Single days",
 }
 
 // The rule-type picker in RuleForm offers every type except session_defaults,
@@ -652,7 +658,7 @@ function RuleParamsFields({
     case "block_specific_dates":
       return (
         <div className="grid gap-2 max-w-sm">
-          <Label htmlFor="param-new-date">Dates to block</Label>
+          <Label htmlFor="param-new-date">Dates</Label>
           <div className="flex gap-2">
             <Input
               id="param-new-date"
@@ -672,10 +678,10 @@ function RuleParamsFields({
                   key={d}
                   className="flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700"
                 >
-                  {d}
+                  {oneDay(d)}
                   <button
                     type="button"
-                    aria-label={`Remove ${d}`}
+                    aria-label={`Remove ${oneDay(d)}`}
                     onClick={() => onRemoveDate(d)}
                     disabled={disabled}
                     className="text-neutral-500 hover:text-neutral-900"
@@ -798,6 +804,7 @@ export function RuleForm({
   const [dates, setDates] = useState<string[]>(initialState.dates)
   const [newDate, setNewDate] = useState("")
   const [validationError, setValidationError] = useState<string | null>(null)
+  const timeOff = ruleTypes.every((rt) => rt in TIME_OFF_CHOICES)
 
   function handleRuleTypeChange(value: string) {
     const nextType = value as RuleType
@@ -836,7 +843,7 @@ export function RuleForm({
     <form onSubmit={handleSubmit} className="space-y-4 rounded-md border border-neutral-200 p-4">
       {ruleTypes.length > 1 && (
       <div className="grid gap-2 max-w-xs">
-        <Label htmlFor="rule-type">Type</Label>
+        <Label htmlFor="rule-type">{timeOff ? "Away for" : "Type"}</Label>
         <Select
           value={ruleType}
           onValueChange={handleRuleTypeChange}
@@ -848,7 +855,7 @@ export function RuleForm({
           <SelectContent>
             {ruleTypes.map((rt) => (
               <SelectItem key={rt} value={rt}>
-                {RULE_TYPE_LABELS[rt]}
+                {(timeOff && TIME_OFF_CHOICES[rt]) || RULE_TYPE_LABELS[rt]}
               </SelectItem>
             ))}
           </SelectContent>

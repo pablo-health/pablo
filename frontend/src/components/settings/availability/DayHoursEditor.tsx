@@ -53,6 +53,7 @@ export function DayHoursEditor({ blocks, offices, chooseOffice, editable, newBlo
               .map((b) => `${formatClockTime(b.start)} – ${formatClockTime(b.end)} ${placeLook(b, offices, chooseOffice).label}`)
               .join(", ")
           : "off"
+        const closedNotes = [...new Set(mine.map((b) => placeLook(b, offices, chooseOffice).closedNote).filter(Boolean))]
         const update = (index: number, change: Partial<WeekBlock>) =>
           onChangeDay(day, mine.map((b, i) => (i === index ? { ...b, ...change } : b)))
         const setPlace = (index: number, value: string) => {
@@ -72,6 +73,12 @@ export function DayHoursEditor({ blocks, offices, chooseOffice, editable, newBlo
             <div className="flex flex-wrap items-center gap-2">
               <span>
                 <span className="font-medium">{name}:</span> <span className="text-muted-foreground">{summary}</span>
+                {closedNotes.map((note) => (
+                  <span key={note} className="text-muted-foreground">
+                    {" · "}
+                    {note}
+                  </span>
+                ))}
               </span>
               {editable && (
                 <Button

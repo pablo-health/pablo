@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { FLEXIBLE_BREAK_TYPES, RuleListCard, TIME_OFF_TYPES } from "../RuleListCard"
@@ -77,10 +77,25 @@ describe("RuleListCard", () => {
 
     expect(screen.getByText("No time off yet.")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Add time off" }))
-    await user.click(screen.getByRole("combobox", { name: /^type$/i }))
+    await user.click(screen.getByRole("combobox", { name: "Away for" }))
 
     const options = within(screen.getByRole("listbox")).getAllByRole("option")
-    expect(options.map((o) => o.textContent)).toEqual(["Block a date range", "Block specific dates"])
+    expect(options.map((o) => o.textContent)).toEqual(["A stretch of days", "Single days"])
+  })
+
+  it("shows a single day off as a date, not as stored", async () => {
+    const user = userEvent.setup()
+    renderCard(timeOff)
+
+    await user.click(screen.getByRole("button", { name: "Add time off" }))
+    await user.click(screen.getByRole("combobox", { name: "Away for" }))
+    await user.click(screen.getByRole("option", { name: "Single days" }))
+    fireEvent.change(screen.getByLabelText("Dates"), { target: { value: "2027-01-21" } })
+    await user.click(screen.getByRole("button", { name: "Add date" }))
+
+    expect(screen.getByText("Thu, Jan 21, 2027")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Remove Thu, Jan 21, 2027" })).toBeInTheDocument()
+    expect(screen.queryByText("2027-01-21")).not.toBeInTheDocument()
   })
 
   it("adds a flexible break, weekdays by default, with no type to pick", async () => {
@@ -125,6 +140,8 @@ describe("RuleListCard", () => {
     renderCard(timeOff)
 
     await user.click(screen.getByRole("button", { name: "Remove" }))
+    // Intl puts thin spaces around the range dash.
+    expect(vi.mocked(window.confirm).mock.calls[0][0]?.replace(/\s/g, " ")).toBe("Remove time off for Jan 4 – 8, 2027?")
     expect(mutateDelete).not.toHaveBeenCalled()
 
     vi.mocked(window.confirm).mockReturnValue(true)
