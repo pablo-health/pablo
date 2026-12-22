@@ -154,7 +154,7 @@ describe("NaturalLanguageRuleEntry", () => {
 
     const user = await submitText("Block next Friday")
 
-    expect(screen.getByText("2026-09-04 blocked")).toBeInTheDocument()
+    expect(screen.getByText("Fri, Sep 4, 2026 blocked")).toBeInTheDocument()
     expect(mutateCreate).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole("button", { name: "Create" }))

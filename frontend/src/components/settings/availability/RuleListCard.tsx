@@ -15,7 +15,7 @@ import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { isPracticeWide } from "@/types/availability"
 import type { AvailabilityRule, EnforcementLevel, RuleType } from "@/types/availability"
 import { RuleForm, errorMessage } from "../AvailabilitySettings"
-import { summarize } from "../availabilitySummary"
+import { summarize, timeOffDates } from "../availabilitySummary"
 
 export const TIME_OFF_TYPES: RuleType[] = ["block_date_range", "block_specific_dates"]
 export const FLEXIBLE_BREAK_TYPES: RuleType[] = ["floating_block"]
@@ -94,7 +94,9 @@ export function RuleListCard({ ruleTypes, empty, addLabel }: RuleListCardProps) 
         <ul className="divide-y divide-border">
           {listed.map((rule) => (
             <li key={rule.id} className="flex items-center justify-between gap-4 py-3 first:pt-0">
-              <p className="text-sm text-foreground">{summarize(rule, visit)}</p>
+              <p className="text-sm text-foreground">
+                {TIME_OFF_TYPES.includes(rule.rule_type) ? timeOffDates(rule) : summarize(rule, visit)}
+              </p>
               <div className="flex shrink-0 gap-2">
                 <Button size="sm" variant="ghost" onClick={() => openForm(rule)}>
                   Edit

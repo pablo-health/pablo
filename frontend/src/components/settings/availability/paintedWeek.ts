@@ -187,7 +187,8 @@ export const OFFICE_COLORS = [
   "#16a34a",
   "#475569",
 ] as const
-export const VIDEO_COLOR = "#0891b2"
+/** Plum: far from every office colour (and the backend's OfficeColor list), so Video never reads as an office. */
+export const VIDEO_COLOR = "#701a75"
 
 export function officeColor(office: PracticeLocation | undefined, index: number): string {
   return office?.color ?? OFFICE_COLORS[index % OFFICE_COLORS.length]
