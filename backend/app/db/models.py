@@ -4991,6 +4991,10 @@ CLAIM_EVENT_KINDS: tuple[str, ...] = (
     "status_checked",
     "deadline_approaching",
     "deadline_missed",
+    # The submit worker held the claim for a person to read before filing.
+    "held_for_review",
+    # A person sent the claim on: who, and the scrub warnings they sent it over.
+    "validated",
     # The payer said what it did with the claim. One kind rather than three,
     # because paid / partially paid / denied is the claim's state and the
     # state already records it; what the receipt adds is the amounts and the
@@ -5013,9 +5017,9 @@ class ClaimEventRow(Base):
     ``claim_lines`` does: the row is isolated by its claim's
     ``has_patient_access`` policy without the policy engine learning a join.
 
-    ``detail`` holds codes and vendor identifiers only — clearinghouse edit
-    codes or 277CA status codes behind a rejection, correlation and trace ids
-    behind a filing. Never a member id, a diagnosis or a name.
+    ``detail`` holds codes and identifiers only — clearinghouse edit codes or
+    277CA status codes behind a rejection, correlation and trace ids behind a
+    filing, the user who sent a claim on. Never a member id, a diagnosis or a name.
     """
 
     __tablename__ = "claim_events"

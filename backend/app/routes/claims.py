@@ -48,6 +48,7 @@ a log line.
 from __future__ import annotations
 
 from collections.abc import Callable  # at run time: FastAPI evaluates the lookup's signature
+from dataclasses import asdict
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Annotated
 
@@ -75,8 +76,9 @@ from ..claims.holds import (
     settle,
     withheld_cents,
 )
+from ..claims.receipts import sent_on
 from ..claims.scrub import new_patient_seen_before, rendering_in_network, scrub
-from ..claims.tracker import hops, next_action_for
+from ..claims.tracker import hops, named_receipts, next_action_for
 from ..claims.transitions import ClaimNotValidError, advance
 from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
@@ -273,13 +275,7 @@ def _deadlines(claim: Claim, payer: Payer | None, today: date) -> ClaimDeadlines
         return ClaimDeadlinesResponse()
     remittance_received_at = claim.adjudicated_at if claim.state in ("denied", "partial") else None
     found = deadlines_for(claim, payer, remittance_received_at, today=today)
-    return ClaimDeadlinesResponse(
-        filing=found.filing,
-        correction=found.correction,
-        appeal=found.appeal,
-        applicable=found.applicable,
-        days_left=found.days_left,
-    )
+    return ClaimDeadlinesResponse(**asdict(found))
 
 
 def _to_tracker_item(
@@ -357,6 +353,7 @@ def _to_detail(
     receipts: ClaimReceiptRepository,
     enrollment: str | None,
     last_seen: Callable[[str, date], date | None],
+    users: UserRepository,
 ) -> ClaimDetailResponse:
     """The claim as the detail view sees it, receipts and all.
 
@@ -377,7 +374,7 @@ def _to_detail(
         ),
         hops=hops(claim, collected),
         deadlines=_deadlines(claim, payer, today),
-        receipts=collected,
+        receipts=named_receipts(collected, users),
         next_action=next_action_for(claim),
     )
 
@@ -736,6 +733,7 @@ def get_claim(
     patients: PatientsRepo,
     payers: PayersRepo,
     receipts: ReceiptsRepo,
+    users: UsersRepo,
     claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
@@ -750,7 +748,7 @@ def get_claim(
         changes=_audit_changes(claim),
     )
     payer = payers.get(claim.payer_id)
-    return _to_detail(claim, patient, payer, receipts, enrollment(claim), last_seen)
+    return _to_detail(claim, patient, payer, receipts, enrollment(claim), last_seen, users)
 
 
 @router.post("/{claim_id}/validate", response_model=ValidateClaimResponse)
@@ -759,6 +757,7 @@ def validate_claim(
     request: Request,
     user: CurrentUser,
     claims: ClaimsRepo,
+    receipts: ReceiptsRepo,
     patients: PatientsRepo,
     charges: ChargesRepo,
     enrollment: Enrollment,
@@ -777,8 +776,9 @@ def validate_claim(
     visits = {line.appointment_id for line in claim.lines if line.appointment_id is not None}
     if claim.frequency_code != "8" and any(visit_paid(charges, claim_source, v) for v in visits):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
+    now = utc_now()
     try:
-        validated = advance(claim, "validate", now=utc_now())
+        validated = advance(claim, "validate", now=now)
     except ClaimNotValidError as exc:
         raise UnprocessableEntityError(
             "The claim has blocking findings and stays a draft.",
@@ -794,6 +794,7 @@ def validate_claim(
         ]
     )
     saved = claims.update(validated)
+    receipts.add(sent_on(claim, saved, user.id, warnings, now))
     audit.log(
         AuditAction.CLAIM_VALIDATED,
         user,

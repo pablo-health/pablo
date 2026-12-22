@@ -36,6 +36,7 @@ from .claims import (
     PatientsRepo,
     PayersRepo,
     ReceiptsRepo,
+    UsersRepo,
     _audit_changes,
     _to_detail,
 )
@@ -71,6 +72,7 @@ def check_claim_status(
     session: DbSession,
     enrollment: Enrollment,
     last_seen: LastSeenLookup,
+    users: UsersRepo,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
     """Ask the clearinghouse about this claim now and return where it stands."""
@@ -94,4 +96,4 @@ def check_claim_status(
         changes=_audit_changes(refreshed),
     )
     payer = payers.get(refreshed.payer_id)
-    return _to_detail(refreshed, patient, payer, receipts, enrollment(refreshed), last_seen)
+    return _to_detail(refreshed, patient, payer, receipts, enrollment(refreshed), last_seen, users)
