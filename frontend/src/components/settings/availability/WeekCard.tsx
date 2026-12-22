@@ -1,0 +1,236 @@
+// Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"use client"
+
+import { useState } from "react"
+import type { AvailabilityRule, WeekBand, WeekBlock } from "@/types/availability"
+import { Button } from "@/components/ui/button"
+import { Label } from "@/components/ui/label"
+import { Skeleton } from "@/components/ui/skeleton"
+import { ApiError } from "@/lib/api/client"
+import { minutesOf } from "@/lib/workingHours"
+import { usePracticeLocations, useAvailabilityWeek, useSaveAvailabilityWeek } from "@/hooks/useAvailabilityWeek"
+import { usePreferences, useUpdatePreferences } from "@/hooks/usePreferences"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
+import { summarize } from "../availabilitySummary"
+import { TimezoneSelect } from "../TimezoneSelect"
+import { SegmentedControl } from "../ui"
+import { DayHoursEditor } from "./DayHoursEditor"
+import { DAY_NAMES, PaintedWeek } from "./PaintedWeek"
+import { PlacePalette, brushOptions } from "./PlacePalette"
+import {
+  axisOf,
+  clockOf,
+  brokenBlock,
+  isDirty,
+  officeVideo,
+  paint,
+  setDay,
+  setOfficeVideo,
+} from "./paintedWeek"
+
+const WEEKDAYS = [0, 1, 2, 3, 4]
+
+function bandRule(band: WeekBand): AvailabilityRule {
+  return {
+    id: band.rule_id,
+    user_id: "",
+    rule_type: "floating_block",
+    enforcement: "hard",
+    params: {
+      label: band.label,
+      duration_minutes: band.duration_minutes,
+      window_start: band.window_start,
+      window_end: band.window_end,
+      days_of_week: band.days_of_week,
+    },
+    created_at: null,
+    updated_at: null,
+  }
+}
+
+/**
+ * "Your week": paint hours with a place, then save the whole week at once.
+ * Nothing reaches the calendar or a client until "Save week".
+ */
+export function WeekCard() {
+  const visit = useSessionWords()
+  const { data: week, isLoading, error } = useAvailabilityWeek()
+  const { data: officeList } = usePracticeLocations()
+  const save = useSaveAvailabilityWeek()
+  const { data: preferences } = usePreferences()
+  const updatePreferences = useUpdatePreferences()
+
+  const [draft, setDraft] = useState<WeekBlock[] | null>(null)
+  const [brushKey, setBrushKey] = useState<string | null>(null)
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
+
+  if (isLoading) return <Skeleton className="h-64 w-full" />
+  if (error || !week) {
+    return (
+      <p role="alert" className="text-sm text-red-600">
+        Your week didn&apos;t load. Refresh the page to try again.
+      </p>
+    )
+  }
+
+  const { repeats, week_a_start: weekAStart } = week
+  const offices = officeList?.data ?? []
+  const chooseOffice = officeList?.choose_office ?? false
+  const options = brushOptions(offices, chooseOffice)
+  const brush = (options.find((o) => o.key === brushKey) ?? options[0]).brush
+  // Hours added by the day editor while Erase is chosen go in the first place.
+  const placeBrush = brush.kind === "erase" ? options[0].brush : brush
+  // Week A and Week B come with the two-week pattern; until then a two-week
+  // week is shown and painted as its Week A, and Week B is saved as it was.
+  const shown = repeats === "two_weeks" ? "a" : null
+  const blocks = draft ?? week.blocks
+  const visible = blocks.filter((b) => (b.week ?? null) === shown)
+  const dirty = draft !== null && isDirty(week.blocks, draft)
+  const hasOffice = visible.some((b) => b.place === "office")
+  const videoFromOffice = officeVideo(visible)
+  const editable = week.can_edit
+
+  function change(next: WeekBlock[]) {
+    setDraft(next)
+    setMessage(null)
+  }
+
+  function newBlock(day: number): WeekBlock {
+    const mine = visible.filter((b) => b.day_of_week === day)
+    const start = mine.length ? Math.max(...mine.map((b) => minutesOf(b.end))) : 9 * 60
+    const end = mine.length ? Math.min(start + 60, 23 * 60 + 59) : 17 * 60
+    return {
+      day_of_week: day,
+      start: clockOf(Math.min(start, 23 * 60)),
+      end: clockOf(end),
+      place: placeBrush.kind === "video" ? "video" : "office",
+      ...(placeBrush.kind === "office"
+        ? { location_id: placeBrush.locationId, video_from_office: videoFromOffice }
+        : {}),
+      ...(shown ? { week: shown } : {}),
+      enforcement: "hard",
+    }
+  }
+
+  function handleSave() {
+    const broken = brokenBlock(blocks)
+    if (broken) {
+      const problem = broken.problem === "missing" ? "enter a start and an end time." : "the end time has to be after the start."
+      setMessage({ text: `${DAY_NAMES[broken.day]}: ${problem}`, error: true })
+      return
+    }
+    save.mutate(
+      { repeats, week_a_start: weekAStart, blocks },
+      {
+        onSuccess: () => {
+          setDraft(null)
+          setMessage({ text: "Saved.", error: false })
+        },
+        onError: (err) =>
+          setMessage({
+            text: err instanceof ApiError || err instanceof Error ? err.message : "That didn't save. Try again.",
+            error: true,
+          }),
+      },
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {editable && (
+        <PlacePalette options={options} selected={brushKey ?? options[0].key} onSelect={setBrushKey} />
+      )}
+
+      {visible.length === 0 && (
+        <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <span>No hours yet. Drag across the week to add some.</span>
+          {editable && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => change(paint(blocks, WEEKDAYS, 9 * 60, 17 * 60, options[0].brush, shown, videoFromOffice))}
+            >
+              Set Monday to Friday, 9 to 5
+            </Button>
+          )}
+        </div>
+      )}
+
+      <PaintedWeek
+        blocks={visible}
+        bands={week.bands}
+        bandTitle={(band) => summarize(bandRule(band), visit)}
+        axis={axisOf(visible)}
+        offices={offices}
+        chooseOffice={chooseOffice}
+        editable={editable}
+        onPaint={(days, start, end) => change(paint(blocks, days, start, end, brush, shown, videoFromOffice))}
+      />
+
+      {hasOffice && editable && (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-sm">In the office, also take video visits?</span>
+          <SegmentedControl
+            label="In the office, also take video visits?"
+            value={videoFromOffice ? "yes" : "no"}
+            options={[
+              { value: "yes", label: "Yes" },
+              { value: "no", label: "No" },
+            ]}
+            onChange={(value) => change(setOfficeVideo(blocks, shown, value === "yes"))}
+          />
+        </div>
+      )}
+
+      <DayHoursEditor
+        blocks={visible}
+        offices={offices}
+        chooseOffice={chooseOffice}
+        editable={editable}
+        newBlock={newBlock}
+        onChangeDay={(day, next) => change(setDay(blocks, day, shown, next))}
+      />
+
+      {editable && (dirty || message) && (
+        <div className="flex flex-wrap items-center gap-3" aria-live="polite">
+          {dirty && <span className="text-sm">You have changes that aren&apos;t saved.</span>}
+          {message && (
+            <span role={message.error ? "alert" : undefined} className={message.error ? "text-sm text-red-600" : "text-sm text-muted-foreground"}>
+              {message.text}
+            </span>
+          )}
+          {dirty && (
+            <>
+              <Button size="sm" onClick={handleSave}>
+                {save.isPending ? "Saving..." : "Save week"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setDraft(null)
+                  setMessage(null)
+                }}
+              >
+                Discard
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+
+      {preferences && (
+        <div className="flex flex-wrap items-center gap-3">
+          <Label htmlFor="week-timezone">Time zone</Label>
+          <TimezoneSelect
+            id="week-timezone"
+            value={preferences.timezone}
+            onChange={(timezone) => updatePreferences.mutate({ timezone })}
+            disabled={updatePreferences.isPending}
+          />
+        </div>
+      )}
+    </div>
+  )
+}

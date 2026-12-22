@@ -2,8 +2,8 @@
 
 /**
  * The practice's schedule as the week and day views draw it: the working
- * hours it set, less the time it blocked off. The Settings hours grid draws
- * its rows from `weekdayRanges`, so the two pictures agree.
+ * hours it set, less the time it blocked off. Settings draws the server's
+ * reading of the same rules; paintedWeekCases.test.ts holds the two to one picture.
  *
  * This is deliberately not "can a session start here". That answer (the
  * engine's free slots) also depends on session length, buffers, day caps and
@@ -65,8 +65,7 @@ function subtract(ranges: MinuteRange[], cut: MinuteRange): MinuteRange[] {
 
 /**
  * The working time on one weekday of the practice's week (Monday=0), in
- * minutes since midnight: the row the Settings hours grid draws. Blocks tied
- * to a date are left to `practiceDayRanges`.
+ * minutes since midnight. Blocks tied to a date are left to `practiceDayRanges`.
  */
 export function weekdayRanges(rules: AvailabilityRule[], ruleDay: number): MinuteRange[] {
   const dayBlocked = rules.some(
@@ -100,22 +99,6 @@ export function practiceDayRanges(rules: AvailabilityRule[], dateStr: string): M
   const date = localDate(dateStr)
   if (matchWholeDayBlockRule(rules, date)) return []
   return weekdayRanges(rules, jsWeekdayToRuleDay(date.getDay()))
-}
-
-/** The practice-wide floating blocks on one weekday, each with its window. */
-export function weekdayFloatingWindows(
-  rules: AvailabilityRule[],
-  ruleDay: number,
-): { rule: AvailabilityRule; window: MinuteRange }[] {
-  return rules.flatMap((rule) => {
-    if (rule.rule_type !== "floating_block" || !isPracticeWide(rule)) return []
-    const days = Array.isArray(rule.params.days_of_week) ? rule.params.days_of_week.map(Number) : []
-    if (!days.includes(ruleDay)) return []
-    const startMin = clockToMinutes(rule.params.window_start)
-    const endMin = clockToMinutes(rule.params.window_end)
-    if (startMin === null || endMin === null || endMin <= startMin) return []
-    return [{ rule, window: { startMin, endMin } }]
-  })
 }
 
 /** The zone's offset from UTC at an instant, in ms (positive east of UTC). */

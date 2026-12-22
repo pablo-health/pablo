@@ -8,7 +8,6 @@ import {
   openingAnchor,
   pastUntilMinute,
   practiceDayRanges,
-  weekdayFloatingWindows,
   weekdayRanges,
   workingRangesForDay,
   zonedInstant,
@@ -103,25 +102,6 @@ describe("weekdayRanges", () => {
     week.forEach((dateStr, ruleDay) => {
       expect(practiceDayRanges(rules, dateStr)).toEqual(weekdayRanges(rules, ruleDay))
     })
-  })
-})
-
-describe("weekdayFloatingWindows", () => {
-  const lunch = rule({
-    id: "float-lunch",
-    rule_type: "floating_block",
-    params: { label: "Lunch", duration_minutes: 60, window_start: "11:30", window_end: "14:00", days_of_week: [0, 1, 2, 3, 4] },
-  })
-
-  it("gives the window on the days the block keeps", () => {
-    expect(weekdayFloatingWindows([lunch], 4)).toEqual([
-      { rule: lunch, window: { startMin: 11 * 60 + 30, endMin: 14 * 60 } },
-    ])
-    expect(weekdayFloatingWindows([lunch], 5)).toEqual([])
-  })
-
-  it("leaves out a block scoped to one appointment type", () => {
-    expect(weekdayFloatingWindows([{ ...lunch, appointment_type_id: "type-intake" }], 0)).toEqual([])
   })
 })
 

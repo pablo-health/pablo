@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
-  BlockedTimeCard,
   LimitsAndBuffersCard,
+  RuleForm,
   schedulingDefaultsFromRules,
   schedulingDefaultsToRulePayloads,
 } from "../AvailabilitySettings"
@@ -50,170 +50,6 @@ function renderWithClient(ui: React.ReactElement) {
   })
   return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>)
 }
-
-describe("BlockedTimeCard", () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    rulesData = []
-    listLoading = false
-    listErrored = false
-  })
-
-  it("shows an empty state when there is no blocked time", () => {
-    renderWithClient(<BlockedTimeCard />)
-
-    expect(screen.getByText("No blocked time yet.")).toBeInTheDocument()
-  })
-
-  it("does not list working_hours or session_defaults rules", () => {
-    rulesData = [
-      makeRule({ id: "r1", rule_type: "working_hours", params: { day_of_week: 0, start: "09:00", end: "17:00" } }),
-      makeRule({ id: "r2", rule_type: "session_defaults", params: { duration_minutes: 50 } }),
-    ]
-
-    renderWithClient(<BlockedTimeCard />)
-
-    expect(screen.getByText("No blocked time yet.")).toBeInTheDocument()
-  })
-
-  it("lists blocked-time rules with the plain-language enforcement label", () => {
-    rulesData = [
-      makeRule({ id: "r1", rule_type: "block_day_of_week", enforcement: "hard", params: { day_of_week: 4 } }),
-      makeRule({ id: "r2", rule_type: "block_time_range", enforcement: "soft", params: { start: "12:00", end: "13:00" } }),
-    ]
-
-    renderWithClient(<BlockedTimeCard />)
-
-    expect(screen.getByText(/Friday blocked/)).toBeInTheDocument()
-    expect(screen.getByText(/Always enforced/)).toBeInTheDocument()
-    expect(screen.getByText(/Warns, still bookable/)).toBeInTheDocument()
-  })
-
-  it("opens the rule form via the Block time button and creates a rule", async () => {
-    const user = userEvent.setup()
-    renderWithClient(<BlockedTimeCard />)
-
-    await user.click(screen.getByRole("button", { name: "Block time" }))
-    await user.click(screen.getByRole("combobox", { name: /rule type/i }))
-    await user.click(screen.getByRole("option", { name: "Block a day of the week" }))
-    await user.click(screen.getByRole("button", { name: "Add rule" }))
-
-    expect(mutateCreate).toHaveBeenCalledWith(
-      { rule_type: "block_day_of_week", enforcement: "hard", params: { day_of_week: 6 } },
-      expect.anything()
-    )
-  })
-
-  it("confirms before removing a rule", async () => {
-    rulesData = [makeRule({ id: "r1" })]
-    const user = userEvent.setup()
-    window.confirm = vi.fn().mockReturnValue(false)
-    const confirmSpy = vi.mocked(window.confirm)
-
-    renderWithClient(<BlockedTimeCard />)
-
-    await user.click(screen.getByRole("button", { name: "Remove" }))
-    expect(confirmSpy).toHaveBeenCalled()
-    expect(mutateDelete).not.toHaveBeenCalled()
-
-    confirmSpy.mockReturnValue(true)
-    await user.click(screen.getByRole("button", { name: "Remove" }))
-    expect(mutateDelete).toHaveBeenCalledWith("r1", expect.anything())
-  })
-
-  it("offers all ten rule types in the rule-type picker", async () => {
-    const user = userEvent.setup()
-    renderWithClient(<BlockedTimeCard />)
-
-    await user.click(screen.getByRole("button", { name: "Block time" }))
-    await user.click(screen.getByRole("combobox", { name: /rule type/i }))
-
-    const listbox = screen.getByRole("listbox")
-    const options = within(listbox).getAllByRole("option")
-    expect(options).toHaveLength(10)
-  })
-
-  it("creates time kept free inside a window, weekdays by default", async () => {
-    const user = userEvent.setup()
-    renderWithClient(<BlockedTimeCard />)
-
-    await user.click(screen.getByRole("button", { name: "Block time" }))
-    await user.click(screen.getByRole("combobox", { name: /rule type/i }))
-    await user.click(screen.getByRole("option", { name: "Keep time free inside a window" }))
-    await user.click(screen.getByRole("button", { name: "Add rule" }))
-
-    expect(mutateCreate).toHaveBeenCalledWith(
-      {
-        rule_type: "floating_block",
-        enforcement: "hard",
-        params: {
-          label: "Lunch",
-          duration_minutes: 60,
-          window_start: "11:30",
-          window_end: "14:00",
-          days_of_week: [0, 1, 2, 3, 4],
-        },
-      },
-      expect.anything()
-    )
-  })
-
-  it("refuses a window shorter than the time kept free", async () => {
-    const user = userEvent.setup()
-    renderWithClient(<BlockedTimeCard />)
-
-    await user.click(screen.getByRole("button", { name: "Block time" }))
-    await user.click(screen.getByRole("combobox", { name: /rule type/i }))
-    await user.click(screen.getByRole("option", { name: "Keep time free inside a window" }))
-    const latest = screen.getByLabelText("Latest") as HTMLInputElement
-    await user.clear(latest)
-    await user.type(latest, "12:00")
-    await user.click(screen.getByRole("button", { name: "Add rule" }))
-
-    expect(screen.getByText(/at least as long as the time kept free/)).toBeInTheDocument()
-    expect(mutateCreate).not.toHaveBeenCalled()
-  })
-
-  it("lists a kept-free block with what it protects", () => {
-    rulesData = [
-      makeRule({
-        rule_type: "floating_block",
-        params: {
-          label: "Lunch",
-          duration_minutes: 60,
-          window_start: "11:30",
-          window_end: "14:00",
-          days_of_week: [0, 1, 2, 3, 4],
-        },
-      }),
-    ]
-    renderWithClient(<BlockedTimeCard />)
-
-    expect(screen.getByText(/Lunch: 60 min free between/)).toBeInTheDocument()
-    expect(screen.getByText(/weekdays/)).toBeInTheDocument()
-  })
-
-  it("rejects an end time before the start time", async () => {
-    const user = userEvent.setup()
-    renderWithClient(<BlockedTimeCard />)
-
-    await user.click(screen.getByRole("button", { name: "Block time" }))
-    await user.click(screen.getByRole("combobox", { name: /rule type/i }))
-    await user.click(screen.getByRole("option", { name: "Block a time range" }))
-
-    const startInput = screen.getByLabelText("Start") as HTMLInputElement
-    const endInput = screen.getByLabelText("End") as HTMLInputElement
-    await user.clear(startInput)
-    await user.type(startInput, "14:00")
-    await user.clear(endInput)
-    await user.type(endInput, "13:00")
-
-    await user.click(screen.getByRole("button", { name: "Add rule" }))
-
-    expect(await screen.findByText("End time must be after start time.")).toBeInTheDocument()
-    expect(mutateCreate).not.toHaveBeenCalled()
-  })
-})
 
 describe("LimitsAndBuffersCard", () => {
   beforeEach(() => {
@@ -338,5 +174,34 @@ describe("schedulingDefaultsToRulePayloads", () => {
       sessionDefaultsParams: {},
       breakMinutes: 0,
     })
+  })
+})
+
+describe("RuleForm", () => {
+  it("rejects an end time before the start time", async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(
+      <RuleForm
+        initialRule={null}
+        ruleTypes={["block_time_range"]}
+        onCancel={() => {}}
+        onSubmit={onSubmit}
+        isSaving={false}
+        submitError={null}
+      />
+    )
+
+    expect(screen.queryByRole("combobox", { name: /^type$/i })).not.toBeInTheDocument()
+    const startInput = screen.getByLabelText("Start") as HTMLInputElement
+    const endInput = screen.getByLabelText("End") as HTMLInputElement
+    await user.clear(startInput)
+    await user.type(startInput, "14:00")
+    await user.clear(endInput)
+    await user.type(endInput, "13:00")
+    await user.click(screen.getByRole("button", { name: "Add rule" }))
+
+    expect(await screen.findByText("End time must be after start time.")).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })

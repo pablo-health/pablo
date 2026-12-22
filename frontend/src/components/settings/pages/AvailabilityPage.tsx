@@ -2,56 +2,33 @@
 
 "use client"
 
-import { BlockedTimeCard, LimitsAndBuffersCard } from "../AvailabilitySettings"
-import { OtherAvailabilityRulesCard, otherRules } from "../OtherAvailabilityRulesCard"
-import { WorkingHoursGrid } from "../WorkingHoursGrid"
-import { useAvailabilityRules } from "@/hooks/useAvailability"
-import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { AvailabilityExtras } from "../settingsSlots.extensions"
 import { SettingsCard } from "../ui"
+import { MoreOptions } from "../availability/MoreOptions"
+import { RuleListCard, TIME_OFF_TYPES } from "../availability/RuleListCard"
+import { WeekCard } from "../availability/WeekCard"
 
 /**
- * Practice > Availability.
- *
- * The calendar's window is derived from `working_hours` rules — min start to
- * max end across enabled days — rather than a separate display-hours
- * preference. `WorkingHoursGrid` is the friendly path for that one rule
- * type; `BlockedTimeCard` and `LimitsAndBuffersCard` cover the rest through
- * the same rules engine.
+ * Practice > Availability: the painted week, time off, and the rest closed
+ * under More options. The calendar's window comes from the week's hours.
  */
 export function AvailabilityPage() {
-  const { data } = useAvailabilityRules()
-  const hasOtherRules = otherRules(data?.data ?? []).length > 0
-  const people = usePeopleTerm()
-
   return (
     <>
       <SettingsCard
-        title="Working hours"
-        description={`When ${people.many} can be booked. Your calendar highlights these hours and opens at your earliest start.`}
+        title="Your week"
+        description="Paint the hours you work. A gap is a break. An empty day is a day off."
       >
-        <WorkingHoursGrid />
+        <WeekCard />
       </SettingsCard>
 
       <AvailabilityExtras />
 
-      <SettingsCard title="Blocked time" description="Recurring breaks, days off and time away." flush>
-        <BlockedTimeCard />
+      <SettingsCard title="Time off" description="Dates you're away." flush>
+        <RuleListCard ruleTypes={TIME_OFF_TYPES} empty="No time off yet." addLabel="Add time off" />
       </SettingsCard>
 
-      <SettingsCard title="Limits & buffers" flush>
-        <LimitsAndBuffersCard />
-      </SettingsCard>
-
-      {hasOtherRules && (
-        <SettingsCard
-          title="More rules"
-          description="Limits and hours for one kind of appointment, and weekly limits."
-          flush
-        >
-          <OtherAvailabilityRulesCard />
-        </SettingsCard>
-      )}
+      <MoreOptions />
     </>
   )
 }

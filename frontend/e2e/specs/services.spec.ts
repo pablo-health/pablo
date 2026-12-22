@@ -147,15 +147,17 @@ test.describe("Services", () => {
     })
     const window = await api.post<Rule>("/api/availability/rules", {
       rule_type: "working_hours",
-      params: { day_of_week: 2, start: "13:00", end: "17:00" },
+      params: { day_of_week: 2, start: "19:00", end: "21:00" },
       appointment_type_id: before.id,
       allow_other_types: false,
     })
     created.push(cap.id, window.id)
 
-    // Neither is the practice's: Wednesday stays off, and More rules lists neither.
+    // Neither is the practice's: the week and More rules show neither. The window is in the
+    // evening, where no other spec gives hours, so other specs' Wednesday hours cannot hide it.
     await page.goto("/dashboard/settings/availability")
-    await expect(page.getByRole("switch", { name: "Wednesday on" })).toHaveAttribute("aria-checked", "false")
+    await expect(page.getByTestId("day-line-2")).toContainText("Wednesday:")
+    await expect(page.getByTestId("day-line-2")).not.toContainText("7:00 PM")
     await expect(page.getByText("Max 2 appointments per week")).toHaveCount(0)
 
     await openIntake(page)
@@ -165,7 +167,7 @@ test.describe("Services", () => {
     ).toHaveAttribute("aria-checked", "true")
     const wednesday = when.getByTestId("service-when-Wednesday")
     await expect(wednesday.getByRole("radio", { name: "Set times" })).toHaveAttribute("aria-checked", "true")
-    await expect(wednesday.getByRole("combobox", { name: "Wednesday from" })).toHaveText("1:00 PM")
+    await expect(wednesday.getByRole("combobox", { name: "Wednesday from" })).toHaveText("7:00 PM")
     await expect(wednesday.getByRole("checkbox", { name: "Keep this time for Intake only" })).toBeChecked()
 
     const limits = page.getByTestId("service-own-limits")
