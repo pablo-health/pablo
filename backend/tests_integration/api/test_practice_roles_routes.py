@@ -149,6 +149,15 @@ class TestRoles:
         ):
             response = _as(api, acting, who).request(method, f"{_ROLES}/{member}/{role}")
             assert response.status_code == 200, response.text
+        # A role another deployment registered and this one did not grants nothing here.
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"INSERT INTO {schema}.practice_member_roles (user_id, role, granted_by,"  # noqa: S608 — schema name
+                    " granted_at) VALUES (CAST(:u AS uuid), 'bookkeeper', CAST(:o AS uuid), now())"
+                ),
+                {"u": member, "o": _OWNER},
+            )
         assert _listed(api, acting, member)["roles"] == ["front_desk"]
         assert _audit(engine, schema, member) == [
             ("practice_role_granted", _OWNER, {"user_id": member, "role": "biller"}),
