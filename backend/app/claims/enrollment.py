@@ -80,11 +80,7 @@ from ..services.coverage_intake import UNKNOWN_PAYER_ID
 from ..services.practice_billing_profile import SINGLETON_ID
 from ..services.token_encryption import decrypt_tokens
 from ..utcnow import utc_now
-from .clearinghouse import (
-    ClearinghouseClient,
-    ClearinghouseError,
-    describe_error_with_message,
-)
+from .clearinghouse import ClearinghouseClient, ClearinghouseError, describe_error_with_message
 from .credentials import get_clearinghouse_credential_provider
 from .events import ClaimEvent, ClaimEventDetail, emit, resolve_compliance_reminder
 
@@ -104,6 +100,9 @@ _TRANSACTION_KEYS: dict[str, str] = {
     "270": "eligibilityCheck",
     "835": "claimPayment",
 }
+
+#: The directory's key in ``enrollment.transactionEnrollmentProcesses``, which differs.
+_PROCESS_KEYS = {"837P": "professionalClaim", "270": "eligibilityInquiry", "835": "claimPayment"}
 
 #: Statuses a request can still move out of on its own; the refresh polls
 #: these and leaves ``live`` / ``rejected`` / ``canceled`` alone.
@@ -347,7 +346,7 @@ TIN_LEVEL = "TIN"
 
 def enrollment_process(entry: Payer, transaction_type: str) -> EnrollmentProcess | None:
     """What the directory says enrolling this transaction with this payer takes."""
-    return entry.enrollment.transactionEnrollmentProcesses.get(_TRANSACTION_KEYS[transaction_type])
+    return entry.enrollment.transactionEnrollmentProcesses.get(_PROCESS_KEYS[transaction_type])
 
 
 def moves_every_npi_under_the_tax_id(entry: Payer, transaction_type: str) -> bool:

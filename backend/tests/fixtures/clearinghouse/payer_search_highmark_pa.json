@@ -1,0 +1,107 @@
+{
+  "items": [
+    {
+      "payer": {
+        "stediId": "GUFCO",
+        "displayName": "Highmark of Pennsylvania",
+        "primaryPayerId": "54771",
+        "aliases": [
+          "100338",
+          "10046",
+          "100900",
+          "10264",
+          "10524",
+          "2413",
+          "35145",
+          "54771",
+          "95462",
+          "AJOXG",
+          "PABCBS",
+          "PABLS",
+          "SB865",
+          "SB865MA",
+          "SZXAY"
+        ],
+        "names": [
+          "First Priority Life Insurance Company (FPLIC) Out-of-Area Claims",
+          "Highmark Blue Cross Blue Shield",
+          "Highmark Blue Cross Blue Shield Pennsylvania",
+          "Highmark Blue Cross Blue Shield Pennsylvania Professional",
+          "Highmark Blue Shield",
+          "Highmark of Pennsylvania - Medicare Advantage",
+          "Keystone Health Plan West - Community Blue HMO"
+        ],
+        "programs": [],
+        "transactionSupport": {
+          "eligibilityCheck": "ENROLLMENT_REQUIRED",
+          "claimStatus": "ENROLLMENT_REQUIRED",
+          "professionalClaimSubmission": "ENROLLMENT_REQUIRED",
+          "institutionalClaimSubmission": "NOT_SUPPORTED",
+          "claimPayment": "ENROLLMENT_REQUIRED",
+          "coordinationOfBenefits": "SUPPORTED",
+          "dentalClaimSubmission": "NOT_SUPPORTED",
+          "unsolicitedClaimAttachment": "NOT_SUPPORTED",
+          "electronicFundsTransfer": "ENROLLMENT_REQUIRED",
+          "claimPaymentAdviceWithElectronicFundsTransfer": "ENROLLMENT_REQUIRED"
+        },
+        "conciseName": "Highmark PA",
+        "enrollment": {
+          "ptanRequired": false,
+          "transactionEnrollmentProcesses": {
+            "eligibilityInquiry": {
+              "type": "ONE_CLICK",
+              "timeframe": "DAYS"
+            },
+            "claimStatusInquiry": {
+              "type": "ONE_CLICK",
+              "timeframe": "DAYS"
+            },
+            "professionalClaim": {
+              "type": "ONE_CLICK",
+              "timeframe": "DAYS"
+            },
+            "claimPayment": {
+              "type": "ONE_CLICK",
+              "timeframe": "WEEKS",
+              "requestedEffectiveDate": "NOT_SUPPORTED",
+              "supportedAggregationPreferences": [
+                "NPI",
+                "TIN"
+              ]
+            },
+            "electronicFundsTransfer": {
+              "type": "MULTI_STEP",
+              "timeframe": "WEEKS"
+            },
+            "claimPaymentAdviceWithElectronicFundsTransfer": {
+              "type": "MULTI_STEP",
+              "timeframe": "WEEKS"
+            }
+          }
+        },
+        "parentPayerGroupId": "QOSPQ",
+        "parentPayerGroupName": "Highmark Group",
+        "coverageTypes": [
+          "dental",
+          "medical",
+          "vision"
+        ],
+        "operatingStates": [
+          "PA"
+        ],
+        "avatarUrl": "https://prod-payer-avatars.payers.us.stedi.com/GUFCO/avatar.png?v=1763077235241",
+        "urls": {
+          "website": "https://www.highmark.com"
+        },
+        "enabled": true
+      },
+      "score": 33600,
+      "matches": {
+        "primaryPayerId": "<b>54771</b>",
+        "aliases": [
+          "<b>54771</b>"
+        ]
+      }
+    }
+  ]
+}
