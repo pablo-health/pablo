@@ -11,6 +11,7 @@ allowed:
 
   * ``ForeignKey("platform.users.id")`` / ``ForeignKeyConstraint`` targets
   * ``REFERENCES platform.users(id)`` inside raw SQL
+  * ``CREATE POLICY`` on a tenant table whose body reads ``FROM``/``JOIN platform.x``
   * ``platform.`` in docstrings and comments
 
 Everything else (``schema="platform"``, ``ALTER TABLE platform.x``, DML against
@@ -69,6 +70,8 @@ LEGACY_PLATFORM_REVISIONS: frozenset[str] = frozenset(
 _PLATFORM_REF = re.compile(r"\bplatform\.")
 _FK_REFERENCE = re.compile(r"REFERENCES\s+platform\.", re.IGNORECASE)
 _FK_CALLS = {"ForeignKey", "ForeignKeyConstraint"}
+_CREATE_POLICY = re.compile(r"\s*CREATE\s+POLICY\b", re.IGNORECASE)
+_PLATFORM_READ = re.compile(r"\b(?:FROM|JOIN)\s+platform\.", re.IGNORECASE)
 
 _FIX_HINT = (
     'CLAUDE.md guardrail #4: "Put platform DDL in the platform chain, not the tenant chain" '
@@ -95,6 +98,12 @@ def _docstring_nodes(tree: ast.Module) -> set[int]:
     return ids
 
 
+def _policy_only_reads_platform(sql: str) -> bool:
+    """A tenant policy whose subquery reads platform: like an FK, it creates nothing there."""
+    reads = len(_PLATFORM_READ.findall(sql))
+    return bool(_CREATE_POLICY.match(sql)) and reads == len(_PLATFORM_REF.findall(sql))
+
+
 def _platform_uses(tree: ast.Module) -> list[int]:
     """Line numbers where the revision creates or alters something in platform."""
     skip = _docstring_nodes(tree)
@@ -103,10 +112,15 @@ def _platform_uses(tree: ast.Module) -> list[int]:
     def visit(node: ast.AST) -> None:
         if isinstance(node, ast.Call) and _call_name(node) in _FK_CALLS:
             return  # FK targets only point at platform; they create nothing there
+        if isinstance(node, ast.JoinedStr) and _policy_only_reads_platform(
+            "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
+        ):
+            return
         if (
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
             and id(node) not in skip
+            and not _policy_only_reads_platform(node.value)
             and _PLATFORM_REF.search(_FK_REFERENCE.sub("", node.value))
         ):
             lines.append(node.lineno)
