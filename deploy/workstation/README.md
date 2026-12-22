@@ -96,8 +96,9 @@ asleep at 2:30) and a cron entry on WSL or Linux; its log is
 `~/.pablo/<project>/backup.log`. Before the backup it permanently removes
 clients archived more than 7 years ago and audit entries older than 7 years,
 and deletes each coverage list upload once its keep-until date has passed,
-30 days after the import by default (`pablo-local nightly`; details in
-[Operations](../../docs/self-hosting/operations.md#scheduled-jobs)).
+30 days after the import by default. It also runs the daily upkeep jobs, and
+once a week the Google Drive copy when Drive is set up (`pablo-local nightly`;
+details in [Operations](../../docs/self-hosting/operations.md#scheduled-jobs)).
 
 ## Day to day
 
