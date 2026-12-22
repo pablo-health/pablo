@@ -66,7 +66,7 @@ describe("RuleListCard", () => {
 
     renderCard(timeOff)
 
-    expect(screen.getAllByText("Jan 4\u2009–\u20098, 2027")).toHaveLength(1)
+    expect(screen.getAllByText("Jan 4 – 8, 2027")).toHaveLength(1)
     expect(screen.queryByText(/Lunch/)).not.toBeInTheDocument()
     expect(screen.queryByText(/12:00/)).not.toBeInTheDocument()
   })
