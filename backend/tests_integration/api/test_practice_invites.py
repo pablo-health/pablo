@@ -703,3 +703,39 @@ def test_create_revoke_and_redeem_are_audited_with_ids_only(harness: _Harness) -
     for address in (withdrawn, accepted, bee.email, "Bo"):
         assert address not in flat
     assert harness.hook_calls == [(_PRACTICE_ID, account, "joined")]
+
+
+def test_a_staff_invitation_joins_a_staff_member_holding_its_roles(harness: _Harness) -> None:
+    unknown = {"email": _address("staff-x"), "kind": "staff", "roles": ["juggler"]}
+    assert harness.as_owner().post("/api/practice/invites", json=unknown).status_code == 422
+    body = {"email": _address("staff"), "kind": "staff", "roles": ["biller"]}
+    created = harness.as_owner().post("/api/practice/invites", json=body)
+    assert created.status_code == 201, created.text
+    assert (created.json()["kind"], created.json()["roles"]) == ("staff", ["biller"])
+    token = harness.sender.sent[-1].text.split("/invite#", 1)[1].split()[0]
+
+    bee = harness.sign_in(body["email"])
+    assert harness.redeem(token).status_code == 200
+    account = harness.account_id(bee)
+    held = harness.scalar(
+        f'SELECT (SELECT count(*) FROM "{_SCHEMA}".practice_staff s WHERE s.user_id = m.u)'  # noqa: S608 — schema name, not user input
+        f" || '/' || (SELECT string_agg(role, ',') FROM \"{_SCHEMA}\".practice_member_roles r"
+        " WHERE r.user_id = m.u) FROM (SELECT CAST(:u AS uuid) AS u) m",
+        u=account,
+    )
+    assert held == "1/biller"
+    rows = [
+        (str(a), str(u), dict(c or {}))
+        for a, u, c in harness._audit("SELECT action, user_id, changes")
+        if str(a) in ("practice_member_kind_changed", "practice_role_granted")
+    ]
+    assert rows == [
+        (
+            AuditAction.PRACTICE_MEMBER_KIND_CHANGED.value,
+            account,
+            {"user_id": account, "from": "clinician", "to": "staff"},
+        ),
+        (AuditAction.PRACTICE_ROLE_GRANTED.value, account, {"user_id": account, "role": "biller"}),
+    ]
+    listed = harness.as_owner().get("/api/practice/admins")
+    assert bee.email in [c["email"] for c in listed.json()["clinicians"]], "staff may be made admin"
