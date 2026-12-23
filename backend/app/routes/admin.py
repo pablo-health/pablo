@@ -49,7 +49,7 @@ from ..services.tenant_export_service import (
 from ..utcnow import utc_now
 from .patient_export_audit import record_exported_files
 from .patients import get_export_service, get_patient_repository
-from .users import require_practice_export_admin
+from .practice_export_admin import require_practice_export_admin
 
 logger = logging.getLogger(__name__)
 

@@ -147,6 +147,20 @@ def _set_platform_admin(engine: Engine, value: bool) -> None:
         )
 
 
+def _set_status(engine: Engine, status: str) -> str:
+    """Set Avery's account status; return the one it replaced."""
+    with engine.begin() as conn:
+        return str(
+            conn.execute(
+                text(
+                    "UPDATE platform.users u SET status = :s FROM platform.users old "
+                    "WHERE u.id = :id AND old.id = u.id RETURNING old.status"
+                ),
+                {"s": status, "id": _AVERY},
+            ).scalar_one()
+        )
+
+
 @pytest.fixture
 def drive() -> FakeDrive:
     return FakeDrive(chunk_multiple=_SMALL_CHUNK)
@@ -277,7 +291,7 @@ def test_the_copy_is_the_manual_export_byte_for_byte(
     tenant_schema: str,  # noqa: F811
     fastapi_app: Any,
 ) -> None:
-    from app.routes.users import require_practice_export_admin
+    from app.routes.practice_export_admin import require_practice_export_admin
 
     outcome = run()
 
@@ -492,6 +506,24 @@ def test_a_connector_who_is_no_longer_a_practice_admin_stops_the_copy(
     assert outcome.code == "CONNECTOR_NOT_ADMIN"
     assert run.calls == 0, "not even a token refresh"
     assert _row(engine, tenant_schema)["last_error_code"] == "CONNECTOR_NOT_ADMIN"
+    assert [m.to for m in run.email.sent] == [_OWNER_EMAIL], "the owner hears; Avery no longer"
+
+
+def test_a_disabled_connector_stops_the_copy(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    """Still a practice admin on paper, but the account is disabled."""
+    was = _set_status(engine, "disabled")
+    assert was != "disabled"
+    try:
+        outcome = run()
+    finally:
+        _set_status(engine, was)
+
+    assert outcome.code == "CONNECTOR_NOT_ADMIN"
+    assert run.calls == 0
     assert [m.to for m in run.email.sent] == [_OWNER_EMAIL], "the owner hears; Avery no longer"
 
 

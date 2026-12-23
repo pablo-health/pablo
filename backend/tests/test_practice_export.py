@@ -31,7 +31,7 @@ from app.models.export import (
 )
 from app.routes.admin import router as admin_router
 from app.routes.patients import get_export_service, get_patient_repository
-from app.routes.users import require_practice_export_admin
+from app.routes.practice_export_admin import require_practice_export_admin
 from app.services import AuditService, get_audit_service
 from app.services.practice_export_service import (
     PracticeExportState,

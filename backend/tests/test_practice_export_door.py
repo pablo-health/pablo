@@ -35,7 +35,7 @@ from app.routes.admin import router as admin_router
 from app.routes.drive_copy import get_drive_client, get_drive_copy_store
 from app.routes.drive_copy import router as drive_copy_router
 from app.routes.patients import get_export_service, get_patient_repository
-from app.routes.users import require_practice_export_admin
+from app.routes.practice_export_admin import require_practice_export_admin
 from app.services import get_audit_service
 from app.settings import Settings
 from fastapi import FastAPI, Response

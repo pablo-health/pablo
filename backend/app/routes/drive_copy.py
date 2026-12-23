@@ -56,7 +56,7 @@ from ..services import AuditService, get_audit_service
 from ..services.token_encryption import TokenEncryptionError, derive_subkey, encrypt_tokens
 from ..settings import get_settings
 from ..utcnow import utc_now
-from .users import require_practice_export_admin
+from .practice_export_admin import require_practice_export_admin
 
 logger = logging.getLogger(__name__)
 

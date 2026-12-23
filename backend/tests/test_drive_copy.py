@@ -32,7 +32,7 @@ from app.jobs import practice_drive_copy
 from app.models import User
 from app.models.audit import AuditAction
 from app.routes.drive_copy import get_drive_client, get_drive_copy_store, router
-from app.routes.users import require_practice_export_admin
+from app.routes.practice_export_admin import require_practice_export_admin
 from app.services import get_audit_service
 from app.services.token_encryption import TokenEncryptionError, decrypt_tokens, encrypt_tokens
 from app.settings import Settings, get_settings
