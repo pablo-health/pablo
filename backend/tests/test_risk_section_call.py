@@ -29,6 +29,7 @@ from app.notes.section_calls import (
     SectionField,
     model_key,
     section_call_fields,
+    transcript_first,
     without_fields,
 )
 from app.notes.spec_templates import TEMPLATES_DIR
@@ -278,14 +279,16 @@ def test_the_risk_call_has_its_own_model_key() -> None:
 def test_the_instruction_is_short_and_uses_the_charts_word_for_the_person() -> None:
     fields = section_call_fields(_definition(), RISK_MSE)
     prompt = build_prompt(fields, "patient", "[S0] [00:01] Patient: Fine.")
-    instruction = prompt.split("\n\nFields:", 1)[0]
+    opening = transcript_first("[S0] [00:01] Patient: Fine.")
+    assert prompt.startswith(opening)
+    instruction = prompt.removeprefix(opening).split("\n\nFields:", 1)[0]
     assert len(instruction.splitlines()) <= 12
     assert "the patient's last line" in instruction
     assert "client" not in instruction.lower()
     # Each field with its hint; the transcript numbered.
     assert "- risk.overall_risk (Overall acute risk; text and quotes): Only the clinician" in prompt
     assert "- mse.speech (Speech): Rate, rhythm" in prompt
-    assert prompt.endswith("Transcript (each line numbered [Sn]):\n[S0] [00:01] Patient: Fine.")
+    assert prompt.index("Fields:") > len(opening)
 
 
 def test_the_schema_asks_for_a_risk_fields_quotes_apart_and_plain_findings_elsewhere() -> None:

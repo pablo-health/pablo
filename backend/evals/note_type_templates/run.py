@@ -66,6 +66,7 @@ from app.services.structured_llm_gateway import (
     resolve_structured_llm_gateway,
 )
 
+from evals.note_templates.segment_ids import segment_ids_in
 from evals.note_type_templates.cases import (
     NOT_COVERED,
     TemplateCase,
@@ -122,6 +123,7 @@ def grade(
                     failures.append(f"{path} was not covered but reads {text[:80]!r}")
             elif case.fill_unnamed and path not in case.may_be_empty and _is_empty(value):
                 failures.append(f"{path} is empty")
+    failures.extend(f"{path} carries a transcript segment id" for path in segment_ids_in(content))
     failures.extend(_grade_quoted(case, content))
     failures.extend(_grade_start(case, proposal))
     failures.extend(_grade_confirmed_window(case, content, proposal))

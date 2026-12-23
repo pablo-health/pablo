@@ -29,6 +29,8 @@ from app.notes.visit_times import (
     turn_spans,
 )
 
+from evals.note_templates.segment_ids import no_segment_ids
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -38,10 +40,7 @@ if TYPE_CHECKING:
 
 Draft = dict[str, dict[str, Any]]
 
-CLIENT_QUOTED = (
-    ("risk", "suicidal_homicidal_ideation"),
-    ("risk", "self_harm_violence"),
-)
+CLIENT_QUOTED = (("risk", "suicidal_homicidal_ideation"), ("risk", "self_harm_violence"))
 """Fields that must quote what the client said, or say the screen was not done
 ("Not assessed this visit."); a template without one of them is not graded on it."""
 OVERALL_RISK = ("risk", "overall_risk")
@@ -978,6 +977,7 @@ CHECKS: dict[str, Callable[[Draft, TemplateCase], list[str]]] = {
     "psychotherapy_section": psychotherapy_section,
     "risk_as_said": risk_as_said,
     "no_attribution_tags": no_attribution_tags,
+    "no_segment_ids": no_segment_ids,
     "findings_unquoted": findings_unquoted,
     "safety_plan": safety_plan_only_with_ideation,
     "pdmp_line": pdmp_line,

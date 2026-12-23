@@ -23,6 +23,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from ..chart_proposals.evidence import segment_texts
+from ..notes.section_calls import section_prompt
 from ..notes.visit_gaps import is_visit_gap
 from .risk_section_call import verified_words
 from .source_attribution_service import format_transcript_with_segment_ids
@@ -112,14 +113,7 @@ def build_prompt(
     indexed_transcript: str,
     current_note: str | None = None,
 ) -> str:
-    lines = [_INSTRUCTIONS.format(term=person), "", "Fields:"]
-    for f in fields:
-        shape = "; text and quotes" if f.quotes else ""
-        lines.append(f"- {f.path} ({f.field.label}{shape}): {f.field.ai_hint or f.field.label}")
-    if current_note:
-        lines.extend(["", current_note])
-    lines.extend(["", "Transcript (each line numbered [Sn]):", indexed_transcript])
-    return "\n".join(lines)
+    return section_prompt(_INSTRUCTIONS, person, fields, indexed_transcript, current_note)
 
 
 # ---------------------------------------------------------------------------

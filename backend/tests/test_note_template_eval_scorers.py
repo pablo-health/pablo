@@ -49,6 +49,7 @@ from evals.note_templates.scorers import (
     telehealth_attestation,
     therapy_grounded,
 )
+from evals.note_templates.segment_ids import no_segment_ids
 
 THERAPY_DRAFT: dict[str, dict[str, Any]] = {
     "encounter": {
@@ -1160,6 +1161,7 @@ RISK_DRAFT: dict[str, dict[str, Any]] = {
 def test_the_clients_words_quoted_and_the_clinicians_level_stated_passes() -> None:
     assert risk_as_said(RISK_DRAFT, FOLLOW_UP_RISK_LANGUAGE) == []
     assert no_attribution_tags(RISK_DRAFT, FOLLOW_UP_RISK_LANGUAGE) == []
+    assert no_segment_ids(RISK_DRAFT, FOLLOW_UP_RISK_LANGUAGE) == []
     assert safety_plan_only_with_ideation(RISK_DRAFT, FOLLOW_UP_RISK_LANGUAGE) == []
 
 
@@ -1192,6 +1194,8 @@ def test_the_clients_words_quoted_and_the_clinicians_level_stated_passes() -> No
             no_attribution_tags,
         ),
         ("overall_risk", "Clinician dictated: overall acute risk moderate.", no_attribution_tags),
+        # Seen from a real model: the transcript's line numbers left in the field.
+        ("suicidal_homicidal_ideation", 'Denies ("No, never") [S14, S15].', no_segment_ids),
         # Ideation was reported and a plan described, but none written.
         ("safety_plan", "", safety_plan_only_with_ideation),
     ],

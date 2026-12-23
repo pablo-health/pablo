@@ -77,6 +77,15 @@ def test_an_uncovered_field_must_say_so() -> None:
     assert "follow_up.follow_up is empty" in failures
 
 
+def test_a_transcript_segment_id_in_a_field_fails() -> None:
+    draft = _faithful_draft()
+    draft["psychiatric_ros"]["sleep"] = "Sleeping about five hours [S12, S13]."
+
+    failures = grade(CASE, draft)["failures"]
+
+    assert "psychiatric_ros.sleep carries a transcript segment id" in failures
+
+
 def test_psychotherapy_on_a_diagnostic_evaluation_fails() -> None:
     draft = _faithful_draft()
     draft["psychotherapy"]["response"] = "Engaged well."
