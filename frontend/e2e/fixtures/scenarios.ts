@@ -139,6 +139,8 @@ export interface VisitCodes {
   unit_count?: number
   place_of_service?: "11" | "02" | "10"
   diagnosis_codes: string[]
+  /** The type the visit is booked as; a claim bills that type's fee. */
+  appointment_type_id?: string
 }
 
 /**
@@ -152,6 +154,7 @@ export async function giveSessionWithCodes(
   startAt: Date = tomorrowAt(10),
 ): Promise<Appointment> {
   const endAt = new Date(startAt.getTime() + 50 * 60 * 1000)
+  const { appointment_type_id, ...visitCodes } = codes
   const created = await api.post<Appointment>("/api/appointments", {
     patient_id: patientId,
     title: "Session",
@@ -159,11 +162,28 @@ export async function giveSessionWithCodes(
     end_at: endAt.toISOString(),
     duration_minutes: 50,
     session_type: "individual",
+    appointment_type_id,
   })
   return api.patch<Appointment>(`/api/appointments/${created.id}`, {
     place_of_service: "11",
     unit_count: 1,
-    ...codes,
+    ...visitCodes,
+  })
+}
+
+/**
+ * A type with a standard charge, kept off the booking offers. A claim bills
+ * the visit's type fee to every payer, whatever the client's own rate.
+ */
+export async function givePricedType(
+  api: ApiClient,
+  defaultFeeCents: number,
+): Promise<AppointmentType> {
+  return api.post<AppointmentType>("/api/appointment-types", {
+    name: `Psychotherapy ${next()}`,
+    duration_minutes: 50,
+    default_fee_cents: defaultFeeCents,
+    offerable: false,
   })
 }
 

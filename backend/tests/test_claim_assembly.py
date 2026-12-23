@@ -253,14 +253,23 @@ def test_service_date_is_the_practice_local_date() -> None:
     assert _draft(timezone=UTC).lines[0].service_date == date(2026, 9, 2)
 
 
-def test_client_rate_override_beats_the_type_default() -> None:
-    draft = _draft(patient=_patient(rate_cents=12000))
-    assert draft.lines[0].charge_cents == 12000
-    assert draft.total_charge_cents == 12000
+@pytest.mark.parametrize("client_rate", [12000, 4000, 0])
+def test_the_claim_bills_the_type_fee_not_the_clients_own_rate(client_rate: int) -> None:
+    """A client's own rate is a self-pay price; every payer is billed the type's fee."""
+    draft = _draft(patient=_patient(rate_cents=client_rate))
+    assert draft.lines[0].charge_cents == 15000
+    assert draft.total_charge_cents == 15000
 
 
-def test_no_rate_anywhere_writes_zero_and_leaves_it_to_the_scrub() -> None:
-    draft = _draft(patient=_patient(rate_cents=None), appointment_type=None)
+def test_two_clients_on_different_rates_are_billed_the_same_for_one_code() -> None:
+    sliding = _draft(patient=_patient(rate_cents=6000))
+    full = _draft(patient=_patient(id="77777777-7777-4777-8777-777777777777"))
+    assert sliding.lines[0].charge_cents == full.lines[0].charge_cents == 15000
+
+
+@pytest.mark.parametrize("client_rate", [None, 9000])
+def test_no_type_fee_writes_zero_and_leaves_it_to_the_scrub(client_rate: int | None) -> None:
+    draft = _draft(patient=_patient(rate_cents=client_rate), appointment_type=None)
     assert draft.lines[0].charge_cents == 0
     assert [f.code for f in scrub(draft, today=date(2026, 9, 6))] == ["charge_zero"]
 
