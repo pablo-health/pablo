@@ -172,17 +172,16 @@ def bind_log_tenant_id(tenant_id: str) -> None:
 
 
 @contextmanager
-def log_tenant_scope(tenant_id: str | None = None) -> Iterator[None]:
-    """Attribute the lines of one unit of off-request work to a practice.
+def log_tenant_scope() -> Iterator[None]:
+    """Keep a practice bound inside one unit of off-request work from leaking out.
 
-    Background work (a queued job delivered in-process, a scheduled job's
-    per-practice pass) has no request to reset the tenant when it ends. This
-    binds ``tenant_id`` when given, lets the work bind its own with
-    ``bind_log_tenant_id`` once it knows it, and puts back whatever was bound
-    before on exit, so one practice's id never rides into the next one's
+    Background work (a scheduled job's per-practice pass) has no request to
+    reset the tenant when it ends. The work binds its practice with
+    ``bind_log_tenant_id`` once it knows it, and this puts back whatever was
+    bound before on exit, so one practice's id never rides into the next one's
     lines. Usable as a decorator.
     """
-    token = tenant_id_var.set(tenant_id if tenant_id is not None else tenant_id_var.get())
+    token = tenant_id_var.set(tenant_id_var.get())
     try:
         yield
     finally:
