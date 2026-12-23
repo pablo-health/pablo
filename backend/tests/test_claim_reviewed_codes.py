@@ -8,6 +8,7 @@ harness, with the visit's note in the notes repository.
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime
 from typing import Any
 
@@ -156,3 +157,53 @@ def test_a_correction_keeps_billing_the_reviewed_codes(rig: dict[str, Any]) -> N
 
     assert resp.status_code == 201, resp.text
     assert _lines(resp.json()) == [("99214", _VISIT_FEE), ("90836", _ADD_ON_FEE)]
+
+
+def _correct_after_minutes_change(rig: dict[str, Any], minutes: int) -> list[tuple[str, int]]:
+    """Build at 40 minutes, submit, confirm ``minutes`` instead, then correct."""
+    _visit_note(rig, inputs=_MODERATE, minutes=40)
+    built = _build(rig)
+    assert _lines(built) == [("99214", _VISIT_FEE), ("90836", _ADD_ON_FEE)]
+    rig["claims"].update(rig["claims"].get(built["id"]).model_copy(update={"state": "submitted"}))
+    note = rig["notes"].get_by_session_id(_SESSION_ID, _USER_ID)
+    window = {"confirmed": {"minutes": minutes}}
+    rig["notes"].update(dataclasses.replace(note, psychotherapy_window=window), _USER_ID)
+
+    resp = rig["client"].post(f"/api/claims/{built['id']}/correct")
+
+    assert resp.status_code == 201, resp.text
+    return _lines(resp.json())
+
+
+def test_a_correction_drops_the_add_on_the_review_no_longer_gives(rig: dict[str, Any]) -> None:
+    assert _correct_after_minutes_change(rig, 12) == [("99214", _VISIT_FEE)]
+
+
+def test_a_correction_bills_the_add_on_the_review_now_gives(rig: dict[str, Any]) -> None:
+    rig["appointment_types"].create(
+        AppointmentType(
+            id="15151515-1515-4151-8151-151515151515",
+            user_id=_USER_ID,
+            name="Brief therapy with a medical visit",
+            cpt="90833",
+            default_fee_cents=6000,
+        )
+    )
+
+    assert _correct_after_minutes_change(rig, 30) == [("99214", _VISIT_FEE), ("90833", 6000)]
+
+
+def test_an_unpriced_type_billed_as_the_add_on_is_skipped_for_a_priced_one(
+    rig: dict[str, Any],
+) -> None:
+    rig["appointment_types"].create(
+        AppointmentType(
+            id="16161616-1616-4161-8161-161616161616",
+            user_id=_USER_ID,
+            name="Therapy with a medical visit, unpriced",
+            cpt="90836",
+        )
+    )
+    _visit_note(rig, inputs=_MODERATE, minutes=40)
+
+    assert _lines(_build(rig)) == [("99214", _VISIT_FEE), ("90836", _ADD_ON_FEE)]
