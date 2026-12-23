@@ -189,6 +189,7 @@ NOT_A_MODULE_PREFIXES: tuple[str, ...] = (
     "/api/patient/auth",
     "/api/patient/capabilities",
     "/api/patient/profile",
+    "/api/patient/email-consent",
     "/api/patient/chat",
     "/api/patient/documents",
     "/api/patient/good-faith-estimates",

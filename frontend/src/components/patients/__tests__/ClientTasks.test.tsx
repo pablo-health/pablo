@@ -10,6 +10,9 @@ import { fireEvent, render, screen } from "@testing-library/react"
 import { ClientTasks } from "../ClientTasks"
 import type { Task } from "@/types/tasks"
 
+const { readOnlyMode } = vi.hoisted(() => ({ readOnlyMode: { readOnly: false } }))
+vi.mock("@/lib/access/readOnlyMode", () => ({ useReadOnlyMode: () => readOnlyMode }))
+
 const useTasks = vi.hoisted(() => vi.fn())
 
 vi.mock("@/hooks/useTasks", () => ({
@@ -42,6 +45,7 @@ const RELEASE: Task = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  readOnlyMode.readOnly = false
   useTasks.mockReturnValue({ data: [RELEASE] })
 })
 
@@ -60,5 +64,13 @@ describe("ClientTasks", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Add a task" }))
     expect(screen.getByTestId("task-client")).toHaveTextContent("Omar Haddad")
+  })
+
+  it("in read-only mode, lists the tasks with no add, edit or mark-done", () => {
+    readOnlyMode.readOnly = true
+    render(<ClientTasks patientId="p-omar" patientName="Omar Haddad" />)
+
+    expect(screen.getByText("Send the release form")).toBeInTheDocument()
+    expect(screen.queryByRole("button")).not.toBeInTheDocument()
   })
 })

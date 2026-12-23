@@ -48,6 +48,7 @@ a log line.
 from __future__ import annotations
 
 from collections.abc import Callable  # at run time: FastAPI evaluates the lookup's signature
+from dataclasses import asdict
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Annotated
 
@@ -70,13 +71,11 @@ from ..claims.assembly import (
 from ..claims.deadlines import deadlines_for
 from ..claims.events import resolve_compliance_reminder
 from ..claims.hold_receiver import hand_over
-from ..claims.holds import (
-    PATIENT_RESPONSIBILITY_KIND,
-    settle,
-    withheld_cents,
-)
+from ..claims.holds import PATIENT_RESPONSIBILITY_KIND, settle, withheld_cents
+from ..claims.receipts import sent_on
+from ..claims.reviewed_codes import reviewed_codes_reader
 from ..claims.scrub import new_patient_seen_before, rendering_in_network, scrub
-from ..claims.tracker import hops, next_action_for
+from ..claims.tracker import hops, named_receipts, next_action_for
 from ..claims.transitions import ClaimNotValidError, advance
 from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
@@ -102,12 +101,14 @@ from ..models.claims_holds import (
     ResolveHoldRequest,
 )
 from ..people_term_lookup import practice_row_for
+from ..permissions import practice_roles
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
     get_claim_receipt_repository,
     get_claim_repository,
     get_clinician_profile_repository,
+    get_notes_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
@@ -142,6 +143,7 @@ if TYPE_CHECKING:
     from ..repositories.claims import ClaimRepository
     from ..repositories.clinician_profile import ClinicianProfileRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
+    from ..repositories.note import NotesRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..repositories.remittance_hold import RemittanceHoldRepository
@@ -178,6 +180,7 @@ ClinicianProfilesRepo = Annotated[
     "ClinicianProfileRepository", Depends(get_clinician_profile_repository)
 ]
 UsersRepo = Annotated["UserRepository", Depends(get_user_repository)]
+NotesRepo = Annotated["NotesRepository", Depends(get_notes_repository)]
 HoldsRepo = Annotated["RemittanceHoldRepository", Depends(get_remittance_hold_repository)]
 ChargesRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_repository)]
 #: The remittance would bill the client's share on top of the full rate they paid.
@@ -198,6 +201,7 @@ def get_claim_sources(
     clinician_profiles: ClinicianProfilesRepo,
     users: UsersRepo,
     billing_profile: BillingProfile,
+    notes: NotesRepo,
 ) -> ClaimSources:
     """Everything the assembly reads, bound to this request's tenant."""
     return ClaimSources(
@@ -209,8 +213,10 @@ def get_claim_sources(
         clinician_profiles=clinician_profiles,
         users=users,
         billing_profile=lambda: billing_profile,
+        is_staff=practice_roles.is_staff_here,
         timezone=_practice_timezone(users, user.id),
         claim_source=claim_source,
+        reviewed_codes=reviewed_codes_reader(appointments, notes, user.id),
     )
 
 
@@ -273,13 +279,7 @@ def _deadlines(claim: Claim, payer: Payer | None, today: date) -> ClaimDeadlines
         return ClaimDeadlinesResponse()
     remittance_received_at = claim.adjudicated_at if claim.state in ("denied", "partial") else None
     found = deadlines_for(claim, payer, remittance_received_at, today=today)
-    return ClaimDeadlinesResponse(
-        filing=found.filing,
-        correction=found.correction,
-        appeal=found.appeal,
-        applicable=found.applicable,
-        days_left=found.days_left,
-    )
+    return ClaimDeadlinesResponse(**asdict(found))
 
 
 def _to_tracker_item(
@@ -357,6 +357,7 @@ def _to_detail(
     receipts: ClaimReceiptRepository,
     enrollment: str | None,
     last_seen: Callable[[str, date], date | None],
+    users: UserRepository,
 ) -> ClaimDetailResponse:
     """The claim as the detail view sees it, receipts and all.
 
@@ -377,7 +378,7 @@ def _to_detail(
         ),
         hops=hops(claim, collected),
         deadlines=_deadlines(claim, payer, today),
-        receipts=collected,
+        receipts=named_receipts(collected, users),
         next_action=next_action_for(claim),
     )
 
@@ -736,6 +737,7 @@ def get_claim(
     patients: PatientsRepo,
     payers: PayersRepo,
     receipts: ReceiptsRepo,
+    users: UsersRepo,
     claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
@@ -750,7 +752,7 @@ def get_claim(
         changes=_audit_changes(claim),
     )
     payer = payers.get(claim.payer_id)
-    return _to_detail(claim, patient, payer, receipts, enrollment(claim), last_seen)
+    return _to_detail(claim, patient, payer, receipts, enrollment(claim), last_seen, users)
 
 
 @router.post("/{claim_id}/validate", response_model=ValidateClaimResponse)
@@ -759,6 +761,7 @@ def validate_claim(
     request: Request,
     user: CurrentUser,
     claims: ClaimsRepo,
+    receipts: ReceiptsRepo,
     patients: PatientsRepo,
     charges: ChargesRepo,
     enrollment: Enrollment,
@@ -794,6 +797,7 @@ def validate_claim(
         ]
     )
     saved = claims.update(validated)
+    receipts.add(sent_on(claim, saved, user.id, warnings, saved.updated_at))
     audit.log(
         AuditAction.CLAIM_VALIDATED,
         user,

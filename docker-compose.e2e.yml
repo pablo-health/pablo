@@ -178,6 +178,7 @@ services:
       - GOOGLE_DRIVE_BASE_URL=http://localhost:${E2E_GOOGLE_DRIVE_PORT:-8091}
       - GOOGLE_DRIVE_CLIENT_ID=e2e-google-drive-client-id
       - GOOGLE_DRIVE_CLIENT_SECRET=e2e-google-drive-client-secret
+      - GOOGLE_DRIVE_ENCRYPTION_KEY=e2edriveplaceholderkeyplaceholderkeyplacehA=
       # Where the OAuth round trip keeps its PKCE verifier (see the redis
       # service). Without a store the connect is refused, not weakened.
       # Redis also backs everything else USE_REDIS covers: the idle-session

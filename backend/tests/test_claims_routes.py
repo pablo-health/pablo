@@ -5,8 +5,8 @@
 What these pin down:
 
 * a session with visit codes, an active coverage and a billing profile
-  builds a draft claim whose lines match the appointment and the resolved
-  rate;
+  builds a draft claim whose lines match the appointment and bill the
+  appointment type's fee, whatever the client's own rate;
 * ``/validate`` on a claim with a blocking finding is 422 with the findings
   and the claim stays a draft; without one the claim becomes ``validated``
   and the warnings come back;
@@ -41,6 +41,7 @@ from app.repositories import (
     get_claim_receipt_repository,
     get_claim_repository,
     get_clinician_profile_repository,
+    get_notes_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
@@ -55,6 +56,7 @@ from app.repositories.clinician_profile import (
     InMemoryClinicianProfileRepository,
 )
 from app.repositories.coverage import InMemoryPatientCoverageRepository, InMemoryPayerRepository
+from app.repositories.note import InMemoryNotesRepository
 from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.user import InMemoryUserRepository
 from app.routes import claim_access, patient_payments
@@ -191,6 +193,8 @@ def harness() -> dict[str, Any]:
     )
     claims = InMemoryClaimRepository()
     receipts = InMemoryClaimReceiptRepository()
+    notes = InMemoryNotesRepository()
+    notes.grant_access(_PATIENT_ID, _USER_ID)
     audit_repo = InMemoryAuditRepository()
     billing_profile = dict(_BILLING_PROFILE)
     enrollment: dict[str, str | None] = {"status": None}
@@ -210,6 +214,7 @@ def harness() -> dict[str, Any]:
     app.dependency_overrides[get_user_repository] = InMemoryUserRepository
     app.dependency_overrides[get_claim_repository] = lambda: claims
     app.dependency_overrides[get_claim_receipt_repository] = lambda: receipts
+    app.dependency_overrides[get_notes_repository] = lambda: notes
     app.dependency_overrides[get_patient_payment_repository] = lambda: payments
     app.dependency_overrides[claims_routes.get_billing_profile_loader] = lambda: billing_profile
     app.dependency_overrides[claims_routes.get_enrollment_lookup] = lambda: (
@@ -226,9 +231,12 @@ def harness() -> dict[str, Any]:
         "app": app,
         "client": client,
         "appointments": appointments,
+        "appointment_types": appointment_types,
+        "notes": notes,
         "patients": patients,
         "coverage": coverage,
         "claims": claims,
+        "receipts": receipts,
         "audit": audit_repo,
         "billing_profile": billing_profile,
         "enrollment": enrollment,
@@ -608,6 +616,52 @@ class TestTracker:
         _assert_nothing_off_the_card(_audit_rows(harness))
 
 
+def _client_rate(harness: dict[str, Any], rate_cents: int) -> None:
+    """The client's own (self-pay) rate, as a sliding scale sets it on the chart."""
+    patient = harness["patients"].get(_PATIENT_ID, _USER_ID)
+    patient.rate_cents = rate_cents
+    harness["patients"].update(patient)
+
+
+class TestChargeIsTheTypeFee:
+    """Every payer is billed the appointment type's fee; the client's rate is self-pay only."""
+
+    def test_a_sliding_scale_client_is_billed_the_type_fee(self, harness: dict[str, Any]) -> None:
+        _client_rate(harness, 6000)
+        built = _build(harness)
+        assert [line["charge_cents"] for line in built["lines"]] == [15000]
+        assert built["total_charge_cents"] == 15000
+
+    def test_a_correction_bills_the_type_fee(self, harness: dict[str, Any]) -> None:
+        parent = _validated(harness)
+        _client_rate(harness, 6000)
+        resp = harness["client"].post(f"/api/claims/{parent['id']}/correct")
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["frequency_code"] == "7"
+        assert resp.json()["total_charge_cents"] == 15000
+
+    def test_a_biller_with_no_grant_bills_the_type_fee(self, harness: dict[str, Any]) -> None:
+        _client_rate(harness, 6000)
+        _as_owner_with_no_grant(harness, may_bill=True)
+        assert _build(harness)["total_charge_cents"] == 15000
+
+    def test_no_type_fee_and_a_client_rate_is_blocked_as_a_zero_charge(
+        self, harness: dict[str, Any]
+    ) -> None:
+        _client_rate(harness, 6000)
+        appointment = harness["appointments"].get(_APPOINTMENT_ID, _USER_ID)
+        harness["appointments"].update(dataclasses.replace(appointment, appointment_type_id=None))
+        built = _build(harness)
+        assert built["total_charge_cents"] == 0
+
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+
+        assert resp.status_code == 422, resp.text
+        findings = resp.json()["error"]["details"]["findings"]
+        assert "charge_zero" in [f["code"] for f in findings]
+        assert harness["claims"].get(built["id"]).state == "draft"
+
+
 # ---------------------------------------------------------------------------
 # Validating
 # ---------------------------------------------------------------------------
@@ -677,6 +731,17 @@ class TestValidate:
         assert all(f["severity"] == "blocking" for f in findings)
         assert harness["claims"].get(built["id"]).state == "draft"
         assert [row.action for row in _audit_rows(harness)] == ["claim_created"]
+
+    def test_a_refused_validate_records_no_sent_receipt(self, harness: dict[str, Any]) -> None:
+        appointment = harness["appointments"].get(_APPOINTMENT_ID, _USER_ID)
+        appointment.place_of_service = "11"
+        harness["appointments"].update(appointment)
+        built = _build(harness)
+
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+
+        assert resp.status_code == 422, resp.text
+        assert harness["receipts"].list_for_claim(built["id"]) == []
 
     def test_a_draft_whose_visit_was_paid_since_is_409_and_stays_a_draft(
         self, harness: dict[str, Any]
@@ -919,3 +984,79 @@ class TestBillerWithNoGrant:
         assert harness["client"].get(f"/api/claims/{built['id']}").status_code == 404
         assert harness["client"].post(f"/api/claims/{built['id']}/void").status_code == 404
         assert harness["client"].get("/api/claims").json()["data"] == []
+
+
+# ---------------------------------------------------------------------------
+# Who sent the claim on, and over which warnings
+# ---------------------------------------------------------------------------
+
+
+def _sent_receipt(harness: dict[str, Any], claim_id: str) -> Any:
+    (receipt,) = harness["receipts"].list_for_claim(claim_id)
+    assert receipt.kind == "validated"
+    return receipt
+
+
+class TestSentOnReceipt:
+    def test_a_clean_claim_records_who_sent_it_and_no_warnings(
+        self, harness: dict[str, Any]
+    ) -> None:
+        built = _build(harness)
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 200, resp.text
+
+        receipt = _sent_receipt(harness, built["id"])
+        assert (receipt.from_state, receipt.to_state) == ("draft", "validated")
+        assert receipt.detail == {"user_id": _USER_ID}
+
+    def test_standing_warnings_are_recorded_by_code_and_field(
+        self, harness: dict[str, Any]
+    ) -> None:
+        appointment = harness["appointments"].get(_APPOINTMENT_ID, _USER_ID)
+        appointment.modifiers = []
+        harness["appointments"].update(appointment)
+        _bill_as_new_patient(harness)
+        built = _build(harness)
+        harness["last_seen"]["date"] = date(2025, 2, 3)
+        harness["enrollment"]["status"] = "credentialed"
+
+        resp = harness["client"].post(f"/api/claims/{built['id']}/validate")
+        assert resp.status_code == 200, resp.text
+
+        receipt = _sent_receipt(harness, built["id"])
+        assert receipt.detail == {
+            "user_id": _USER_ID,
+            "warnings": [
+                {"code": "telehealth_modifier_missing", "field": "lines[0].modifiers"},
+                {"code": "rendering_not_in_network", "field": "rendering_provider"},
+                {"code": "new_patient_seen_before", "field": "lines[0].cpt"},
+            ],
+        }
+        # The messages name the clinician and the earlier visit's date; neither is kept.
+        stored = json.dumps(receipt.detail)
+        for finding in resp.json()["findings"]:
+            assert finding["message"] not in stored
+        assert "02/03/2025" not in stored
+
+    def test_the_detail_names_the_person_who_sent_it(self, harness: dict[str, Any]) -> None:
+        users = InMemoryUserRepository()
+        users.update(_user())
+        harness["app"].dependency_overrides[get_user_repository] = lambda: users
+        claim = _validated(harness)
+
+        body = harness["client"].get(f"/api/claims/{claim['id']}").json()
+
+        (receipt,) = body["receipts"]
+        assert receipt["kind"] == "validated"
+        assert receipt["user_name"] == "Jane Smith"
+        assert [hop["kind"] for hop in body["hops"] if hop["reached"]] == ["built"]
+
+    def test_a_sender_no_longer_on_file_leaves_the_name_empty(
+        self, harness: dict[str, Any]
+    ) -> None:
+        claim = _validated(harness)
+
+        (receipt,) = harness["client"].get(f"/api/claims/{claim['id']}").json()["receipts"]
+
+        assert receipt["user_name"] is None
+        assert receipt["detail"]["user_id"] == _USER_ID

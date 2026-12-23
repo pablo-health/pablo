@@ -244,6 +244,18 @@ class TestOnePlaceAtATime:
             _post(client, {"day_of_week": 0, "start": "10:00", "end": "11:00"}).status_code == 201
         )
 
+    def test_a_legacy_block_reads_as_the_first_active_office(
+        self,
+        client: TestClient,
+        rules: InMemoryAvailabilityRuleRepository,
+        practice_locations: InMemoryPracticeLocationRepository,
+    ) -> None:
+        _office(practice_locations, "Old", archived=True)
+        new = _office(practice_locations, "New")
+        rules.create(_stored(MONDAY_9_TO_5))
+        same_office = {"day_of_week": 0, "start": "10:00", "end": "11:00", "location_id": new}
+        assert _post(client, same_office).status_code == 201
+
     def test_another_clinicians_blocks_are_never_considered(
         self, client: TestClient, rules: InMemoryAvailabilityRuleRepository
     ) -> None:

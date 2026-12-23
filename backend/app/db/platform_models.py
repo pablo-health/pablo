@@ -286,23 +286,21 @@ class PracticeMemberRow(PlatformBase):
 
 
 class PracticeInviteRow(PlatformBase):
-    """An invitation for a clinician to join a practice, until it is redeemed.
+    """An invitation to join a practice as a clinician or staff, until it is redeemed.
 
-    Created by the practice's owner or an admin
-    (``app.services.practice_invites``). The link carries a random token; only
-    its sha256 is stored here, so a copy of this table opens nothing. The
-    account that redeems the link joins the practice, whatever address it signs
-    in with: ``email`` is where the link was sent, as the inviter typed it.
+    Created by the owner or an admin (``app.services.practice_invites``). Only the
+    sha256 of the link's token is stored, so a copy of this table opens nothing. The
+    account that redeems the link joins, whatever address it signs in with; ``email``
+    is where the link was sent. Open until redeemed, revoked or past ``expires_at``,
+    and never reopened. Redeem applies ``kind`` and ``roles``.
 
-    An invitation is open until it is redeemed, revoked or past
-    ``expires_at``, whichever comes first, and is never reopened.
-
-    No PHI: ids, times, a hash, and a clinician's work address.
+    No PHI: ids, times, a hash, a member's work address, a kind and role keys.
     """
 
     __tablename__ = "practice_invites"
     __table_args__ = (  # type: ignore[assignment]  # PlatformBase types this dict-only; the tuple form is valid SQLAlchemy
         Index("ix_practice_invites_practice_id", "practice_id"),
+        CheckConstraint("kind IN ('clinician', 'staff')", name="ck_practice_invites_kind"),
         {"schema": PLATFORM_SCHEMA},
     )
 
@@ -326,6 +324,8 @@ class PracticeInviteRow(PlatformBase):
         ForeignKey(f"{PLATFORM_SCHEMA}.users.id", ondelete="SET NULL"),
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="clinician")
+    roles: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
 
 
 class ClaimRouteRow(PlatformBase):
@@ -1257,10 +1257,9 @@ class PlatformAuditLogRow(PlatformBase):
 class Icd10CodeRow(PlatformBase):
     """Public-domain ICD-10-CM code catalog (US gov work, NCHS/CMS).
 
-    Reference data shared across all practices: the diagnostic engine offers
-    and validates determined codes against this catalog. Seeded from
-    ``app.diagnostics.baseline`` (a curated subset for the bundled diagnoses);
-    a managed deployment may seed the full catalog. See PABLO-6xj.
+    Reference data shared across all practices: every code in the fiscal
+    year's release, seeded at bootstrap from the snapshot
+    :mod:`app.diagnostics.catalog` bundles.
     """
 
     __tablename__ = "icd10_codes"

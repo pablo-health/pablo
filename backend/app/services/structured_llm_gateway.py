@@ -47,6 +47,12 @@ from .claude_models import (
     tool_description,
     with_tool_instruction,
 )
+from .llm_prefix_cache import (
+    PRIME_MAX_OUTPUT_TOKENS,
+    PRIME_TIMEOUT_SECONDS,
+    active_prefix,
+    gemini_request,
+)
 from .llm_provider import LLMProvider, strip_provider_prefix
 from .llm_telemetry import LLMSpanRequest, llm_span, usage_detail_tokens, usage_tokens
 from .model_standin import model_standin_base_url
@@ -142,6 +148,20 @@ def _gemini_thinking_config(types: Any, model: str, budget: int | None) -> Any:
     else:
         level = types.ThinkingLevel.HIGH
     return types.ThinkingConfig(thinking_level=level)
+
+
+def _gemini_prime_config(types: Any, model: str) -> Any:
+    """A prefix prime's request (:mod:`.llm_prefix_cache`): a few tokens, the
+    least thinking, bound short on the client only (as a bounded attempt is)."""
+    return types.GenerateContentConfig(
+        max_output_tokens=PRIME_MAX_OUTPUT_TOKENS,
+        thinking_config=_gemini_thinking_config(types, model, 0),
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        http_options=types.HttpOptions(
+            timeout=seconds_to_genai_timeout_ms(PRIME_TIMEOUT_SECONDS),
+            headers={"X-Server-Timeout": str(int(_STRUCTURED_LLM_TIMEOUT_SECONDS))},
+        ),
+    )
 
 
 class StructuredOutputTruncatedError(ValueError):
@@ -338,7 +358,18 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
         normalized_model = strip_provider_prefix(model)
         schema = _to_gemini_schema(types, response_schema)
         thinking_config = _gemini_thinking_config(types, normalized_model, thinking_budget)
-        config = types.GenerateContentConfig(
+        # A prompt opening with the job's shared prefix is sent so the calls of
+        # the job open alike, after one prime of it (:mod:`.llm_prefix_cache`).
+        prefix = active_prefix(user_prompt)
+        if prefix is not None:
+            prime_config = _gemini_prime_config(types, normalized_model)
+            prefix.prime_gemini(
+                normalized_model,
+                lambda contents: client.models.generate_content(
+                    model=normalized_model, contents=contents, config=prime_config
+                ),
+            )
+        base_config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             response_mime_type="application/json",
             response_schema=schema,
@@ -357,10 +388,12 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
         bound = _attempt_bound(timeout_seconds, policy)
         started = time.monotonic()
 
+        config, contents = gemini_request(prefix, base_config, system_prompt, user_prompt)
+
         def attempt() -> Any:
             if bound is None:
                 return client.models.generate_content(
-                    model=normalized_model, contents=user_prompt, config=config
+                    model=normalized_model, contents=contents, config=config
                 )
             # A per-attempt bound is enforced here, client-side, only. The SDK
             # would otherwise also send it as the server's own deadline
@@ -379,7 +412,7 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
                 }
             )
             return client.models.generate_content(
-                model=normalized_model, contents=user_prompt, config=bounded
+                model=normalized_model, contents=contents, config=bounded
             )
 
         with llm_span(LLMSpanRequest(operation="structured", model=normalized_model)) as span:
@@ -399,42 +432,9 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
                 thoughts_tokens=thoughts_tokens,
             )
 
-        # Classify the finish reason *before* parsing: a length-truncated
-        # response yields partial JSON, so we must distinguish "model hit the
-        # token cap" from "model emitted malformed JSON" — otherwise the
-        # JSONDecodeError below masks the real, retryable cause.
-        finish_reason = "stop"
-        candidates = getattr(response, "candidates", None) or []
-        if candidates:
-            raw_reason = getattr(candidates[0], "finish_reason", None)
-            if raw_reason is not None:
-                reason_str = str(raw_reason).upper().rsplit(".", 1)[-1]
-                if reason_str in {"SAFETY", "PROHIBITED_CONTENT", "RECITATION"}:
-                    finish_reason = "safety"
-                elif reason_str == "MAX_TOKENS":
-                    finish_reason = "length"
+        from .gemini_completion import gemini_completion
 
-        raw_text = getattr(response, "text", "") or ""
-
-        if finish_reason == "length":
-            raise StructuredOutputTruncatedError(
-                f"LLM output truncated at max_output_tokens={max_output_tokens} "
-                f"(model={normalized_model}, {len(raw_text)} chars returned). "
-                "Retry with a larger output budget."
-            )
-
-        try:
-            data = json.loads(raw_text)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"LLM returned invalid JSON: {exc}") from exc
-        if not isinstance(data, dict):
-            raise ValueError(f"LLM returned non-object JSON ({type(data).__name__})")
-
-        return StructuredCompletion(
-            data=data,
-            output_tokens=output_tokens,
-            finish_reason=finish_reason,
-        )
+        return gemini_completion(response, max_output_tokens, normalized_model, output_tokens)
 
 
 class AnthropicStructuredLLMGateway(StructuredLLMGateway):

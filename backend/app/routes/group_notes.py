@@ -13,7 +13,6 @@ Leaders only, once the session has ended. Rules: :mod:`app.groups.notes`.
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Request
 
@@ -36,9 +35,6 @@ from ..services.note_service import NoteService  # noqa: TC001 — fastapi resol
 from ..utcnow import utc_now
 from .groups import audit_access, get_group_service
 from .notes import get_note_service
-
-if TYPE_CHECKING:
-    from ..models import Note
 
 router = APIRouter(
     prefix="/api/groups", tags=["groups"], dependencies=[Depends(require_active_subscription)]
@@ -80,20 +76,6 @@ def _view(result: GroupNotes) -> GroupNotesView:
             )
             for m in result.members
         ],
-    )
-
-
-def _audit_note(
-    audit: AuditService, service: GroupNotesService, request: Request, note: Note, changes: dict
-) -> None:
-    audit.log_note_action(
-        action=AuditAction.GROUP_NOTE_SAVED,
-        user=service.user,
-        request=request,
-        note_id=note.id,
-        patient_id=note.patient_id,
-        session_id=note.session_id,
-        changes=changes,
     )
 
 
@@ -159,8 +141,14 @@ def save_member_note(
     note, result = service.save_member(
         str(group_id), str(session_id), str(patient_id), lines, as_written=body.as_written
     )
-    _audit_note(
-        audit, service, http_request, note, {"group_session_id": str(session_id), "lines": "saved"}
+    audit.log_note_action(
+        action=AuditAction.GROUP_NOTE_SAVED,
+        user=service.user,
+        request=http_request,
+        note_id=note.id,
+        patient_id=note.patient_id,
+        session_id=note.session_id,
+        changes={"group_session_id": str(session_id), "lines": "saved"},
     )
     return _view(result)
 
@@ -182,12 +170,14 @@ def resolve_member_name(
         body.name,
         replace=body.resolution == "replace",
     )
-    _audit_note(
-        audit,
-        service,
-        http_request,
-        note,
-        {"group_session_id": str(session_id), "name_resolution": body.resolution},
+    audit.log_note_action(
+        action=AuditAction.GROUP_NOTE_SAVED,
+        user=service.user,
+        request=http_request,
+        note_id=note.id,
+        patient_id=note.patient_id,
+        session_id=note.session_id,
+        changes={"group_session_id": str(session_id), "name_resolution": body.resolution},
     )
     return _view(result)
 

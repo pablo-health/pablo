@@ -216,6 +216,26 @@ class StripeProcessor:
         # ``requires_action`` with nothing else.
         return ChargeAttempt(succeeded=False, detail=detail or intent_status)
 
+    def read_charge(self, credentials: PaymentCredentials, payment_id: str) -> LedgerUpdate | None:
+        # Expanded as the webhook endpoint expands it, so the fee comes back too.
+        intent = stripe_request(
+            "GET",
+            f"/v1/payment_intents/{payment_id}?expand[]=latest_charge.balance_transaction",
+            secret_key=credentials.secret_key,
+            account_id=credentials.account_id,
+        )
+        intent_status = intent.get("status")
+        # The one card state still in flight; its event (or the next sweep) settles it.
+        if intent_status == "processing":
+            return None
+        if intent_status == "succeeded":
+            fee_cents, net_cents = extract_balance_transaction("payment_intent.succeeded", intent)
+            return LedgerUpdate(payment_id, "succeeded", None, fee_cents, net_cents, None)
+        # Anything else never charged the card. The detail falls back to the
+        # intent's own status, as confirm_charge's does.
+        _, detail, _ = extract_charge_fields("payment_intent.payment_failed", intent)
+        return LedgerUpdate(payment_id, "failed", detail or intent_status, None, None, None)
+
     # --- Webhook events -----------------------------------------------------
 
     def verify_event(self, body: bytes, headers: Mapping[str, str], settings: Settings) -> bool:

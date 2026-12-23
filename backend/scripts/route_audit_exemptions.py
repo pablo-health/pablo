@@ -112,6 +112,7 @@ AUDIT_EXEMPT_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
 # Keyed by (method, mounted-path) — i.e. router prefix + decorator arg.
 AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
+        ("get", "/api/patient/email-consent"),  # the practice's own wording; the POST audits
         # internal_transcription.py — Cloud Tasks worker that hands audio already
         # audited at upload (SESSION_AUDIO_UPLOADED) to the transcription
         # provider, with the chart's medication and allergy names as its
@@ -137,6 +138,11 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/admin/practices/{practice_id}/hold"),  # a practice's active hold
         ("post", "/api/admin/practices/{practice_id}/hold"),  # holds a practice
         ("post", "/api/admin/practices/{practice_id}/hold/release"),  # releases it
+        ("post", "/api/practice/hold/verify"),  # the member's own details, checked
+        # diagnostics/router.py — the catalog of diagnostic definitions and their
+        # reference material; the same for every client, no client data.
+        ("get", "/api/diagnostic-definitions"),
+        ("get", "/api/diagnostic-definitions/{code}/prescribing-support"),
         # auth.py — auth tokens only
         ("post", "/api/auth/native/code"),  # mints a short-lived native auth code
         ("get", "/api/auth/session"),  # caller's own idle-session liveness, no PHI
@@ -370,6 +376,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/practice/domains"),  # practice hostnames; no patient data
         ("get", "/api/practice/domains/describe"),  # parses a typed hostname; reads nothing
         ("get", "/api/practice/admins"),  # clinicians and who is an admin; no patient data
+        ("get", "/api/practice/roles"),  # members, kinds and roles; no patient data
         # practice_invites.py — invitations for clinicians to join the
         # practice; create, revoke and redeem are audited.
         ("get", "/api/practice/invites"),  # pending clinician invitations; no patient data

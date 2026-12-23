@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection, Mapping, Sequence
 
     from .registry import NoteFieldDef, NoteTypeDefinition
 
@@ -98,6 +98,48 @@ names its model in ``AI_MODELS``, and the note model drafts it when unnamed."""
 
 def model_key(call: str) -> str:
     return f"{MODEL_KEY_PREFIX}.{call}"
+
+
+TRANSCRIPT_HEADING = "Transcript (each line numbered [Sn]):"
+
+SEGMENT_IDS_RULE = (
+    "The [Sn] numbers only identify lines: give one only where segment_ids asks for it, "
+    "and never write one in a field's text."
+)
+"""Said once after the transcript, in the bytes every section call shares: the
+calls send no system instruction there, so the rule cannot live in one."""
+
+
+def transcript_first(indexed_transcript: str) -> str:
+    """The visit's transcript as every section call's prompt opens with it.
+
+    The same bytes start each call's prompt and the call's own instructions
+    follow, so the calls of one draft share a prefix the provider can cache
+    once and bill at its cached rate after (:mod:`app.services.llm_prefix_cache`).
+    """
+    return f"{TRANSCRIPT_HEADING}\n{indexed_transcript}\n\n{SEGMENT_IDS_RULE}\n\n"
+
+
+def section_prompt(
+    instructions: str,
+    person: str,
+    fields: Sequence[SectionField],
+    indexed_transcript: str,
+    current_note: str | None,
+) -> str:
+    """A section call's prompt: the transcript, then the call's instructions and fields.
+
+    ``instructions`` places the chart's word for the person as ``{term}``. A
+    field whose quotations are given apart is marked so; a redraft's current
+    note follows the fields.
+    """
+    lines = [instructions.format(term=person), "", "Fields:"]
+    for f in fields:
+        shape = "; text and quotes" if f.quotes else ""
+        lines.append(f"- {f.path} ({f.field.label}{shape}): {f.field.ai_hint or f.field.label}")
+    if current_note:
+        lines.extend(["", current_note])
+    return transcript_first(indexed_transcript) + "\n".join(lines)
 
 
 @dataclass(frozen=True)

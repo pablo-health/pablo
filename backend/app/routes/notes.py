@@ -24,7 +24,6 @@ from ..api_errors import APIError, BadRequestError, ConflictError, NotFoundError
 from ..auth.service import (
     TenantContext,
     get_tenant_context,
-    require_baa_acceptance,
     require_cloud_tasks_invoker,
 )
 from ..chart_proposals.dependencies import get_chart_proposal_step
@@ -63,6 +62,7 @@ from ..notes.chart_fields import compose_from_chart, rendered_fields
 from ..notes.practice_types import validate_note_inputs
 from ..people_term_lookup import worker_people_term_lookup
 from ..permissions.clinician_roles import require_visit_coding
+from ..permissions.practice_roles import require_clinician
 from ..problems.dependencies import get_problem_service
 from ..repositories import (
     ChartHistoryRepository,
@@ -283,7 +283,7 @@ def get_worker_history_repository() -> ChartHistoryRepository:
 def get_note(
     note_id: str,
     http_request: Request,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -312,7 +312,7 @@ def update_note(
     note_id: str,
     http_request: Request,
     request: UpdateNoteEditsRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     patients: PatientRepository = Depends(get_patient_repository),
     proposal_step: ChartProposalStep = Depends(get_chart_proposal_step),
@@ -363,7 +363,7 @@ def finalize_note(
     note_id: str,
     http_request: Request,
     request: FinalizeNoteRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -409,7 +409,7 @@ def finalize_note(
 def get_note_signing(
     note_id: str,
     http_request: Request,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -441,7 +441,7 @@ def sign_note(
     note_id: str,
     http_request: Request,
     request: SignNoteRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -484,7 +484,7 @@ def unlock_note(
     note_id: str,
     http_request: Request,
     request: UnlockNoteRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -518,7 +518,7 @@ def add_note_addendum(
     note_id: str,
     http_request: Request,
     request: CreateNoteAddendumRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
@@ -567,7 +567,7 @@ def add_note_addendum(
 def list_patient_notes(
     patient_id: str,
     http_request: Request,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
@@ -617,7 +617,7 @@ def create_standalone_note(
     http_request: Request,
     http_response: Response,
     request: CreateStandaloneNoteRequest,
-    user: User = Depends(require_baa_acceptance),
+    user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     registry: NoteTypeRegistry = Depends(get_registry),

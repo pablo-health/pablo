@@ -29,7 +29,10 @@ def run() -> int:
     configure_job_logging()
     client = get_drive_client()
     if client is None:
-        logger.info("drive_copy_not_configured")
+        if get_settings().google_drive_client_id:
+            logger.warning("drive_copy_skipped reason=no_usable_encryption_key")
+        else:
+            logger.info("drive_copy_not_configured")
         return 0
     sender = email_sender_from_settings(get_settings())
     counts = {"copied": 0, "skipped": 0, "failed": 0}

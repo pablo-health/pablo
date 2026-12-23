@@ -31,6 +31,8 @@ test.describe.configure({ retries: 0 })
 const SENTENCE = "9 to 5 Monday to Thursday"
 const WORKING_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday"]
 const DAYS_OFF = ["Friday", "Saturday", "Sunday"]
+// Settings lists the week from Monday, as day_of_week counts it.
+const SETTINGS_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 /** Back to a practice that has never been asked: no rules, setup not done. */
 async function startFresh(api: ApiClient): Promise<void> {
@@ -185,19 +187,12 @@ test("hours described on a Friday evening show up as working time in the week an
     }
 
     await page.goto("/dashboard/settings/availability")
+    const dayLine = (day: string) => page.getByTestId(`day-line-${SETTINGS_DAYS.indexOf(day)}`)
     for (const day of WORKING_DAYS) {
-      await expect(page.getByRole("switch", { name: `${day} on` })).toHaveAttribute(
-        "aria-checked",
-        "true",
-      )
-      await expect(page.getByRole("combobox", { name: `${day} start` })).toHaveText("9:00 AM")
-      await expect(page.getByRole("combobox", { name: `${day} end` })).toHaveText("5:00 PM")
+      await expect(dayLine(day)).toContainText(`${day}: 9:00 AM – 5:00 PM`)
     }
     for (const day of DAYS_OFF) {
-      await expect(page.getByRole("switch", { name: `${day} on` })).toHaveAttribute(
-        "aria-checked",
-        "false",
-      )
+      await expect(dayLine(day)).toContainText(`${day}: off`)
     }
   } finally {
     await context.close()

@@ -5,6 +5,9 @@ import { fireEvent, render, screen } from "@testing-library/react"
 import { DocumentsDialog } from "../DocumentsDialog"
 import type { ComplianceDocument, ComplianceItem } from "@/types/compliance"
 
+const { readOnlyMode } = vi.hoisted(() => ({ readOnlyMode: { readOnly: false } }))
+vi.mock("@/lib/access/readOnlyMode", () => ({ useReadOnlyMode: () => readOnlyMode }))
+
 const uploadMutate = vi.hoisted(() => vi.fn())
 const deleteMutate = vi.hoisted(() => vi.fn())
 const documentsState = vi.hoisted(() => ({
@@ -71,6 +74,7 @@ beforeEach(() => {
   deleteMutate.mockReset()
   documentsState.data = []
   documentsState.isLoading = false
+  readOnlyMode.readOnly = false
 })
 
 describe("DocumentsDialog", () => {
@@ -114,5 +118,15 @@ describe("DocumentsDialog", () => {
     renderDialog()
     fireEvent.click(screen.getByLabelText("Remove maps-confirmation.pdf"))
     expect(deleteMutate).toHaveBeenCalledWith("doc-1")
+  })
+
+  it("in read-only mode, keeps download and hides upload and remove", () => {
+    readOnlyMode.readOnly = true
+    documentsState.data = [makeDoc()]
+    renderDialog()
+    expect(screen.getByLabelText("Download maps-confirmation.pdf")).toBeInTheDocument()
+    expect(screen.queryByLabelText("Remove maps-confirmation.pdf")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Choose a document to upload")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /upload document/i })).not.toBeInTheDocument()
   })
 })

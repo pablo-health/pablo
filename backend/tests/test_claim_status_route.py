@@ -97,7 +97,7 @@ def test_the_tracker_and_the_detail_say_what_to_do_next(tracker: dict[str, Any])
     assert rows[queued["id"]]["last_receipt_at"] is None
     detail = tracker["client"].get(f"/api/claims/{queued['id']}").json()
     assert detail["next_action"] == "queued_to_send"
-    assert detail["receipts"] == []
+    assert [r["kind"] for r in detail["receipts"]] == ["validated"]
     assert detail["submission_findings"] == []
 
 
@@ -114,7 +114,7 @@ def test_the_detail_carries_the_receipts_and_the_findings_behind_a_rejection(
     assert body["state"] == "rejected"
     assert body["next_action"] == "correct_and_resubmit"
     assert [f["code"] for f in body["submission_findings"]] == ["A7:21", "A7:164"]
-    [receipt] = body["receipts"]
+    [receipt] = [r for r in body["receipts"] if r["kind"] != "validated"]
     assert receipt["kind"] == "rejected"
     assert receipt["from_state"] == "submitted"
     assert receipt["vendor_transaction_id"] == "t"
@@ -156,7 +156,7 @@ def test_a_status_check_asks_the_clearinghouse_and_returns_the_claim(
     assert body["payer_claim_number"] == "PYR2026090600001"
     assert body["next_action"] == "await_remittance"
     assert body["patient_name"] == "John Anon"
-    assert [r["kind"] for r in body["receipts"]] == ["payer_accepted"]
+    assert {r["kind"] for r in body["receipts"]} == {"validated", "payer_accepted"}
     [row] = [r for r in _audit_rows(tracker) if r.action == "claim_status_checked"]
     assert row.changes["state"] == "payer_accepted"
     assert "member_id" not in str(row.changes)
@@ -170,7 +170,7 @@ def test_a_status_check_with_nothing_new_records_the_look(tracker: dict[str, Any
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["state"] == "submitted"
-    assert [r["kind"] for r in body["receipts"]] == ["status_checked"]
+    assert {r["kind"] for r in body["receipts"]} == {"validated", "status_checked"}
     assert body["status_checked_at"] is not None
 
 

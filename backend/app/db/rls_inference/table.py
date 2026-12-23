@@ -512,18 +512,21 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
         description = "RLS (chat_message_access via parent conversation) enabled on %s"
     elif table_name == "group_sessions":
         # No patient_id, and the shared summary is clinical text: readable by the
-        # group's leaders and the practice's admins. The owner is not stored as an
-        # admin, so it is found through this table's schema, as the audit owner
-        # read does. ``qualified`` and ``schema_name`` are validated identifiers.
+        # group's leaders and the practice's admins, except an admin who is staff
+        # (staff see no clinical text). The owner is not stored as an admin, so it
+        # is found through this table's schema, as the audit owner read does.
+        # ``qualified`` and ``schema_name`` are validated identifiers.
         armed = "current_setting('app.current_user_id', true)"
         statements.append(f"DROP POLICY IF EXISTS rls_group_session_access ON {qualified}")
         statements.append(
             f"CREATE POLICY rls_group_session_access ON {qualified} USING ("  # noqa: S608
             f"EXISTS (SELECT 1 FROM {schema_name}.group_leaders gl "
             f"WHERE gl.group_id = {qualified}.group_id AND gl.user_id::text = {armed}) "
-            f"OR {practice_biller_sql(schema_name, table_name)})"
+            f"OR (({practice_biller_sql(schema_name, table_name)}) "
+            f"AND NOT EXISTS (SELECT 1 FROM {schema_name}.practice_staff ps "
+            f"WHERE ps.user_id::text = {armed})))"
         )
-        description = "RLS (group_session_access: leaders and practice admins) enabled on %s"
+        description = "RLS (group_session_access: leaders and clinician admins) enabled on %s"
     elif table_name in (MERGES, MOVES):
         statements.extend(ledger_policy_statements(schema_name, table_name))
         description = "RLS (client merge ledger: owner, admins, merging clinician) enabled on %s"

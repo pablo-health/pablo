@@ -5,10 +5,57 @@ value `deploy/vm/lib/env.sh` writes. Companion to the
 [Self-hosting HIPAA guide](../SELF_HOSTING_HIPAA_GUIDE.md).
 
 The backend reads its settings from `/etc/pablo/backend.env` (root, mode
-0600), rendered by `pablo-update` from `/etc/pablo/config.env` and Secret
-Manager. Edit `deploy/vm/lib/env.sh` in a fork, or the rendered file for a
-one-off test, and run `sudo pablo-update` to apply. Definitions:
+0600), rendered by `pablo-update` from `/etc/pablo/config.env`,
+`/etc/pablo/local.env` and Secret Manager. Every update renders it again, so
+an edit to the rendered file lasts only until the next one. Definitions:
 `backend/app/settings.py`.
+
+## Turning on optional features
+
+Optional settings are written to `backend.env` only when they have a value,
+so leaving one unset keeps the backend's default. They come from two places,
+and both survive updates and reboots:
+
+- **Plain settings**, kept on the VM with `pablo-config`:
+
+  ```bash
+  sudo pablo-config set EMAIL_BACKEND=smtp
+  sudo pablo-update
+  ```
+
+  `pablo-config` accepts `EMAIL_BACKEND`, `SMTP_HOST`, `SMTP_PORT`,
+  `SMTP_USERNAME`, `SMTP_FROM`, `STRIPE_PATIENT_BILLING_PUBLISHABLE_KEY`,
+  `TELEHEALTH_PROVIDERS_ENABLED`, `ZOOM_CLIENT_ID`, `ENABLE_PATIENT_PORTAL`,
+  `PORTAL_WEB_BASE_URL`, `PORTAL_INVITE_DELIVERY`, `PUBLIC_BOOKING_ENABLED`,
+  `GOOGLE_DRIVE_CLIENT_ID`, `AI_MODELS`, `AI_FALLBACKS` and
+  `ANTHROPIC_DIRECT_FEATURES`. `AI_MODELS` and `AI_FALLBACKS` take a JSON
+  object, for example `{"note_generation": "anthropic-direct:<model>"}`; a
+  direct model route needs one of them to name it, as well as
+  `ANTHROPIC_DIRECT_FEATURES` and its key. `pablo-config list` shows what is
+  set.
+
+- **Secrets**, in Secret Manager under the setting's own name:
+
+  ```bash
+  printf '%s' "$value" | gcloud secrets create SMTP_PASSWORD --data-file=-
+  sudo pablo-update
+  ```
+
+  The names it reads are `SMTP_PASSWORD`, `STRIPE_SECRET_KEY`,
+  `STRIPE_PATIENT_BILLING_WEBHOOK_SECRET`, `CLEARINGHOUSE_API_KEY`,
+  `CLEARINGHOUSE_WEBHOOK_SECRET`, `ZOOM_CLIENT_SECRET`,
+  `TELEHEALTH_DOXY_WEBHOOK_SECRET`, `PORTAL_TOKEN_SIGNING_KEY`,
+  `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_ENCRYPTION_KEY` and
+  `ANTHROPIC_DIRECT_API_KEY`. A secret never goes through `pablo-config`:
+  `local.env` is readable by every user on the VM.
+
+Docker Compose reads `backend.env` with its own quoting rules, so a value
+can't hold `$`, a `#` after a space, a line break, a space at either end, or
+start with a quote. `pablo-update` stops on one before it writes `backend.env`
+or restarts anything, and names the setting; choose a value without one.
+
+To turn a feature off, `sudo pablo-config unset KEY` or delete the secret,
+then `sudo pablo-update`.
 
 ## Backend settings
 
@@ -27,7 +74,7 @@ one-off test, and run `sudo pablo-update` to apply. Definitions:
 | `AUDIT_DUAL_WRITE_ENABLED` | unset (default `true`) | Mirrors every audit row to Cloud Logging `pablo.audit_events`, which the sink keeps six years | `false` leaves the database as the only copy |
 | `AUDIT_READ_COALESCE_SECONDS` | unset (default `0`) | Collapses repeated views of the same record by the same user within this window into one row. Needs Redis | Default keeps one row per read |
 | `GOOGLE_CALENDAR_ENCRYPTION_KEY` | from Secret Manager (32 random bytes, base64) | AES-256-GCM key for data at rest that is encrypted in the application: calendar OAuth tokens, telehealth connections, the practice tax ID, stored identifiers and more, each under a subkey derived per purpose (`backend/app/services/token_encryption.py`) | Lost or changed: everything encrypted under it is unreadable. See [rotation](#rotating-keys) |
-| `PORTAL_TOKEN_SIGNING_KEY` | unset | Signs patient portal invite and session tokens and peppers the one-time code | Empty fails closed: the portal service refuses to construct (`backend/app/portal/service.py`). Set it only when you turn the portal on |
+| `PORTAL_TOKEN_SIGNING_KEY` | from Secret Manager, if created | Signs patient portal invite and session tokens and peppers the one-time code | Empty fails closed: the portal service refuses to construct (`backend/app/portal/service.py`). Set it only when you turn the portal on |
 | `PORTAL_INVITE_DELIVERY`, `PORTAL_SMS_GATEWAY` | unset (`none`) | How invitations and codes reach clients | `none` answers 503 rather than pretend. `console` and `capture` gateways are refused outside development |
 | `EMAIL_BACKEND`, `SMTP_*` | unset (`none`) | Outbound email with STARTTLS | Anything that needs email stays off. Your provider needs a BAA |
 | `GOOGLE_GENAI_USE_VERTEXAI`, `VERTEX_REGION` | `true`, `global` | Notes go to Gemini through Vertex AI in your project | Confirm global-endpoint coverage with Google, or set a US region |
@@ -59,6 +106,7 @@ account can read them; nothing else needs to.
 | `FRONTEND_FORWARD_SECRET` | Both |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in and calendar, if chosen |
 | `pablo-assemblyai-api-key` | Transcription, if chosen |
+| The optional secrets above | Each feature, once you create its secret |
 
 Access to each secret is in Google's admin activity log, which the audit
 sink keeps.

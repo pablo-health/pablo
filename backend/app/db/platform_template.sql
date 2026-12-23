@@ -579,7 +579,10 @@ CREATE TABLE platform.practice_invites (
     expires_at timestamp with time zone NOT NULL,
     redeemed_at timestamp with time zone,
     redeemed_by_user_id uuid,
-    revoked_at timestamp with time zone
+    revoked_at timestamp with time zone,
+    kind text DEFAULT 'clinician'::text NOT NULL,
+    roles text[] DEFAULT '{}'::text[] NOT NULL,
+    CONSTRAINT ck_practice_invites_kind CHECK ((kind = ANY (ARRAY['clinician'::text, 'staff'::text])))
 );
 
 CREATE TABLE platform.practice_members (

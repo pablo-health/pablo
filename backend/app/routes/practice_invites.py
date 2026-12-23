@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""Inviting a clinician into the practice, and accepting the invitation.
+"""Inviting a clinician or a staff member into the practice, and accepting the invitation.
 
 The practice's side, for its owner or an admin (``require_practice_admin``),
 always on the caller's own practice:
@@ -48,10 +48,12 @@ from ..models.practice_invite import (
     RedeemInviteRequest,
     RedeemInviteResponse,
 )
+from ..permissions import practice_roles
 from ..services import AuditService, get_audit_service
 from ..services import practice_invites as invites
 from ..services.email_sender import EmailSender, email_sender_from_settings
 from ..settings import Settings, get_settings
+from ..utcnow import utc_now
 from .users import require_practice_admin
 
 router = APIRouter(
@@ -71,6 +73,8 @@ def _view(invite: invites.PracticeInviteRow) -> PracticeInvite:
     return PracticeInvite(
         id=invite.id,
         email=invite.email,
+        kind="staff" if invite.kind == "staff" else "clinician",
+        roles=list(invite.roles),
         invited_by=invite.invited_by,
         created_at=invite.created_at,
         expires_at=invite.expires_at,
@@ -89,7 +93,9 @@ def create_practice_invite(
 ) -> CreatePracticeInviteResponse:
     """Invite an address into the caller's practice, and email it the link."""
     db = get_db_session()
-    invite, token = invites.create_invite(db, practice, email=body.email, invited_by=user.id)
+    invite, token = invites.create_invite(
+        db, practice, email=body.email, invited_by=user.id, kind=body.kind, roles=body.roles
+    )
     audit.log(
         AuditAction.PRACTICE_INVITE_CREATED,
         user,
@@ -180,6 +186,27 @@ def redeem_invite(
         resource_id=redeemed.practice_id,
         changes={"invite_id": redeemed.invite_id, "email_matched": redeemed.email_matched},
     )
+    # What the invitation says the invitee joins as, as it reads now, granted by the inviter.
+    member, by, now = redeemed.user.id, redeemed.invited_by or redeemed.user.id, utc_now()
+    if redeemed.kind == "staff" and practice_roles.set_kind(db, member, "staff", by=by, at=now):
+        audit.log(
+            AuditAction.PRACTICE_MEMBER_KIND_CHANGED,
+            redeemed.user,
+            http_request,
+            resource_type=ResourceType.PRACTICE,
+            resource_id=redeemed.practice_id,
+            changes={"user_id": member, "from": "clinician", "to": "staff"},
+        )
+    for role in set(redeemed.roles) & set(practice_roles.registered_roles()):
+        if practice_roles.grant_role(db, member, role, by=by, at=now):
+            audit.log(
+                AuditAction.PRACTICE_ROLE_GRANTED,
+                redeemed.user,
+                http_request,
+                resource_type=ResourceType.PRACTICE,
+                resource_id=redeemed.practice_id,
+                changes={"user_id": member, "role": role},
+            )
     db.commit()
     notify_membership_change(redeemed.practice_id, redeemed.user.id, "joined")
     return RedeemInviteResponse(

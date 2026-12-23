@@ -128,7 +128,7 @@ def _counts(ledger: Ledger, away: str, holder: str) -> dict[str, int]:
         as_user = holder if entry.table in DIRECTORY_READ_TABLES else None
         found = ledger.run(
             f"SELECT to_jsonb(count(*)) FROM {entry.table} t"  # noqa: S608
-            f" WHERE t.{entry.column} = CAST(:a AS uuid)",
+            f" WHERE t.{entry.column} = {entry.client_id('a')}",
             {"a": away},
             as_user=as_user,
         )

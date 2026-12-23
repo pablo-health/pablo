@@ -21,9 +21,11 @@ from pydantic import BaseModel
 from ..auth.service import require_baa_acceptance
 from ..db import get_db_session
 from ..db.practice_members import notify_membership_change
+from ..db.staff_guards import lock_members
 from ..groups.service import GroupService
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
+from ..permissions import practice_roles
 from ..repositories import (
     PracticeAdminRepository,
     UserRepository,
@@ -149,19 +151,40 @@ def remove_member(
     removal.check_group_leaders(led, group_leaders, allowed)
     now = utc_now()
     with session.begin_nested():
+        # Every member this touches, locked before the first write, in one order.
+        members = {leaver.user.id, *plan.values(), *group_leaders.values()}
+        lock_members(session, practice.schema_name, members)
         groups = GroupService(session, user, practice.schema_name)
         given = removal.hand_over_groups(groups, led, leaver.user.id, group_leaders, now)
         ended = removal.remove(session, leaver, plan, user.id, now)
-        if leaver.is_admin:
-            admins.revoke(leaver.user.id)
+        revoked, was_staff = practice_roles.clear_member(session, leaver.user.id)
+        if leaver.is_admin and admins.revoke(leaver.user.id):
+            revoked = ["admin", *revoked]
         audit.log(
             AuditAction.PRACTICE_MEMBER_REMOVED,
             user,
             http_request,
             resource_type=ResourceType.PRACTICE,
             resource_id=practice.id,
-            changes={"user_id": leaver.user.id, "grants_ended": len(ended)},
+            changes={
+                "user_id": leaver.user.id,
+                "grants_ended": len(ended),
+                "kind": "staff" if was_staff else "clinician",
+            },
         )
+        for role in revoked:
+            audit.log(
+                AuditAction.PRACTICE_ADMIN_REVOKED
+                if role == "admin"
+                else AuditAction.PRACTICE_ROLE_REVOKED,
+                user,
+                http_request,
+                resource_type=ResourceType.PRACTICE,
+                resource_id=practice.id,
+                changes={"user_id": leaver.user.id}
+                if role == "admin"
+                else {"user_id": leaver.user.id, "role": role},
+            )
         for patient_id, receiver in plan.items():
             audit.log(
                 AuditAction.PATIENT_TRANSFERRED,

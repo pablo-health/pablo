@@ -317,6 +317,12 @@ class TestRefusal:
     def test_line_with_no_fee_is_reported(self) -> None:
         findings = _refusal(claims=[claim(lines=[line(charge_cents=0)]), _second_claim()])
         assert [(f.code, f.field) for f in findings] == [("charge_zero", "lines[0].charge_cents")]
+        # A claim's charge is the type's fee, so the client's rate is not offered as the fix.
+        assert "rate on the" not in findings[0].message
+        assert findings[0].message.endswith(
+            "Book the visit as an appointment type with a fee, or set a fee on its type, "
+            "then rebuild the claim."
+        )
 
     def test_every_gap_is_listed_at_once(self) -> None:
         findings = _refusal(
@@ -365,6 +371,7 @@ class TestRefusal:
         findings = _refusal(claims=[], charges=[], appointments=[_unclaimed()])
         assert [(f.code, f.field) for f in findings] == [("charge_zero", "lines[0].charge_cents")]
         assert "rebuild the claim" not in findings[0].message
+        assert "Set a rate on the client or the appointment type." in findings[0].message
 
     @pytest.mark.parametrize("status", ["pending", "cancelled"])
     def test_a_cancelled_or_requested_slot_is_not_a_visit(self, status: str) -> None:

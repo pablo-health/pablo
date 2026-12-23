@@ -22,6 +22,7 @@ from app.claims.assembly import (
     NoActiveCoverageError,
     RenderingClinicianNotFoundError,
     RenderingProfileUnreadableError,
+    StaffRenderingProviderError,
     assemble_draft,
     build_claim_from_session,
     build_corrected_claim,
@@ -252,14 +253,23 @@ def test_service_date_is_the_practice_local_date() -> None:
     assert _draft(timezone=UTC).lines[0].service_date == date(2026, 9, 2)
 
 
-def test_client_rate_override_beats_the_type_default() -> None:
-    draft = _draft(patient=_patient(rate_cents=12000))
-    assert draft.lines[0].charge_cents == 12000
-    assert draft.total_charge_cents == 12000
+@pytest.mark.parametrize("client_rate", [12000, 4000, 0])
+def test_the_claim_bills_the_type_fee_not_the_clients_own_rate(client_rate: int) -> None:
+    """A client's own rate is a self-pay price; every payer is billed the type's fee."""
+    draft = _draft(patient=_patient(rate_cents=client_rate))
+    assert draft.lines[0].charge_cents == 15000
+    assert draft.total_charge_cents == 15000
 
 
-def test_no_rate_anywhere_writes_zero_and_leaves_it_to_the_scrub() -> None:
-    draft = _draft(patient=_patient(rate_cents=None), appointment_type=None)
+def test_two_clients_on_different_rates_are_billed_the_same_for_one_code() -> None:
+    sliding = _draft(patient=_patient(rate_cents=6000))
+    full = _draft(patient=_patient(id="77777777-7777-4777-8777-777777777777"))
+    assert sliding.lines[0].charge_cents == full.lines[0].charge_cents == 15000
+
+
+@pytest.mark.parametrize("client_rate", [None, 9000])
+def test_no_type_fee_writes_zero_and_leaves_it_to_the_scrub(client_rate: int | None) -> None:
+    draft = _draft(patient=_patient(rate_cents=client_rate), appointment_type=None)
     assert draft.lines[0].charge_cents == 0
     assert [f.code for f in scrub(draft, today=date(2026, 9, 6))] == ["charge_zero"]
 
@@ -399,6 +409,7 @@ def sources() -> ClaimSources:
         clinician_profiles=profiles,
         users=users,
         billing_profile=lambda: _BILLING_PROFILE,
+        is_staff=lambda _user_id: False,
         timezone=_EASTERN,
     )
 
@@ -493,6 +504,20 @@ def test_a_session_whose_clinician_has_no_user_record_is_refused(sources: ClaimS
     )
     with pytest.raises(RenderingClinicianNotFoundError):
         build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, _user(), sources)
+
+
+@pytest.mark.parametrize("read", ["by_grant", "billing_read"])
+def test_a_visit_under_a_staff_member_is_refused(sources: ClaimSources, read: str) -> None:
+    """A staff member never renders a visit, however the visit is read."""
+    _colleagues_session(sources)
+    owner = _user(id="owner-with-no-grant")
+    builder, built = (
+        (_user(), sources) if read == "by_grant" else (owner, _billing_read(sources)[0])
+    )
+    staffed = dataclasses.replace(built, is_staff=lambda user_id: user_id == _COLLEAGUE_ID)
+    with pytest.raises(StaffRenderingProviderError):
+        build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, builder, staffed, now=_NOW)
+    assert build_claim_from_session(_COLLEAGUE_APPOINTMENT_ID, builder, built, now=_NOW)
 
 
 def test_a_grant_holder_who_cannot_read_the_colleagues_profile_is_refused(

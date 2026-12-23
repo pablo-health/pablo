@@ -21,12 +21,14 @@
  * behind.
  */
 
+import type { ApiClient } from "../fixtures/api"
 import { expect, test } from "../fixtures/auth"
 import { clearinghouse } from "../fixtures/clearinghouse"
 import {
   giveCoverage,
   giveInsurablePatient,
   givePracticeReadyToBill,
+  givePricedType,
   giveVisitReadyToBill,
 } from "../fixtures/scenarios"
 import { billingMenuLink } from "../fixtures/billing"
@@ -40,12 +42,15 @@ const ROUTINE_VISIT = {
 }
 
 /**
- * What the visit is billed at. It lives on the client, not on the visit —
- * the claim resolves the rate the same way the charge action does (client
- * override first, then the appointment type's default), so a client with no
- * rate produces a claim with nothing to charge and cannot be filed.
+ * What the visit is billed at: its appointment type's fee, the same for every
+ * payer. A client's own rate is a self-pay price and never reaches a claim.
  */
-const RATE_CENTS = 15000
+const FEE_CENTS = 15000
+
+/** The routine visit, booked as a type that carries the standard charge. */
+async function routineVisitOnAPricedType(api: ApiClient) {
+  return { ...ROUTINE_VISIT, appointment_type_id: (await givePricedType(api, FEE_CENTS)).id }
+}
 
 // Serial, and the order matters: resetting the fake cancels the receipts
 // it has queued, so a test that resets would cancel the acknowledgement
@@ -58,10 +63,13 @@ test.describe.serial("filing a claim", () => {
   }) => {
     await clearinghouse.reset()
     await givePracticeReadyToBill(api)
-    const patient = await giveInsurablePatient(api, { rate_cents: RATE_CENTS })
+    const patient = await giveInsurablePatient(api)
     await giveCoverage(api, patient.id)
     // F41 is the category. A payer wants F41.1 — the billable code beneath it.
-    await giveVisitReadyToBill(api, patient.id, { ...ROUTINE_VISIT, diagnosis_codes: ["F41"] })
+    await giveVisitReadyToBill(api, patient.id, {
+      ...(await routineVisitOnAPricedType(api)),
+      diagnosis_codes: ["F41"],
+    })
 
     await page.goto("/dashboard/billing")
     const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })
@@ -72,15 +80,36 @@ test.describe.serial("filing a claim", () => {
     await expect(page.getByTestId("review-and-file")).toBeDisabled()
     expect(await clearinghouse.submissions()).toHaveLength(0)
   })
+
+  // Nothing is filed here, so the submission counts the cases below keep are untouched.
+  test("a sliding-scale client's claim bills the standard charge", async ({
+    api,
+    signedInPage: page,
+  }) => {
+    await givePracticeReadyToBill(api)
+    const patient = await giveInsurablePatient(api, { rate_cents: 6000 })
+    await giveCoverage(api, patient.id)
+    await giveVisitReadyToBill(api, patient.id, await routineVisitOnAPricedType(api))
+
+    await page.goto("/dashboard/billing")
+    const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })
+    await row.getByTestId("file-claim").click()
+
+    const dialog = page.getByRole("dialog")
+    const lines = dialog.getByRole("list").first().getByRole("listitem")
+    await expect(lines).toHaveCount(1)
+    await expect(lines.first()).toContainText("$150.00")
+    await expect(dialog).not.toContainText("$60.00")
+  })
   test("a covered visit is scrubbed, filed, acknowledged, and paid", async ({
     api,
     signedInPage: page,
   }) => {
     await clearinghouse.reset()
     await givePracticeReadyToBill(api)
-    const patient = await giveInsurablePatient(api, { rate_cents: RATE_CENTS })
+    const patient = await giveInsurablePatient(api)
     await giveCoverage(api, patient.id)
-    await giveVisitReadyToBill(api, patient.id, ROUTINE_VISIT)
+    await giveVisitReadyToBill(api, patient.id, await routineVisitOnAPricedType(api))
 
     await page.goto("/dashboard/billing")
 
@@ -150,8 +179,55 @@ test.describe.serial("filing a claim", () => {
     const paid = await api.get<{ total_paid_cents: number; total_charge_cents: number }>(
       `/api/claims/${claimId}`,
     )
-    expect(paid.total_paid_cents).toBe(RATE_CENTS)
+    expect(paid.total_paid_cents).toBe(FEE_CENTS)
     expect(paid.total_paid_cents).toBe(paid.total_charge_cents)
+  })
+
+  // A diagnosis outside the mental-health chapter is saved through the editor
+  // and reaches the payer, so every code in the release is a code a visit can carry.
+  test("a visit coded outside mental health files with those codes", async ({
+    api,
+    signedInPage: page,
+  }) => {
+    await givePracticeReadyToBill(api)
+    const patient = await giveInsurablePatient(api)
+    await giveCoverage(api, patient.id)
+    // L60 is a category, so the scrub stops on it and offers the codes editor.
+    await giveVisitReadyToBill(api, patient.id, {
+      ...(await routineVisitOnAPricedType(api)),
+      diagnosis_codes: ["L60"],
+    })
+
+    await page.goto("/dashboard/billing")
+    const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })
+    await row.getByTestId("file-claim").click()
+
+    const dialog = page.getByRole("dialog")
+    const file = page.getByTestId("review-and-file")
+    await expect(file).toBeDisabled()
+    const codes = dialog.getByTestId("visit-codes")
+    await codes.getByLabel("Diagnoses").fill("L60.0, M79.671")
+    await codes.getByRole("button", { name: "Save codes" }).click()
+
+    // Saving rebuilds the claim; the rebuilt one is clean, so the editor closes.
+    await expect(file).toBeEnabled()
+    await file.click()
+
+    // The pipeline sends on its own interval; the submission is picked out by
+    // its codes, since the case above sent one too.
+    const carries = (r: { json: unknown }) => JSON.stringify(r.json).includes('"L600"')
+    await expect
+      .poll(async () => (await clearinghouse.submissions()).filter(carries).length, {
+        timeout: 120_000,
+        intervals: [3_000],
+      })
+      .toBe(1)
+    const [submission] = (await clearinghouse.submissions()).filter(carries)
+    const sent = submission.json as {
+      encounter: { primaryDiagnosisCode: string; additionalDiagnosisCodes?: string[] }
+    }
+    expect(sent.encounter.primaryDiagnosisCode).toBe("L600")
+    expect(sent.encounter.additionalDiagnosisCodes).toEqual(["M79671"])
   })
 
   // Last: the claim it queues is sent on the pipeline's own interval, and the
@@ -161,13 +237,13 @@ test.describe.serial("filing a claim", () => {
     signedInPage: page,
   }) => {
     await givePracticeReadyToBill(api)
-    const patient = await giveInsurablePatient(api, { rate_cents: RATE_CENTS })
+    const patient = await giveInsurablePatient(api)
     await giveCoverage(api, patient.id)
     await api.patch(`/api/patients/${patient.id}`, { superbill_includes_diagnosis: true })
     // What a booked and noted visit carries today: diagnoses from the problem
     // list, and no service code, since no screen used to set one.
-    const { diagnosis_codes, place_of_service, unit_count } = ROUTINE_VISIT
-    await giveVisitReadyToBill(api, patient.id, { diagnosis_codes, place_of_service, unit_count })
+    const visit = await routineVisitOnAPricedType(api)
+    await giveVisitReadyToBill(api, patient.id, { ...visit, service_code: undefined })
 
     await page.goto("/dashboard/billing")
     const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })

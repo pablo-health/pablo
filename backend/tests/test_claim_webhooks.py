@@ -386,6 +386,9 @@ def practices(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[PipelineHarness]
     monkeypatch.setattr(
         fanout, "PostgresClaimReceiptRepository", lambda _s: current["harness"].receipts
     )
+    monkeypatch.setattr(
+        fanout, "PostgresPatientPaymentRepository", lambda _s: current["harness"].ledger
+    )
     # Every harness registered its own recording listener; the last one wins,
     # so hand every practice the same one to assert against.
     for harness in harnesses:
@@ -540,3 +543,26 @@ def test_an_835_redelivery_posts_nothing_twice(practices: list[PipelineHarness])
 
     assert first.get(created.id).total_paid_cents == created.total_charge_cents
     assert len(first.receipts.list_for_claim(created.id)) == 1
+
+
+def test_an_835_bills_the_clients_share_to_their_ledger(
+    practices: list[PipelineHarness],
+) -> None:
+    """The pass after the webhook no longer reads the claim, so this is the only billing."""
+    first, second = practices
+    created = first.add(state="payer_accepted", total_charge_cents=15000)
+    transaction = first.client.remit(created.control_number, paid_cents=9000)
+    report = fixture("835_report_partially_paid.json")
+    paid = report["transactions"][0]["detailInfo"][0]["paymentInfo"][0]["claimPaymentInfo"]
+    paid["patientControlNumber"] = created.control_number
+    first.client.reports[transaction] = report
+
+    outcome = fanout.ingest_transaction_event(
+        WebhookEvent(id="evt-1", type="transaction.processed", transaction_id=transaction)
+    )
+
+    assert outcome == "moved"
+    assert [(row["claim_id"], row["amount_cents"]) for row in first.ledger.rows] == [
+        (created.id, 3000)
+    ]
+    assert second.ledger.rows == []

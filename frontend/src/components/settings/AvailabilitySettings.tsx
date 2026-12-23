@@ -13,7 +13,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import {
   useAvailabilityRules,
   useCreateAvailabilityRule,
@@ -29,7 +28,7 @@ import type {
   EnforcementLevel,
   RuleType,
 } from "@/types/availability"
-import { DAY_OPTIONS, WEEKDAYS, summarize } from "./availabilitySummary"
+import { DAY_OPTIONS, WEEKDAYS, oneDay } from "./availabilitySummary"
 import { SegmentedControl } from "./ui"
 
 export const RULE_TYPE_LABELS: Record<RuleType, string> = {
@@ -46,18 +45,15 @@ export const RULE_TYPE_LABELS: Record<RuleType, string> = {
   floating_block: "Keep time free inside a window",
 }
 
+// Time off asks what kind of time away it is, not which rule type.
+const TIME_OFF_CHOICES: Partial<Record<RuleType, string>> = {
+  block_date_range: "A stretch of days",
+  block_specific_dates: "Single days",
+}
+
 // The rule-type picker in RuleForm offers every type except session_defaults,
 // which has its own dedicated fields section — one editing surface only.
 const PICKER_RULE_TYPES = RULE_TYPES.filter((rt) => rt !== "session_defaults")
-
-/** The rule types listed, with Edit/Remove, on the Blocked time card. */
-const BLOCKED_RULE_TYPES: RuleType[] = [
-  "block_day_of_week",
-  "block_time_range",
-  "block_date_range",
-  "block_specific_dates",
-  "floating_block",
-]
 
 export type ParamFields = Record<string, string>
 
@@ -253,12 +249,7 @@ export function validate(ruleType: RuleType, fields: ParamFields, dates: string[
   }
 }
 
-/** "Always enforced" for hard rules, "Warns, still bookable" for soft ones. */
-function enforcementLabel(enforcement: EnforcementLevel): string {
-  return enforcement === "hard" ? "Always enforced" : "Warns, still bookable"
-}
-
-function errorMessage(err: unknown): string {
+export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message
   if (err instanceof Error) return err.message
   return "Something went wrong. Please try again."
@@ -477,7 +468,7 @@ export function LimitsAndBuffersCard() {
   )
 }
 
-// --- Blocked time: recurring breaks, days off and time away ---
+// --- The rule form: time off, flexible breaks and parsed rules ---
 
 interface RuleParamsFieldsProps {
   ruleType: RuleType
@@ -667,7 +658,7 @@ function RuleParamsFields({
     case "block_specific_dates":
       return (
         <div className="grid gap-2 max-w-sm">
-          <Label htmlFor="param-new-date">Dates to block</Label>
+          <Label htmlFor="param-new-date">Dates</Label>
           <div className="flex gap-2">
             <Input
               id="param-new-date"
@@ -687,10 +678,10 @@ function RuleParamsFields({
                   key={d}
                   className="flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700"
                 >
-                  {d}
+                  {oneDay(d)}
                   <button
                     type="button"
-                    aria-label={`Remove ${d}`}
+                    aria-label={`Remove ${oneDay(d)}`}
                     onClick={() => onRemoveDate(d)}
                     disabled={disabled}
                     className="text-neutral-500 hover:text-neutral-900"
@@ -786,22 +777,34 @@ function RuleParamsFields({
 
 export interface RuleFormProps {
   initialRule: AvailabilityRule | null
+  /** The kinds offered in the picker, first one chosen for a new entry. */
+  ruleTypes?: RuleType[]
+  addLabel?: string
   onCancel: () => void
   onSubmit: (ruleType: RuleType, enforcement: EnforcementLevel, params: Record<string, unknown>) => void
   isSaving: boolean
   submitError: string | null
 }
 
-export function RuleForm({ initialRule, onCancel, onSubmit, isSaving, submitError }: RuleFormProps) {
-  const [ruleType, setRuleType] = useState<RuleType>(initialRule?.rule_type ?? "block_day_of_week")
+export function RuleForm({
+  initialRule,
+  ruleTypes = PICKER_RULE_TYPES,
+  addLabel = "Add rule",
+  onCancel,
+  onSubmit,
+  isSaving,
+  submitError,
+}: RuleFormProps) {
+  const [ruleType, setRuleType] = useState<RuleType>(initialRule?.rule_type ?? ruleTypes[0])
   const [enforcement, setEnforcement] = useState<EnforcementLevel>(initialRule?.enforcement ?? "hard")
   const initialState = initialRule
     ? paramsToFields(initialRule.rule_type, initialRule.params)
-    : { fields: defaultFields("block_day_of_week"), dates: [] }
+    : { fields: defaultFields(ruleTypes[0]), dates: [] }
   const [fields, setFields] = useState<ParamFields>(initialState.fields)
   const [dates, setDates] = useState<string[]>(initialState.dates)
   const [newDate, setNewDate] = useState("")
   const [validationError, setValidationError] = useState<string | null>(null)
+  const timeOff = ruleTypes.every((rt) => rt in TIME_OFF_CHOICES)
 
   function handleRuleTypeChange(value: string) {
     const nextType = value as RuleType
@@ -838,8 +841,9 @@ export function RuleForm({ initialRule, onCancel, onSubmit, isSaving, submitErro
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4 rounded-md border border-neutral-200 p-4">
+      {ruleTypes.length > 1 && (
       <div className="grid gap-2 max-w-xs">
-        <Label htmlFor="rule-type">Rule type</Label>
+        <Label htmlFor="rule-type">{timeOff ? "Away for" : "Type"}</Label>
         <Select
           value={ruleType}
           onValueChange={handleRuleTypeChange}
@@ -849,14 +853,15 @@ export function RuleForm({ initialRule, onCancel, onSubmit, isSaving, submitErro
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PICKER_RULE_TYPES.map((rt) => (
+            {ruleTypes.map((rt) => (
               <SelectItem key={rt} value={rt}>
-                {RULE_TYPE_LABELS[rt]}
+                {(timeOff && TIME_OFF_CHOICES[rt]) || RULE_TYPE_LABELS[rt]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
+      )}
 
       <RuleParamsFields
         ruleType={ruleType}
@@ -871,7 +876,7 @@ export function RuleForm({ initialRule, onCancel, onSubmit, isSaving, submitErro
       />
 
       <div className="grid gap-2 max-w-xs">
-        <Label htmlFor="enforcement">Enforcement</Label>
+        <Label htmlFor="enforcement">Can you book over it?</Label>
         <Select
           value={enforcement}
           onValueChange={(v) => setEnforcement(v as EnforcementLevel)}
@@ -883,14 +888,11 @@ export function RuleForm({ initialRule, onCancel, onSubmit, isSaving, submitErro
           <SelectContent>
             {ENFORCEMENT_LEVELS.map((level) => (
               <SelectItem key={level} value={level}>
-                {level === "hard" ? "Hard" : "Soft"}
+                {level === "hard" ? "No" : "Yes, with a warning"}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <p className="text-sm text-neutral-600">
-          Hard rules always block a conflicting appointment; soft rules only warn but still let you book.
-        </p>
       </div>
 
       {validationError && (
@@ -906,147 +908,12 @@ export function RuleForm({ initialRule, onCancel, onSubmit, isSaving, submitErro
 
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={isSaving}>
-          {isSaving ? "Saving..." : initialRule ? "Save changes" : "Add rule"}
+          {isSaving ? "Saving..." : initialRule ? "Save changes" : addLabel}
         </Button>
         <Button type="button" size="sm" variant="outline" onClick={onCancel} disabled={isSaving}>
           Cancel
         </Button>
       </div>
     </form>
-  )
-}
-
-export function BlockedTimeCard() {
-  const visit = useSessionWords()
-  const { data, isLoading, error } = useAvailabilityRules()
-  const createMutation = useCreateAvailabilityRule()
-  const updateMutation = useUpdateAvailabilityRule()
-  const deleteMutation = useDeleteAvailabilityRule()
-
-  const [formOpen, setFormOpen] = useState(false)
-  const [editingRule, setEditingRule] = useState<AvailabilityRule | null>(null)
-  const [formError, setFormError] = useState<string | null>(null)
-  const [listError, setListError] = useState<string | null>(null)
-
-  const rules = data?.data ?? []
-  const blockedRules = rules.filter(
-    (rule) => BLOCKED_RULE_TYPES.includes(rule.rule_type) && isPracticeWide(rule)
-  )
-
-  function openCreateForm() {
-    setEditingRule(null)
-    setFormError(null)
-    setFormOpen(true)
-  }
-
-  function openEditForm(rule: AvailabilityRule) {
-    setEditingRule(rule)
-    setFormError(null)
-    setFormOpen(true)
-  }
-
-  function closeForm() {
-    setFormOpen(false)
-    setEditingRule(null)
-    setFormError(null)
-  }
-
-  function handleFormSubmit(
-    ruleType: RuleType,
-    enforcement: EnforcementLevel,
-    params: Record<string, unknown>
-  ) {
-    if (editingRule) {
-      updateMutation.mutate(
-        { ruleId: editingRule.id, data: { rule_type: ruleType, enforcement, params } },
-        {
-          onSuccess: closeForm,
-          onError: (err) => setFormError(errorMessage(err)),
-        }
-      )
-    } else {
-      createMutation.mutate(
-        { rule_type: ruleType, enforcement, params },
-        {
-          onSuccess: closeForm,
-          onError: (err) => setFormError(errorMessage(err)),
-        }
-      )
-    }
-  }
-
-  function handleDelete(rule: AvailabilityRule) {
-    if (!window.confirm(`Remove this? ${summarize(rule, visit)}`)) return
-    setListError(null)
-    deleteMutation.mutate(rule.id, {
-      onError: (err) => setListError(errorMessage(err)),
-    })
-  }
-
-  if (isLoading) {
-    return (
-      <div className="space-y-2 px-[22px] py-4">
-        <Skeleton className="h-12 w-full" />
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <p role="alert" className="px-[22px] py-4 text-sm text-red-600">
-        Failed to load availability rules.
-      </p>
-    )
-  }
-
-  return (
-    <div className="px-[22px] py-3.5">
-      {blockedRules.length === 0 ? (
-        <p className="pb-3 text-sm text-muted-foreground">No blocked time yet.</p>
-      ) : (
-        <ul className="divide-y divide-border">
-          {blockedRules.map((rule) => (
-            <li key={rule.id} className="flex items-center justify-between gap-4 py-3 first:pt-0">
-              <div>
-                <p className="text-sm font-semibold text-foreground">{RULE_TYPE_LABELS[rule.rule_type]}</p>
-                <p className="text-[12.5px] text-muted-foreground">
-                  {summarize(rule, visit)} · {enforcementLabel(rule.enforcement)}
-                </p>
-              </div>
-              <div className="flex shrink-0 gap-2">
-                <Button size="sm" variant="ghost" onClick={() => openEditForm(rule)}>
-                  Edit
-                </Button>
-                <Button size="sm" variant="ghost" className="text-red-600" onClick={() => handleDelete(rule)}>
-                  Remove
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {listError && (
-        <p role="alert" className="pb-2 text-sm text-red-600">
-          {listError}
-        </p>
-      )}
-
-      {formOpen ? (
-        <div className="pt-2">
-          <RuleForm
-            initialRule={editingRule}
-            onCancel={closeForm}
-            onSubmit={handleFormSubmit}
-            isSaving={createMutation.isPending || updateMutation.isPending}
-            submitError={formError}
-          />
-        </div>
-      ) : (
-        <Button size="sm" onClick={openCreateForm}>
-          Block time
-        </Button>
-      )}
-    </div>
   )
 }

@@ -99,6 +99,8 @@ def _merge_ids(merge_id: str) -> tuple[str, str]:
 def _refused(exc: MergeRefused) -> APIError:
     if exc.code == "client_not_found":
         return NotFoundError("Patient not found", {"reason": exc.code})
+    if exc.code == "merge_not_found":
+        return NotFoundError("Merge not found", {"reason": exc.code})
     details: dict[str, Any] = {"reason": exc.code}
     if exc.tables:
         details["tables"] = list(exc.tables)
@@ -226,9 +228,8 @@ def list_merges(
     audit: AuditService = Depends(get_audit_service),
 ) -> list[dict[str, Any]]:
     """The merges this chart was part of: who, when, and until when undo is open."""
-    if for_client(user, patient_id).role is None and not for_client(user, patient_id).may(
-        ClinicianAction.MERGE
-    ):
+    permissions = for_client(user, patient_id)
+    if permissions.role is None and not permissions.may(ClinicianAction.MERGE):
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
     rows = (
         get_db_session()
@@ -242,6 +243,9 @@ def list_merges(
         )
         .all()
     )
+    # Without a grant, the client is known only through its merges: none, and it is not ours.
+    if permissions.role is None and not rows:
+        raise NotFoundError("Patient not found", {"patient_id": patient_id})
     audit.log(
         AuditAction.PATIENT_VIEWED, user, request, **_audit_row(patient_id, {"view": "merges"})
     )

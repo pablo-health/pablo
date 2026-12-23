@@ -21,9 +21,10 @@ if TYPE_CHECKING:
 
 
 CONNECTOR_NOT_ADMIN = "CONNECTOR_NOT_ADMIN"
+TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 — an error code, not a secret
 
 #: Run failures that only an administrator's new connect can fix.
-RECONNECT_ERROR_CODES = frozenset({TOKEN_REVOKED, CONNECTOR_NOT_ADMIN})
+RECONNECT_ERROR_CODES = frozenset({TOKEN_REVOKED, CONNECTOR_NOT_ADMIN, TOKEN_UNREADABLE})
 
 
 class AlreadyConnectedError(Exception):

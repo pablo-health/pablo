@@ -11,7 +11,7 @@ amount less what was refunded.
 Idempotent, so it replays over a schema built from the template.
 
 Revision ID: d3f81a6c2e47
-Revises: 29f7386b53c7
+Revises: 5ee4889a9239
 Create Date: 2026-12-10
 """
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
 revision: str = "d3f81a6c2e47"
-down_revision: str | Sequence[str] | None = "29f7386b53c7"
+down_revision: str | Sequence[str] | None = "5ee4889a9239"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -62,7 +62,6 @@ _PREVIOUS_CLAIM_SOURCE_SQL = """
         state character varying,
         postal_code character varying,
         phone character varying,
-        rate_cents integer,
         coverage_id uuid,
         payer_id uuid,
         member_id character varying,
@@ -90,7 +89,7 @@ _PREVIOUS_CLAIM_SOURCE_SQL = """
                a.service_code, a.unit_count, a.modifiers, a.diagnosis_codes,
                a.place_of_service, a.video_link,
                p.first_name, p.last_name, p.date_of_birth, p.sex, p.address_line1,
-               p.address_line2, p.city, p.state, p.postal_code, p.phone, p.rate_cents,
+               p.address_line2, p.city, p.state, p.postal_code, p.phone,
                c.id, c.payer_id, c.member_id, c.group_number, c.plan_name,
                c.subscriber_relationship, c.subscriber_first_name,
                c.subscriber_last_name, c.subscriber_date_of_birth, c.subscriber_sex,

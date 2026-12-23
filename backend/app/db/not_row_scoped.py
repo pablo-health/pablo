@@ -114,6 +114,11 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         # clinician's request asks whether they are one. The schema is the
         # boundary; the grant and revoke routes are the owner's alone.
         "practice_admins",
+        # ``practice_staff`` and ``practice_member_roles`` — each member's kind
+        # and per-practice roles. Same reason as ``practice_admins``: whoever
+        # sets them reads every row, and any request asks about its own.
+        "practice_staff",
+        "practice_member_roles",
         # ``clinician_away_periods`` — when a clinician is away and what their
         # clients are told. Its ``user_id`` would earn it the "your own rows"
         # policy, but a client writing in reads their clinician's period to

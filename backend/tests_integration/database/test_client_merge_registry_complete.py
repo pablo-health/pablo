@@ -102,3 +102,53 @@ def test_every_registered_column_exists(engine: Engine, schema: str) -> None:
             )
         }
     assert {(e.table, e.column) for e in client_columns()} - present == set()
+
+
+def _wrong_type(conn: Connection, schema: str) -> set[tuple[str, str]]:
+    """Registered columns whose ``text_id`` disagrees with the catalog: text_id iff not uuid."""
+    from app.patients.merge_registry import client_columns
+
+    types = {
+        (t, c): kind
+        for t, c, kind in conn.execute(
+            text(
+                "SELECT table_name, column_name, data_type FROM information_schema.columns "
+                "WHERE table_schema = :schema"
+            ),
+            {"schema": schema},
+        )
+    }
+    return {
+        (e.table, e.column)
+        for e in client_columns()
+        if (e.table, e.column) in types and e.text_id != (types[e.table, e.column] != "uuid")
+    }
+
+
+def test_every_registered_column_declares_its_type(engine: Engine, schema: str) -> None:
+    """A uuid column compared as text, or the reverse, would fail every merge."""
+    with engine.connect() as conn:
+        assert _wrong_type(conn, schema) == set()
+
+
+def test_a_wrong_type_declaration_is_caught(
+    engine: Engine, schema: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.patients import merge_registry
+    from app.patients.merge_registry import register_client_merge_table
+
+    monkeypatch.setattr(merge_registry, "_REGISTRY", dict(merge_registry._REGISTRY))
+    register_client_merge_table("merge_probe", "client_ref")
+    register_client_merge_table("merge_probe", "owner_ref", text_id=True)
+    register_client_merge_table("merge_probe", "right_ref", text_id=True)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                f'CREATE TABLE "{schema}".merge_probe (id uuid PRIMARY KEY, '
+                "client_ref varchar(36), owner_ref uuid, right_ref varchar(36))"
+            )
+        )
+        assert _wrong_type(conn, schema) == {
+            ("merge_probe", "client_ref"),
+            ("merge_probe", "owner_ref"),
+        }

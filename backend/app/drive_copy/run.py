@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from ..auth.service import TenantContext
 from ..db.drive_copy_models import PracticeDriveCopyRow
+from ..db.platform_models import PracticeRow
 from ..db.tenant_session import tenant_db_session
 from ..models.export import ExportOptions
 from ..portal.clinicians import practice_clinicians
@@ -53,15 +54,16 @@ from ..routes.patients import (
     get_patient_repository,
     get_therapy_session_repository,
 )
+from ..routes.users import _is_practice_admin
 from ..services import get_audit_service
 from ..services.email_sender import OutboundEmail
 from ..services.practice_export_service import PracticeExportState, stream_practice_archive
 from ..services.tenant_export_service import audit_log_csv
-from ..services.token_encryption import decrypt_tokens
 from ..settings import get_settings
 from ..utcnow import utc_now
 from .google_drive import FOLDER_NOT_FOUND, DriveError
-from .store import CONNECTOR_NOT_ADMIN, RECONNECT_ERROR_CODES
+from .store import CONNECTOR_NOT_ADMIN, RECONNECT_ERROR_CODES, TOKEN_UNREADABLE
+from .token_crypto import read_refresh_token
 from .upload import ResumableUpload
 
 if TYPE_CHECKING:
@@ -99,6 +101,7 @@ class _Claimed(NamedTuple):
     row_id: str
     connector_id: str
     refresh_token: str
+    """Empty when the stored token will not open under the Drive key."""
     folder_id: str
     kept_file_ids: list[str]
     prior_code: str | None
@@ -119,6 +122,8 @@ def run_drive_copy(
     if claimed is None:
         return RunOutcome("skipped")
     try:
+        if not claimed.refresh_token:
+            raise DriveError(TOKEN_UNREADABLE)
         found = _connector(schema, claimed.connector_id)
         if found is None:
             raise DriveError(CONNECTOR_NOT_ADMIN)
@@ -157,7 +162,7 @@ def _claim(schema: str, now: datetime) -> _Claimed | None:
         return _Claimed(
             row_id=row.id,
             connector_id=row.connected_by_user_id,
-            refresh_token=decrypt_tokens(row.refresh_token)["refresh_token"],
+            refresh_token=read_refresh_token(row.refresh_token) or "",
             folder_id=row.folder_id,
             kept_file_ids=list(row.kept_file_ids),
             prior_code=row.last_error_code,
@@ -165,19 +170,29 @@ def _claim(schema: str, now: datetime) -> _Claimed | None:
         )
 
 
-def _is_active_admin(user: User | None) -> bool:
-    # What require_admin checks, minus its development bypass: nobody is at the keyboard here.
-    return user is not None and user.status != "disabled" and user.is_admin
+def _practice(session: Session, schema: str) -> PracticeRow | None:
+    return session.scalars(select(PracticeRow).where(PracticeRow.schema_name == schema)).first()
+
+
+def _administers(practice: PracticeRow | None, user: User | None) -> bool:
+    # What require_practice_export_admin checks, minus the hardware key: nobody is at the keyboard.
+    return (
+        practice is not None
+        and user is not None
+        and user.status != "disabled"
+        and _is_practice_admin(practice, user)
+    )
 
 
 def _connector(schema: str, user_id: str) -> tuple[User, tzinfo] | None:
-    """The connecting administrator and their calendar timezone, while they still administer."""
+    """The connecting owner or admin and their calendar timezone, while they still administer."""
     with tenant_db_session(schema, user_id) as session:
         users = get_user_repository()
         user = users.get(user_id)
-        if not _is_active_admin(user) or user_id not in practice_clinicians(session, schema):
+        if user_id not in practice_clinicians(session, schema):
             return None
-        assert user is not None  # noqa: S101 — narrowed by _is_active_admin
+        if user is None or not _administers(_practice(session, schema), user):
+            return None
         return user, _practice_timezone(users, user_id)
 
 
@@ -364,6 +379,7 @@ def _record_failure(schema: str, claimed: _Claimed, code: str, sender: EmailSend
 
 
 def _admin_addresses(session: Session, schema: str) -> list[str]:
+    practice = _practice(session, schema)
     users = get_user_repository()
     found = (users.get(user_id) for user_id in practice_clinicians(session, schema))
-    return [user.email for user in found if user is not None and _is_active_admin(user)]
+    return [user.email for user in found if user is not None and _administers(practice, user)]

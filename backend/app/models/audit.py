@@ -201,16 +201,16 @@ class AuditAction(StrEnum):
     ONBOARDING_PRACTICE_AGREEMENT_NOTICE_SEEN = "onboarding_practice_agreement_notice_seen"
     ONBOARDING_COMPLETED = "onboarding_completed"
 
-    # The practice owner changing the practice's display name, and choosing to
-    # sign the current BAA again outside onboarding (typically after a rename,
-    # so the agreement names the practice as it is now called). Neither touches
-    # PHI; ``changes`` carries the old/new name or the BAA version.
+    # The owner renaming the practice or re-signing the BAA; ``changes``: old/new name or version.
     PRACTICE_RENAMED = "practice_renamed"
     BAA_RESIGNED = "baa_resigned"
 
-    # The owner making a clinician a practice admin, or taking that away; the clinician's id only.
+    # Admin (the owner's to give), per-practice roles and a member's kind; ids, roles, kinds.
     PRACTICE_ADMIN_GRANTED = "practice_admin_granted"
     PRACTICE_ADMIN_REVOKED = "practice_admin_revoked"
+    PRACTICE_ROLE_GRANTED = "practice_role_granted"
+    PRACTICE_ROLE_REVOKED = "practice_role_revoked"
+    PRACTICE_MEMBER_KIND_CHANGED = "practice_member_kind_changed"
     # Joining and leaving (app.services.practice_invites, app.routes.practice_members). Ids only.
     PRACTICE_INVITE_CREATED = "practice_invite_created"
     PRACTICE_INVITE_REVOKED = "practice_invite_revoked"
@@ -436,6 +436,9 @@ class AuditAction(StrEnum):
     # row proves a change happened and lets one value be tested against it,
     # without the log becoming a second copy of the patient's contact book.
     PATIENT_PROFILE_CONTACT_CHANGED = "patient_profile_contact_changed"
+
+    # An answer about email was recorded; the payload is decision and source, never the wording.
+    PATIENT_EMAIL_CONSENT_RECORDED = "patient_email_consent_recorded"
 
     # A patient submitted their intake form. The actor is the patient
     # themselves, so this is a write by the subject rather than a

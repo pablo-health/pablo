@@ -14,6 +14,7 @@ import base64
 import hashlib
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
@@ -22,22 +23,19 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 from app.api_errors import register_exception_handlers
-from app.auth.service import (
-    TenantContext,
-    get_current_user,
-    get_tenant_context,
-    require_admin,
-    require_admin_hardware_key,
-)
+from app.auth.service import TenantContext, get_tenant_context
 from app.drive_copy.attestation import ATTESTATION_STATEMENTS, CURRENT_ATTESTATION_VERSION
 from app.drive_copy.google_drive import SCOPES, GoogleDriveClient
 from app.drive_copy.store import AlreadyConnectedError
+from app.drive_copy.token_crypto import drive_token_key
+from app.jobs import practice_drive_copy
 from app.models import User
 from app.models.audit import AuditAction
 from app.routes.drive_copy import get_drive_client, get_drive_copy_store, router
+from app.routes.practice_export_admin import require_practice_export_admin
 from app.services import get_audit_service
-from app.services.token_encryption import decrypt_tokens, encrypt_tokens
-from app.settings import Settings
+from app.services.token_encryption import TokenEncryptionError, decrypt_tokens, encrypt_tokens
+from app.settings import Settings, get_settings
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -137,6 +135,18 @@ class MemoryStore:
         self.row = None
 
 
+@pytest.fixture(autouse=True)
+def _drive_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("GOOGLE_DRIVE_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def _sealed(token: str) -> str:
+    return encrypt_tokens({"refresh_token": token}, key=drive_token_key())
+
+
 @pytest.fixture
 def google() -> FakeGoogle:
     return FakeGoogle()
@@ -172,8 +182,7 @@ def app(google: FakeGoogle, store: MemoryStore, audit: RecordingAudit) -> FastAP
 
 
 def _as(app: FastAPI, user: User) -> TestClient:
-    app.dependency_overrides[require_admin] = lambda: user
-    app.dependency_overrides[require_admin_hardware_key] = lambda: user
+    app.dependency_overrides[require_practice_export_admin] = lambda: user
     return TestClient(app)
 
 
@@ -250,7 +259,11 @@ class TestTheCallback:
         assert row.hosted_domain == "clinic.example"
         assert row.folder_id == "folder-123"
         assert REFRESH_TOKEN not in row.refresh_token
-        assert decrypt_tokens(row.refresh_token) == {"refresh_token": REFRESH_TOKEN}
+        assert decrypt_tokens(row.refresh_token, key=drive_token_key()) == {
+            "refresh_token": REFRESH_TOKEN
+        }
+        with pytest.raises(TokenEncryptionError):
+            decrypt_tokens(row.refresh_token)  # the calendar key does not open it
         assert google.folders_made == [
             {"name": "Pablo practice copies", "mimeType": "application/vnd.google-apps.folder"}
         ]
@@ -419,7 +432,7 @@ class TestDisconnect:
     ) -> None:
         _callback(admin, _connect(admin))
         assert store.row is not None
-        store.row.refresh_token = encrypt_tokens({"refresh_token": "already-gone"})
+        store.row.refresh_token = _sealed("already-gone")
 
         with patch.object(FakeGoogle, "__call__", lambda _self, _r: httpx.Response(400)):
             response = admin.delete(BASE)
@@ -429,6 +442,20 @@ class TestDisconnect:
     def test_nothing_connected_is_404(self, admin: TestClient) -> None:
         response = admin.delete(BASE)
         assert response.status_code == 404
+
+    def test_a_token_that_will_not_open_is_deleted_without_a_revoke(
+        self, admin: TestClient, store: MemoryStore, google: FakeGoogle, audit: RecordingAudit
+    ) -> None:
+        _callback(admin, _connect(admin))
+        assert store.row is not None
+        store.row.refresh_token = encrypt_tokens({"refresh_token": REFRESH_TOKEN})
+
+        response = admin.delete(BASE)
+
+        assert response.status_code == 204
+        assert store.row is None
+        assert google.revoked == []
+        assert audit.entries[-1]["changes"] == {"revoked_at_google": False}
 
 
 class TestStatus:
@@ -496,60 +523,63 @@ class TestStatus:
         assert body["available"] is False
         assert body["status"] == "off"
 
+    def test_a_token_that_will_not_open_needs_a_reconnect(
+        self, admin: TestClient, store: MemoryStore
+    ) -> None:
+        _callback(admin, _connect(admin))
+        assert store.row is not None
+        store.row.refresh_token = encrypt_tokens({"refresh_token": REFRESH_TOKEN})
 
-class TestTheDoor:
-    """The real admin gates, in a production posture."""
+        assert admin.get(BASE).json()["status"] == "reconnect_needed"
+
+
+class TestTheDriveKey:
+    """The copy is off unless the deployment set both a client id and its own key."""
 
     @pytest.fixture
-    def production(self) -> Iterator[None]:
-        settings = Settings(
-            environment="production",
-            database_url="postgresql://test:test@localhost:5432/test",
-            webauthn_admin_require_hardware_key=True,
-        )
-        with patch("app.auth.service.get_settings", return_value=settings):
-            yield
+    def configured(self, app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+        app.dependency_overrides.pop(get_drive_client)
+        monkeypatch.setenv("GOOGLE_DRIVE_CLIENT_ID", CLIENT_ID)
+        get_settings.cache_clear()
+        return app
 
-    @pytest.mark.usefixtures("production")
-    @pytest.mark.parametrize(
-        ("method", "path"),
-        [("get", BASE), ("post", f"{BASE}/connect"), ("get", f"{BASE}/callback"), ("delete", BASE)],
-    )
-    def test_a_clinician_who_is_not_an_admin_is_403(
-        self, app: FastAPI, method: str, path: str
+    def test_with_both_set_it_is_available(self, configured: FastAPI) -> None:
+        body = _as(configured, _user(ADMIN_ID, admin=True)).get(BASE).json()
+        assert body["available"] is True
+
+    @pytest.mark.parametrize("key", ["", "bm90LTMyLWJ5dGVz"])
+    def test_without_a_usable_key_it_is_off_and_connect_is_refused(
+        self, configured: FastAPI, monkeypatch: pytest.MonkeyPatch, key: str
     ) -> None:
-        app.dependency_overrides[get_current_user] = lambda: _user(ADMIN_ID, admin=False)
-        response = TestClient(app).request(
-            method,
-            path,
-            params={"code": "c", "state": "s"},
-            json={"attestation_version": CURRENT_ATTESTATION_VERSION},
-        )
-        assert response.status_code == 403
-        assert response.json()["detail"]["error"]["code"] == "ADMIN_REQUIRED"
+        monkeypatch.setenv("GOOGLE_DRIVE_ENCRYPTION_KEY", key)
+        get_settings.cache_clear()
+        admin = _as(configured, _user(ADMIN_ID, admin=True))
 
-    @pytest.mark.usefixtures("production")
-    @pytest.mark.parametrize(
-        ("method", "path"),
-        [("post", f"{BASE}/connect"), ("get", f"{BASE}/callback"), ("delete", BASE)],
-    )
-    def test_an_admin_without_a_hardware_key_cannot_connect_or_disconnect(
-        self, app: FastAPI, store: MemoryStore, method: str, path: str
+        body = admin.get(BASE).json()
+        connect = admin.post(
+            f"{BASE}/connect", json={"attestation_version": CURRENT_ATTESTATION_VERSION}
+        )
+
+        assert body["available"] is False
+        assert body["status"] == "off"
+        assert connect.status_code == 404
+        assert connect.json()["error"]["code"] == "NOT_AVAILABLE"
+
+    def test_without_a_key_the_weekly_run_skips_every_practice(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
-        app.dependency_overrides[get_current_user] = lambda: _user(ADMIN_ID, admin=True)
-        response = TestClient(app).request(
-            method,
-            path,
-            params={"code": "c", "state": "s"},
-            json={"attestation_version": CURRENT_ATTESTATION_VERSION},
-        )
-        assert response.status_code == 403
-        assert response.json()["detail"]["error"]["code"] == "HARDWARE_KEY_REQUIRED"
+        monkeypatch.setenv("GOOGLE_DRIVE_CLIENT_ID", CLIENT_ID)
+        monkeypatch.setenv("GOOGLE_DRIVE_ENCRYPTION_KEY", "")
+        get_settings.cache_clear()
 
-    @pytest.mark.usefixtures("production")
-    def test_an_admin_without_a_hardware_key_can_read_the_status(self, app: FastAPI) -> None:
-        app.dependency_overrides[get_current_user] = lambda: _user(ADMIN_ID, admin=True)
-        assert TestClient(app).get(BASE).status_code == 200
+        with (
+            patch.object(practice_drive_copy, "configure_job_logging"),
+            patch.object(practice_drive_copy, "list_active_practice_registry") as practices,
+            caplog.at_level(logging.WARNING),
+        ):
+            assert practice_drive_copy.run() == 0
+        practices.assert_not_called()
+        assert "drive_copy_skipped reason=no_usable_encryption_key" in caplog.text
 
 
 def test_the_stand_in_origin_is_refused_outside_development() -> None:

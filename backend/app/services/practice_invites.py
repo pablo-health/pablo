@@ -117,7 +117,13 @@ def is_open(invite: PracticeInviteRow, now: datetime) -> bool:
 
 
 def create_invite(
-    db: Session, practice: PracticeRow, *, email: str, invited_by: str
+    db: Session,
+    practice: PracticeRow,
+    *,
+    email: str,
+    invited_by: str,
+    kind: str = "clinician",
+    roles: list[str] | None = None,
 ) -> tuple[PracticeInviteRow, str]:
     """Record an invitation into ``practice``; returns it and its link token.
 
@@ -133,6 +139,8 @@ def create_invite(
         invited_by=invited_by,
         created_at=now,
         expires_at=now + INVITE_TTL,
+        kind=kind,
+        roles=roles or [],
     )
     db.add(invite)
     db.flush()
@@ -280,6 +288,9 @@ class Redeemed:
     schema_name: str
     user: User
     email_matched: bool
+    invited_by: str | None
+    kind: str
+    roles: list[str]
 
 
 def _already_in_practice() -> ConflictError:
@@ -427,4 +438,7 @@ def redeem(
         schema_name=practice.schema_name,
         user=user,
         email_matched=email_matched,
+        invited_by=invite.invited_by,
+        kind=invite.kind,
+        roles=list(invite.roles),
     )

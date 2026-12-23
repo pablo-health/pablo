@@ -150,17 +150,23 @@ export interface ClaimHop {
  * match moved nothing and is a note on the timeline.
  */
 export type ClaimReceiptKind =
+  | "validated"
   | "submitted"
   | "ch_accepted"
   | "payer_accepted"
   | "rejected"
   | "stalled"
+  | "held_for_review"
   | "acknowledged"
   | "status_checked"
   | "deadline_approaching"
   | "deadline_missed"
+  | "adjudicated"
 
-/** `detail` carries codes and vendor identifiers only — never a name or a member id. */
+/**
+ * `detail` carries codes and identifiers only — never a name or a member id.
+ * `user_name` is the person who took the step, when a person did.
+ */
 export interface ClaimReceipt {
   id: string
   claim_id: string
@@ -173,6 +179,7 @@ export interface ClaimReceipt {
   vendor_transaction_id: string | null
   detail: Record<string, unknown>
   occurred_at: string
+  user_name: string | null
 }
 
 /** What a person does next with the claim; null on a paid one, which needs nothing. */

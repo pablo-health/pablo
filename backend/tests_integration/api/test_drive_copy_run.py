@@ -4,7 +4,7 @@
 
 The practice and charts are the cross-clinician export module's: Avery holds
 Xavier's chart with a visit, a claim and a handed-in form. Avery connected the
-Drive and is an administrator. The run's file is compared with what the manual
+Drive and is a practice admin, not a platform admin. The run's file is compared with what the manual
 export route sends Avery for the same rows and clock, byte for byte, and every
 call to Google checks that no database connection is held while it waits.
 
@@ -13,6 +13,7 @@ Run: ``make test-integration``.
 
 from __future__ import annotations
 
+import base64
 import io
 import os
 import threading
@@ -29,6 +30,7 @@ from tests.drive_fakes import BASE, FakeDrive
 
 from tests_integration.api.test_cross_clinician_export_routes import (  # noqa: F401 — fixtures, used by name
     _AVERY,
+    _TENANT_EMAIL,
     _arming_here_stays_here,
     _Caller,
     _encryption_key,
@@ -56,6 +58,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 _AVERY_EMAIL = "avery-drive-copy@example.com"
+_OWNER_EMAIL = _TENANT_EMAIL
+_TOLD = 2
+"""Emails one telling sends: Avery and the owner."""
 _PRACTICE_ID = "test-tenant"  # what the export module's tenant context names
 _T = datetime(2026, 12, 14, 7, 0, tzinfo=UTC)
 
@@ -70,7 +75,7 @@ class _FixedDatetime(datetime):
 
 @pytest.fixture(scope="module")
 def avery_is_admin(engine: Engine, tenant_schema: str) -> Iterator[None]:  # noqa: F811
-    """Avery as a platform user of the practice, with the administrator flag."""
+    """Avery as a clinician of the practice whom the owner made a practice admin."""
     from app.db.platform_models import EmailTenantMappingRow, PlatformUserRow, PracticeRow
     from sqlalchemy.orm import Session as OrmSession
 
@@ -83,7 +88,6 @@ def avery_is_admin(engine: Engine, tenant_schema: str) -> Iterator[None]:  # noq
                 email=_AVERY_EMAIL,
                 name="Avery Ames",
                 created_at=now,
-                is_platform_admin=True,
             )
         )
         session.add(
@@ -92,7 +96,10 @@ def avery_is_admin(engine: Engine, tenant_schema: str) -> Iterator[None]:  # noq
             )
         )
         session.commit()
+    _make_admin(engine, tenant_schema)
     yield
+    with engine.begin() as conn:
+        conn.execute(text(f"DELETE FROM {tenant_schema}.practice_admins"))  # noqa: S608 — the fixture's own schema
     with OrmSession(engine) as session:
         session.query(EmailTenantMappingRow).filter_by(email=_AVERY_EMAIL).delete()
         session.query(PlatformUserRow).filter_by(id=_AVERY).delete()
@@ -101,6 +108,57 @@ def avery_is_admin(engine: Engine, tenant_schema: str) -> Iterator[None]:  # noq
 
 #: Small enough that the test archive goes up in several chunks while it is built.
 _SMALL_CHUNK = 4096
+
+
+@pytest.fixture(autouse=True)
+def _drive_key(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    from app.settings import get_settings
+
+    monkeypatch.setenv("GOOGLE_DRIVE_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode())
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def _set_token(engine: Engine, schema: str, sealed: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(f"UPDATE {schema}.practice_drive_copy SET refresh_token = :t"),  # noqa: S608 — the fixture's own schema
+            {"t": sealed},
+        )
+
+
+def _make_admin(engine: Engine, schema: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                f"INSERT INTO {schema}.practice_admins (user_id, granted_by, granted_at) "  # noqa: S608 — the fixture's own schema
+                "VALUES (CAST(:u AS uuid), CAST(:u AS uuid), now())"
+            ),
+            {"u": _AVERY},
+        )
+
+
+def _set_platform_admin(engine: Engine, value: bool) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE platform.users SET is_platform_admin = :v WHERE id = :id"),
+            {"v": value, "id": _AVERY},
+        )
+
+
+def _set_status(engine: Engine, status: str) -> str:
+    """Set Avery's account status; return the one it replaced."""
+    with engine.begin() as conn:
+        return str(
+            conn.execute(
+                text(
+                    "UPDATE platform.users u SET status = :s FROM platform.users old "
+                    "WHERE u.id = :id AND old.id = u.id RETURNING old.status"
+                ),
+                {"s": status, "id": _AVERY},
+            ).scalar_one()
+        )
 
 
 @pytest.fixture
@@ -115,6 +173,7 @@ def connected(
     seed: Any,  # noqa: F811
     avery_is_admin: None,
 ) -> Iterator[None]:
+    from app.drive_copy.token_crypto import drive_token_key
     from app.services.token_encryption import encrypt_tokens
 
     _truncate_audit(engine, tenant_schema)
@@ -130,7 +189,7 @@ def connected(
             {
                 "id": str(uuid.uuid4()),
                 "u": _AVERY,
-                "token": encrypt_tokens({"refresh_token": "1//refresh"}),
+                "token": encrypt_tokens({"refresh_token": "1//refresh"}, key=drive_token_key()),
             },
         )
     yield
@@ -232,7 +291,7 @@ def test_the_copy_is_the_manual_export_byte_for_byte(
     tenant_schema: str,  # noqa: F811
     fastapi_app: Any,
 ) -> None:
-    from app.auth.service import require_admin_hardware_key
+    from app.routes.practice_export_admin import require_practice_export_admin
 
     outcome = run()
 
@@ -257,7 +316,7 @@ def test_the_copy_is_the_manual_export_byte_for_byte(
     # The manual export, by Avery, from the same rows and clock and an empty audit log.
     _truncate_audit(engine, tenant_schema)
     caller.user = _user(_AVERY)
-    fastapi_app.dependency_overrides[require_admin_hardware_key] = lambda: caller.user
+    fastapi_app.dependency_overrides[require_practice_export_admin] = lambda: caller.user
     with (
         patch("app.routes.admin.utc_now", return_value=_T),
         patch("app.services.export_service.datetime", _FixedDatetime),
@@ -374,17 +433,35 @@ def test_a_withdrawn_grant_needs_a_reconnect_and_tells_the_admins_once(
     run.drive.revoked = True
 
     assert run().code == "TOKEN_REVOKED"
-    assert len(run.email.sent) == 1, "at once, not at the second failure"
+    assert len(run.email.sent) == _TOLD, "at once, not at the second failure"
     _a_week_later(engine, tenant_schema)
     assert run().code == "TOKEN_REVOKED"
 
     row = _row(engine, tenant_schema)
     assert row["last_error_code"] == "TOKEN_REVOKED"
     assert row["consecutive_failures"] == 2
-    assert [m.to for m in run.email.sent] == [_AVERY_EMAIL]
+    assert sorted(m.to for m in run.email.sent) == sorted([_AVERY_EMAIL, _OWNER_EMAIL])
     assert "Settings > Export" in run.email.sent[0].text
     assert not run.drive.files
     assert [r for r in _audit(engine, tenant_schema) if r["action"] == "tenant_exported"] == []
+
+
+def test_a_token_sealed_under_another_key_needs_a_reconnect(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    from app.services.token_encryption import encrypt_tokens
+
+    _set_token(engine, tenant_schema, encrypt_tokens({"refresh_token": "1//refresh"}))
+
+    assert run().code == "TOKEN_UNREADABLE"
+
+    row = _row(engine, tenant_schema)
+    assert row["last_error_code"] == "TOKEN_UNREADABLE"
+    assert sorted(m.to for m in run.email.sent) == sorted([_AVERY_EMAIL, _OWNER_EMAIL])
+    assert run.calls == 0, "nothing is asked of Google without a token"
+    assert not run.drive.files
 
 
 def test_other_failures_tell_the_admins_at_the_second_and_not_the_third(
@@ -400,7 +477,7 @@ def test_other_failures_tell_the_admins_at_the_second_and_not_the_third(
         sent.append(len(run.email.sent))
         _a_week_later(engine, tenant_schema)
 
-    assert sent == [0, 1, 1]
+    assert sent == [0, _TOLD, _TOLD]
     assert _row(engine, tenant_schema)["consecutive_failures"] == 3
     assert [r for r in _audit(engine, tenant_schema) if r["action"] == "tenant_exported"] == []
 
@@ -409,29 +486,45 @@ def test_other_failures_tell_the_admins_at_the_second_and_not_the_third(
     assert (row["consecutive_failures"], row["last_error_code"]) == (0, None)
 
 
-def test_a_connector_who_is_no_longer_an_admin_stops_the_copy(
+@pytest.mark.parametrize("platform_admin", [False, True])
+def test_a_connector_who_is_no_longer_a_practice_admin_stops_the_copy(
     run: _Run,
     engine: Engine,
     tenant_schema: str,  # noqa: F811
+    platform_admin: bool,
 ) -> None:
+    """Revoked by the owner; being the deployment's platform admin does not stand in."""
     with engine.begin() as conn:
-        conn.execute(
-            text("UPDATE platform.users SET is_platform_admin = false WHERE id = :id"),
-            {"id": _AVERY},
-        )
+        conn.execute(text(f"DELETE FROM {tenant_schema}.practice_admins"))  # noqa: S608 — the fixture's own schema
+    _set_platform_admin(engine, platform_admin)
     try:
         outcome = run()
     finally:
-        with engine.begin() as conn:
-            conn.execute(
-                text("UPDATE platform.users SET is_platform_admin = true WHERE id = :id"),
-                {"id": _AVERY},
-            )
+        _set_platform_admin(engine, False)
+        _make_admin(engine, tenant_schema)
 
     assert outcome.code == "CONNECTOR_NOT_ADMIN"
     assert run.calls == 0, "not even a token refresh"
     assert _row(engine, tenant_schema)["last_error_code"] == "CONNECTOR_NOT_ADMIN"
-    assert run.email.sent == [], "Avery was the only admin, and is not one now"
+    assert [m.to for m in run.email.sent] == [_OWNER_EMAIL], "the owner hears; Avery no longer"
+
+
+def test_a_disabled_connector_stops_the_copy(
+    run: _Run,
+    engine: Engine,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    """Still a practice admin on paper, but the account is disabled."""
+    was = _set_status(engine, "disabled")
+    assert was != "disabled"
+    try:
+        outcome = run()
+    finally:
+        _set_status(engine, was)
+
+    assert outcome.code == "CONNECTOR_NOT_ADMIN"
+    assert run.calls == 0
+    assert [m.to for m in run.email.sent] == [_OWNER_EMAIL], "the owner hears; Avery no longer"
 
 
 def test_a_connector_who_left_the_practice_stops_the_copy(

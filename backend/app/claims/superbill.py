@@ -529,12 +529,17 @@ def _service_findings(
                 )
             )
         if service.charge_cents <= 0:
+            # A claim's charge is its type's fee alone; a client's rate prices only self-pay.
+            fix = (
+                "Book the visit as an appointment type with a fee, or set a fee on its type"
+                if service.claim_id
+                else f"Set a rate on the {people.one} or the appointment type"
+            )
             findings.append(
                 Finding(
                     "blocking",
                     "charge_zero",
-                    f"The service on {when} has no fee. Set a rate on the {people.one} or the "
-                    f"appointment type{rebuild}.",
+                    f"The service on {when} has no fee. {fix}{rebuild}.",
                     f"lines[{position}].charge_cents",
                 )
             )

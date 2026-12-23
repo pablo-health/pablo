@@ -44,6 +44,7 @@ from .visit_times import PSYCHOTHERAPY_SECTION_KEY
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from ..models import Note
     from .registry import NoteTypeDefinition
 
 ENCOUNTER_SECTION_KEY = "encounter"
@@ -238,6 +239,16 @@ def review(
     )
 
 
+def review_of_note(definition: NoteTypeDefinition, note: Note) -> MdmReview:
+    """The review of ``note`` as it stands: its latest edits and its confirmed minutes."""
+    return review(
+        definition,
+        note.note_inputs or {},
+        note.content_edited or note.content,
+        confirmed_minutes(note.psychotherapy_window),
+    )
+
+
 def confirmed_minutes(psychotherapy_window: Mapping[str, Any] | None) -> int | None:
     """The psychotherapy minutes the clinician confirmed on the visit, if any."""
     confirmed = (psychotherapy_window or {}).get("confirmed") or {}
@@ -260,6 +271,7 @@ __all__ = [
     "has_psychotherapy",
     "offers_review",
     "review",
+    "review_of_note",
     "with_codes",
     "with_visit_details",
 ]

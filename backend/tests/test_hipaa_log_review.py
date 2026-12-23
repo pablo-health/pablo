@@ -9,12 +9,14 @@ assert the orchestration logic around it.
 import json
 import logging
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
 from app.jobs import hipaa_log_review, log_review_practice, log_review_windows
+from app.logging_config import log_tenant_scope
 from app.repositories.audit import InMemoryAuditRepository
 from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.session import InMemoryTherapySessionRepository
@@ -710,6 +712,12 @@ class TestPracticeRoster:
 
 
 class TestPracticeRecord:
+    @pytest.fixture(autouse=True)
+    def _scoped_log_tenant(self) -> Iterator[None]:
+        # practice_record binds the practice it reads; keep it to this test.
+        with log_tenant_scope():
+            yield
+
     def _session(self, row: object) -> MagicMock:
         session = MagicMock()
         session.execute.return_value.first.return_value = row
