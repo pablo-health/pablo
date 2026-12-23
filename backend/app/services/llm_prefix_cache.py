@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING, Any
 from .llm_telemetry import LLMSpanRequest, llm_span, usage_detail_tokens, usage_tokens
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -102,15 +102,17 @@ class SharedPrefix:
     _tried: set[str] = field(default_factory=set, repr=False)
     _released: bool = field(default=False, repr=False)
 
-    def prime_gemini(self, client: Any, model: str, config: Any) -> None:
+    def prime_gemini(self, model: str, send: Callable[[str], Any]) -> None:
         """Send the prefix to ``model`` once for the job, and wait for it to finish.
 
         Concurrent callers for one model wait for the first one's prime, so a
         job primes each model at most once; a call for another model does not
         wait on it. Nothing is sent for a short prefix, while primes for
         ``model`` are paused after a failure, or once the job has ended.
-        ``config`` is the prime's request config: :data:`PRIME_MAX_OUTPUT_TOKENS`,
-        the model's lowest thinking, bound by :data:`PRIME_TIMEOUT_SECONDS`.
+        ``send`` is the gateway's request: it sends the contents it is given
+        to ``model`` with the prime's config (:data:`PRIME_MAX_OUTPUT_TOKENS`,
+        the model's lowest thinking, bound by :data:`PRIME_TIMEOUT_SECONDS`)
+        and returns the response. The model call stays in the gateway.
         """
         if len(self.text) < MIN_PRIMED_CHARS:
             return
@@ -122,20 +124,18 @@ class SharedPrefix:
                     return
                 self._tried.add(model)
             if not _backing_off(model):
-                self._send_prime(client, model, config)
+                self._send_prime(model, send)
 
     def release(self) -> None:
         """The job has ended: a call still running after it sends no prime."""
         with self._lock:
             self._released = True
 
-    def _send_prime(self, client: Any, model: str, config: Any) -> None:
+    def _send_prime(self, model: str, send: Callable[[str], Any]) -> None:
         started = time.monotonic()
         try:
             with llm_span(LLMSpanRequest(operation="prefix_prime", model=model)) as span:
-                response = client.models.generate_content(
-                    model=model, contents=f"{self.text}{PRIME_PROMPT}", config=config
-                )
+                response = send(f"{self.text}{PRIME_PROMPT}")
                 usage = getattr(response, "usage_metadata", None)
                 prompt_tokens, output_tokens, total_tokens = usage_tokens(usage)
                 cached_tokens, thoughts_tokens = usage_detail_tokens(usage)

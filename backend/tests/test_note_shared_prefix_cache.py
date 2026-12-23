@@ -364,7 +364,12 @@ def test_a_call_still_running_after_the_draft_ends_sends_no_prime() -> None:
     with shared_prefix(opening) as prefix:
         _section_call(gateway, opening)
     # A section call the failed main draft could not cancel asks for another model.
-    prefix.prime_gemini(fake, "gemini-other", None)
+    prefix.prime_gemini(
+        "gemini-other",
+        lambda contents: fake.models.generate_content(
+            model="gemini-other", contents=contents, config=None
+        ),
+    )
     assert [g["model"] for g in fake.primes()] == ["gemini-test"]
 
 

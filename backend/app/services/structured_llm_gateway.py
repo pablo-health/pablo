@@ -362,8 +362,12 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
         # the job open alike, after one prime of it (:mod:`.llm_prefix_cache`).
         prefix = active_prefix(user_prompt)
         if prefix is not None:
+            prime_config = _gemini_prime_config(types, normalized_model)
             prefix.prime_gemini(
-                client, normalized_model, _gemini_prime_config(types, normalized_model)
+                normalized_model,
+                lambda contents: client.models.generate_content(
+                    model=normalized_model, contents=contents, config=prime_config
+                ),
             )
         base_config = types.GenerateContentConfig(
             system_instruction=system_prompt,
