@@ -385,3 +385,17 @@ def test_the_prime_usage_is_logged_as_its_own_operation(
     assert len(primed) == 1
     assert primed[0].llm_model == "gemini-test"
     assert isinstance(primed[0].latency_ms, int)
+
+
+def test_a_model_the_cache_cannot_serve_is_not_primed_and_another_still_is() -> None:
+    fake = _FakeVertex()
+    gateway = _gemini(fake)
+    opening = "x" * MIN_PRIMED_CHARS
+    with shared_prefix(opening):
+        _section_call(gateway, opening, model="gemini-4-argon")
+        _section_call(gateway, opening)
+    assert [g["model"] for g in fake.primes()] == ["gemini-test"]
+    argon = [g for g in fake.generated if g["model"] == "gemini-4-argon"]
+    assert len(argon) == 1
+    assert argon[0]["contents"].startswith(opening)
+    assert argon[0]["config"].system_instruction is None
