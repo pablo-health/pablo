@@ -102,6 +102,13 @@ def model_key(call: str) -> str:
 
 TRANSCRIPT_HEADING = "Transcript (each line numbered [Sn]):"
 
+SEGMENT_IDS_RULE = (
+    "The [Sn] numbers only identify lines: give one only where segment_ids asks for it, "
+    "and never write one in a field's text."
+)
+"""Said once after the transcript, in the bytes every section call shares: the
+calls send no system instruction there, so the rule cannot live in one."""
+
 
 def transcript_first(indexed_transcript: str) -> str:
     """The visit's transcript as every section call's prompt opens with it.
@@ -110,7 +117,7 @@ def transcript_first(indexed_transcript: str) -> str:
     follow, so the calls of one draft share a prefix the provider can cache
     once and bill at its cached rate after (:mod:`app.services.llm_prefix_cache`).
     """
-    return f"{TRANSCRIPT_HEADING}\n{indexed_transcript}\n\n"
+    return f"{TRANSCRIPT_HEADING}\n{indexed_transcript}\n\n{SEGMENT_IDS_RULE}\n\n"
 
 
 def section_prompt(

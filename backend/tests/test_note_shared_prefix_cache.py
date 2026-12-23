@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextvars
 import json
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ import pytest
 from app.models import Patient, Transcript
 from app.notes.chart_context import ChartContext
 from app.notes.practice_types import PracticeNoteTypeSpec, to_definition
-from app.notes.section_calls import TRANSCRIPT_HEADING, transcript_first
+from app.notes.section_calls import SEGMENT_IDS_RULE, TRANSCRIPT_HEADING, transcript_first
 from app.notes.spec_templates import TEMPLATES_DIR
 from app.reliability import SINGLE_ATTEMPT
 from app.services import llm_prefix_cache
@@ -116,6 +117,9 @@ def test_every_section_call_opens_with_the_same_transcript_and_its_own_text_foll
     gateway = _RecordingGateway()
     _draft(gateway, SHORT)
     opening = _opening(SHORT)
+    # The calls send no system instruction there, so the rule every call
+    # needs is in the bytes they share.
+    assert opening.endswith(f"\n\n{SEGMENT_IDS_RULE}\n\n")
     sections = [c for c in gateway.calls if c["response_schema"].get("title") in SECTION_TITLES]
     assert {c["response_schema"]["title"] for c in sections} == SECTION_TITLES
     rests = set()
@@ -290,6 +294,38 @@ def test_concurrent_calls_for_one_model_share_one_prime_and_start_after_it() -> 
             t.join()
     assert len(fake.primes()) == 1
     assert fake.generated[0]["prime"]
+    assert len(fake.generated) == calls + 1
+
+
+def test_no_section_call_is_sent_until_the_prime_has_returned() -> None:
+    sent_while_priming: list[int] = []
+    fake = _FakeVertex()
+
+    def slow_prime() -> None:
+        time.sleep(0.3)
+        sent_while_priming.append(len(fake.generated) - 1)
+
+    fake.on_prime = slow_prime
+    gateway = _gemini(fake)
+    opening = "x" * MIN_PRIMED_CHARS
+    calls = 6
+    gate = threading.Barrier(calls)
+
+    def call() -> None:
+        gate.wait()
+        _section_call(gateway, opening)
+
+    with shared_prefix(opening):
+        threads = [
+            threading.Thread(target=contextvars.copy_context().run, args=(call,))
+            for _ in range(calls)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    # A call sent while the prime runs finds nothing cached.
+    assert sent_while_priming == [0]
     assert len(fake.generated) == calls + 1
 
 
