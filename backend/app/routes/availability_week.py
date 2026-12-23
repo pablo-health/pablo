@@ -31,7 +31,7 @@ from ..models.availability_week import (
     WeekResponse,
 )
 from ..portal.clinicians import practice_clinicians
-from ..practice_locations.block_write import check_block_write
+from ..practice_locations.block_write import check_block_write, legacy_office_id
 from ..practice_locations.repository import PracticeLocationRepository  # noqa: TC001
 from ..repositories import UserRepository, get_user_repository
 from ..scheduling_engine.models.availability import AvailabilityRule, RuleType
@@ -61,18 +61,13 @@ def _name(user: User | None) -> str:
     return ((user.name or "").strip() or user.email) if user else ""
 
 
-def _first_office_id(offices: PracticeLocationRepository) -> str | None:
-    listed = offices.list(include_archived=True)
-    return listed[0].id if listed else None
-
-
 def _week(
     user_id: str,
     rule_repo: AvailabilityRuleRepository,
     offices: PracticeLocationRepository,
     users: UserRepository,
 ) -> WeekResponse:
-    week = painted_week(rule_repo.list_by_user(user_id), _first_office_id(offices))
+    week = painted_week(rule_repo.list_by_user(user_id), legacy_office_id(offices))
     user = users.get(user_id)
     return WeekResponse(
         user_id=user_id,
@@ -133,11 +128,11 @@ def save_week(
     with owner.acting():
         rule_repo.lock_week(user_id)
         stored = rule_repo.list_by_user(user_id)
-        # As the week reads, so a block with no office id that reads as an
-        # archived first office can be saved back unchanged.
+        # As the week reads, so a block on an office archived since can be
+        # saved back unchanged.
         kept = {
             block.location_id
-            for block in painted_week(stored, _first_office_id(offices)).blocks
+            for block in painted_week(stored, legacy_office_id(offices)).blocks
             if block.place == "office"
         }
         delete_ids, blocks = plan_week_write(

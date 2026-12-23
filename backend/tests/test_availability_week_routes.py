@@ -230,21 +230,29 @@ class TestAllOrNothing:
         resp = _put(client, [_block(0, "09:00", "12:00", west), _block(1, "09:00", "12:00")])
         assert resp.status_code == 200, resp.text
 
-    def test_a_week_from_before_offices_saves_back_unchanged_when_office_1_is_archived(
+    def test_a_week_from_before_offices_stays_in_person_when_office_1_is_archived(
         self,
         client: TestClient,
         rules: InMemoryAvailabilityRuleRepository,
         practice_locations: InMemoryPracticeLocationRepository,
     ) -> None:
-        old = _office(practice_locations, "Old", archived=True)
-        _office(practice_locations, "New")
+        _office(practice_locations, "Old", archived=True)
+        new = _office(practice_locations, "New")
         _rule(rules, "working_hours", params={"day_of_week": 0, "start": "09:00", "end": "17:00"})
+
+        def offered() -> list[tuple[str, list[str]]]:
+            return [(s["start"], sorted(p["kind"] for p in s["places"])) for s in _slots(client)]
+
+        before = offered()
+        assert before
+        assert all(kinds == ["office", "video"] for _, kinds in before)
         got = client.get(WEEK).json()
-        assert [b["location_id"] for b in got["blocks"]] == [old]
+        assert [b["location_id"] for b in got["blocks"]] == [new]
 
         resp = _put(client, got["blocks"])
         assert resp.status_code == 200, resp.text
         assert resp.json()["blocks"] == got["blocks"]
+        assert offered() == before
 
 
 class TestRepeats:
