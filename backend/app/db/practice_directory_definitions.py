@@ -69,7 +69,6 @@ CLAIM_PATIENT_COLUMNS = (
     "state",
     "postal_code",
     "phone",
-    "rate_cents",
     "deleted_at",
 )
 CLAIM_COVERAGE_COLUMNS = (
@@ -215,7 +214,6 @@ _CLAIM_SOURCE_SQL = """
         state character varying,
         postal_code character varying,
         phone character varying,
-        rate_cents integer,
         coverage_id uuid,
         payer_id uuid,
         member_id character varying,
@@ -243,7 +241,7 @@ _CLAIM_SOURCE_SQL = """
                a.service_code, a.unit_count, a.modifiers, a.diagnosis_codes,
                a.place_of_service, a.video_link,
                p.first_name, p.last_name, p.date_of_birth, p.sex, p.address_line1,
-               p.address_line2, p.city, p.state, p.postal_code, p.phone, p.rate_cents,
+               p.address_line2, p.city, p.state, p.postal_code, p.phone,
                c.id, c.payer_id, c.member_id, c.group_number, c.plan_name,
                c.subscriber_relationship, c.subscriber_first_name,
                c.subscriber_last_name, c.subscriber_date_of_birth, c.subscriber_sex,

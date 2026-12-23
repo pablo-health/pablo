@@ -140,7 +140,7 @@ def test_it_returns_only_the_claim_fields(engine: Engine, visit: dict[str, str])
     finally:
         conn.close()
     assert keys == [f.name for f in fields(ClaimSource)]
-    assert not {"notes", "email", "title", "transcript", "session_notes"} & set(keys)
+    assert not {"notes", "email", "title", "transcript", "session_notes", "rate_cents"} & set(keys)
 
 
 def test_a_colleague_reads_the_visit_their_own_reads_cannot_see(
