@@ -47,7 +47,12 @@ from .claude_models import (
     tool_description,
     with_tool_instruction,
 )
-from .llm_prefix_cache import active_prefix, gemini_request, run_cached
+from .llm_prefix_cache import (
+    PRIME_MAX_OUTPUT_TOKENS,
+    PRIME_TIMEOUT_SECONDS,
+    active_prefix,
+    gemini_request,
+)
 from .llm_provider import LLMProvider, strip_provider_prefix
 from .llm_telemetry import LLMSpanRequest, llm_span, usage_detail_tokens, usage_tokens
 from .model_standin import model_standin_base_url
@@ -143,6 +148,20 @@ def _gemini_thinking_config(types: Any, model: str, budget: int | None) -> Any:
     else:
         level = types.ThinkingLevel.HIGH
     return types.ThinkingConfig(thinking_level=level)
+
+
+def _gemini_prime_config(types: Any, model: str) -> Any:
+    """A prefix prime's request (:mod:`.llm_prefix_cache`): a few tokens, the
+    least thinking, bound short on the client only (as a bounded attempt is)."""
+    return types.GenerateContentConfig(
+        max_output_tokens=PRIME_MAX_OUTPUT_TOKENS,
+        thinking_config=_gemini_thinking_config(types, model, 0),
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        http_options=types.HttpOptions(
+            timeout=seconds_to_genai_timeout_ms(PRIME_TIMEOUT_SECONDS),
+            headers={"X-Server-Timeout": str(int(_STRUCTURED_LLM_TIMEOUT_SECONDS))},
+        ),
+    )
 
 
 class StructuredOutputTruncatedError(ValueError):
@@ -339,10 +358,13 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
         normalized_model = strip_provider_prefix(model)
         schema = _to_gemini_schema(types, response_schema)
         thinking_config = _gemini_thinking_config(types, normalized_model, thinking_budget)
-        # A prompt opening with the job's shared prefix references one cache
-        # of it (:mod:`.llm_prefix_cache`) instead of resending it.
+        # A prompt opening with the job's shared prefix is sent so the calls of
+        # the job open alike, after one prime of it (:mod:`.llm_prefix_cache`).
         prefix = active_prefix(user_prompt)
-        cache_name = prefix.gemini_cache(client, normalized_model) if prefix else None
+        if prefix is not None:
+            prefix.prime_gemini(
+                client, normalized_model, _gemini_prime_config(types, normalized_model)
+            )
         base_config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             response_mime_type="application/json",
@@ -362,10 +384,9 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
         bound = _attempt_bound(timeout_seconds, policy)
         started = time.monotonic()
 
-        def attempt(cached: str | None) -> Any:
-            config, contents = gemini_request(
-                prefix, base_config, (system_prompt, user_prompt), cached
-            )
+        config, contents = gemini_request(prefix, base_config, system_prompt, user_prompt)
+
+        def attempt() -> Any:
             if bound is None:
                 return client.models.generate_content(
                     model=normalized_model, contents=contents, config=config
@@ -390,14 +411,9 @@ class GeminiStructuredLLMGateway(StructuredLLMGateway):
                 model=normalized_model, contents=contents, config=bounded
             )
 
-        def run(cached: str | None) -> Any:
-            return call_with_retry(
-                lambda: attempt(cached), policy=policy, idempotency=Idempotency.SAFE
-            )
-
         with llm_span(LLMSpanRequest(operation="structured", model=normalized_model)) as span:
             try:
-                response = run_cached(prefix, normalized_model, cache_name, run)
+                response = call_with_retry(attempt, policy=policy, idempotency=Idempotency.SAFE)
             except Exception as exc:
                 log_structured_failure(logger, "Gemini", exc)
                 raise RuntimeError(f"Structured LLM call failed: {exc}") from exc

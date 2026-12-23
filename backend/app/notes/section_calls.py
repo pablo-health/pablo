@@ -107,8 +107,8 @@ def transcript_first(indexed_transcript: str) -> str:
     """The visit's transcript as every section call's prompt opens with it.
 
     The same bytes start each call's prompt and the call's own instructions
-    follow, so the calls of one draft share a prefix the model can be handed
-    once, cached (:mod:`app.services.llm_prefix_cache`).
+    follow, so the calls of one draft share a prefix the provider can cache
+    once and bill at its cached rate after (:mod:`app.services.llm_prefix_cache`).
     """
     return f"{TRANSCRIPT_HEADING}\n{indexed_transcript}\n\n"
 

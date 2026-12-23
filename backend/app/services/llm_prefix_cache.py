@@ -1,29 +1,37 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""A prompt prefix several structured calls of one job share, handed to the model once.
+"""A prompt prefix several structured calls of one job share, sent so the provider can reuse it.
 
 A note is drafted by several calls that run at the same time, and each opens
 with the same transcript (:func:`app.notes.section_calls.transcript_first`).
 Sent in full, the provider bills that transcript at the full input rate on
-every call. Inside :func:`shared_prefix`, a structured gateway that supports
-an explicit cache (Gemini on Vertex, :meth:`SharedPrefix.gemini_cache`)
-creates one cache of the prefix per model, the first time a call asks for it,
-and every later call of the job references that cache instead of resending
-the prefix; cached input bills at a small part of the normal rate. The caches
-are deleted when the block ends, and expire on their own soon after in case a
-delete is lost.
+every call. Gemini on Vertex caches a prompt's opening on its own (implicit
+caching) and bills a later request that opens with the same tokens at a small
+part of the normal rate for the part it found cached. Two things keep a note's
+calls from getting that today, and this module handles both:
 
-The calls run concurrently, so a provider's implicit prefix caching, which
-needs one call to finish before the next can read what it left, would rarely
-hit. Hence the explicit cache. Unlike the long-lived system-prompt cache of
-:mod:`.text_llm_gateway`, this one holds a visit and lives only as long as the
-job that made it.
+1. The calls' requests must open with the same tokens. A system instruction
+   comes before the prompt, and each call has its own, so inside
+   :func:`shared_prefix` the Gemini gateway sends a call whose prompt opens
+   with the shared prefix with no system instruction: the prefix first, then
+   the call's own instructions, then the rest of its prompt
+   (:func:`gemini_request`).
+2. A request finds in the cache only what an earlier request, already
+   finished, left there. The calls start together, so none would. The first
+   call for a model in the job sends one short request first, the prefix and
+   a one-word question (:meth:`SharedPrefix.prime_gemini`), and waits for it;
+   the job's other calls for that model wait on the same prime, then go.
 
-Caching never fails a call. A cache that cannot be created is not tried
-again for that model, by any job in the process, for
-:data:`CREATE_FAILURE_BACKOFF_SECONDS`, and the calls are sent in full, as
-they would be with no cache. A prefix too short for the provider to cache is
-not tried.
+The prime costs one more request with the prefix at the full rate, and its
+latency. Its usage is logged like any call's, as operation ``prefix_prime``.
+A prime that fails or runs past :data:`PRIME_TIMEOUT_SECONDS` never fails a
+call: the calls go as they would without it, and no job in the process primes
+that model again for :data:`PRIME_FAILURE_BACKOFF_SECONDS`. A prefix under
+:data:`MIN_PRIMED_CHARS` is not primed; its calls keep the shared layout.
+
+Gemini models that do support explicit context caches are not given one here:
+the note model (gemini-4-argon) refuses them, and implicit caching serves any
+model. The Anthropic path keeps its own ``cache_control`` and is not touched.
 
 The block binds a context variable; a call made on another thread sees it
 when the thread runs in a copy of the context (``contextvars.copy_context``),
@@ -40,166 +48,133 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .llm_telemetry import LLMSpanRequest, llm_span, usage_detail_tokens, usage_tokens
+
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 
-MIN_CACHED_CHARS = 16_000
-"""A prefix shorter than this is sent in full. Vertex refuses to cache under a
-few thousand tokens, and a short prefix saves too little to pay a create for."""
+MIN_PRIMED_CHARS = 16_000
+"""A prefix shorter than this is not primed. Vertex caches nothing under a few
+thousand tokens, and a short prefix saves too little to pay a prime for."""
 
-CACHE_TTL_SECONDS = 600
-"""How long a cache outlives a lost delete. A note's calls finish well inside it."""
+PRIME_PROMPT = "Reply with the word OK."
+"""What the prime asks after the prefix. Its answer is not read."""
 
-CACHE_CALL_TIMEOUT_SECONDS = 15.0
-"""The bound on one cache create or delete. The job waits on both, so it is
-short; a create that times out is a failed one, and the calls are sent in full."""
+PRIME_MAX_OUTPUT_TOKENS = 16
+"""The prime's output budget: it is sent to fill the cache, not for its answer."""
 
-CREATE_FAILURE_BACKOFF_SECONDS = 600.0
-"""After a failed create, no job in the process tries one for that model for
-this long. A model without explicit caching, or a quota, fails every create
-the same way; without the pause each draft would wait on one more."""
+PRIME_TIMEOUT_SECONDS = 10.0
+"""The bound on the prime. The job's calls for the model wait on it, inside
+their own hedge's clock, so it is short; a prime past it counts as failed."""
+
+PRIME_FAILURE_BACKOFF_SECONDS = 300.0
+"""After a failed prime, no job in the process primes that model for this long,
+so a provider having trouble is not sent one more request per draft."""
 
 _failure_lock = threading.Lock()
-_create_failed_until: dict[str, float] = {}
-"""By model, the monotonic time before which no create is tried."""
+_prime_failed_until: dict[str, float] = {}
+"""By model, the monotonic time before which no prime is sent."""
 
 
 def _backing_off(model: str) -> bool:
     with _failure_lock:
-        return _create_failed_until.get(model, 0.0) > time.monotonic()
+        return _prime_failed_until.get(model, 0.0) > time.monotonic()
 
 
-def _create_failed(model: str) -> None:
+def _prime_failed(model: str) -> None:
     with _failure_lock:
-        _create_failed_until[model] = time.monotonic() + CREATE_FAILURE_BACKOFF_SECONDS
+        _prime_failed_until[model] = time.monotonic() + PRIME_FAILURE_BACKOFF_SECONDS
 
 
-CREATED_EVENT = "llm_prefix_cache_created"
-CREATE_FAILED_EVENT = "llm_prefix_cache_create_failed"
-DELETE_FAILED_EVENT = "llm_prefix_cache_delete_failed"
-CACHED_CALL_FAILED_EVENT = "llm_prefix_cache_call_failed"
+PRIMED_EVENT = "llm_prefix_primed"
+PRIME_FAILED_EVENT = "llm_prefix_prime_failed"
 
 
 @dataclass
 class SharedPrefix:
-    """The prefix one job's calls share, and the caches made of it, by model."""
+    """The prefix one job's calls share, and the models it has been primed on."""
 
     text: str
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _model_locks: dict[str, threading.Lock] = field(default_factory=dict, repr=False)
-    _names: dict[str, str | None] = field(default_factory=dict, repr=False)
-    """Cache name by model; ``None`` once a create failed or a cached call refused it."""
-    _created: list[tuple[Any, str]] = field(default_factory=list, repr=False)
+    _tried: set[str] = field(default_factory=set, repr=False)
     _released: bool = field(default=False, repr=False)
 
-    def gemini_cache(self, client: Any, model: str) -> str | None:
-        """The name of a Vertex cache of this prefix for ``model``, made on first use.
+    def prime_gemini(self, client: Any, model: str, config: Any) -> None:
+        """Send the prefix to ``model`` once for the job, and wait for it to finish.
 
-        ``None`` when it could not be made, while creates for ``model`` are
-        paused after a failure, or once the job has released its caches; the
-        caller sends the prompt in full. Concurrent callers for one model
-        wait for the first one's create, so a job makes at most one cache
-        per model; a call for another model does not wait on it.
+        Concurrent callers for one model wait for the first one's prime, so a
+        job primes each model at most once; a call for another model does not
+        wait on it. Nothing is sent for a short prefix, while primes for
+        ``model`` are paused after a failure, or once the job has ended.
+        ``config`` is the prime's request config: :data:`PRIME_MAX_OUTPUT_TOKENS`,
+        the model's lowest thinking, bound by :data:`PRIME_TIMEOUT_SECONDS`.
         """
+        if len(self.text) < MIN_PRIMED_CHARS:
+            return
         with self._lock:
             model_lock = self._model_locks.setdefault(model, threading.Lock())
         with model_lock:
             with self._lock:
-                if self._released:
-                    return None
-                if model in self._names:
-                    return self._names[model]
-            name = None if _backing_off(model) else self._create_gemini(client, model)
-            with self._lock:
-                if name is not None and self._released:
-                    # The job ended during the create: nothing would delete it.
-                    self._delete(client, name)
-                    return None
-                if name is not None:
-                    self._created.append((client, name))
-                self._names[model] = name
-            return name
-
-    def forget(self, model: str) -> None:
-        """Stop using ``model``'s cache for the rest of the job (a call refused it)."""
-        with self._lock:
-            self._names[model] = None
+                if self._released or model in self._tried:
+                    return
+                self._tried.add(model)
+            if not _backing_off(model):
+                self._send_prime(client, model, config)
 
     def release(self) -> None:
-        """Delete every cache this job made, and make no more.
-
-        A failed delete is logged; the TTL ends it.
-        """
+        """The job has ended: a call still running after it sends no prime."""
         with self._lock:
             self._released = True
-            created, self._created = self._created, []
-        for client, name in created:
-            self._delete(client, name)
 
-    @staticmethod
-    def _delete(client: Any, name: str) -> None:
+    def _send_prime(self, client: Any, model: str, config: Any) -> None:
+        started = time.monotonic()
         try:
-            from google.genai import types
-
-            client.caches.delete(
-                name=name, config=types.DeleteCachedContentConfig(http_options=_bounded(types))
-            )
-        except Exception as exc:
-            logger.warning(
-                "%s error_class=%s",
-                DELETE_FAILED_EVENT,
-                type(exc).__name__,
-                extra={"event": DELETE_FAILED_EVENT, "error_class": type(exc).__name__},
-            )
-
-    def _create_gemini(self, client: Any, model: str) -> str | None:
-        try:
-            from google.genai import types
-
-            cache = client.caches.create(
-                model=model,
-                config=types.CreateCachedContentConfig(
-                    contents=[types.Content(role="user", parts=[types.Part(text=self.text)])],
-                    ttl=f"{CACHE_TTL_SECONDS}s",
-                    display_name="shared-prompt-prefix",
-                    http_options=_bounded(types),
-                ),
-            )
-            name = str(cache.name)
+            with llm_span(LLMSpanRequest(operation="prefix_prime", model=model)) as span:
+                response = client.models.generate_content(
+                    model=model, contents=f"{self.text}{PRIME_PROMPT}", config=config
+                )
+                usage = getattr(response, "usage_metadata", None)
+                prompt_tokens, output_tokens, total_tokens = usage_tokens(usage)
+                cached_tokens, thoughts_tokens = usage_detail_tokens(usage)
+                span.set_token_usage(
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=output_tokens,
+                    total_tokens=total_tokens,
+                    cached_tokens=cached_tokens,
+                    thoughts_tokens=thoughts_tokens,
+                )
         except Exception as exc:
             logger.warning(
                 "%s model=%s error_class=%s",
-                CREATE_FAILED_EVENT,
+                PRIME_FAILED_EVENT,
                 model,
                 type(exc).__name__,
                 extra={
-                    "event": CREATE_FAILED_EVENT,
+                    "event": PRIME_FAILED_EVENT,
                     "llm_model": model,
                     "error_class": type(exc).__name__,
                 },
             )
-            _create_failed(model)
-            return None
-        usage = getattr(cache, "usage_metadata", None)
-        tokens = getattr(usage, "total_token_count", None)
-        # The create bills the prefix once at the normal input rate; no
-        # llm_call record carries it, so it is logged here.
+            _prime_failed(model)
+            return
+        latency_ms = round((time.monotonic() - started) * 1000)
+        # The latency the job's calls for this model waited before starting.
         logger.info(
-            "%s model=%s cached_tokens=%s",
-            CREATED_EVENT,
+            "%s model=%s prompt_tokens=%s latency_ms=%s",
+            PRIMED_EVENT,
             model,
-            tokens,
-            extra={"event": CREATED_EVENT, "llm_model": model, "cached_tokens": tokens},
+            prompt_tokens,
+            latency_ms,
+            extra={
+                "event": PRIMED_EVENT,
+                "llm_model": model,
+                "prompt_tokens": prompt_tokens,
+                "latency_ms": latency_ms,
+            },
         )
-        return name
-
-
-def _bounded(types: Any) -> Any:
-    from .vertex_client import seconds_to_genai_timeout_ms
-
-    return types.HttpOptions(timeout=seconds_to_genai_timeout_ms(CACHE_CALL_TIMEOUT_SECONDS))
 
 
 _ACTIVE: contextvars.ContextVar[SharedPrefix | None] = contextvars.ContextVar(
@@ -208,14 +183,8 @@ _ACTIVE: contextvars.ContextVar[SharedPrefix | None] = contextvars.ContextVar(
 
 
 @contextmanager
-def shared_prefix(text: str) -> Iterator[SharedPrefix | None]:
-    """Calls made inside the block whose prompt opens with ``text`` share one cache of it.
-
-    Yields ``None``, and changes nothing, for a prefix under :data:`MIN_CACHED_CHARS`.
-    """
-    if len(text) < MIN_CACHED_CHARS:
-        yield None
-        return
+def shared_prefix(text: str) -> Iterator[SharedPrefix]:
+    """Calls made inside the block whose prompt opens with ``text`` share it."""
     prefix = SharedPrefix(text)
     token = _ACTIVE.set(prefix)
     try:
@@ -234,66 +203,15 @@ def active_prefix(user_prompt: str) -> SharedPrefix | None:
 
 
 def gemini_request(
-    prefix: SharedPrefix | None,
-    config: Any,
-    prompts: tuple[str, str],
-    cached: str | None,
+    prefix: SharedPrefix | None, config: Any, system_prompt: str, user_prompt: str
 ) -> tuple[Any, str]:
-    """The Gemini config and contents of one call, referencing ``cached`` when named.
+    """The Gemini config and contents of one call.
 
-    ``prompts`` is the call's system and user prompt. Vertex takes no system
-    instruction beside a cache, so the call's own instructions open what
-    follows the cached prefix.
+    A call whose prompt opens with the shared prefix is sent with no system
+    instruction, so every call of the job opens with the same tokens: the
+    prefix, then the call's own instructions, then the rest of its prompt.
     """
-    system_prompt, user_prompt = prompts
-    if cached is None or prefix is None:
+    if prefix is None:
         return config, user_prompt
-    cached_config = config.model_copy(update={"system_instruction": None, "cached_content": cached})
-    return cached_config, f"{system_prompt}\n\n{user_prompt[len(prefix.text) :]}"
-
-
-def run_cached[T](
-    prefix: SharedPrefix | None, model: str, cached: str | None, run: Callable[[str | None], T]
-) -> T:
-    """``run(cached)``; a call that refuses its cache runs again in full.
-
-    Caching never fails a call: the job stops using that cache and this
-    call is sent as it would be with none.
-    """
-    try:
-        return run(cached)
-    except Exception as exc:
-        if cached is None or prefix is None or not _refused_cache(exc):
-            raise
-        logger.warning(
-            "%s model=%s error_class=%s",
-            CACHED_CALL_FAILED_EVENT,
-            model,
-            type(exc).__name__,
-            extra={
-                "event": CACHED_CALL_FAILED_EVENT,
-                "llm_model": model,
-                "error_class": type(exc).__name__,
-            },
-        )
-        prefix.forget(model)
-        return run(None)
-
-
-_CACHE_REFUSED_CODES = frozenset({400, 403, 404})
-"""Vertex codes a call referencing a cache answers when the cache is gone or unusable."""
-
-
-def _refused_cache(exc: BaseException) -> bool:
-    """Whether a cached call failed with a client error the cache may explain.
-
-    A retryable failure (a 429, a 5xx, a timeout) is not: sent in full it
-    would fail the same way, and the caller's retry policy has had its say.
-    """
-    try:
-        from google.genai import errors
-    except ImportError:
-        return False
-    # The retry layer re-raises a non-retryable error as it came, so the
-    # refusal is the exception itself.
-    return isinstance(exc, errors.ClientError) and exc.code in _CACHE_REFUSED_CODES
+    shared = config.model_copy(update={"system_instruction": None})
+    return shared, f"{prefix.text}{system_prompt}\n\n{user_prompt[len(prefix.text) :]}"

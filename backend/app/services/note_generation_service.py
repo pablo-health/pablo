@@ -381,7 +381,7 @@ class RegistryNoteGenerationService(NoteGenerationService):
             s.key == PSYCHOTHERAPY_SECTION_KEY for s in definition.sections
         )
         turns = client_present_turns(segments, client_present_end_seconds)
-        # The section calls open with this transcript and share one cache of it.
+        # The section calls open with this transcript, sent so the provider can reuse it.
         visit = transcript_first(format_transcript_with_segment_ids(transcript.content))
         with shared_prefix(visit):
             draft = self._generate_via_registry(
