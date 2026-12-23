@@ -28,7 +28,7 @@ import sys
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
-from ..logging_config import configure_job_logging
+from ..logging_config import configure_job_logging, log_tenant_scope
 from ..reliability import LLM_JOB, RetryPolicy
 from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
 from .log_review_practice import practice_labels, practice_record, practice_roster, report_header
@@ -414,6 +414,7 @@ class TenantScan(NamedTuple):
     rows_hidden: bool
 
 
+@log_tenant_scope()
 def _review_tenant(
     practice_schema: str,
     window: ReviewWindow,
