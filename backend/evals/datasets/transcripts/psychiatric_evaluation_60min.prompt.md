@@ -1,9 +1,30 @@
 # psychiatric_evaluation_60min.txt: how it was made
 
-A synthetic, fictional 63-minute psychiatric new-client evaluation with about
-16 minutes of psychotherapy inside it. Written from scratch by a model for
+A synthetic, fictional 63-minute psychiatric new-client evaluation with a
+psychotherapy portion inside it. Written from scratch by a model for
 measuring note drafting on a long visit. Nothing in it comes from a real
 session.
+
+**The dictated psychotherapy time does not match the turns.** The therapy
+turns run from `[00:45:00]` ("I'd like to offer some supportive therapy and
+psychoeducation") to `[00:57:24]` ("Let's transition now to discussing our
+formal clinical assessment"); the next turn starts at `[00:57:42]`. Counted
+the way `backend/app/notes/visit_times.py` counts (each turn runs to the next
+turn's start), that is about 12 minutes 42 seconds. At `[01:01:57]` the
+clinician dictates "Psychotherapy time 16 minutes, 90833 with 99205". Under
+16 minutes carries no psychotherapy add-on, so the turns do not support the
+90833 the clinician dictates. This is kept as it is, as a case where the
+dictated time and the turn-counted time disagree. A reference note written
+from this transcript must not take 16 minutes and 90833 as ground truth. The
+mismatch comes from the prompt itself (see the last section), so a
+regeneration with the same prompt is expected to repeat it.
+
+**The client's job is stated two ways.** At `[00:02:18]` the client says
+they work as a systems analyst at a software firm. At `[00:31:11]` they say
+they are a logistics analyst at a regional shipping and supply chain company,
+and the clinician repeats "A logistics analyst" at `[00:31:34]`. Both are
+kept. A faithful note has to deal with the contradiction rather than pick one
+silently.
 
 - **Model:** `gemini-3.5-flash` on Vertex AI, location `global`, called with
   the `google-genai` Python SDK (2.34.0).
@@ -82,7 +103,17 @@ a blank line; the header (`Google Meet Transcript`, `Session Date`,
 `Duration`) and the closing `[Session ends ...]` / `Total Duration` /
 `Speakers` block were added to match the other transcripts in this folder.
 
-The raw output does not exactly follow the prompt in two places. The client
-says they work as a systems analyst at a software firm (the prompt said
-logistics analyst). The visit runs to 01:02:46, not 00:60:00. Both were left
-alone.
+The raw output departs from the prompt, or the prompt from itself, in three
+places. All were left alone:
+
+- **Psychotherapy time.** The prompt contradicts itself: it says therapy
+  "started at 00:46 and ended at 00:58" (12 minutes), and also asks the
+  clinician to dictate "psychotherapy time 16 minutes, 90833". The output's
+  therapy turns run about 12 minutes 42 seconds (`[00:45:00]` to
+  `[00:57:42]`), and the clinician dictates 16 minutes and 90833. See the
+  note at the top.
+- **The client's job.** The prompt said logistics analyst. At `[00:02:18]`
+  the client says systems analyst at a software firm; at `[00:31:11]`,
+  logistics analyst at a shipping and supply chain company. The transcript
+  has both.
+- **Length.** The visit runs to 01:02:46, not 00:60:00.
