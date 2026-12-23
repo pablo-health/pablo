@@ -23,8 +23,9 @@ calls from getting that today, and this module handles both:
    the job's other calls for that model wait on the same prime, then go.
 
 The prime costs one more request with the prefix at the full rate, and its
-latency. A model in :data:`UNPRIMED_MODELS` is never primed: its calls keep the
-shared layout and go at once. Its usage is logged like any call's, as operation ``prefix_prime``.
+latency. Its usage is logged like any call's, as operation ``prefix_prime``.
+A model in :data:`UNPRIMED_MODELS` is never primed: its calls keep the shared
+layout and go at once.
 A prime that fails or runs past :data:`PRIME_TIMEOUT_SECONDS` never fails a
 call: the calls go as they would without it, and no job in the process primes
 that model again for :data:`PRIME_FAILURE_BACKOFF_SECONDS`. A prefix under
@@ -71,10 +72,12 @@ PRIME_TIMEOUT_SECONDS = 10.0
 their own hedge's clock, so it is short; a prime past it counts as failed."""
 
 UNPRIMED_MODELS = frozenset({"gemini-4-argon"})
-"""Models no prime is sent to. On gemini-4-argon Vertex's implicit cache was
-measured to hit only an exact repeat of a whole request: a request sharing the
-prefix but ending differently found nothing cached. A prime there pays the
-prefix at the full rate, and makes the calls wait for it, for nothing."""
+"""Models no prime is sent to. On gemini-4-argon, with a prefix past
+:data:`MIN_PRIMED_CHARS`, the calls after a finished prime found nothing cached
+in the trials measured, and on a ~57k-char prefix the prime ran past
+:data:`PRIME_TIMEOUT_SECONDS`. A prime there pays the prefix at the full rate,
+and makes the calls wait, for nothing. Shorter shared prefixes did get partial
+hits, which is why the layout stays."""
 
 PRIME_FAILURE_BACKOFF_SECONDS = 300.0
 """After a failed prime, no job in the process primes that model for this long,
