@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
 from ..api_errors import BadRequestError, NotFoundError
-from ..auth.route_access import subscription_exempt
 from ..auth.service import (
     TenantContext,
     get_tenant_context,
@@ -228,15 +227,16 @@ class TenantExportRequest(BaseModel):
     include_psychotherapy_notes: bool = False
 
 
-@router.post("/api/admin/tenant-export", dependencies=[Depends(subscription_exempt)])
+@router.post("/api/admin/tenant-export")
 def tenant_export(
     body: TenantExportRequest,
     request: Request,
-    admin: User = Depends(require_practice_export_admin),
     db: Session = Depends(get_db_session),
     audit: AuditService = Depends(get_audit_service),
     patients: PatientRepository = Depends(get_patient_repository),
     export_service: ExportService = Depends(get_export_service),
+    # After export_service, whose subscription gate answers first, as it did before.
+    admin: User = Depends(require_practice_export_admin),
 ) -> StreamingResponse:
     """Stream the practice as one ZIP, or with ``raw`` the earlier table dump.
 
