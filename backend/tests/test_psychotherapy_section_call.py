@@ -31,6 +31,7 @@ from app.notes.section_calls import (
     code_written_fields,
     model_key,
     section_call_fields,
+    transcript_first,
 )
 from app.notes.spec_templates import TEMPLATES_DIR
 from app.services import note_generation_service
@@ -268,12 +269,14 @@ def test_the_psychotherapy_call_has_its_own_model_key() -> None:
 
 def test_the_instruction_is_short_and_uses_the_charts_word_for_the_person() -> None:
     prompt = build_prompt(_fields(), "patient", "[S0] [00:00:01] Patient: Fine.")
-    instruction = prompt.split("\n\nFields:", 1)[0]
+    opening = transcript_first("[S0] [00:00:01] Patient: Fine.")
+    assert prompt.startswith(opening)
+    instruction = prompt.removeprefix(opening).split("\n\nFields:", 1)[0]
     assert len(instruction.splitlines()) <= 12
     assert "client" not in instruction.lower()
     assert "the patient's own key words" in instruction
     assert "- psychotherapy.response (Response; text and quotes): " in prompt
-    assert prompt.endswith("Transcript (each line numbered [Sn]):\n[S0] [00:00:01] Patient: Fine.")
+    assert prompt.index("Fields:") > len(opening)
 
 
 def test_the_instruction_carries_the_hints_rules_and_never_asks_for_a_code_or_a_time() -> None:
