@@ -73,6 +73,7 @@ from ..claims.events import resolve_compliance_reminder
 from ..claims.hold_receiver import hand_over
 from ..claims.holds import PATIENT_RESPONSIBILITY_KIND, settle, withheld_cents
 from ..claims.receipts import sent_on
+from ..claims.reviewed_codes import reviewed_codes_reader
 from ..claims.scrub import new_patient_seen_before, rendering_in_network, scrub
 from ..claims.tracker import hops, named_receipts, next_action_for
 from ..claims.transitions import ClaimNotValidError, advance
@@ -107,6 +108,7 @@ from ..repositories import (
     get_claim_receipt_repository,
     get_claim_repository,
     get_clinician_profile_repository,
+    get_notes_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
@@ -141,6 +143,7 @@ if TYPE_CHECKING:
     from ..repositories.claims import ClaimRepository
     from ..repositories.clinician_profile import ClinicianProfileRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
+    from ..repositories.note import NotesRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..repositories.remittance_hold import RemittanceHoldRepository
@@ -177,6 +180,7 @@ ClinicianProfilesRepo = Annotated[
     "ClinicianProfileRepository", Depends(get_clinician_profile_repository)
 ]
 UsersRepo = Annotated["UserRepository", Depends(get_user_repository)]
+NotesRepo = Annotated["NotesRepository", Depends(get_notes_repository)]
 HoldsRepo = Annotated["RemittanceHoldRepository", Depends(get_remittance_hold_repository)]
 ChargesRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_repository)]
 #: The remittance would bill the client's share on top of the full rate they paid.
@@ -197,6 +201,7 @@ def get_claim_sources(
     clinician_profiles: ClinicianProfilesRepo,
     users: UsersRepo,
     billing_profile: BillingProfile,
+    notes: NotesRepo,
 ) -> ClaimSources:
     """Everything the assembly reads, bound to this request's tenant."""
     return ClaimSources(
@@ -211,6 +216,7 @@ def get_claim_sources(
         is_staff=practice_roles.is_staff_here,
         timezone=_practice_timezone(users, user.id),
         claim_source=claim_source,
+        reviewed_codes=reviewed_codes_reader(appointments, notes, user.id),
     )
 
 

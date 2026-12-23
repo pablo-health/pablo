@@ -11,7 +11,7 @@ import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { ApiError } from "@/lib/api/client"
 import { ClaimReviewDialog } from "../ClaimReviewDialog"
-import { claimDetail } from "./claimFixtures"
+import { claimDetail, line } from "./claimFixtures"
 
 const mockBuild = vi.fn()
 const mockValidate = vi.fn()
@@ -72,6 +72,26 @@ describe("ClaimReviewDialog", () => {
     expect(await screen.findByText("Claim 88659891")).toBeInTheDocument()
     expect(screen.getByText("Nothing stops this claim from being filed.")).toBeInTheDocument()
     expect(screen.getByTestId("review-and-file")).toBeEnabled()
+  })
+
+  it("shows each line as built: the visit's code and its psychotherapy add-on", async () => {
+    mockUseClaim.mockReturnValue({
+      data: claimDetail({
+        total_charge_cents: 24000,
+        lines: [
+          line({ cpt: "99214" }),
+          line({ id: "line-2", line_number: 2, cpt: "90836", charge_cents: 9000 }),
+        ],
+      }),
+      isLoading: false,
+    })
+    renderOpen()
+    const lines = await screen.findAllByRole("listitem")
+    expect(lines.map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^99214 95.*\$150\.00$/),
+      expect.stringMatching(/^90836 95.*\$90\.00$/),
+    ])
+    expect(screen.getByText("$240.00")).toBeInTheDocument()
   })
 
   it("reviews the draft already on the visit instead of building another", async () => {

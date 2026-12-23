@@ -41,6 +41,7 @@ from app.repositories import (
     get_claim_receipt_repository,
     get_claim_repository,
     get_clinician_profile_repository,
+    get_notes_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
@@ -55,6 +56,7 @@ from app.repositories.clinician_profile import (
     InMemoryClinicianProfileRepository,
 )
 from app.repositories.coverage import InMemoryPatientCoverageRepository, InMemoryPayerRepository
+from app.repositories.note import InMemoryNotesRepository
 from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.user import InMemoryUserRepository
 from app.routes import claim_access, patient_payments
@@ -191,6 +193,8 @@ def harness() -> dict[str, Any]:
     )
     claims = InMemoryClaimRepository()
     receipts = InMemoryClaimReceiptRepository()
+    notes = InMemoryNotesRepository()
+    notes.grant_access(_PATIENT_ID, _USER_ID)
     audit_repo = InMemoryAuditRepository()
     billing_profile = dict(_BILLING_PROFILE)
     enrollment: dict[str, str | None] = {"status": None}
@@ -210,6 +214,7 @@ def harness() -> dict[str, Any]:
     app.dependency_overrides[get_user_repository] = InMemoryUserRepository
     app.dependency_overrides[get_claim_repository] = lambda: claims
     app.dependency_overrides[get_claim_receipt_repository] = lambda: receipts
+    app.dependency_overrides[get_notes_repository] = lambda: notes
     app.dependency_overrides[get_patient_payment_repository] = lambda: payments
     app.dependency_overrides[claims_routes.get_billing_profile_loader] = lambda: billing_profile
     app.dependency_overrides[claims_routes.get_enrollment_lookup] = lambda: (
@@ -226,6 +231,8 @@ def harness() -> dict[str, Any]:
         "app": app,
         "client": client,
         "appointments": appointments,
+        "appointment_types": appointment_types,
+        "notes": notes,
         "patients": patients,
         "coverage": coverage,
         "claims": claims,
