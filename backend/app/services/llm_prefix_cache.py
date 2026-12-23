@@ -23,7 +23,8 @@ calls from getting that today, and this module handles both:
    the job's other calls for that model wait on the same prime, then go.
 
 The prime costs one more request with the prefix at the full rate, and its
-latency. Its usage is logged like any call's, as operation ``prefix_prime``.
+latency. A model in :data:`UNPRIMED_MODELS` is never primed: its calls keep the
+shared layout and go at once. Its usage is logged like any call's, as operation ``prefix_prime``.
 A prime that fails or runs past :data:`PRIME_TIMEOUT_SECONDS` never fails a
 call: the calls go as they would without it, and no job in the process primes
 that model again for :data:`PRIME_FAILURE_BACKOFF_SECONDS`. A prefix under
@@ -69,6 +70,12 @@ PRIME_TIMEOUT_SECONDS = 10.0
 """The bound on the prime. The job's calls for the model wait on it, inside
 their own hedge's clock, so it is short; a prime past it counts as failed."""
 
+UNPRIMED_MODELS = frozenset({"gemini-4-argon"})
+"""Models no prime is sent to. On gemini-4-argon Vertex's implicit cache was
+measured to hit only an exact repeat of a whole request: a request sharing the
+prefix but ending differently found nothing cached. A prime there pays the
+prefix at the full rate, and makes the calls wait for it, for nothing."""
+
 PRIME_FAILURE_BACKOFF_SECONDS = 300.0
 """After a failed prime, no job in the process primes that model for this long,
 so a provider having trouble is not sent one more request per draft."""
@@ -107,14 +114,15 @@ class SharedPrefix:
 
         Concurrent callers for one model wait for the first one's prime, so a
         job primes each model at most once; a call for another model does not
-        wait on it. Nothing is sent for a short prefix, while primes for
+        wait on it. Nothing is sent for a short prefix, to a model in
+        :data:`UNPRIMED_MODELS`, while primes for
         ``model`` are paused after a failure, or once the job has ended.
         ``send`` is the gateway's request: it sends the contents it is given
         to ``model`` with the prime's config (:data:`PRIME_MAX_OUTPUT_TOKENS`,
         the model's lowest thinking, bound by :data:`PRIME_TIMEOUT_SECONDS`)
         and returns the response. The model call stays in the gateway.
         """
-        if len(self.text) < MIN_PRIMED_CHARS:
+        if len(self.text) < MIN_PRIMED_CHARS or model in UNPRIMED_MODELS:
             return
         with self._lock:
             model_lock = self._model_locks.setdefault(model, threading.Lock())
