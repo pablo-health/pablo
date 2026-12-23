@@ -200,13 +200,13 @@ describe("connecting", () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
-  it("any other 403 says only an administrator can connect", async () => {
-    startConnect.mockRejectedValue(new ApiError("FORBIDDEN", "no", undefined, 403))
+  it("someone who does not run the practice is told who can connect", async () => {
+    startConnect.mockRejectedValue(new ApiError("NOT_PRACTICE_ADMIN", "no", undefined, 403))
     renderCard()
     await userEvent.click(await screen.findByRole("checkbox", { name: STATEMENT }))
     await userEvent.click(screen.getByRole("button", { name: "Connect Google Drive" }))
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Only an administrator can connect Google Drive.",
+      "Only the practice owner or a practice admin can connect Google Drive.",
     )
   })
 
@@ -283,12 +283,12 @@ describe("coming back from Google", () => {
     await waitFor(() => expect(routerReplace).toHaveBeenCalled())
   })
 
-  it("an administrator without the security key is told to use it", async () => {
+  it("a refusal on the return from Google says who can connect", async () => {
     searchParams = new URLSearchParams({ code: "code-3", state: "s" })
-    completeConnect.mockRejectedValue(new ApiError("ADMIN_REQUIRED", "no", undefined, 403))
+    completeConnect.mockRejectedValue(new ApiError("NOT_PRACTICE_ADMIN", "no", undefined, 403))
     renderCard()
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Only an administrator can connect Google Drive.",
+      "Only the practice owner or a practice admin can connect Google Drive.",
     )
   })
 

@@ -20,7 +20,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from app.api_errors import register_exception_handlers
-from app.auth.service import require_admin
 from app.db import get_db_session
 from app.models import Patient, User
 from app.models.audit import AuditAction
@@ -32,6 +31,7 @@ from app.models.export import (
 )
 from app.routes.admin import router as admin_router
 from app.routes.patients import get_export_service, get_patient_repository
+from app.routes.practice_export_admin import require_practice_export_admin
 from app.services import AuditService, get_audit_service
 from app.services.practice_export_service import (
     PracticeExportState,
@@ -298,7 +298,7 @@ def client(admin_user: User, audit_service: AuditService) -> TestClient:
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(admin_router)
-    app.dependency_overrides[require_admin] = lambda: admin_user
+    app.dependency_overrides[require_practice_export_admin] = lambda: admin_user
 
     export_service = MagicMock()
     export_service.get_patient_export_data.side_effect = (
