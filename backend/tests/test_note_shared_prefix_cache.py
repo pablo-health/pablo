@@ -187,6 +187,14 @@ def _section_system(generated: dict[str, Any]) -> str | None:
     return None
 
 
+@pytest.fixture(autouse=True)
+def _no_paused_creates() -> Any:
+    """A failed create pauses creates process-wide; no test inherits another's pause."""
+    llm_prefix_cache._create_failed_until.clear()
+    yield
+    llm_prefix_cache._create_failed_until.clear()
+
+
 def _gemini(fake: _FakeVertex) -> GeminiStructuredLLMGateway:
     gateway = GeminiStructuredLLMGateway()
     gateway._client = fake
@@ -300,3 +308,69 @@ def test_outside_a_draft_no_cache_is_tried() -> None:
         max_output_tokens=10,
     )
     assert fake.creates == []
+
+
+def _section_call(gateway: StructuredLLMGateway, opening: str, model: str = "gemini-test") -> None:
+    gateway.complete_structured(
+        model=model,
+        system_prompt="Rules.",
+        user_prompt=f"{opening}Section.",
+        response_schema={"type": "object", "properties": {}},
+        max_output_tokens=10,
+        retry_policy=SINGLE_ATTEMPT,
+    )
+
+
+def test_after_a_failed_create_later_drafts_try_none_for_that_model_for_a_while(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeVertex(create_error=RuntimeError("no explicit caching"))
+    gateway = _gemini(fake)
+    opening = "x" * MIN_CACHED_CHARS
+    for _ in range(3):
+        with shared_prefix(opening):
+            _section_call(gateway, opening)
+    # One create for three drafts; every call went in full.
+    assert len(fake.creates) == 1
+    assert all(g["config"].cached_content is None for g in fake.generated)
+    # Another model is not paused by this one's failure.
+    with shared_prefix(opening):
+        _section_call(gateway, opening, model="gemini-other")
+    assert [c["model"] for c in fake.creates] == ["gemini-test", "gemini-other"]
+    # Once the pause is over, a create is tried again.
+    now = llm_prefix_cache.time.monotonic()
+    monkeypatch.setattr(
+        llm_prefix_cache.time,
+        "monotonic",
+        lambda: now + llm_prefix_cache.CREATE_FAILURE_BACKOFF_SECONDS + 1,
+    )
+    with shared_prefix(opening):
+        _section_call(gateway, opening)
+    assert len(fake.creates) == 3
+
+
+def test_a_call_still_running_after_the_draft_ends_makes_no_cache() -> None:
+    fake = _FakeVertex()
+    gateway = _gemini(fake)
+    opening = "x" * MIN_CACHED_CHARS
+    with shared_prefix(opening) as prefix:
+        _section_call(gateway, opening)
+    assert prefix is not None
+    assert fake.deletes == [CACHE_NAME]
+    # A section call the failed main draft could not cancel asks for another model.
+    assert prefix.gemini_cache(fake, "gemini-other") is None
+    assert [c["model"] for c in fake.creates] == ["gemini-test"]
+
+
+def test_a_cache_whose_create_outlives_the_draft_is_deleted_at_once() -> None:
+    fake = _FakeVertex()
+    prefix = llm_prefix_cache.SharedPrefix("x" * MIN_CACHED_CHARS)
+    create = fake.caches.create
+
+    def release_during_create(**kwargs: Any) -> Any:
+        prefix.release()
+        return create(**kwargs)
+
+    fake.caches = SimpleNamespace(create=release_during_create, delete=fake.caches.delete)
+    assert prefix.gemini_cache(fake, "gemini-test") is None
+    assert fake.deletes == [CACHE_NAME]

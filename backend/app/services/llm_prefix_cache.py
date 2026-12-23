@@ -19,9 +19,11 @@ hit. Hence the explicit cache. Unlike the long-lived system-prompt cache of
 :mod:`.text_llm_gateway`, this one holds a visit and lives only as long as the
 job that made it.
 
-Caching never fails a call. A cache that cannot be created is remembered as
-such for the job, and its calls are sent in full, as they would be with no
-cache. A prefix too short for the provider to cache is not tried.
+Caching never fails a call. A cache that cannot be created is not tried
+again for that model, by any job in the process, for
+:data:`CREATE_FAILURE_BACKOFF_SECONDS`, and the calls are sent in full, as
+they would be with no cache. A prefix too short for the provider to cache is
+not tried.
 
 The block binds a context variable; a call made on another thread sees it
 when the thread runs in a copy of the context (``contextvars.copy_context``),
@@ -33,6 +35,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -53,6 +56,26 @@ CACHE_CALL_TIMEOUT_SECONDS = 15.0
 """The bound on one cache create or delete. The job waits on both, so it is
 short; a create that times out is a failed one, and the calls are sent in full."""
 
+CREATE_FAILURE_BACKOFF_SECONDS = 600.0
+"""After a failed create, no job in the process tries one for that model for
+this long. A model without explicit caching, or a quota, fails every create
+the same way; without the pause each draft would wait on one more."""
+
+_failure_lock = threading.Lock()
+_create_failed_until: dict[str, float] = {}
+"""By model, the monotonic time before which no create is tried."""
+
+
+def _backing_off(model: str) -> bool:
+    with _failure_lock:
+        return _create_failed_until.get(model, 0.0) > time.monotonic()
+
+
+def _create_failed(model: str) -> None:
+    with _failure_lock:
+        _create_failed_until[model] = time.monotonic() + CREATE_FAILURE_BACKOFF_SECONDS
+
+
 CREATED_EVENT = "llm_prefix_cache_created"
 CREATE_FAILED_EVENT = "llm_prefix_cache_create_failed"
 DELETE_FAILED_EVENT = "llm_prefix_cache_delete_failed"
@@ -65,22 +88,38 @@ class SharedPrefix:
 
     text: str
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _model_locks: dict[str, threading.Lock] = field(default_factory=dict, repr=False)
     _names: dict[str, str | None] = field(default_factory=dict, repr=False)
     """Cache name by model; ``None`` once a create failed or a cached call refused it."""
     _created: list[tuple[Any, str]] = field(default_factory=list, repr=False)
+    _released: bool = field(default=False, repr=False)
 
     def gemini_cache(self, client: Any, model: str) -> str | None:
         """The name of a Vertex cache of this prefix for ``model``, made on first use.
 
-        ``None`` when it could not be made; the caller sends the prompt in
-        full. Concurrent callers wait for the first one's create, so a job
-        makes at most one cache per model.
+        ``None`` when it could not be made, while creates for ``model`` are
+        paused after a failure, or once the job has released its caches; the
+        caller sends the prompt in full. Concurrent callers for one model
+        wait for the first one's create, so a job makes at most one cache
+        per model; a call for another model does not wait on it.
         """
         with self._lock:
-            if model in self._names:
-                return self._names[model]
-            name = self._create_gemini(client, model)
-            self._names[model] = name
+            model_lock = self._model_locks.setdefault(model, threading.Lock())
+        with model_lock:
+            with self._lock:
+                if self._released:
+                    return None
+                if model in self._names:
+                    return self._names[model]
+            name = None if _backing_off(model) else self._create_gemini(client, model)
+            with self._lock:
+                if name is not None and self._released:
+                    # The job ended during the create: nothing would delete it.
+                    self._delete(client, name)
+                    return None
+                if name is not None:
+                    self._created.append((client, name))
+                self._names[model] = name
             return name
 
     def forget(self, model: str) -> None:
@@ -89,23 +128,31 @@ class SharedPrefix:
             self._names[model] = None
 
     def release(self) -> None:
-        """Delete every cache this job made. A failed delete is logged; the TTL ends it."""
+        """Delete every cache this job made, and make no more.
+
+        A failed delete is logged; the TTL ends it.
+        """
         with self._lock:
+            self._released = True
             created, self._created = self._created, []
         for client, name in created:
-            try:
-                from google.genai import types
+            self._delete(client, name)
 
-                client.caches.delete(
-                    name=name, config=types.DeleteCachedContentConfig(http_options=_bounded(types))
-                )
-            except Exception as exc:
-                logger.warning(
-                    "%s error_class=%s",
-                    DELETE_FAILED_EVENT,
-                    type(exc).__name__,
-                    extra={"event": DELETE_FAILED_EVENT, "error_class": type(exc).__name__},
-                )
+    @staticmethod
+    def _delete(client: Any, name: str) -> None:
+        try:
+            from google.genai import types
+
+            client.caches.delete(
+                name=name, config=types.DeleteCachedContentConfig(http_options=_bounded(types))
+            )
+        except Exception as exc:
+            logger.warning(
+                "%s error_class=%s",
+                DELETE_FAILED_EVENT,
+                type(exc).__name__,
+                extra={"event": DELETE_FAILED_EVENT, "error_class": type(exc).__name__},
+            )
 
     def _create_gemini(self, client: Any, model: str) -> str | None:
         try:
@@ -133,8 +180,8 @@ class SharedPrefix:
                     "error_class": type(exc).__name__,
                 },
             )
+            _create_failed(model)
             return None
-        self._created.append((client, name))
         usage = getattr(cache, "usage_metadata", None)
         tokens = getattr(usage, "total_token_count", None)
         # The create bills the prefix once at the normal input rate; no
@@ -247,9 +294,6 @@ def _refused_cache(exc: BaseException) -> bool:
         from google.genai import errors
     except ImportError:
         return False
-    seen: BaseException | None = exc
-    while seen is not None:
-        if isinstance(seen, errors.ClientError) and seen.code in _CACHE_REFUSED_CODES:
-            return True
-        seen = seen.__cause__
-    return False
+    # The retry layer re-raises a non-retryable error as it came, so the
+    # refusal is the exception itself.
+    return isinstance(exc, errors.ClientError) and exc.code in _CACHE_REFUSED_CODES
