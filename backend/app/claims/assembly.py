@@ -24,6 +24,7 @@ never disagree about the fee.
 
 from __future__ import annotations
 
+import dataclasses
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -60,6 +61,7 @@ if TYPE_CHECKING:
     from ..scheduling_engine.models.appointment_type import AppointmentType
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
+    from .reviewed_codes import ReviewedCodes
 
 
 class ClaimBuildError(Exception):
@@ -171,6 +173,8 @@ class ClaimSources:
     #: The billing read (``billing_access.read_claim_source``) when the builder
     #: may bill the practice; ``None`` keeps the build to the builder's grants.
     claim_source: Callable[[str], ClaimSource | None] | None = None
+    #: The codes the visit's note review gives (``app.claims.reviewed_codes``), by appointment id.
+    reviewed_codes: Callable[[str], ReviewedCodes | None] | None = None
 
 
 def build_claim_from_session(
@@ -189,6 +193,8 @@ def build_claim_from_session(
     and the practice's billing
     profile, and snapshots them into one claim with one line — two when
     ``add_on`` names a psychotherapy add-on delivered alongside the visit.
+    When the visit's note has an MDM review, line 1 bills its E/M code and,
+    unless ``add_on`` is given, line 2 its add-on.
 
     Raises a :class:`ClaimBuildError` subclass naming what is missing.
     """
@@ -207,19 +213,19 @@ def build_corrected_claim(
     The point of a correction is to pick up what was fixed on the
     appointment, the coverage or the billing profile since the parent was
     built, so this is the original assembly run again — not a copy of the
-    parent — with the parent named as lineage. The add-on line, if the
-    parent had one, is carried across as it was.
+    parent — with the parent named as lineage. When the note's review gives
+    codes, both lines follow it; otherwise the parent's add-on is carried.
     """
     original = next((line for line in parent.lines if line.line_number == _VISIT_LINE_NUMBER), None)
     if original is None or original.appointment_id is None:
         msg = "The parent claim does not name the appointment it was built from."
         raise AppointmentNotFoundError(msg)
-    add_on = _add_on_from(parent)
     return _build(
         original.appointment_id,
         user,
         sources,
-        add_on=add_on,
+        add_on=None,
+        carried_add_on=_add_on_from(parent),
         now=now,
         frequency_code="7",
         parent_claim_id=parent.id,
@@ -283,6 +289,7 @@ def _build(  # noqa: PLR0913 — the loader's inputs, keyword-only past the id
     *,
     add_on: AddOnService | None,
     now: datetime | None,
+    carried_add_on: AddOnService | None = None,
     frequency_code: FrequencyCode = "1",
     parent_claim_id: str | None = None,
 ) -> Claim:
@@ -299,6 +306,14 @@ def _build(  # noqa: PLR0913 — the loader's inputs, keyword-only past the id
     payer = sources.payers.get(source.payer_id)
     if payer is None:
         raise PayerNotFoundError(source.payer_id)
+    reviewed = sources.reviewed_codes(appointment_id) if sources.reviewed_codes else None
+    if reviewed is not None:
+        source = dataclasses.replace(source, service_code=reviewed.em_code)
+        if add_on is None and reviewed.add_on is not None:
+            fee = _fee_for_code(reviewed.add_on, source.clinician_id, sources)
+            add_on = AddOnService(cpt=reviewed.add_on, charge_cents=fee)
+    elif add_on is None:
+        add_on = carried_add_on
     return _assemble(
         source,
         coverage_id=coverage_id,
@@ -312,6 +327,16 @@ def _build(  # noqa: PLR0913 — the loader's inputs, keyword-only past the id
         frequency_code=frequency_code,
         parent_claim_id=parent_claim_id,
     )
+
+
+def _fee_for_code(code: str, clinician_id: str, sources: ClaimSources) -> int:
+    """The fee of the clinician's type billed as ``code``; else 0, which the scrub stops."""
+    fees = (
+        t.default_fee_cents
+        for t in sources.appointment_types.list_by_user(clinician_id)
+        if t.cpt == code and t.default_fee_cents is not None
+    )
+    return next(fees, 0)
 
 
 def _rendering_clinician(clinician_id: str, user: User, sources: ClaimSources) -> User:

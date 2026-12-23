@@ -18,10 +18,8 @@ from ..notes import NoteTypeDefinition, NoteTypeRegistry
 from ..notes.mdm_review import (
     CHOICE_INPUTS,
     NEW_PATIENT_INPUT,
-    MdmReview,
-    confirmed_minutes,
     offers_review,
-    review,
+    review_of_note,
     with_visit_details,
 )
 from ..permissions.clinician_roles import for_client
@@ -48,17 +46,8 @@ def _note_with_review(
     return note, definition
 
 
-def _review(note: Note, definition: NoteTypeDefinition) -> MdmReview:
-    return review(
-        definition,
-        note.note_inputs or {},
-        note.content_edited or note.content,
-        confirmed_minutes(note.psychotherapy_window),
-    )
-
-
 def _response(note: Note, definition: NoteTypeDefinition) -> MdmReviewResponse:
-    return MdmReviewResponse.from_review(_review(note, definition))
+    return MdmReviewResponse.from_review(review_of_note(definition, note))
 
 
 @router.get("/{note_id}/mdm")
@@ -134,7 +123,7 @@ def apply_mdm_codes(
     """Put the computed codes in the note's visit details, as the clinician's edit."""
     note, definition = _note_with_review(note_id, user, note_service, registry)
     for_client(user, note.patient_id).require_note_write(note)
-    applied = _review(note, definition).visit_details_with_codes
+    applied = review_of_note(definition, note).visit_details_with_codes
     if applied is None:
         raise ConflictError("The note already states these codes", {"note_id": note_id})
     content = with_visit_details(note.content_edited or note.content, applied)
