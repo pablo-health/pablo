@@ -16,10 +16,11 @@ import {
   giveCoverage,
   giveInsurablePatient,
   givePracticeReadyToBill,
+  givePricedType,
   giveSessionWithCodes,
 } from "../fixtures/scenarios"
 
-const VISIT_RATE_CENTS = 15000
+const VISIT_FEE_CENTS = 15000
 const ADD_ON_FEE_CENTS = 9000
 
 // A medication check, then therapy from 10:00, the client leaving at 50:00.
@@ -35,14 +36,18 @@ type Session = { id: string; status: string }
 type SessionNote = { note: { id: string } }
 
 /** A booked visit, held as a recorded psychiatric follow-up and drafted. */
-async function draftedFollowUp(api: ApiClient, patientId: string): Promise<SessionNote["note"]> {
+async function draftedFollowUp(
+  api: ApiClient,
+  patientId: string,
+  appointmentTypeId: string,
+): Promise<SessionNote["note"]> {
   // Booked as a therapy visit; the note's review is what codes the claim.
   // Four days back, clear of the hours the other billing specs book.
   const startAt = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000)
   const appointment = await giveSessionWithCodes(
     api,
     patientId,
-    { service_code: "90834", diagnosis_codes: ["F41.1"] },
+    { service_code: "90834", diagnosis_codes: ["F41.1"], appointment_type_id: appointmentTypeId },
     startAt,
   )
   // start-session takes its note inputs from the appointment, not its body.
@@ -83,9 +88,10 @@ test("a reviewed follow-up's claim carries its E/M code and its psychotherapy ad
     cpt: "90836",
     default_fee_cents: ADD_ON_FEE_CENTS,
   })
-  const patient = await giveInsurablePatient(api, { rate_cents: VISIT_RATE_CENTS })
+  const visitType = await givePricedType(api, VISIT_FEE_CENTS)
+  const patient = await giveInsurablePatient(api)
   await giveCoverage(api, patient.id)
-  await draftedFollowUp(api, patient.id)
+  await draftedFollowUp(api, patient.id, visitType.id)
 
   await page.goto("/dashboard/billing")
   const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })

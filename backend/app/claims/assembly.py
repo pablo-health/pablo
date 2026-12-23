@@ -2,8 +2,8 @@
 
 """Turning a session into a draft claim.
 
-The appointment carries the visit codes, the client and the appointment
-type carry the rate, the coverage carries the plan, the billing profile and
+The appointment carries the visit codes, the appointment type carries the
+charge, the coverage carries the plan, the billing profile and
 the clinician's profile carry who is filing. :func:`build_claim_from_session`
 reads all of them once and writes a ``draft`` claim that copies every value
 it needs — a snapshot, so a later edit to any source leaves the claim as it
@@ -13,13 +13,12 @@ child claim that names its parent; a void (:func:`build_void_claim`) copies
 the parent instead, since a void must restate the claim being cancelled.
 
 Nothing here validates. The assembly writes what is on file, including a
-zero charge when no rate is set and an empty diagnosis list when none was
+zero charge when the type has no fee and an empty diagnosis list when none was
 recorded; :mod:`app.claims.scrub` is where those become findings.
 
-The charge resolves exactly the way the charge action and the unbilled
-queue resolve it — ``resolve_rate_cents`` over the client's override and
-the appointment type's default — so the claim, the receipt and the queue
-never disagree about the fee.
+The charge is the appointment type's fee, the same for every payer. The
+client's own rate is a self-pay price, so it prices receipts and the
+unbilled queue but never a claim.
 """
 
 from __future__ import annotations
@@ -404,7 +403,6 @@ def claim_source_of(
         state=patient.state,
         postal_code=patient.postal_code,
         phone=patient.phone,
-        rate_cents=patient.rate_cents,
         coverage_id=coverage.id,
         payer_id=coverage.payer_id,
         member_id=coverage.member_id,
@@ -485,8 +483,6 @@ def _assemble(  # noqa: PLR0913 — the source, then everything it does not carr
     diagnosis_codes = list(source.diagnosis_codes or [])
     pointers = list(range(1, min(len(diagnosis_codes), MAX_DX_POINTERS_PER_LINE) + 1))
     telehealth = bool(source.video_link)
-    # The order ``resolve_rate_cents`` uses: the client's override, then the type's default.
-    rate = source.rate_cents if source.rate_cents is not None else source.default_fee_cents
 
     def line(number: int, cpt: str, units: int, charge_cents: int) -> ClaimLine:
         return ClaimLine(
@@ -511,7 +507,7 @@ def _assemble(  # noqa: PLR0913 — the source, then everything it does not carr
             _VISIT_LINE_NUMBER,
             (source.service_code or "").strip(),
             source.unit_count or 1,
-            rate or 0,
+            source.default_fee_cents or 0,
         )
     ]
     if add_on is not None:

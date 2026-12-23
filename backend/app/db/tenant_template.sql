@@ -126,7 +126,7 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_calendar(p_start timestamp with time 
 
 
 
-CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) RETURNS TABLE(appointment_id uuid, clinician_id uuid, patient_id uuid, appointment_type_id uuid, start_at timestamp with time zone, service_code character varying, unit_count integer, modifiers jsonb, diagnosis_codes jsonb, place_of_service character varying, video_link text, first_name character varying, last_name character varying, date_of_birth date, sex character varying, address_line1 character varying, address_line2 character varying, city character varying, state character varying, postal_code character varying, phone character varying, rate_cents integer, coverage_id uuid, payer_id uuid, member_id character varying, group_number character varying, plan_name character varying, subscriber_relationship character varying, subscriber_first_name character varying, subscriber_last_name character varying, subscriber_date_of_birth date, subscriber_sex character varying, subscriber_address_line1 character varying, subscriber_address_line2 character varying, subscriber_city character varying, subscriber_state character varying, subscriber_postal_code character varying, default_fee_cents integer, npi_number character varying, taxonomy_code character varying, visit_paid boolean)
+CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) RETURNS TABLE(appointment_id uuid, clinician_id uuid, patient_id uuid, appointment_type_id uuid, start_at timestamp with time zone, service_code character varying, unit_count integer, modifiers jsonb, diagnosis_codes jsonb, place_of_service character varying, video_link text, first_name character varying, last_name character varying, date_of_birth date, sex character varying, address_line1 character varying, address_line2 character varying, city character varying, state character varying, postal_code character varying, phone character varying, coverage_id uuid, payer_id uuid, member_id character varying, group_number character varying, plan_name character varying, subscriber_relationship character varying, subscriber_first_name character varying, subscriber_last_name character varying, subscriber_date_of_birth date, subscriber_sex character varying, subscriber_address_line1 character varying, subscriber_address_line2 character varying, subscriber_city character varying, subscriber_state character varying, subscriber_postal_code character varying, default_fee_cents integer, npi_number character varying, taxonomy_code character varying, visit_paid boolean)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
@@ -134,7 +134,7 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) R
                a.service_code, a.unit_count, a.modifiers, a.diagnosis_codes,
                a.place_of_service, a.video_link,
                p.first_name, p.last_name, p.date_of_birth, p.sex, p.address_line1,
-               p.address_line2, p.city, p.state, p.postal_code, p.phone, p.rate_cents,
+               p.address_line2, p.city, p.state, p.postal_code, p.phone,
                c.id, c.payer_id, c.member_id, c.group_number, c.plan_name,
                c.subscriber_relationship, c.subscriber_first_name,
                c.subscriber_last_name, c.subscriber_date_of_birth, c.subscriber_sex,
@@ -6407,7 +6407,7 @@ COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries IS 'r
 
 GRANT USAGE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
 
-GRANT SELECT (id, first_name, last_name, date_of_birth, email, status, deleted_at, sex, address_line1, address_line2, city, state, postal_code, phone, rate_cents) ON __TENANT_SCHEMA__.patients TO pablo_practice_directory;
+GRANT SELECT (id, first_name, last_name, date_of_birth, email, status, deleted_at, sex, address_line1, address_line2, city, state, postal_code, phone) ON __TENANT_SCHEMA__.patients TO pablo_practice_directory;
 
 GRANT SELECT (patient_id, user_id, starts_at, expires_at, role) ON __TENANT_SCHEMA__.patient_clinicians TO pablo_practice_directory;
 

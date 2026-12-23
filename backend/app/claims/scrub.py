@@ -396,17 +396,16 @@ def _dob_finding(person: PersonSnapshot, prefix: str, today: date) -> Finding | 
 
 
 def charges_positive(claim: Claim) -> list[Finding]:
-    """A line billed for nothing is a line with no rate on file, not a free visit.
+    """A line billed for nothing is a line with no fee on file, not a free visit.
 
-    The rate resolves from the client's override or the appointment type;
-    when neither is set the assembly writes 0 rather than guessing, and the
-    claim stops here.
+    The charge is the appointment type's fee; a visit with no type, or a type
+    with no fee, is written as 0 rather than guessed, and the claim stops here.
     """
     return [
         _blocking(
             "charge_zero",
-            f"Line {line.line_number} has no charge. Set a rate on the client or the "
-            "appointment type and rebuild the claim.",
+            f"Line {line.line_number} has no charge. Book the visit as an appointment "
+            "type with a fee, or set a fee on its type, then rebuild the claim.",
             _lf(line, "charge_cents"),
         )
         for line in claim.lines

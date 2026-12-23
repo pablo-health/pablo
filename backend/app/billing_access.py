@@ -47,7 +47,8 @@ class ClaimSource:
 
     The coverage fields are ``None`` when the client has no active coverage,
     the fee when the visit has no type, the NPI and taxonomy when the
-    clinician has no profile. ``visit_paid`` is ``None`` when the source was
+    clinician has no profile. The client's own rate is not read: a payer is
+    billed the type's fee. ``visit_paid`` is ``None`` when the source was
     read through grants, whose caller reads the client's charges itself.
     """
 
@@ -72,7 +73,6 @@ class ClaimSource:
     state: str | None
     postal_code: str | None
     phone: str | None
-    rate_cents: int | None
     coverage_id: str | None
     payer_id: str | None
     member_id: str | None
