@@ -244,7 +244,8 @@ class TestAllOrNothing:
             return [(s["start"], sorted(p["kind"] for p in s["places"])) for s in _slots(client)]
 
         before = offered()
-        assert before and all(kinds == ["office", "video"] for _, kinds in before)
+        assert before
+        assert all(kinds == ["office", "video"] for _, kinds in before)
         got = client.get(WEEK).json()
         assert [b["location_id"] for b in got["blocks"]] == [new]
 
