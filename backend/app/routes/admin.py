@@ -16,7 +16,13 @@ from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
 from ..api_errors import BadRequestError, NotFoundError
-from ..auth.service import TenantContext, get_tenant_context, require_admin_hardware_key
+from ..auth.route_access import subscription_exempt
+from ..auth.service import (
+    TenantContext,
+    get_tenant_context,
+    require_admin,
+    require_admin_hardware_key,
+)
 from ..db import get_db_session
 from ..models import Patient, User
 from ..models.audit import AuditAction, ResourceType
@@ -44,6 +50,7 @@ from ..services.tenant_export_service import (
 from ..utcnow import utc_now
 from .patient_export_audit import record_exported_files
 from .patients import get_export_service, get_patient_repository
+from .users import require_practice_export_admin
 
 logger = logging.getLogger(__name__)
 
@@ -221,11 +228,11 @@ class TenantExportRequest(BaseModel):
     include_psychotherapy_notes: bool = False
 
 
-@router.post("/api/admin/tenant-export")
+@router.post("/api/admin/tenant-export", dependencies=[Depends(subscription_exempt)])
 def tenant_export(
     body: TenantExportRequest,
     request: Request,
-    admin: User = Depends(require_admin_hardware_key),
+    admin: User = Depends(require_practice_export_admin),
     db: Session = Depends(get_db_session),
     audit: AuditService = Depends(get_audit_service),
     patients: PatientRepository = Depends(get_patient_repository),
@@ -233,10 +240,11 @@ def tenant_export(
 ) -> StreamingResponse:
     """Stream the practice as one ZIP, or with ``raw`` the earlier table dump.
 
-    Admin only. The archive holds ``patients/<id>/`` with each chart's own
+    For the practice's owner or its admins; ``raw`` is the platform admin's
+    alone. The archive holds ``patients/<id>/`` with each chart's own
     export archive, ``clients.csv`` and ``appointments.csv`` for the whole
     practice, ``audit_log.csv``, and ``manifest.json`` with every file's
-    checksum. What is in it is what this admin's session can read: the
+    checksum. What is in it is what the caller's session can read: the
     charts they hold a grant on, and within each, what row-level security
     lets them see.
 
@@ -249,6 +257,7 @@ def tenant_export(
     """
     if not body.raw:
         return _practice_archive(body, request, admin, db, audit, patients, export_service)
+    require_admin_hardware_key(request, require_admin(admin))
 
     state = TenantExportState()
 

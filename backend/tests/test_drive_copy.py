@@ -23,13 +23,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 from app.api_errors import register_exception_handlers
-from app.auth.service import (
-    TenantContext,
-    get_current_user,
-    get_tenant_context,
-    require_admin,
-    require_admin_hardware_key,
-)
+from app.auth.service import TenantContext, get_tenant_context
 from app.drive_copy.attestation import ATTESTATION_STATEMENTS, CURRENT_ATTESTATION_VERSION
 from app.drive_copy.google_drive import SCOPES, GoogleDriveClient
 from app.drive_copy.store import AlreadyConnectedError
@@ -38,6 +32,7 @@ from app.jobs import practice_drive_copy
 from app.models import User
 from app.models.audit import AuditAction
 from app.routes.drive_copy import get_drive_client, get_drive_copy_store, router
+from app.routes.users import require_practice_export_admin
 from app.services import get_audit_service
 from app.services.token_encryption import TokenEncryptionError, decrypt_tokens, encrypt_tokens
 from app.settings import Settings, get_settings
@@ -187,8 +182,7 @@ def app(google: FakeGoogle, store: MemoryStore, audit: RecordingAudit) -> FastAP
 
 
 def _as(app: FastAPI, user: User) -> TestClient:
-    app.dependency_overrides[require_admin] = lambda: user
-    app.dependency_overrides[require_admin_hardware_key] = lambda: user
+    app.dependency_overrides[require_practice_export_admin] = lambda: user
     return TestClient(app)
 
 
@@ -586,61 +580,6 @@ class TestTheDriveKey:
             assert practice_drive_copy.run() == 0
         practices.assert_not_called()
         assert "drive_copy_skipped reason=no_usable_encryption_key" in caplog.text
-
-
-class TestTheDoor:
-    """The real admin gates, in a production posture."""
-
-    @pytest.fixture
-    def production(self) -> Iterator[None]:
-        settings = Settings(
-            environment="production",
-            database_url="postgresql://test:test@localhost:5432/test",
-            webauthn_admin_require_hardware_key=True,
-        )
-        with patch("app.auth.service.get_settings", return_value=settings):
-            yield
-
-    @pytest.mark.usefixtures("production")
-    @pytest.mark.parametrize(
-        ("method", "path"),
-        [("get", BASE), ("post", f"{BASE}/connect"), ("get", f"{BASE}/callback"), ("delete", BASE)],
-    )
-    def test_a_clinician_who_is_not_an_admin_is_403(
-        self, app: FastAPI, method: str, path: str
-    ) -> None:
-        app.dependency_overrides[get_current_user] = lambda: _user(ADMIN_ID, admin=False)
-        response = TestClient(app).request(
-            method,
-            path,
-            params={"code": "c", "state": "s"},
-            json={"attestation_version": CURRENT_ATTESTATION_VERSION},
-        )
-        assert response.status_code == 403
-        assert response.json()["detail"]["error"]["code"] == "ADMIN_REQUIRED"
-
-    @pytest.mark.usefixtures("production")
-    @pytest.mark.parametrize(
-        ("method", "path"),
-        [("post", f"{BASE}/connect"), ("get", f"{BASE}/callback"), ("delete", BASE)],
-    )
-    def test_an_admin_without_a_hardware_key_cannot_connect_or_disconnect(
-        self, app: FastAPI, store: MemoryStore, method: str, path: str
-    ) -> None:
-        app.dependency_overrides[get_current_user] = lambda: _user(ADMIN_ID, admin=True)
-        response = TestClient(app).request(
-            method,
-            path,
-            params={"code": "c", "state": "s"},
-            json={"attestation_version": CURRENT_ATTESTATION_VERSION},
-        )
-        assert response.status_code == 403
-        assert response.json()["detail"]["error"]["code"] == "HARDWARE_KEY_REQUIRED"
-
-    @pytest.mark.usefixtures("production")
-    def test_an_admin_without_a_hardware_key_can_read_the_status(self, app: FastAPI) -> None:
-        app.dependency_overrides[get_current_user] = lambda: _user(ADMIN_ID, admin=True)
-        assert TestClient(app).get(BASE).status_code == 200
 
 
 def test_the_stand_in_origin_is_refused_outside_development() -> None:

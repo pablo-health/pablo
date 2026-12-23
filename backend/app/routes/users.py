@@ -31,6 +31,7 @@ from ..auth.service import (
     get_current_user,
     get_current_user_no_mfa,
     get_tenant_context,
+    require_admin_hardware_key,
     session_meets_mfa_requirement,
 )
 from ..models import (
@@ -759,6 +760,30 @@ def require_practice_admin(user: User = Depends(get_current_user)) -> "PracticeR
     clinician; MFA is required, as for every settings write.
     """
     return _get_own_practice_as_admin(user)
+
+
+def require_practice_export_admin(
+    request: Request,
+    user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+) -> User:
+    """FastAPI dependency: the caller, if they own their practice or are its admin.
+
+    For exporting the practice. A platform admin also needs the hardware-key
+    session ``require_admin_hardware_key`` asks of them.
+    """
+    from ..db import get_db_session
+    from ..db.platform_models import PracticeRow
+
+    practice = get_db_session().get(PracticeRow, ctx.practice_id) if ctx.practice_id else None
+    if practice is None or not _is_practice_admin(practice, user):
+        raise ForbiddenError(
+            "Only the practice owner or a practice admin can export the practice",
+            code="NOT_PRACTICE_ADMIN",
+        )
+    if user.is_admin:
+        require_admin_hardware_key(request, user)
+    return user
 
 
 @router.get("/me/practice/audio-retention")

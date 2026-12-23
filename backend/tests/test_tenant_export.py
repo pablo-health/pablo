@@ -4,9 +4,9 @@
 
 Coverage:
 
-* **Auth gate.** Non-admin users get 403 when the route is called in
-  production mode; the existing dev bypass is left to the
-  ``test_admin_routes.py`` suite.
+* **Auth gate.** The table dump (``raw``) refuses a practice owner who is
+  not the platform admin, in production mode. Who passes the practice gate
+  is ``test_practice_export_door.py``.
 * **Happy-path stream.** A practice admin gets a tar.gz response with
   the correct content-disposition, the stream actually opens (i.e.
   StreamingResponse begins iterating), and the TENANT_EXPORTED audit
@@ -36,7 +36,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from app.api_errors import register_exception_handlers
-from app.auth.service import get_current_user, require_admin
 from app.db import get_db_session
 from app.db.models import NoteRow
 from app.models import User
@@ -44,6 +43,7 @@ from app.models.audit import AuditAction
 from app.routes.admin import TenantExportRequest
 from app.routes.admin import router as admin_router
 from app.routes.patients import get_export_service, get_patient_repository
+from app.routes.users import require_practice_export_admin
 from app.services import AuditService, get_audit_service
 from app.services.tenant_export_service import (
     PSYCHOTHERAPY_NOTES_SCOPE,
@@ -119,7 +119,7 @@ def client(admin_user: User, audit_service: AuditService) -> TestClient:
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(admin_router)
-    app.dependency_overrides[require_admin] = lambda: admin_user
+    app.dependency_overrides[require_practice_export_admin] = lambda: admin_user
     app.dependency_overrides[get_audit_service] = lambda: audit_service
     # Tenant-export route hits stream_tenant_archive(db); the service
     # is patched per-test so the DB session itself is irrelevant.
@@ -131,26 +131,21 @@ def client(admin_user: User, audit_service: AuditService) -> TestClient:
 
 
 class TestTenantExportAuth:
-    """403 path — practice-admin only."""
+    """403 path: the table dump is the platform admin's alone."""
 
-    def test_non_admin_gets_403_in_production(
+    def test_a_practice_owner_asking_for_the_table_dump_gets_403_in_production(
         self, non_admin_user: User, audit_service: AuditService
     ) -> None:
-        """When require_admin runs in prod against a non-admin, 403.
+        """The owner passes the practice gate; ``require_admin`` then refuses ``raw``.
 
-        Deterministic version of the previously-flaky case (THERAPY-5ex):
-        we override ``get_current_user`` via ``app.dependency_overrides``
-        rather than ``mock.patch``, because patches don't reliably flow
-        through FastAPI's ``Depends()`` resolution — the dependency
-        callable is captured at route registration. ``get_settings`` is
-        called as a plain function inside ``require_admin`` (not via
-        Depends), so patching the module-level binding is fine.
+        ``get_settings`` is called as a plain function inside ``require_admin``
+        (not via Depends), so patching the module-level binding is fine.
         """
         app = FastAPI()
         register_exception_handlers(app)
         app.include_router(admin_router)
         app.dependency_overrides[get_audit_service] = lambda: audit_service
-        app.dependency_overrides[get_current_user] = lambda: non_admin_user
+        app.dependency_overrides[require_practice_export_admin] = lambda: non_admin_user
         _stub_db = MagicMock()
         app.dependency_overrides[get_db_session] = lambda: _stub_db
         app.dependency_overrides[get_export_service] = _stub_dependency
