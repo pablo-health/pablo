@@ -45,6 +45,11 @@ async function draftedFollowUp(api: ApiClient, patientId: string): Promise<Sessi
     { service_code: "90834", diagnosis_codes: ["F41.1"] },
     startAt,
   )
+  // start-session takes its note inputs from the appointment, not its body.
+  await api.patch(`/api/appointments/${appointment.id}`, {
+    note_type: "psychiatric_follow_up",
+    note_inputs: { place_of_service: "In office" },
+  })
   const session = await api.post<Session>(`/api/appointments/${appointment.id}/start-session`, {
     note_type: "psychiatric_follow_up",
   })
@@ -86,7 +91,8 @@ test("a reviewed follow-up's claim carries its E/M code and its psychotherapy ad
   const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })
   await row.getByTestId("file-claim").click()
 
-  const lines = page.getByRole("dialog").getByRole("listitem")
+  // The first list holds the claim lines; the findings below it are a list too.
+  const lines = page.getByRole("dialog").getByRole("list").first().getByRole("listitem")
   await expect(lines).toHaveCount(2)
   await expect(lines.nth(0)).toContainText("99214")
   await expect(lines.nth(0)).toContainText("$150.00")
