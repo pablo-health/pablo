@@ -39,6 +39,7 @@ import os
 import re
 import sys
 import traceback
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, override
@@ -46,6 +47,7 @@ from typing import TYPE_CHECKING, Any, Final, override
 from . import release_version
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from types import TracebackType
 
     type _SysExcInfoType = (
@@ -167,6 +169,23 @@ def bind_log_tenant_id(tenant_id: str) -> None:
     tenant_id_var.set(tenant_id)
     if (identity := _request_log_identity_var.get()) is not None:
         identity.tenant_id = tenant_id
+
+
+@contextmanager
+def log_tenant_scope() -> Iterator[None]:
+    """Keep a practice bound inside one unit of off-request work from leaking out.
+
+    Background work (a scheduled job's per-practice pass) has no request to
+    reset the tenant when it ends. The work binds its practice with
+    ``bind_log_tenant_id`` once it knows it, and this puts back whatever was
+    bound before on exit, so one practice's id never rides into the next one's
+    lines. Usable as a decorator.
+    """
+    token = tenant_id_var.set(tenant_id_var.get())
+    try:
+        yield
+    finally:
+        tenant_id_var.reset(token)
 
 
 def bind_log_claimed_user_id(user_id: str) -> None:
