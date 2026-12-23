@@ -27,6 +27,7 @@ from app.logging_config import (
     bind_log_tenant_id,
     current_log_tenant_id,
     log_tenant_scope,
+    tenant_id_var,
 )
 from app.routes import note_redraft, session_dictations, sessions
 from app.routes.note_redraft import RedraftNoteJob
@@ -65,6 +66,9 @@ def usage_lines() -> Iterator[list[dict[str, Any]]]:
     telemetry_logger.setLevel(logging.INFO)
     try:
         with log_tenant_scope():
+            # Start unbound: a test that calls the auth chain directly leaves
+            # its practice bound, with no request to unbind it.
+            tenant_id_var.set(None)
             yield handler.lines
     finally:
         telemetry_logger.removeHandler(handler)
