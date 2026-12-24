@@ -156,9 +156,8 @@ class Appointment:
 
     # Billing codes for the visit — CPT service code, up to four modifiers,
     # unit count, place of service, and an ordered ICD-10 diagnosis list
-    # (first code is primary). Every field is clinician-entered; nothing
-    # here is inferred or defaulted from duration, note content, or
-    # anything else.
+    # (first code is primary). Clinician-entered, except that signing a note
+    # with a complete MDM review writes its E/M code (app.claims.visit_coding).
     service_code: str | None = None
     modifiers: list[str] | None = None
     unit_count: int | None = None

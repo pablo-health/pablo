@@ -2757,13 +2757,31 @@ class AppointmentRow(Base):
     # Clinical link
     session_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
     # Billing codes for the visit — see app.scheduling_engine.models.appointment.
-    # Clinician-entered only; every column is nullable and nothing here is
-    # populated automatically.
+    # Entered by the clinician, except that signing a note with a complete MDM
+    # review writes its E/M code to service_code.
     service_code: Mapped[str | None] = mapped_column(String(10))
     modifiers: Mapped[list | None] = mapped_column(JSONB)
     unit_count: Mapped[int | None] = mapped_column(Integer)
     place_of_service: Mapped[str | None] = mapped_column(String(2))
     diagnosis_codes: Mapped[list | None] = mapped_column(JSONB)
+    # What the visit bills beside service_code, and where the pair came from
+    # (booking | note | hand). Written only by signing, unlocking and the
+    # backfill (app.claims.visit_coding); no client sets them.
+    add_on_code: Mapped[str | None] = mapped_column(String(10))
+    codes_source: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default="booking", default="booking"
+    )
+    # The codes the note's review gave, kept after a hand edit so it can be named.
+    note_em_code: Mapped[str | None] = mapped_column(String(10))
+    note_add_on_code: Mapped[str | None] = mapped_column(String(10))
+    # An open billing question (add_on_undecided | code_undecided), NULL for none,
+    # and the codes it chooses between.
+    billing_question: Mapped[str | None] = mapped_column(String(20))
+    billing_question_codes: Mapped[list | None] = mapped_column(JSONB)
+    codes_reopened: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="false", default=False
+    )
+    codes_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Reminders
     reminder_24h_sent: Mapped[bool] = mapped_column(Boolean, default=False)
     reminder_1h_sent: Mapped[bool] = mapped_column(Boolean, default=False)

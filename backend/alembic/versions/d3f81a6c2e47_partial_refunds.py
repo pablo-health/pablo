@@ -11,7 +11,7 @@ amount less what was refunded.
 Idempotent, so it replays over a schema built from the template.
 
 Revision ID: d3f81a6c2e47
-Revises: 5ee4889a9239
+Revises: f68be61ba242
 Create Date: 2026-12-10
 """
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
 
 revision: str = "d3f81a6c2e47"
-down_revision: str | Sequence[str] | None = "5ee4889a9239"
+down_revision: str | Sequence[str] | None = "f68be61ba242"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -80,7 +80,15 @@ _PREVIOUS_CLAIM_SOURCE_SQL = """
         default_fee_cents integer,
         npi_number character varying,
         taxonomy_code character varying,
-        visit_paid boolean
+        visit_paid boolean,
+        add_on_code character varying,
+        codes_source character varying,
+        note_em_code character varying,
+        note_add_on_code character varying,
+        billing_question character varying,
+        billing_question_codes jsonb,
+        codes_reopened boolean,
+        codes_changed_at timestamp with time zone
     )
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
@@ -100,7 +108,10 @@ _PREVIOUS_CLAIM_SOURCE_SQL = """
                    SELECT 1 FROM __SCHEMA__.patient_charges ch
                    WHERE ch.appointment_id = a.id AND ch.kind = 'session'
                      AND ch.status IN ('succeeded', 'disputed')
-               )
+               ),
+               a.add_on_code, a.codes_source, a.note_em_code, a.note_add_on_code,
+               a.billing_question, a.billing_question_codes, a.codes_reopened,
+               a.codes_changed_at
         FROM __SCHEMA__.appointments a
         JOIN __SCHEMA__.patients p
           ON p.id = a.patient_id AND p.deleted_at IS NULL
