@@ -1178,7 +1178,8 @@ def get_session_peek_claims(
     token = auth_credentials.credentials
     # Touches no database: every open tab polls the endpoints behind this, so
     # the request middleware opens no session for them either
-    # (``SESSION_LIVENESS_PATHS``). The access line is still attributed: it
+    # (``SESSION_LIVENESS_PATHS``). Without Redis the peek behind it reads
+    # ``platform.idle_sessions`` on its own standalone session. The access line is still attributed: it
     # carries the sign-in's opaque id (``_bind_auth_session``), the same id the
     # sign-in's own audit row records, so a poll groups with the person's
     # session without looking up who they are on every call.

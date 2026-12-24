@@ -21,8 +21,9 @@ import {
 /**
  * Idle-session controller.
  *
- * The backend's Redis idle clock (backend/app/auth/idle_session.py) is the
- * single source of truth for whether a session is alive. This component:
+ * The backend's idle clock (backend/app/auth/idle_session.py; Redis, or the
+ * database when Redis is off) is the single source of truth for whether a
+ * session is alive. This component:
  *
  *  - validates the session against `GET /api/auth/session` on mount, on
  *    tab restore (pageshow / visibilitychange), and on a poll — a restored
@@ -36,9 +37,9 @@ import {
  *  - boots through the same forced-logout flow as apiClient when the
  *    server says the session is dead.
  *
- * When the server reports enforcement off (dev mode / no Redis — e.g. a
- * single-instance self-host), the original local activity clock governs,
- * unchanged: 15 minutes of inactivity → warning → sign-out.
+ * When the server reports enforcement off (dev mode), the original local
+ * activity clock governs, unchanged: 15 minutes of inactivity → warning →
+ * sign-out.
  */
 
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000 // local-fallback clock (HIPAA / CMS standard)

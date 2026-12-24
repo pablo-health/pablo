@@ -417,7 +417,8 @@ class Settings(TestIdentitySettings, PracticeHoldSettings, NoteDraftingQueueSett
         description=(
             "OIDC issuer URL (the `iss` claim) of an additional accepted "
             "token issuer, e.g. https://keycloak.example.com/realms/pablo. "
-            "Empty disables the OIDC backend (Firebase-only)."
+            "Empty disables the OIDC backend (Firebase-only). Its tokens "
+            "must carry `auth_time`; a token without it is refused."
         ),
     )
     oidc_audience: str = Field(
