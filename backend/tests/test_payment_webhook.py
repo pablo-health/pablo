@@ -484,8 +484,8 @@ class TestDisputes:
         _, params = update_call(harness["conn"])
         assert params["new_status"] == "dispute_lost"
         assert params["status_detail"] == "lost"
-        # From succeeded too: the close can be delivered before the open.
-        assert params["allowed"] == ["succeeded", "disputed"]
+        # From succeeded and part_refunded too: the close can be delivered before the open.
+        assert params["allowed"] == ["succeeded", "part_refunded", "disputed"]
 
     def test_a_dispute_on_a_foreign_charge_is_recorded_and_200s(
         self, harness: dict[str, Any]

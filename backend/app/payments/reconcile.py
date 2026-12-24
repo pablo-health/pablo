@@ -71,8 +71,10 @@ _TRANSITIONS: dict[PaymentEventKind, _Transition] = {
     PaymentEventKind.DISPUTE_OPENED: _Transition(
         ("succeeded", "part_refunded"), ("pending", "failed")
     ),
-    # From ``succeeded`` too: the close can arrive before the open.
-    PaymentEventKind.DISPUTE_CLOSED: _Transition(("succeeded", "disputed"), ("pending", "failed")),
+    # From ``succeeded`` and ``part_refunded`` too: the close can arrive before the open.
+    PaymentEventKind.DISPUTE_CLOSED: _Transition(
+        ("succeeded", "part_refunded", "disputed"), ("pending", "failed")
+    ),
 }
 
 #: A dispute's terminal outcomes, which a dispute closing writes to
