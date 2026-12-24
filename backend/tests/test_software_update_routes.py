@@ -103,7 +103,10 @@ def client(
 
     session = MagicMock()
     session.get.return_value = SimpleNamespace(
-        id="practice-1", owner_email="owner@example.com", schema_name="practice_1"
+        id="practice-1",
+        owner_user_id=None,
+        owner_email="owner@example.com",
+        schema_name="practice_1",
     )
     with (
         patch(

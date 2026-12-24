@@ -126,7 +126,9 @@ def client(mock_user: User, service: _StubService, owner_email: str) -> Iterator
     app.dependency_overrides[require_active_subscription] = lambda: mock_user
     app.dependency_overrides[get_practice_site_service] = lambda: service
     session = MagicMock()
-    session.get.return_value = SimpleNamespace(id=PRACTICE_ID, owner_email=owner_email)
+    session.get.return_value = SimpleNamespace(
+        id=PRACTICE_ID, owner_user_id=None, owner_email=owner_email
+    )
     with (
         patch(
             "app.auth.service._resolve_practice",

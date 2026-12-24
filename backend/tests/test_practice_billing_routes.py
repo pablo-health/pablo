@@ -63,7 +63,10 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     )
 
     practice = SimpleNamespace(
-        id="practice-1", owner_email="owner@example.com", schema_name="practice_1"
+        id="practice-1",
+        owner_user_id=None,
+        owner_email="owner@example.com",
+        schema_name="practice_1",
     )
     session = MagicMock()
     session.get.return_value = practice
@@ -128,11 +131,14 @@ def test_an_admin_the_owner_named_saves_it(
     assert harness["saved"] == [{"legal_name": "New Name"}]
 
 
-def test_a_practice_with_no_owner_on_record_lets_a_colleague_save(
+def test_a_blank_owner_email_lets_only_the_recorded_owner_save(
     harness: dict[str, Any],
 ) -> None:
     harness["practice"].owner_email = ""
     harness["acting"]["user"] = COLLEAGUE
-    resp = harness["client"].patch(URL, json={"legal_name": "New Name"})
-    assert resp.status_code == 200
+    assert harness["client"].patch(URL, json={"legal_name": "New Name"}).status_code == 403
+    assert harness["saved"] == []
+
+    harness["practice"].owner_user_id = COLLEAGUE_ID
+    assert harness["client"].patch(URL, json={"legal_name": "New Name"}).status_code == 200
     assert harness["saved"] == [{"legal_name": "New Name"}]

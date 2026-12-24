@@ -79,7 +79,10 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     app.dependency_overrides[require_active_subscription] = lambda: acting["user"]
     practice_session = MagicMock()
     practice_session.get.return_value = SimpleNamespace(
-        id="practice-1", owner_email="owner@example.com", schema_name="practice_x"
+        id="practice-1",
+        owner_user_id=None,
+        owner_email="owner@example.com",
+        schema_name="practice_x",
     )
     monkeypatch.setattr(
         "app.auth.service._resolve_practice", lambda *_a: ("practice-1", "practice_x")
