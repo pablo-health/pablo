@@ -33,6 +33,9 @@ from ..auth.service import (
     get_tenant_context,
     session_meets_mfa_requirement,
 )
+# The engine's one owner rule, under the names the settings routes import from here.
+from ..db.practice_owner import is_owner as _is_practice_owner
+from ..db.practice_owner import is_owner_or_admin as _is_practice_admin
 from ..models import (
     AcceptBAARequest,
     AcknowledgeSecurityGuideRequest,
@@ -252,7 +255,7 @@ def get_user_status(
             # Staff or clinician, and the per-practice roles held.
             result.update(practice_roles.member_status(get_db_session(), user.id))
             # Who may read a client's record activity: the recorded owner only, as the
-            # route and the row policy test it (narrower than the above for a blank email).
+            # route and the row policy test it (narrower than an owner_email match).
             from ..db.practice_owner import is_recorded_owner
 
             result["can_view_record_activity"] = is_recorded_owner(practice_row, user.id)
@@ -675,21 +678,13 @@ def update_professional_info(
     }
 
 
-def _is_practice_owner(practice: "PracticeRow", user: User) -> bool:
-    """Whether ``user`` owns ``practice``; see ``_get_own_practice_as_owner``."""
-    return not practice.owner_email or practice.owner_email.lower() == user.email.lower()
-
-
 def _get_own_practice_as_owner(user: User) -> "PracticeRow":
     """Resolve the caller's own practice row, gated to the practice owner.
 
-    Ownership is ``practice.owner_email`` matching the caller's email
-    (case-insensitively) — the field the SaaS signup path stamps with the
-    founding clinician's email. The OSS boot-time default practice never
-    goes through a signup flow and leaves ``owner_email`` blank, so a
-    blank value is treated as "no distinct owner configured" and lets any
-    mapped clinician through, rather than locking a self-hosted
-    single-practice install out of its own retention setting.
+    Ownership is :func:`app.db.practice_owner.is_owner`: the recorded owner,
+    or a non-blank ``owner_email`` matching the caller's. A blank email names
+    nobody; the default practice, registered under none, records the first
+    clinician to sign in as its owner (``record_owner_on_sign_in``).
     """
     from ..db import get_db_session
     from ..db.platform_models import PracticeRow
@@ -709,20 +704,6 @@ def _get_own_practice_as_owner(user: User) -> "PracticeRow":
         )
 
     return practice
-
-
-def _is_practice_admin(practice: "PracticeRow", user: User) -> bool:
-    """Whether ``user`` may change ``practice``'s practice-wide settings.
-
-    The owner always may. Anyone else may when the owner has made them a
-    practice admin (``practice_admins`` in the practice's own schema, which
-    the request session is already pointed at).
-    """
-    if _is_practice_owner(practice, user):
-        return True
-    from ..repositories import get_practice_admin_repository
-
-    return get_practice_admin_repository().is_admin(user.id)
 
 
 def _get_own_practice_as_admin(user: User) -> "PracticeRow":

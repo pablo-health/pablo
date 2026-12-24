@@ -26,6 +26,7 @@ def _practice(**overrides: Any) -> SimpleNamespace:
     values = {
         "id": "practice-1",
         "owner_email": "test@example.com",
+        "owner_user_id": None,
         "ask_clients_about_ai_notes": True,
         "accept_verbal_ai_notes_consent": False,
         "audio_retention_days": 365,
