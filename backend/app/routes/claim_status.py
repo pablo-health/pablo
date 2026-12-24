@@ -96,4 +96,6 @@ def check_claim_status(
         changes=_audit_changes(refreshed),
     )
     payer = payers.get(refreshed.payer_id)
-    return _to_detail(refreshed, patient, payer, receipts, enrollment(refreshed), last_seen, users)
+    # A claim the clearinghouse knows is past draft, where the note's review raises nothing.
+    network = enrollment(refreshed)
+    return _to_detail(refreshed, patient, payer, receipts, network, last_seen, users, [])

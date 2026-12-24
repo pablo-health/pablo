@@ -103,26 +103,27 @@ from ..models.claims_holds import (
 from ..people_term_lookup import practice_row_for
 from ..permissions import practice_roles
 from ..repositories import (
-    get_appointment_repository,
     get_appointment_type_repository,
     get_claim_receipt_repository,
     get_claim_repository,
     get_clinician_profile_repository,
-    get_notes_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
     get_patient_repository,
     get_payer_repository,
     get_remittance_hold_repository,
-    get_user_repository,
 )
 from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
 from .claim_access import (
+    AppointmentsRepo,
     ClaimSourceReader,
     LastSeenLookup,
+    NotesRepo,
+    ReviewFindings,
+    UsersRepo,
     _practice_timezone,
     client_name,
     require_claim,
@@ -143,12 +144,10 @@ if TYPE_CHECKING:
     from ..repositories.claims import ClaimRepository
     from ..repositories.clinician_profile import ClinicianProfileRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
-    from ..repositories.note import NotesRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..repositories.remittance_hold import RemittanceHoldRepository
     from ..repositories.user import UserRepository
-    from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
 
 router = APIRouter(prefix="/api/claims", tags=["claims"])
@@ -170,7 +169,6 @@ DbSession = Annotated["Session", Depends(get_db_session)]
 ClaimsRepo = Annotated["ClaimRepository", Depends(get_claim_repository)]
 ReceiptsRepo = Annotated["ClaimReceiptRepository", Depends(get_claim_receipt_repository)]
 PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
-AppointmentsRepo = Annotated["AppointmentRepository", Depends(get_appointment_repository)]
 AppointmentTypesRepo = Annotated[
     "AppointmentTypeRepository", Depends(get_appointment_type_repository)
 ]
@@ -179,8 +177,6 @@ PayersRepo = Annotated["PayerRepository", Depends(get_payer_repository)]
 ClinicianProfilesRepo = Annotated[
     "ClinicianProfileRepository", Depends(get_clinician_profile_repository)
 ]
-UsersRepo = Annotated["UserRepository", Depends(get_user_repository)]
-NotesRepo = Annotated["NotesRepository", Depends(get_notes_repository)]
 HoldsRepo = Annotated["RemittanceHoldRepository", Depends(get_remittance_hold_repository)]
 ChargesRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_repository)]
 #: The remittance would bill the client's share on top of the full rate they paid.
@@ -358,6 +354,7 @@ def _to_detail(
     enrollment: str | None,
     last_seen: Callable[[str, date], date | None],
     users: UserRepository,
+    review: list[Finding],
 ) -> ClaimDetailResponse:
     """The claim as the detail view sees it, receipts and all.
 
@@ -374,6 +371,7 @@ def _to_detail(
                 *scrub(claim, today=today),
                 *rendering_in_network(claim, enrollment),
                 *new_patient_seen_before(claim, last_seen),
+                *review,
             ]
         ),
         hops=hops(claim, collected),
@@ -720,12 +718,8 @@ def complete_claim_reminder(
     return _to_reminder_response(reminder, control_number)
 
 
-# These sit ABOVE ``GET /{claim_id}`` on purpose. FastAPI matches routes in
-# registration order, so a literal path declared after a single-segment
-# parameter never gets a look in: ``/api/claims/holds`` would arrive at
-# ``get_claim`` as ``claim_id="holds"`` and answer 404. Moving either block
-# past the other silently breaks this surface, and nothing but a route test
-# would notice.
+# The literal paths above (``/holds``) must stay above this one: FastAPI matches in
+# registration order, so ``/api/claims/holds`` would reach ``get_claim`` and answer 404.
 @router.get("/{claim_id}", response_model=ClaimDetailResponse)
 def get_claim(
     claim_id: str,
@@ -733,6 +727,7 @@ def get_claim(
     user: CurrentUser,
     enrollment: Enrollment,
     last_seen: LastSeenLookup,
+    review: ReviewFindings,
     claims: ClaimsRepo,
     patients: PatientsRepo,
     payers: PayersRepo,
@@ -752,7 +747,8 @@ def get_claim(
         changes=_audit_changes(claim),
     )
     payer = payers.get(claim.payer_id)
-    return _to_detail(claim, patient, payer, receipts, enrollment(claim), last_seen, users)
+    found = review(claim)
+    return _to_detail(claim, patient, payer, receipts, enrollment(claim), last_seen, users, found)
 
 
 @router.post("/{claim_id}/validate", response_model=ValidateClaimResponse)
@@ -766,6 +762,7 @@ def validate_claim(
     charges: ChargesRepo,
     enrollment: Enrollment,
     last_seen: LastSeenLookup,
+    review: ReviewFindings,
     claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ValidateClaimResponse:
@@ -781,7 +778,8 @@ def validate_claim(
     if claim.frequency_code != "8" and any(visit_paid(charges, claim_source, v) for v in visits):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
     try:
-        validated = advance(claim, "validate", now=utc_now())
+        found = review(claim)
+        validated = advance(claim, "validate", now=utc_now(), also=found)
     except ClaimNotValidError as exc:
         raise UnprocessableEntityError(
             "The claim has blocking findings and stays a draft.",
@@ -794,6 +792,7 @@ def validate_claim(
             *scrub(validated),
             *rendering_in_network(validated, enrollment(validated)),
             *new_patient_seen_before(validated, last_seen),
+            *found,
         ]
     )
     saved = claims.update(validated)

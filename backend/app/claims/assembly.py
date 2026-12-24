@@ -192,8 +192,8 @@ def build_claim_from_session(
     and the practice's billing
     profile, and snapshots them into one claim with one line — two when
     ``add_on`` names a psychotherapy add-on delivered alongside the visit.
-    When the visit's note has an MDM review, line 1 bills its E/M code and,
-    unless ``add_on`` is given, line 2 its add-on.
+    When the visit's signed note has an MDM review, line 1 bills its E/M code
+    and, unless ``add_on`` is given, line 2 its add-on.
 
     Raises a :class:`ClaimBuildError` subclass naming what is missing.
     """

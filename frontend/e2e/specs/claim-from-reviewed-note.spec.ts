@@ -33,17 +33,22 @@ const VISIT = [
 ].join("\n")
 
 type Session = { id: string; status: string }
-type SessionNote = { note: { id: string } }
+type Sections = Record<string, Record<string, unknown>>
+type SessionNote = { note: { id: string; content: Sections } }
 
-/** A booked visit, held as a recorded psychiatric follow-up and drafted. */
+/**
+ * A booked visit, held as a recorded psychiatric follow-up, drafted and
+ * signed. `visitDetails` is the clinician's own wording of the visit's codes.
+ */
 async function draftedFollowUp(
   api: ApiClient,
   patientId: string,
   appointmentTypeId: string,
+  { daysBack = 4, visitDetails }: { daysBack?: number; visitDetails?: string } = {},
 ): Promise<SessionNote["note"]> {
   // Booked as a therapy visit; the note's review is what codes the claim.
-  // Four days back, clear of the hours the other billing specs book.
-  const startAt = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000)
+  // Days back, clear of the hours the other billing specs book.
+  const startAt = new Date(Date.now() - daysBack * 24 * 60 * 60 * 1000)
   const appointment = await giveSessionWithCodes(
     api,
     patientId,
@@ -73,6 +78,10 @@ async function draftedFollowUp(
     risk: "moderate",
   })
   await api.put(`/api/sessions/${session.id}/psychotherapy-window`, { minutes: 40 })
+  if (visitDetails !== undefined) {
+    const encounter = { ...note.content.encounter, visit_details: visitDetails }
+    await api.patch(`/api/notes/${note.id}`, { content_edited: { ...note.content, encounter } })
+  }
   await api.post(`/api/notes/${note.id}/finalize`, {})
   return note
 }
@@ -105,4 +114,30 @@ test("a reviewed follow-up's claim carries its E/M code and its psychotherapy ad
   await expect(lines.nth(1)).toContainText("90836")
   await expect(lines.nth(1)).toContainText("$90.00")
   await expect(page.getByRole("dialog")).toContainText("$240.00")
+})
+
+test("a claim bills the code the signed note states, and stops on the review's other code", async ({
+  api,
+  signedInPage: page,
+}) => {
+  await givePracticeReadyToBill(api)
+  const visitType = await givePricedType(api, VISIT_FEE_CENTS)
+  const patient = await giveInsurablePatient(api)
+  await giveCoverage(api, patient.id)
+  // The review gives 99214; the clinician wrote 99213 into the note.
+  await draftedFollowUp(api, patient.id, visitType.id, {
+    daysBack: 5,
+    visitDetails: "E/M code: 99213.",
+  })
+
+  await page.goto("/dashboard/billing")
+  const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })
+  await row.getByTestId("file-claim").click()
+
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("list").first().getByRole("listitem").nth(0)).toContainText("99213")
+  await expect(dialog.getByTestId("claim-findings")).toContainText(
+    "The note states 99213; its MDM review gives 99214. Correct the note or the review.",
+  )
+  await expect(dialog.getByRole("button", { name: "Review and file" })).toBeDisabled()
 })

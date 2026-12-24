@@ -169,8 +169,11 @@ def advance(
     *,
     now: datetime,
     today: date | None = None,
+    also: list[Finding] | None = None,
 ) -> Claim:
     """The claim after ``event``, or an exception saying why not.
+
+    ``also`` holds findings read from outside the claim, which stop a validate as the scrub's do.
 
     Stamps ``submitted_at`` / ``payer_accepted_at`` / ``adjudicated_at``
     with ``now`` as the matching event goes by. ``today`` only feeds the
@@ -180,7 +183,7 @@ def advance(
     if target is None:
         raise InvalidTransitionError(claim.state, event)
     if event == "validate":
-        stops = blocking(scrub(claim, today=today))
+        stops = blocking([*scrub(claim, today=today), *(also or [])])
         if stops:
             raise ClaimNotValidError(stops)
 

@@ -6,7 +6,8 @@ The practice's owner and admins (``billing_access.can_bill``) reach every
 claim the ``rls_practice_billing`` policy shows them, whether or not they hold
 a grant on the client; everyone else reaches a claim through the client.
 :data:`LastSeenLookup` is when the practice last saw a client, for the
-new-patient warning on claims and superbills.
+new-patient warning on claims and superbills. :data:`ReviewFindings` is what a
+draft's note review stands in the way of (``app.claims.reviewed_codes``).
 """
 
 from __future__ import annotations
@@ -21,21 +22,25 @@ from fastapi import Depends, HTTPException, status
 from ..auth.service import require_baa_acceptance
 from ..billing_access import ClaimSource, can_bill, read_claim_source
 from ..claims.prior_visits import last_seen_before
+from ..claims.reviewed_codes import review_findings_reader
+from ..claims.scrub import Finding  # noqa: TC001 - FastAPI reads it at runtime
 from ..db import get_db_session
+from ..models.claims import Claim  # noqa: TC001 - FastAPI reads it at runtime
 from ..payments.balance import visit_is_paid
 from ..people_term_lookup import practice_row_for
-from ..repositories import get_user_repository
+from ..repositories import get_appointment_repository, get_notes_repository, get_user_repository
 
 if TYPE_CHECKING:
     from datetime import tzinfo
 
     from ..models import User
-    from ..models.claims import Claim
     from ..models.patient import Patient
     from ..repositories.claims import ClaimRepository
+    from ..repositories.note import NotesRepository
     from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..repositories.user import UserRepository
+    from ..scheduling_engine.repositories.appointment import AppointmentRepository
 
 _CLAIM_NOT_FOUND = "Claim not found."
 
@@ -44,6 +49,8 @@ _CLAIM_NOT_FOUND = "Claim not found."
 # the signature cannot resolve at run time is read as a query parameter.
 CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
 UsersRepo = Annotated["UserRepository", Depends(get_user_repository)]
+AppointmentsRepo = Annotated["AppointmentRepository", Depends(get_appointment_repository)]
+NotesRepo = Annotated["NotesRepository", Depends(get_notes_repository)]
 
 
 def _practice_timezone(users: UserRepository, user_id: str) -> tzinfo:
@@ -65,6 +72,16 @@ def get_last_seen_lookup(user: CurrentUser, users: UsersRepo) -> Callable[[str, 
 
 
 LastSeenLookup = Annotated["Callable[[str, date], date | None]", Depends(get_last_seen_lookup)]
+
+
+def get_review_findings(
+    user: CurrentUser, appointments: AppointmentsRepo, notes: NotesRepo
+) -> Callable[[Claim], list[Finding]]:
+    """A draft's note-review findings, read through ``user``'s own grants."""
+    return review_findings_reader(appointments, notes, user.id)
+
+
+ReviewFindings = Annotated["Callable[[Claim], list[Finding]]", Depends(get_review_findings)]
 
 
 def get_claim_source_reader(user: CurrentUser) -> Callable[[str], ClaimSource | None] | None:
