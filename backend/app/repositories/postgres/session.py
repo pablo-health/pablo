@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import String, Uuid, bindparam, func, select, text, update
 
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from sqlalchemy import ColumnElement
+    from sqlalchemy.engine import CursorResult
     from sqlalchemy.orm import Session
 
 
@@ -204,6 +205,36 @@ class PostgresTherapySessionRepository(TherapySessionRepository):
         _session_to_row(session, row)
         self._session.flush()
         return session
+
+    def take_generation_lease(
+        self, session_id: str, *, now: datetime, stale_before: datetime, queued_after: datetime
+    ) -> bool:
+        # cast: an UPDATE returns a CursorResult, which carries rowcount.
+        result = cast(
+            "CursorResult[Any]",
+            self._session.execute(
+                update(TherapySessionRow)
+                .where(
+                    TherapySessionRow.id == session_id,
+                    TherapySessionRow.deleted_at.is_(None),
+                    TherapySessionRow.status == SessionStatus.PROCESSING.value,
+                    TherapySessionRow.processing_started_at.is_(None)
+                    | (TherapySessionRow.processing_started_at < stale_before)
+                    | (
+                        (TherapySessionRow.processing_started_at >= queued_after)
+                        & (
+                            TherapySessionRow.processing_started_at
+                            <= func.coalesce(
+                                TherapySessionRow.updated_at, TherapySessionRow.created_at
+                            )
+                        )
+                    ),
+                )
+                .values(processing_started_at=now)
+                .execution_options(synchronize_session=False)
+            ),
+        )
+        return result.rowcount == 1
 
     def list_today_by_user(self, user_id: str, tz_name: str = "UTC") -> list[TherapySession]:
         """List today's scheduled sessions for any patient the user has access to."""

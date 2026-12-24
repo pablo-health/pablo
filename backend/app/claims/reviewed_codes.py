@@ -14,10 +14,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..notes import get_default_registry
-from ..notes.mdm_review import offers_review, review_of_note
+from ..notes.mdm_review import confirmed_minutes, offers_review, review
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
+    from typing import Any
 
     from ..models import Note
     from ..repositories.note import NotesRepository
@@ -31,18 +32,66 @@ class ReviewedCodes:
     """``None`` when the note has no psychotherapy, under 16 minutes, or none confirmed."""
 
 
-def reviewed_codes(note: Note) -> ReviewedCodes | None:
-    """The codes ``note``'s review gives; ``None`` until all three levels are chosen."""
+ADD_ON_UNDECIDED = "add_on_undecided"
+CODE_UNDECIDED = "code_undecided"
+
+
+@dataclass(frozen=True)
+class SignedCodes:
+    """What signing writes onto the visit: the review's codes and any open question."""
+
+    em_code: str
+    add_on: str | None
+    question: str | None
+    """``add_on_undecided`` (therapy written, no minutes confirmed) or ``code_undecided``."""
+    question_codes: tuple[str, ...] | None
+    """For ``code_undecided``: the computed code, then the one the note states."""
+
+
+def signed_codes(
+    note_type: str,
+    note_type_version: int | None,
+    note_inputs: Mapping[str, str] | None,
+    content: Mapping[str, Any] | None,
+    psychotherapy_window: Mapping[str, Any] | None,
+) -> SignedCodes | None:
+    """The codes a note's review gives; ``None`` until all three levels are chosen.
+
+    ``content`` is what the note shows: its edits, else its draft.
+    """
     try:
-        definition = get_default_registry().get(note.note_type, note.note_type_version)
+        definition = get_default_registry().get(note_type, note_type_version)
     except KeyError:
         return None
     if definition is None or not offers_review(definition):
         return None
-    result = review_of_note(definition, note)
+    result = review(definition, note_inputs or {}, content, confirmed_minutes(psychotherapy_window))
     if result.em_code is None:
         return None
-    return ReviewedCodes(em_code=result.em_code, add_on=result.add_on)
+    question: str | None = None
+    question_codes: tuple[str, ...] | None = None
+    if result.em_disagrees and result.dictated_em_code is not None:
+        question, question_codes = CODE_UNDECIDED, (result.em_code, result.dictated_em_code)
+    elif not result.add_on_known:
+        question = ADD_ON_UNDECIDED
+    return SignedCodes(result.em_code, result.add_on, question, question_codes)
+
+
+def note_signed_codes(note: Note) -> SignedCodes | None:
+    """:func:`signed_codes` for ``note``, read from what it shows: its edits, else its draft."""
+    return signed_codes(
+        note.note_type,
+        note.note_type_version,
+        note.note_inputs,
+        note.content_edited or note.content,
+        note.psychotherapy_window,
+    )
+
+
+def reviewed_codes(note: Note) -> ReviewedCodes | None:
+    """The codes ``note``'s review gives; ``None`` until all three levels are chosen."""
+    codes = note_signed_codes(note)
+    return ReviewedCodes(em_code=codes.em_code, add_on=codes.add_on) if codes else None
 
 
 def reviewed_codes_reader(
@@ -60,4 +109,13 @@ def reviewed_codes_reader(
     return read
 
 
-__all__ = ["ReviewedCodes", "reviewed_codes", "reviewed_codes_reader"]
+__all__ = [
+    "ADD_ON_UNDECIDED",
+    "CODE_UNDECIDED",
+    "ReviewedCodes",
+    "SignedCodes",
+    "note_signed_codes",
+    "reviewed_codes",
+    "reviewed_codes_reader",
+    "signed_codes",
+]

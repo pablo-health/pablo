@@ -21,6 +21,7 @@ from pydantic import Field, PositiveInt, SecretStr, field_validator, model_valid
 from pydantic_settings import SettingsConfigDict
 
 from .reserved_identities import E2E_EMAIL_PATTERN
+from .settings_note_drafting import NoteDraftingQueueSettings
 from .settings_practice_hold import PracticeHoldSettings
 from .settings_test_identities import TestIdentitySettings
 
@@ -30,7 +31,7 @@ _PROD_PROJECT_PATTERN = re.compile(r"-prod(?:uction)?\d*$")
 _DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
-class Settings(TestIdentitySettings, PracticeHoldSettings):
+class Settings(TestIdentitySettings, PracticeHoldSettings, NoteDraftingQueueSettings):
     """
     Application configuration settings.
 
@@ -1213,28 +1214,6 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
     transcription_task_queue: str = Field(
         default="pablo-transcription",
         description="Cloud Tasks queue name for transcription polling",
-    )
-    soap_generation_task_queue: str = Field(
-        default="pablo-soap-generation",
-        description=(
-            "Cloud Tasks queue for off-request SOAP generation. The upload "
-            "route persists a PROCESSING session, enqueues a job here, and "
-            "returns 202; a worker drains the queue and runs the LLM. The "
-            "queue's maxConcurrentDispatches (set in queue config, not here) "
-            "bounds how many generations run at once — the actual guard against "
-            "saturating the request threadpool under concurrent uploads."
-        ),
-    )
-    soap_generation_max_attempts: int = Field(
-        default=5,
-        description=(
-            "Total delivery attempts for a SOAP-generation job before a "
-            "transient failure (e.g. an LLM 429) is treated as terminal and the "
-            "session is marked failed. Must match the pablo-soap-generation "
-            "queue's maxAttempts: the worker reads the Cloud Tasks retry-count "
-            "header and, on any attempt before the last, returns 5xx so the "
-            "queue retries with backoff instead of failing the session."
-        ),
     )
     document_finalize_task_queue: str = Field(
         default="pablo-soap-generation",

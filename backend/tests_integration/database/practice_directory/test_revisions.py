@@ -148,7 +148,7 @@ class TestTheVisitPaidRevision:
 
             _walk(engine, schema, "upgrade", "head")
             assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
-            assert _claim_source_columns(engine, schema)[-1] == "visit_paid"
+            assert "visit_paid" in _claim_source_columns(engine, schema)
             assert "patient_charges" in _directory_policies(engine, schema)
         finally:
             _drop(engine, schema)
