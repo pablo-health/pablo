@@ -77,7 +77,9 @@ class VisitCoding:
                 "billing_question": None,
                 "billing_question_codes": None,
             }
-            return self._write(note, values, CLEARED_FIELDS, AppointmentRow.codes_reopened)
+            return self._write(
+                note, values, CLEARED_FIELDS, AppointmentRow.codes_reopened.is_(True)
+            )
         changed = (AppointmentRow.service_code.is_distinct_from(codes.em_code)) | (
             AppointmentRow.add_on_code.is_distinct_from(codes.add_on)
         )
