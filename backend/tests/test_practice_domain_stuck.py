@@ -473,7 +473,9 @@ class TestRoutes:
             lambda name, rdtype: zone.get((name, rdtype), [])
         )
         session = MagicMock()
-        session.get.return_value = SimpleNamespace(id=PRACTICE_ID, owner_email="test@example.com")
+        session.get.return_value = SimpleNamespace(
+            id=PRACTICE_ID, owner_user_id=None, owner_email="test@example.com"
+        )
         with (
             patch(
                 "app.auth.service._resolve_practice",

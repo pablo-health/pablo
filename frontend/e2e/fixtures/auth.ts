@@ -88,6 +88,10 @@ const AUTH_STATE_DIR = fileURLToPath(new URL("../.auth/", import.meta.url))
  * every day a patient walked to — a failure that names the picker and points
  * nowhere near the sign-in that caused it.
  *
+ * The seed (backend/scripts/e2e_seed_second_practice.py, SHARED_OWNER_EMAIL)
+ * names slot 0's address as the shared practice's owner, so a spec that signs
+ * another account in first cannot take the practice from it.
+ *
  * Keyed on `parallelIndex` rather than `workerIndex` for exactly that reason:
  * the parallel slot is reused when a worker restarts, while the worker index
  * keeps counting. `make e2e-down` drops the volume between runs, so the first

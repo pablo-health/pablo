@@ -73,7 +73,19 @@ def acting() -> dict[str, User]:
 
 
 @pytest.fixture
+def practice() -> SimpleNamespace:
+    """The caller's practice row; a test may blank its owner email."""
+    return SimpleNamespace(
+        id="practice-1",
+        owner_email="owner@example.com",
+        owner_user_id=None,
+        schema_name="practice_1",
+    )
+
+
+@pytest.fixture
 def app(
+    practice: SimpleNamespace,
     acting: dict[str, User],
     recording_audit: RecordingAudit,
     practice_admins: InMemoryPracticeAdminRepository,
@@ -97,9 +109,7 @@ def app(
     application.dependency_overrides[get_audit_service] = lambda: recording_audit
 
     session = MagicMock()
-    session.get.return_value = SimpleNamespace(
-        id="practice-1", owner_email="owner@example.com", schema_name="practice_1"
-    )
+    session.get.return_value = practice
     with (
         patch(
             "app.auth.service._resolve_practice",
@@ -234,3 +244,39 @@ class TestAPlainClinician:
     ) -> None:
         acting["user"] = OWNER
         assert client.get("/gated").status_code == 200
+
+
+@pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "whitespace"])
+class TestABlankOwnerEmail:
+    """A blank owner email names nobody: only the recorded owner and granted
+    admins get past the gates, never every clinician of the practice."""
+
+    @pytest.fixture(autouse=True)
+    def _blank_email_recorded_owner(self, practice: SimpleNamespace, blank: str) -> None:
+        practice.owner_email = blank
+        practice.owner_user_id = OWNER_ID
+
+    def test_a_plain_clinician_is_refused_owner_and_admin_routes(
+        self, client: TestClient, acting: dict[str, User]
+    ) -> None:
+        acting["user"] = COLLEAGUE
+        assert _code(client.get("/gated")) == "NOT_PRACTICE_ADMIN"
+        assert _code(client.get(URL)) == "NOT_PRACTICE_OWNER"
+
+    def test_the_recorded_owner_passes_both(self, client: TestClient) -> None:
+        assert client.get("/gated").status_code == 200
+        listed = client.get(URL)
+        assert listed.status_code == 200
+        assert listed.json()["clinicians"][0]["email"] == "owner@example.com"
+        assert listed.json()["clinicians"][0]["is_owner"] is True
+
+    def test_a_granted_admin_passes_the_admin_gate_only(
+        self,
+        client: TestClient,
+        acting: dict[str, User],
+        practice_admins: InMemoryPracticeAdminRepository,
+    ) -> None:
+        practice_admins.grant(COLLEAGUE_ID, granted_by=OWNER_ID, granted_at=datetime.now(UTC))
+        acting["user"] = COLLEAGUE
+        assert client.get("/gated").status_code == 200
+        assert _code(client.get(URL)) == "NOT_PRACTICE_OWNER"

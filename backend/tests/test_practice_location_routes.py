@@ -64,7 +64,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     application.include_router(location_routes.router)
     session = MagicMock()
     session.get.return_value = SimpleNamespace(
-        id="practice-1", owner_email=OWNER.email, schema_name="practice_1"
+        id="practice-1", owner_user_id=None, owner_email=OWNER.email, schema_name="practice_1"
     )
     monkeypatch.setattr(
         "app.auth.service._resolve_practice", lambda *_a: ("practice-1", "practice_1")

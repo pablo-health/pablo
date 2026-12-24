@@ -117,7 +117,9 @@ def _url(path: str) -> str:
 @pytest.fixture
 def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     acting = {"user": OWNER}
-    practice = SimpleNamespace(id=PRACTICE_ID, owner_email=OWNER.email, schema_name=TENANT)
+    practice = SimpleNamespace(
+        id=PRACTICE_ID, owner_email=OWNER.email, owner_user_id=None, schema_name=TENANT
+    )
     reached: list[str] = []
 
     application = FastAPI()
@@ -193,13 +195,17 @@ def test_an_admin_the_owner_named_gets_through(
 
 
 @pytest.mark.parametrize(("method", "path"), GATED)
-def test_a_practice_with_no_owner_recorded_lets_its_clinician_through(
-    harness: dict[str, Any], method: str, path: str
+@pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "whitespace"])
+def test_a_blank_owner_email_lets_only_the_recorded_owner_through(
+    harness: dict[str, Any], method: str, path: str, blank: str
 ) -> None:
-    """A self-hosted install's own practice has a blank owner_email."""
-    harness["practice"].owner_email = ""
+    """A self-hosted install's own practice has a blank owner_email, which names nobody."""
+    harness["practice"].owner_email = blank
     harness["acting"]["user"] = COLLEAGUE
 
+    assert _send(harness, method, path).status_code == 403
+
+    harness["practice"].owner_user_id = COLLEAGUE.id
     assert _send(harness, method, path).status_code == 418
 
 

@@ -795,7 +795,7 @@ class TestProfessionalInfo:
         self, client: Any, mock_user: User, mock_user_repo: InMemoryUserRepository
     ) -> None:
         mock_user_repo.update(mock_user)
-        practice = SimpleNamespace(owner_email="test@example.com", address=None)
+        practice = SimpleNamespace(owner_email="test@example.com", owner_user_id=None, address=None)
         fake_session = MagicMock()
         fake_session.get.return_value = practice
         with (
@@ -817,7 +817,11 @@ class TestProfessionalInfo:
     ) -> None:
         mock_user_repo.update(mock_user)
         practice = SimpleNamespace(
-            id="practice-1", owner_email="test@example.com", name="Old Name", phone=None
+            id="practice-1",
+            owner_email="test@example.com",
+            owner_user_id=None,
+            name="Old Name",
+            phone=None,
         )
         fake_session = MagicMock()
         fake_session.get.return_value = practice
@@ -979,13 +983,17 @@ class TestPracticeRename:
         self, client: Any, mock_user: User, mock_user_repo: InMemoryUserRepository
     ) -> None:
         mock_user_repo.update(mock_user)
-        for owner_email, expected in (
-            ("test@example.com", True),
-            ("", True),
-            ("owner@example.com", False),
+        for owner_email, owner_user_id, expected in (
+            ("test@example.com", None, True),
+            ("", mock_user.id, True),
+            ("", None, False),
+            ("   ", None, False),
+            ("owner@example.com", None, False),
         ):
             fake_session = MagicMock()
-            fake_session.get.return_value = self._practice(owner_email=owner_email)
+            fake_session.get.return_value = self._practice(
+                owner_email=owner_email, owner_user_id=owner_user_id
+            )
             with (
                 patch("app.settings.get_settings") as mock_settings,
                 patch(
@@ -1045,10 +1053,8 @@ class TestPracticeRename:
     def test_record_activity_is_offered_to_the_recorded_owner_only(
         self, client: Any, mock_user: User, mock_user_repo: InMemoryUserRepository
     ) -> None:
-        """Narrower than ``is_practice_owner`` on purpose: a practice
-        registered under no email calls every member its owner for renaming,
-        but only the account it recorded may read who acted on a record —
-        the same test the route and the audit row policy make."""
+        """Only the account the practice recorded may read who acted on a
+        record: the same test the route and the audit row policy make."""
         mock_user_repo.update(mock_user)
         for owner_user_id, expected in (
             (mock_user.id, True),
@@ -1069,7 +1075,7 @@ class TestPracticeRename:
             ):
                 mock_settings.return_value.is_saas = False
                 body = client.get("/api/users/me/status").json()
-            assert body["is_practice_owner"] is True, owner_user_id
+            assert body["is_practice_owner"] is expected, owner_user_id
             assert body["can_view_record_activity"] is expected, owner_user_id
 
 
@@ -1083,6 +1089,7 @@ class TestAudioRetentionSelfService:
         defaults = {
             "id": "practice-1",
             "owner_email": "test@example.com",
+            "owner_user_id": None,
             "audio_retention_days": 365,
         }
         defaults.update(overrides)
@@ -1153,25 +1160,31 @@ class TestAudioRetentionSelfService:
         # Not mutated by the rejected write.
         assert practice.audio_retention_days == 365
 
-    def test_blank_owner_email_falls_back_to_allow(
-        self, client: Any, mock_user: User, mock_user_repo: InMemoryUserRepository
+    @pytest.mark.parametrize("owner_email", ["", "   "])
+    def test_blank_owner_email_grants_no_one(
+        self,
+        client: Any,
+        mock_user: User,
+        mock_user_repo: InMemoryUserRepository,
+        owner_email: str,
     ) -> None:
-        """The OSS boot-time default practice never runs a signup flow and
-        leaves ``owner_email`` blank — that must not lock every clinician
-        out of their own practice's retention setting."""
+        """A blank owner email names nobody, so a member who is not the
+        recorded owner is refused, and the recorded owner is let in."""
         mock_user_repo.update(mock_user)
-        practice = self._practice(owner_email="")
-        fake_session = MagicMock()
-        fake_session.get.return_value = practice
-        with (
-            patch(
-                "app.auth.service._resolve_practice",
-                return_value=("practice-1", "practice_1"),
-            ),
-            patch("app.db.get_db_session", return_value=fake_session),
-        ):
-            response = client.get("/api/users/me/practice/audio-retention")
-        assert response.status_code == 200
+        for owner_user_id, expected in ((None, 403), (mock_user.id, 200)):
+            fake_session = MagicMock()
+            fake_session.get.return_value = self._practice(
+                owner_email=owner_email, owner_user_id=owner_user_id
+            )
+            with (
+                patch(
+                    "app.auth.service._resolve_practice",
+                    return_value=("practice-1", "practice_1"),
+                ),
+                patch("app.db.get_db_session", return_value=fake_session),
+            ):
+                response = client.get("/api/users/me/practice/audio-retention")
+            assert response.status_code == expected, owner_user_id
 
     def test_out_of_range_value_rejected_422(
         self, client: Any, mock_user: User, mock_user_repo: InMemoryUserRepository
@@ -1257,6 +1270,7 @@ class TestAcceptBaaSnapshot:
         )
         practice = SimpleNamespace(
             owner_email="test@example.com",
+            owner_user_id=None,
             name="Jane's Practice",
             address="5 Oak Ave",
             baa_accepted_at=None,
@@ -1311,6 +1325,7 @@ class TestAcceptBaaByNonOwner:
         practice = SimpleNamespace(
             id="practice-1",
             owner_email="owner@example.com",
+            owner_user_id=None,
             name="Center for Wellness",
             address="5 Oak Ave",
             baa_accepted_at="2026-09-01T00:00:00Z",
@@ -1355,6 +1370,7 @@ class TestBaaResign:
         defaults: dict[str, Any] = {
             "id": "practice-1",
             "owner_email": "test@example.com",
+            "owner_user_id": None,
             "name": "Center for Wellness",
             "address": "5 Oak Ave",
             "baa_accepted_at": None,
@@ -1417,6 +1433,20 @@ class TestBaaResign:
         response = self._post(client, practice, "2026-09-26")
         assert response.status_code == 403
         assert practice.baa_practice_name == "Jane Doe"
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_a_blank_owner_email_lets_only_the_recorded_owner_resign(
+        self, client: Any, mock_user: User, mock_user_repo: InMemoryUserRepository, blank: str
+    ) -> None:
+        mock_user_repo.update(mock_user)
+        practice = self._practice(owner_email=blank)
+        refused = self._post(client, practice, "2026-09-26")
+        assert refused.status_code == 403
+        assert refused.json()["error"]["code"] == "NOT_PRACTICE_OWNER"
+        assert practice.baa_practice_name == "Jane Doe"
+
+        practice.owner_user_id = mock_user.id
+        assert self._post(client, practice, "2026-09-26").status_code == 200
 
     def test_a_practice_admin_cannot_resign(
         self,

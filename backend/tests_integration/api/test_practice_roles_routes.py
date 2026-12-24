@@ -365,7 +365,7 @@ class TestRemovingAStaffMember:
         owner = _as(api, acting, _OWNER)
         for role in ("biller", "front_desk"):
             assert owner.put(f"{_ROLES}/{member}/{role}").status_code == 200, role
-        # Written directly: the admins route treats everyone as owner when the address is blank.
+        # Written directly rather than through the admins route.
         with engine.begin() as conn:
             conn.execute(
                 text(

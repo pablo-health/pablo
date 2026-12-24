@@ -159,7 +159,9 @@ def harness(
     patients.get_multiple.return_value = {}
     overrides[get_patient_repository] = lambda: patients
 
-    practice = SimpleNamespace(id=PRACTICE_ID, owner_email=OWNER.email, schema_name=TENANT)
+    practice = SimpleNamespace(
+        id=PRACTICE_ID, owner_user_id=None, owner_email=OWNER.email, schema_name=TENANT
+    )
     session = MagicMock()
     session.get.side_effect = lambda model, key: (
         practice if model is PracticeRow and key == PRACTICE_ID else None

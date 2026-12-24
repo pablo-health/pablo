@@ -85,6 +85,7 @@ def session() -> MagicMock:
     db.get.return_value = SimpleNamespace(
         id="practice-1",
         name="Harbor Counseling",
+        owner_user_id=None,
         owner_email="owner@example.com",
         schema_name="practice_1",
     )

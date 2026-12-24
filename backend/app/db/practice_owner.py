@@ -185,7 +185,8 @@ def is_recorded_owner(practice: PracticeRow | None, user_id: str) -> bool:
 def is_owner(practice: PracticeRow, user: User) -> bool:
     """Whether ``user`` is the recorded owner, or matches a non-blank ``owner_email``.
 
-    A blank ``owner_email`` names nobody, unlike the settings gate.
+    The engine's one owner rule: the settings gates use it too. A blank
+    ``owner_email`` names nobody.
     """
     owner_email = practice.owner_email.strip().lower()
     return is_recorded_owner(practice, user.id) or bool(

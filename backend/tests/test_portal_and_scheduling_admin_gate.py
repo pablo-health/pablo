@@ -114,7 +114,9 @@ def harness(monkeypatch: pytest.MonkeyPatch, recording_audit: RecordingAudit) ->
     overrides[get_invite_delivery] = CapturingRenderedInviteDelivery
     overrides[get_audit_service] = lambda: recording_audit
 
-    practice = SimpleNamespace(id=PRACTICE_ID, owner_email=OWNER.email, schema_name=TENANT)
+    practice = SimpleNamespace(
+        id=PRACTICE_ID, owner_user_id=None, owner_email=OWNER.email, schema_name=TENANT
+    )
     platform_session = MagicMock()
     platform_session.get.return_value = practice
     monkeypatch.setattr("app.auth.service._resolve_practice", lambda *_a: (PRACTICE_ID, TENANT))
