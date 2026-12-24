@@ -92,6 +92,15 @@ class ClaimSource:
     npi_number: str | None
     taxonomy_code: str | None
     visit_paid: bool | None = None
+    # The visit's own billing codes and their state (app.claims.visit_coding).
+    add_on_code: str | None = None
+    codes_source: str | None = None
+    note_em_code: str | None = None
+    note_add_on_code: str | None = None
+    billing_question: str | None = None
+    billing_question_codes: list[str] | None = None
+    codes_reopened: bool | None = None
+    codes_changed_at: datetime | None = None
 
 
 _IDS = frozenset(

@@ -126,7 +126,7 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_calendar(p_start timestamp with time 
 
 
 
-CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) RETURNS TABLE(appointment_id uuid, clinician_id uuid, patient_id uuid, appointment_type_id uuid, start_at timestamp with time zone, service_code character varying, unit_count integer, modifiers jsonb, diagnosis_codes jsonb, place_of_service character varying, video_link text, first_name character varying, last_name character varying, date_of_birth date, sex character varying, address_line1 character varying, address_line2 character varying, city character varying, state character varying, postal_code character varying, phone character varying, coverage_id uuid, payer_id uuid, member_id character varying, group_number character varying, plan_name character varying, subscriber_relationship character varying, subscriber_first_name character varying, subscriber_last_name character varying, subscriber_date_of_birth date, subscriber_sex character varying, subscriber_address_line1 character varying, subscriber_address_line2 character varying, subscriber_city character varying, subscriber_state character varying, subscriber_postal_code character varying, default_fee_cents integer, npi_number character varying, taxonomy_code character varying, visit_paid boolean)
+CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) RETURNS TABLE(appointment_id uuid, clinician_id uuid, patient_id uuid, appointment_type_id uuid, start_at timestamp with time zone, service_code character varying, unit_count integer, modifiers jsonb, diagnosis_codes jsonb, place_of_service character varying, video_link text, first_name character varying, last_name character varying, date_of_birth date, sex character varying, address_line1 character varying, address_line2 character varying, city character varying, state character varying, postal_code character varying, phone character varying, coverage_id uuid, payer_id uuid, member_id character varying, group_number character varying, plan_name character varying, subscriber_relationship character varying, subscriber_first_name character varying, subscriber_last_name character varying, subscriber_date_of_birth date, subscriber_sex character varying, subscriber_address_line1 character varying, subscriber_address_line2 character varying, subscriber_city character varying, subscriber_state character varying, subscriber_postal_code character varying, default_fee_cents integer, npi_number character varying, taxonomy_code character varying, visit_paid boolean, add_on_code character varying, codes_source character varying, note_em_code character varying, note_add_on_code character varying, billing_question character varying, billing_question_codes jsonb, codes_reopened boolean, codes_changed_at timestamp with time zone)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
@@ -145,7 +145,10 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) R
                    SELECT 1 FROM __TENANT_SCHEMA__.patient_charges ch
                    WHERE ch.appointment_id = a.id AND ch.kind = 'session'
                      AND ch.status IN ('succeeded', 'disputed')
-               )
+               ),
+               a.add_on_code, a.codes_source, a.note_em_code, a.note_add_on_code,
+               a.billing_question, a.billing_question_codes, a.codes_reopened,
+               a.codes_changed_at
         FROM __TENANT_SCHEMA__.appointments a
         JOIN __TENANT_SCHEMA__.patients p
           ON p.id = a.patient_id AND p.deleted_at IS NULL
@@ -462,7 +465,15 @@ CREATE TABLE __TENANT_SCHEMA__.appointments (
     auto_booked_acknowledged_at timestamp with time zone,
     skipped boolean DEFAULT false NOT NULL,
     client_link_notice character varying(64),
-    manage_token_hash character varying(64)
+    manage_token_hash character varying(64),
+    add_on_code character varying(10),
+    codes_source character varying(10) DEFAULT 'booking'::character varying NOT NULL,
+    note_em_code character varying(10),
+    note_add_on_code character varying(10),
+    billing_question character varying(20),
+    billing_question_codes jsonb,
+    codes_reopened boolean DEFAULT false NOT NULL,
+    codes_changed_at timestamp with time zone
 );
 
 
@@ -6411,7 +6422,7 @@ GRANT SELECT (id, first_name, last_name, date_of_birth, email, status, deleted_a
 
 GRANT SELECT (patient_id, user_id, starts_at, expires_at, role) ON __TENANT_SCHEMA__.patient_clinicians TO pablo_practice_directory;
 
-GRANT SELECT (id, outside_source, outside_calendar_id, outside_event_id, status, created_at, user_id, patient_id, appointment_type_id, start_at, service_code, unit_count, modifiers, diagnosis_codes, place_of_service, video_link, end_at) ON __TENANT_SCHEMA__.appointments TO pablo_practice_directory;
+GRANT SELECT (id, outside_source, outside_calendar_id, outside_event_id, status, created_at, user_id, patient_id, appointment_type_id, start_at, service_code, unit_count, modifiers, diagnosis_codes, place_of_service, video_link, add_on_code, codes_source, note_em_code, note_add_on_code, billing_question, billing_question_codes, codes_reopened, codes_changed_at, end_at) ON __TENANT_SCHEMA__.appointments TO pablo_practice_directory;
 
 GRANT SELECT (id, patient_id, payer_id, member_id, group_number, plan_name, subscriber_relationship, subscriber_first_name, subscriber_last_name, subscriber_date_of_birth, subscriber_sex, subscriber_address_line1, subscriber_address_line2, subscriber_city, subscriber_state, subscriber_postal_code, active, created_at) ON __TENANT_SCHEMA__.patient_coverage TO pablo_practice_directory;
 

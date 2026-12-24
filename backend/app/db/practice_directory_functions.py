@@ -81,8 +81,17 @@ def create_outside_appointment_function(db: Session | Connection, schema: str) -
 
 
 def create_claim_source_function(db: Session | Connection, schema: str) -> None:
-    """Create this schema's claim source; the same rules as the directory's."""
-    _create(db, schema, _CLAIM_SOURCE)
+    """Create this schema's claim source; the same rules as the directory's.
+
+    Its body is checked when called, not here: an earlier revision in a fresh
+    walk creates it before the visit columns it reads exist.
+    """
+    checks = db.execute(text("SELECT current_setting('check_function_bodies')")).scalar()
+    db.execute(text("SELECT set_config('check_function_bodies', 'off', true)"))
+    try:
+        _create(db, schema, _CLAIM_SOURCE)
+    finally:
+        db.execute(text("SELECT set_config('check_function_bodies', :v, true)"), {"v": checks})
 
 
 def create_enrollment_function(db: Session | Connection, schema: str) -> None:

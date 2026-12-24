@@ -28,6 +28,7 @@ from ..auth.service import (
 )
 from ..chart_proposals.dependencies import get_chart_proposal_step
 from ..chart_proposals.step import ChartProposalStep, refreshes_on_edit
+from ..claims.visit_coding import VisitCoding, get_visit_coding
 from ..db import arm_current_user_id, get_db_session, release_db_connection, set_tenant_schema
 from ..jobs.task_queue import enqueue
 from ..models import (
@@ -368,6 +369,7 @@ def finalize_note(
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
+    visit_coding: VisitCoding = Depends(get_visit_coding),
 ) -> NoteResponse:
     """Finalize a note — record quality rating + finalized_at."""
     try:
@@ -401,6 +403,7 @@ def finalize_note(
         session_id=note.session_id,
         changes={"quality_rating": request.quality_rating},
     )
+    visit_coding.signed(note, user, http_request, audit)
     audio_on_signing.after_signing(note, user, http_request, audit)
     return NoteResponse.from_note(note)
 
@@ -446,6 +449,7 @@ def sign_note(
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
+    visit_coding: VisitCoding = Depends(get_visit_coding),
 ) -> NoteResponse:
     """Sign and lock a note with the name and credentials entered."""
     _refuse_imported(note_id, user, note_service, sessions)
@@ -475,6 +479,7 @@ def sign_note(
             **_restricted_change(note),
         },
     )
+    visit_coding.signed(note, user, http_request, audit)
     audio_on_signing.after_signing(note, user, http_request, audit)
     return NoteResponse.from_note(note)
 
@@ -488,6 +493,7 @@ def unlock_note(
     note_service: NoteService = Depends(get_note_service),
     sessions: TherapySessionRepository = Depends(get_therapy_session_repository),
     audit: AuditService = Depends(get_audit_service),
+    visit_coding: VisitCoding = Depends(get_visit_coding),
 ) -> NoteResponse:
     """Unlock a signed note to correct an error; the reason is required.
 
@@ -510,6 +516,7 @@ def unlock_note(
             **_restricted_change(note),
         },
     )
+    visit_coding.unlocked(note, user, http_request, audit)
     return NoteResponse.from_note(note)
 
 
