@@ -6,6 +6,7 @@ Mocks the Redis client; we're verifying the state machine
 (missing-marker / active / expired-activity), not Redis itself.
 """
 
+import hashlib
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -32,6 +33,7 @@ def _patch_deps(
     settings.is_development = is_development
     settings.idle_timeout_seconds = 900
     settings.idle_session_fail_open = fail_open
+    settings.session_absolute_lifetime_seconds = 0
     return (
         patch("app.auth.idle_session.get_redis_client", return_value=redis),
         patch("app.auth.idle_session.get_settings", return_value=settings),
@@ -46,10 +48,16 @@ class TestCheckAndTouch:
             check_and_touch(_TOKEN)
         redis.exists.assert_not_called()
 
-    def test_redis_unavailable_is_skipped(self) -> None:
+    def test_without_redis_the_database_store_decides(self) -> None:
         rc_patch, set_patch = _patch_deps(None)
-        with rc_patch, set_patch:
-            check_and_touch(_TOKEN)  # no raise
+        with (
+            rc_patch,
+            set_patch,
+            patch("app.auth.idle_session._db_check_and_touch") as db_check,
+        ):
+            check_and_touch(_TOKEN, refresh=False)
+        session_hash = hashlib.sha256(b"user-123:1700000000").hexdigest()
+        db_check.assert_called_once_with(session_hash, 900, refresh=False)
 
     def test_first_request_seeds_both_keys(self) -> None:
         redis = MagicMock()
@@ -195,11 +203,15 @@ class TestPeek:
         assert result == SessionPeek(enforced=False, active=True, seconds_remaining=None)
         redis.exists.assert_not_called()
 
-    def test_redis_unavailable_reports_unenforced(self) -> None:
+    def test_without_redis_the_database_store_reports(self) -> None:
         rc_patch, set_patch = _patch_deps(None)
-        with rc_patch, set_patch:
+        with (
+            rc_patch,
+            set_patch,
+            patch("app.auth.idle_session._db_peek_remaining_seconds", return_value=120),
+        ):
             result = peek(_TOKEN)
-        assert result == SessionPeek(enforced=False, active=True, seconds_remaining=None)
+        assert result == SessionPeek(enforced=True, active=True, seconds_remaining=120)
 
     def test_active_session_reports_ttl_without_refreshing(self) -> None:
         redis = MagicMock()

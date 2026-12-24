@@ -75,6 +75,7 @@ def redis() -> Iterator[_ClockedRedis]:
     settings.is_development = False
     settings.idle_timeout_seconds = _IDLE_SECONDS
     settings.idle_session_fail_open = False
+    settings.session_absolute_lifetime_seconds = 0
     with (
         patch("app.auth.idle_session.get_redis_client", return_value=fake),
         patch("app.auth.idle_session.get_settings", return_value=settings),
