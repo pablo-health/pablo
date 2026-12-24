@@ -72,6 +72,20 @@ class TherapySessionRepository(ABC):
         pass
 
     @abstractmethod
+    def take_generation_lease(
+        self, session_id: str, *, now: datetime, stale_before: datetime
+    ) -> bool:
+        """Claim a ``PROCESSING`` session for one drafting attempt.
+
+        Stamps ``processing_started_at = now`` only when the session is
+        ``PROCESSING`` and no attempt holds it: the stamp is unset, older than
+        ``stale_before``, or no later than the session's last write
+        (``updated_at``, else ``created_at``), which is the stamp older
+        releases wrote when they queued the job. One conditional write, so of
+        two concurrent callers exactly one wins. Returns whether this caller won.
+        """
+
+    @abstractmethod
     def list_today_by_user(self, user_id: str, tz_name: str = "UTC") -> list[TherapySession]:
         """List today's sessions for a user, using the given IANA timezone for day boundaries."""
         pass
@@ -287,6 +301,19 @@ class InMemoryTherapySessionRepository(TherapySessionRepository):
     def update(self, session: TherapySession) -> TherapySession:
         self._sessions[session.id] = session
         return session
+
+    def take_generation_lease(
+        self, session_id: str, *, now: datetime, stale_before: datetime
+    ) -> bool:
+        session = self._sessions.get(session_id)
+        if session is None or session.status != SessionStatus.PROCESSING:
+            return False
+        stamp = session.processing_started_at
+        queued_at = session.updated_at or session.created_at
+        if stamp is not None and stamp >= stale_before and stamp > queued_at:
+            return False
+        session.processing_started_at = now
+        return True
 
     def list_today_by_user(self, user_id: str, tz_name: str = "UTC") -> list[TherapySession]:
         start_utc, end_utc = _compute_day_boundaries(tz_name)

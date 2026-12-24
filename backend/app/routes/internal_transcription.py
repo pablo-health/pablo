@@ -395,6 +395,7 @@ def process_transcription_result(
                 endpoint_path="/api/internal/jobs/generate-soap",
                 payload={"session_id": session_id, "user_id": user_id},
                 task_name=session_id,
+                dispatch_deadline_seconds=settings.soap_generation_dispatch_deadline_seconds,
             )
         except AlreadyExists:
             logger.info("generate-soap already enqueued for session %s (dedup)", session_id)

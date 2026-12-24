@@ -1236,6 +1236,21 @@ class Settings(TestIdentitySettings, PracticeHoldSettings):
             "queue retries with backoff instead of failing the session."
         ),
     )
+    soap_generation_dispatch_deadline_seconds: int = Field(
+        default=900,
+        ge=15,
+        le=1800,
+        description=(
+            "How long the queue waits on one generate-soap delivery before it "
+            "counts the attempt failed and redelivers (Cloud Tasks allows "
+            "15-1800 s; its default is 600 s). Must not exceed the backend's "
+            "request timeout: past that the host cuts the request off while "
+            "its drafting thread keeps running, and the redelivery drafts the "
+            "same note beside it. A drafting attempt holds its session for "
+            "this long plus a minute, so a later delivery does not start a "
+            "second draft while the first can still finish."
+        ),
+    )
     document_finalize_task_queue: str = Field(
         default="pablo-soap-generation",
         description=(
