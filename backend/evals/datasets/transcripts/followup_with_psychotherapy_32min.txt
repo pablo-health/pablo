@@ -39,7 +39,7 @@ Dr. Fictional Fenwick: I am so glad to hear the nausea resolved quickly. Are the
 Phony Pemberton: Well, there is one thing. I have been yawning a lot. It is the strangest thing because I do not actually feel exhausted or sleepy during the day, but I just find myself doing these massive, deep yawns, especially in the afternoon. My coworker at the office even joked that I must be bored of our meetings, which was a little embarrassing. Is that from the medication?
 
 [00:05:14]
-Phony Pemberton: Yes, actually, frequent yawning is a known, though somewhat unusual, side effect of SSRIs like escitalopram. It often happens even in the absence of actual daytime fatigue. It tends to be benign, but I know it can be a bit awkward in social or professional settings. Usually, it does fade over time, but we will certainly keep an eye on it. Aside from the yawning, have you noticed any changes in your libido or any sexual side effects?
+Dr. Fictional Fenwick: Yes, actually, frequent yawning is a known, though somewhat unusual, side effect of SSRIs like escitalopram. It often happens even in the absence of actual daytime fatigue. It tends to be benign, but I know it can be a bit awkward in social or professional settings. Usually, it does fade over time, but we will certainly keep an eye on it. Aside from the yawning, have you noticed any changes in your libido or any sexual side effects?
 
 [00:05:46]
 Phony Pemberton: No, nothing really noticeable there. Everything seems pretty much the same as it was before I started the medication, so no complaints on that front.
@@ -78,7 +78,7 @@ Phony Pemberton: I think my default reaction is to try and argue with it, or... 
 Dr. Fictional Fenwick: Right, that sense of urgency is so characteristic of a worry spiral. It tells you that you must solve it *now* or else. Let's look at a concrete example. Has there been a specific worry spiral that came up for you recently, maybe over this past week?
 
 [00:09:48]
-Phony Pemberton: Oh, absolutely. It started on Tuesday evening. I have this quarterly presentation coming up next month at the Mockford Insurance office. It is in front of the regional directors and... well, my mind just went completely off the rails. I started thinking about all the things that could go wrong with the slide deck, and then it spiraled into what would happen if I couldn't answer their questions.
+Phony Pemberton: Oh, absolutely. It started on Tuesday evening. I have this quarterly presentation coming up next week at the Mockford Insurance office. It is in front of the regional directors and... well, my mind just went completely off the rails. I started thinking about all the things that could go wrong with the slide deck, and then it spiraled into what would happen if I couldn't answer their questions.
 
 [00:10:14]
 Dr. Fictional Fenwick: A presentation for regional directors is definitely a high-stakes situation, so it makes sense that your mind would flag it as important. But how did that initial thought about the slide deck turn into a spiral? What did the rest of that evening look like for you?
@@ -99,7 +99,7 @@ Dr. Fictional Fenwick: That is a very common perspective! But there is a key dif
 Phony Pemberton: Yeah, that makes sense. It is like a puzzle you can actually solve. Once you fix the typo, the problem is gone and you can move on.
 
 [00:12:19]
-Dr. Fictional Fenwick: Exactly. Now, unproductive worry is quite different. It usually involves "what-if" questions about future events that you cannot control or predict right now, and it doesn't have an immediate, actionable solution. Like lying in bed at midnight worrying about whether a director will ask a highly specific question next month. There is no action you can take at midnight to fully resolve that uncertainty, so your brain just spins its wheels.
+Dr. Fictional Fenwick: Exactly. Now, unproductive worry is quite different. It usually involves "what-if" questions about future events that you cannot control or predict right now, and it doesn't have an immediate, actionable solution. Like lying in bed at midnight worrying about whether a director will ask a highly specific question next week. There is no action you can take at midnight to fully resolve that uncertainty, so your brain just spins its wheels.
 
 [00:12:50]
 Phony Pemberton: That is exactly what it feels like. Just spinning and spinning. I'm trying to prepare, but it doesn't actually make me feel prepared. It just makes me feel more terrified and exhausted.
@@ -237,19 +237,19 @@ Dr. Fictional Fenwick: Exactly. It teaches your brain that you are in control of
 Phony Pemberton: I like that idea a lot. It feels like a way to acknowledge the anxiety without letting it hijack my entire workday. I will set an alarm on my phone for 5:30 PM to do my worry period right after I wrap up work at Mockford Insurance.
 
 [00:29:21]
-Dr. Fictional Fenwick: That is a perfect plan. So, to recap the homework: one two-minute presentation rehearsal daily, and one fifteen-minute worry period at 5:30 PM daily. We will see how those two tools help manage the build-up to the big day. Now, let's touch on your medications. How are you doing with your daily sertraline, and do you need any refills today?
+Dr. Fictional Fenwick: That is a perfect plan. So, to recap the homework: one two-minute presentation rehearsal daily, and one fifteen-minute worry period at 5:30 PM daily. We will see how those two tools help manage the build-up to the big day. Now, let's touch on your medications. How are you doing with your daily escitalopram, and do you need any refills today?
 
 [00:29:48]
-Phony Pemberton: I am doing really well with the sertraline. No side effects at this point, and it definitely keeps my baseline mood stable. I do need a refill on that. And I also wanted to check if I could get a refill on the propranolol. I've only used it a couple of times, but having it for the morning of the actual presentation next week would give me a lot of peace of mind.
+Phony Pemberton: I am doing really well with the escitalopram. No side effects at this point, and it definitely keeps my baseline mood stable. I do need a refill on that.
 
 [00:30:14]
-Dr. Fictional Fenwick: Absolutely, we can do both. The propranolol is excellent for blocking those physical symptoms of adrenaline—like the racing heart and sweaty palms—which will complement the breathing exercises we practiced today. I will send a ninety-day supply of your Sertraline one hundred milligrams, and a refill of the Propranolol ten milligrams, to be taken as one to two tablets about an hour before your presentation. We are still sending those to Mockford Pharmacy on Sham Lane, correct?
+Dr. Fictional Fenwick: Absolutely. I will send a refill of your escitalopram ten milligrams, one tablet every morning. We are still sending that to Mockford Pharmacy on Sham Lane, correct?
 
 [00:30:46]
 Phony Pemberton: Yes, Mockford Pharmacy is perfect. They usually have it ready super fast, so I can probably pick it up on my way home tomorrow.
 
 [00:30:58]
-Dr. Fictional Fenwick: Great, I have just submitted both of those prescriptions electronically, so they should be in their system shortly. I would like to see you back in four weeks so we can review how the presentation went and see how you are getting on with the daily worry periods. How does that timeline sound?
+Dr. Fictional Fenwick: Great, I have just submitted that prescription electronically, so it should be in their system shortly. I would like to see you back in four weeks so we can review how the presentation went and see how you are getting on with the daily worry periods. How does that timeline sound?
 
 [00:31:18]
 Phony Pemberton: Four weeks sounds great. That will give me plenty of time to get through the presentation and establish the new homework habits. Thank you so much, Dr. Fenwick. I feel so much more prepared for this.

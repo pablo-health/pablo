@@ -21,7 +21,27 @@ a note from them.
 
 ## Hand edits after generation
 
-One. A pharmacy address the model wrote as `Elm Street`, an ordinary street name, became `Sham Lane`. The session date in the header is made up.
+Five, so the visit agrees with itself. The model wrote the medication
+review on escitalopram 10 mg, then in the last minutes forgot it:
+
+1. A pharmacy address the model wrote as `Elm Street`, an ordinary street
+   name, became `Sham Lane`.
+2. `[00:05:14]` was labelled as the client, but it is the prescriber's answer
+   about yawning on an SSRI. It is now the prescriber's turn.
+3. `[00:29:21]`, `[00:29:48]`, `[00:30:14]`: the closing medication check asked
+   about "your daily sertraline", the client asked for a sertraline refill and
+   a refill of propranolol (never mentioned before), and the prescriber sent a
+   ninety-day supply of sertraline 100 mg and propranolol 10 mg. Now it is
+   escitalopram throughout, one refill of escitalopram 10 mg, and no
+   propranolol. `[00:30:58]` says "that prescription" instead of "both of
+   those prescriptions" to match.
+4. The presentation was "next month" at `[00:09:48]` and in the prescriber's
+   example at `[00:12:19]`, but "next week" at `[00:27:11]`. It is "next
+   week" in both places now, which fits the four-week follow-up to review how
+   it went.
+5. The session date in the header is made up.
+
+The psychotherapy-presence results for this file were re-run on the edited text.
 
 Formatting, done by a script afterwards with no change to the words: each
 `[HH:MM:SS] Name: text` line became a timestamp line, a `Name: text` line and
