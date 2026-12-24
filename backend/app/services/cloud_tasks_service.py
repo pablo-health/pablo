@@ -65,6 +65,7 @@ def enqueue_cloud_task(
     service_account_prefix: str = "cloud-tasks-invoker",
     task_name: str | None = None,
     schedule_delay_seconds: int = 0,
+    dispatch_deadline_seconds: int | None = None,
 ) -> None:
     """Enqueue an authenticated Cloud Task targeting an internal API endpoint.
 
@@ -83,6 +84,11 @@ def enqueue_cloud_task(
             instead of immediately. Lets a self-re-enqueueing worker (the
             transcription poller) pace its cycles rather than hot-loop at the
             queue's dispatch rate.
+        dispatch_deadline_seconds: How long the queue waits on the handler
+            before it counts the attempt failed and retries. ``None`` keeps
+            the Cloud Tasks default (10 minutes). Must not exceed the
+            backend's request timeout, or the host ends the request while the
+            handler keeps running and the retry runs beside it.
     """
     settings = get_settings()
     trace_headers = _trace_propagation_headers()
@@ -129,6 +135,11 @@ def enqueue_cloud_task(
     task = tasks_v2.Task(
         name=task_resource_name,
         schedule_time=schedule_time,
+        dispatch_deadline=(
+            timedelta(seconds=dispatch_deadline_seconds)
+            if dispatch_deadline_seconds is not None
+            else None
+        ),
         http_request=tasks_v2.HttpRequest(
             http_method=tasks_v2.HttpMethod.POST,
             url=f"{backend_url}{endpoint_path}",
