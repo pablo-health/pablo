@@ -18,7 +18,7 @@ from ..db import get_db_session
 from ..db.models import AppointmentRow
 from ..models.audit import AuditAction
 from ..utcnow import utc_now
-from .reviewed_codes import signed_codes
+from .reviewed_codes import note_signed_codes
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -44,7 +44,7 @@ CODED_FIELDS = (
     "codes_reopened",
     "codes_changed_at",
 )
-#: What signing clears on a reopened visit when the review gives no codes.
+#: What signing clears on a reopened visit the note never coded, when the review gives no codes.
 CLEARED_FIELDS = ("codes_reopened", "billing_question", "billing_question_codes")
 
 
@@ -64,21 +64,20 @@ class VisitCoding:
         """Write what ``note``'s review gives onto its visit."""
         if note.session_id is None:
             return None
-        codes = signed_codes(
-            note.note_type,
-            note.note_type_version,
-            note.note_inputs,
-            note.content_edited or note.content,
-            note.psychotherapy_window,
-        )
+        codes = note_signed_codes(note)
         if codes is None:
             values: dict[str, object] = {
                 "codes_reopened": False,
                 "billing_question": None,
                 "billing_question_codes": None,
             }
+            # Codes an earlier signature wrote stay reopened: no review stands behind them now.
             return self._write(
-                note, values, CLEARED_FIELDS, AppointmentRow.codes_reopened.is_(True)
+                note,
+                values,
+                CLEARED_FIELDS,
+                AppointmentRow.codes_reopened.is_(True),
+                AppointmentRow.codes_source != "note",
             )
         changed = (AppointmentRow.service_code.is_distinct_from(codes.em_code)) | (
             AppointmentRow.add_on_code.is_distinct_from(codes.add_on)

@@ -77,15 +77,20 @@ def signed_codes(
     return SignedCodes(result.em_code, result.add_on, question, question_codes)
 
 
-def reviewed_codes(note: Note) -> ReviewedCodes | None:
-    """The codes ``note``'s review gives; ``None`` until all three levels are chosen."""
-    codes = signed_codes(
+def note_signed_codes(note: Note) -> SignedCodes | None:
+    """:func:`signed_codes` for ``note``, read from what it shows: its edits, else its draft."""
+    return signed_codes(
         note.note_type,
         note.note_type_version,
         note.note_inputs,
         note.content_edited or note.content,
         note.psychotherapy_window,
     )
+
+
+def reviewed_codes(note: Note) -> ReviewedCodes | None:
+    """The codes ``note``'s review gives; ``None`` until all three levels are chosen."""
+    codes = note_signed_codes(note)
     return ReviewedCodes(em_code=codes.em_code, add_on=codes.add_on) if codes else None
 
 
@@ -109,6 +114,7 @@ __all__ = [
     "CODE_UNDECIDED",
     "ReviewedCodes",
     "SignedCodes",
+    "note_signed_codes",
     "reviewed_codes",
     "reviewed_codes_reader",
     "signed_codes",

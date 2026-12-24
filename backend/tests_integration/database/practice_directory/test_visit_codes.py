@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.engine import Connection, Engine
 
-from .helpers import _B, _as, _Chart, _chart, _drop, _new_schema
+from .helpers import _A, _B, _as, _Chart, _chart, _drop, _new_schema
 
 _DB_URL = os.environ.get("DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -72,10 +72,18 @@ def _visit(
     minutes: int | None = 40,
     note_type: str = "psychiatric_follow_up",
     claimed: bool = False,
+    signed: bool = True,
+    deleted: bool = False,
+    edits: str | None = None,
 ) -> dict[str, Any]:
-    """B's signed note on a session, and the visit holding it booked as 90837."""
+    """B's signed note on a session, and the visit holding it booked as 90837.
+
+    ``edits`` is visit details the clinician wrote over the draft's.
+    """
     ids = {k: str(uuid.uuid4()) for k in ("session", "note", "appointment")}
     window = {"confirmed": {"minutes": minutes}} if minutes is not None else None
+    content = {"encounter": {"visit_details": "Follow-up."}, **_THERAPY}
+    edited = {"encounter": {"visit_details": edits}, **_THERAPY} if edits is not None else None
     conn.execute(
         text(
             "INSERT INTO therapy_sessions (id, user_id, patient_id, session_date, session_number, "
@@ -87,9 +95,10 @@ def _visit(
     conn.execute(
         text(
             "INSERT INTO notes (id, patient_id, session_id, note_type, note_inputs, content, "
-            "psychotherapy_window, finalized_at, created_at, updated_at) VALUES "
-            "(CAST(:n AS uuid), CAST(:p AS uuid), CAST(:s AS uuid), :t, CAST(:i AS jsonb), "
-            "CAST(:c AS jsonb), CAST(:w AS jsonb), now(), now(), now())"
+            "content_edited, psychotherapy_window, finalized_at, deleted_at, created_at, "
+            "updated_at) VALUES (CAST(:n AS uuid), CAST(:p AS uuid), CAST(:s AS uuid), :t, "
+            "CAST(:i AS jsonb), CAST(:c AS jsonb), CAST(:e AS jsonb), CAST(:w AS jsonb), "
+            "CASE WHEN :signed THEN now() END, CASE WHEN :deleted THEN now() END, now(), now())"
         ),
         {
             "n": ids["note"],
@@ -97,10 +106,33 @@ def _visit(
             "s": ids["session"],
             "t": note_type,
             "i": _json(inputs),
-            "c": _json({"encounter": {"visit_details": "Follow-up."}, **_THERAPY}),
+            "c": _json(content),
+            "e": _json(edited),
             "w": _json(window),
+            "signed": signed,
+            "deleted": deleted,
         },
     )
+    _appointment(conn, patient, ids["session"], ids["appointment"])
+    if claimed:
+        _claim(conn, patient, ids["appointment"])
+    note = Note(
+        id=ids["note"],
+        patient_id=patient,
+        session_id=ids["session"],
+        note_type=note_type,
+        note_inputs=inputs,
+        content=content,
+        content_edited=edited,
+        psychotherapy_window=window,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    return {**ids, "note_model": note}
+
+
+def _appointment(conn: Connection, patient: str, session: str, appointment: str) -> None:
+    """B's visit with ``patient`` on ``session``, booked as 90837."""
     conn.execute(
         text(
             "INSERT INTO appointments (id, user_id, patient_id, title, start_at, end_at, "
@@ -111,22 +143,8 @@ def _visit(
             "50, 'completed', 'individual', false, false, false, now(), now(), '90837', "
             "CAST(:s AS uuid))"
         ),
-        {"a": ids["appointment"], "u": _B, "p": patient, "s": ids["session"], "d": next(_DAYS)},
+        {"a": appointment, "u": _B, "p": patient, "s": session, "d": next(_DAYS)},
     )
-    if claimed:
-        _claim(conn, patient, ids["appointment"])
-    note = Note(
-        id=ids["note"],
-        patient_id=patient,
-        session_id=ids["session"],
-        note_type=note_type,
-        note_inputs=inputs,
-        content={"encounter": {"visit_details": "Follow-up."}, **_THERAPY},
-        psychotherapy_window=window,
-        created_at=datetime.now(UTC),
-        updated_at=datetime.now(UTC),
-    )
-    return {**ids, "note_model": note}
 
 
 def _json(value: object) -> str | None:
@@ -186,14 +204,10 @@ def _codes(engine: Engine, schema: str, appointment: str) -> dict[str, Any]:
         conn.close()
 
 
-def _as_b(engine: Engine, schema: str) -> tuple[Connection, Session]:
-    conn = _as(engine, schema, _B)
-    return conn, Session(bind=conn)
-
-
 class TestTheWriter:
-    def _run(self, engine: Engine, schema: str, step: Any) -> Any:
-        conn, session = _as_b(engine, schema)
+    def _run(self, engine: Engine, schema: str, step: Any, user: str = _B) -> Any:
+        conn = _as(engine, schema, user)
+        session = Session(bind=conn)
         binding = app_db.publish_request_session(session)
         try:
             result = step(VisitCoding())
@@ -272,6 +286,64 @@ class TestTheWriter:
         assert (codes["service_code"], codes["codes_source"]) == ("90837", "booking")
         assert codes["codes_reopened"] is False
 
+    def test_re_signing_once_the_review_is_incomplete_keeps_the_codes_reopened(
+        self, engine: Engine, schema: str
+    ) -> None:
+        visit = self._seed(engine, schema)
+        note: Note = visit["note_model"]
+        self._run(engine, schema, lambda c: c.write_signed(note, datetime.now(UTC)))
+        self._run(engine, schema, lambda c: c.write_unlocked(note))
+        cleared = dataclasses.replace(
+            note, note_inputs={k: v for k, v in _MODERATE.items() if k != "mdm_risk"}
+        )
+
+        assert (
+            self._run(engine, schema, lambda c: c.write_signed(cleared, datetime.now(UTC))) is None
+        )
+
+        codes = _codes(engine, schema, visit["appointment"])
+        assert (codes["service_code"], codes["add_on_code"], codes["codes_source"]) == (
+            "99214",
+            "90836",
+            "note",
+        )
+        assert codes["codes_reopened"] is True
+
+    def test_the_edits_not_the_draft_give_the_question(self, engine: Engine, schema: str) -> None:
+        visit = self._seed(engine, schema, edits="E/M code: 99215.")
+        self._run(engine, schema, lambda c: c.write_signed(visit["note_model"], datetime.now(UTC)))
+        codes = _codes(engine, schema, visit["appointment"])
+        assert (codes["billing_question"], codes["billing_question_codes"]) == (
+            "code_undecided",
+            ["99214", "99215"],
+        )
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="the write runs under the signer's row policies, which admit only the visit's "
+        "own clinician; how a colleague's signature reaches the visit is still open",
+    )
+    def test_a_supervisors_signature_codes_the_visit(self, engine: Engine, schema: str) -> None:
+        visit = self._seed(engine, schema)
+        conn = _as(engine, schema, _A)  # the grant table's policy admits only the grantee's row
+        try:
+            conn.execute(
+                text(
+                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                    "VALUES (CAST(:p AS uuid), :a, :a, 'supervisor')"
+                ),
+                {"p": visit["note_model"].patient_id, "a": _A},
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        self._run(
+            engine, schema, lambda c: c.write_signed(visit["note_model"], datetime.now(UTC)), _A
+        )
+
+        assert _codes(engine, schema, visit["appointment"])["codes_source"] == "note"
+
     def test_another_clients_visit_on_the_session_is_untouched(
         self, engine: Engine, schema: str
     ) -> None:
@@ -334,6 +406,17 @@ class TestTheBackfill:
             undecided = _visit(conn, patient, minutes=None)
             claimed = _visit(conn, patient, claimed=True)
             therapy = _visit(conn, patient, note_type="soap", inputs=None)
+            unlocked = _visit(conn, patient, signed=False)
+            deleted = _visit(conn, patient, deleted=True)
+            stated = _visit(conn, patient, edits="E/M code: 99215.")
+            conn.commit()
+        finally:
+            conn.close()
+        colleague_client = _chart(engine, schema, _B, _Chart("Grace", "Hopper"))
+        shared = {"appointment": str(uuid.uuid4())}
+        conn = _as(engine, schema, _B)
+        try:  # another client's visit on the reviewed note's session
+            _appointment(conn, colleague_client, reviewed["session"], shared["appointment"])
             conn.commit()
         finally:
             conn.close()
@@ -349,7 +432,11 @@ class TestTheBackfill:
         assert _codes(engine, schema, undecided["appointment"])["billing_question"] == (
             "add_on_undecided"
         )
-        for untouched in (claimed, therapy):
+        assert _codes(engine, schema, stated["appointment"])["billing_question_codes"] == [
+            "99214",
+            "99215",
+        ]
+        for untouched in (claimed, therapy, unlocked, deleted, shared):
             codes = _codes(engine, schema, untouched["appointment"])
             assert (codes["service_code"], codes["codes_source"]) == ("90837", "booking")
 
@@ -367,7 +454,7 @@ class TestTheBackfill:
             conn.close()
         before = {
             v["appointment"]: _codes(engine, schema, v["appointment"])
-            for v in (reviewed, undecided, claimed, therapy)
+            for v in (reviewed, undecided, claimed, therapy, unlocked, deleted, stated, shared)
         }
         _stamp(engine, schema, _PARENT)
         assert upgrade_tenant_schema(engine, schema).status.value == "success"

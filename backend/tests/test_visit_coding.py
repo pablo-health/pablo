@@ -193,6 +193,28 @@ class TestRoutes:
         assert values["billing_question_codes"] == ["99214", "99215"]
         assert mock_notes_repo.get(note.id).finalized_at is not None  # type: ignore[union-attr]
 
+    @pytest.mark.parametrize(
+        ("draft", "edits", "question"),
+        [
+            ("Follow-up.", "E/M code: 99215.", CODE_UNDECIDED),
+            ("E/M code: 99215.", "Follow-up.", None),
+        ],
+        ids=["edits-state-another-code", "only-the-draft-did"],
+    )
+    def test_the_codes_come_from_the_edits_not_the_draft(
+        self,
+        client: TestClient,
+        mock_notes_repo: InMemoryNotesRepository,
+        coding: _Recording,
+        draft: str,
+        edits: str,
+        question: str | None,
+    ) -> None:
+        note = _visit_note(mock_notes_repo, content=_content(draft), content_edited=_content(edits))
+        _sign(client, note)
+        [(values, _)] = coding.writes
+        assert values["billing_question"] == question
+
     def test_a_note_without_a_review_only_clears_a_reopening(
         self, client: TestClient, mock_notes_repo: InMemoryNotesRepository, coding: _Recording
     ) -> None:
