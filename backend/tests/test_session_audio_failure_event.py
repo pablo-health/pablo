@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.models import SessionStatus, TherapySession, Transcript
+from app.routes import _generate_soap_delivery as delivery
 from app.routes import internal_transcription as it
 from app.routes import sessions as sessions_routes
 from app.services import SOAPGenerationFailedError
@@ -248,11 +249,9 @@ def test_a_transcription_that_never_finishes_is_reported(caplog: pytest.LogCaptu
 
 def test_a_failed_note_generation_is_reported(caplog: pytest.LogCaptureFixture) -> None:
     with (
-        caplog.at_level(logging.ERROR, logger=sessions_routes.logger.name),
-        patch.object(
-            sessions_routes, "run_soap_generation_job", side_effect=SOAPGenerationFailedError()
-        ),
-        patch.object(sessions_routes, "_is_final_soap_attempt", return_value=False),
+        caplog.at_level(logging.ERROR, logger=delivery.logger.name),
+        patch.object(delivery, "run_soap_generation_job", side_effect=SOAPGenerationFailedError()),
+        patch.object(delivery, "is_final_soap_attempt", return_value=False),
     ):
         result = sessions_routes.generate_soap_job(
             sessions_routes.GenerateSoapJob(session_id="s1", user_id="u1"),

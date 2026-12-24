@@ -36,6 +36,7 @@ pytestmark = pytest.mark.skipif(
 
 NOW = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
 STALE_BEFORE = NOW - timedelta(seconds=960)
+QUEUED_AFTER = NOW - timedelta(seconds=120)
 
 
 def _with_parents(table: Table) -> list[Table]:
@@ -57,8 +58,9 @@ def engine() -> Iterator[Engine]:
     schema = f"lease_{uuid.uuid4().hex[:12]}"
     eng = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
 
-    @event.listens_for(eng, "connect")
-    def _search_path(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]
+    # On every checkout, not once per connection: a checkin reset can drop it.
+    @event.listens_for(eng, "checkout")
+    def _search_path(dbapi_conn, _record, _proxy) -> None:  # type: ignore[no-untyped-def]
         with dbapi_conn.cursor() as cur:
             cur.execute(f"SET search_path = {schema}, public")
 
@@ -96,11 +98,12 @@ def _seed(engine: Engine, *, status: str, stamp: datetime | None, queued_at: dat
 
 def _take(db: Session, session_id: str) -> bool:
     return PostgresTherapySessionRepository(db).take_generation_lease(
-        session_id, now=NOW, stale_before=STALE_BEFORE
+        session_id, now=NOW, stale_before=STALE_BEFORE, queued_after=QUEUED_AFTER
     )
 
 
 QUEUED = NOW - timedelta(minutes=5)
+JUST_QUEUED = NOW - timedelta(seconds=30)
 PROCESSING = SessionStatus.PROCESSING.value
 
 
@@ -110,8 +113,13 @@ PROCESSING = SessionStatus.PROCESSING.value
         (PROCESSING, None, QUEUED, True),
         (PROCESSING, NOW - timedelta(hours=1), QUEUED, True),
         (PROCESSING, NOW - timedelta(seconds=30), QUEUED, False),
+        # Stale, and later than the session's last write: only the stale arm frees it.
+        (PROCESSING, NOW - timedelta(minutes=20), NOW - timedelta(minutes=25), True),
         # The stamp older releases wrote when they queued the job: no hold.
-        (PROCESSING, QUEUED, QUEUED, True),
+        (PROCESSING, JUST_QUEUED, JUST_QUEUED, True),
+        # A drafting attempt's hold, then an edit to the session: still held.
+        (PROCESSING, NOW - timedelta(minutes=7), NOW - timedelta(minutes=1), False),
+        (PROCESSING, QUEUED, QUEUED, False),
         (SessionStatus.PENDING_REVIEW.value, None, QUEUED, False),
     ],
 )

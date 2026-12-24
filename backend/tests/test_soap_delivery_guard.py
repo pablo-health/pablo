@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from app.models import SessionStatus, TherapySession, Transcript
+from app.routes import _generate_soap_delivery as delivery
 from app.routes import sessions as sessions_routes
 from app.routes.sessions import GenerateSoapJob, _draft_in_process
 from app.services import NoteService, SessionService
@@ -28,6 +29,7 @@ from app.services.note_generation_service import (
     TransientNoteGenerationError,
 )
 from fastapi import HTTPException
+from google.api_core.exceptions import AlreadyExists
 
 from tests.patient_seeds import seed_patient
 
@@ -75,6 +77,7 @@ class _Harness:
         stamp: datetime | None = None,
         *,
         queued_at: datetime | None = None,
+        updated_at: datetime | None = None,
     ) -> TherapySession:
         now = datetime.now(UTC)
         queued_at = queued_at or now - timedelta(hours=1)
@@ -88,15 +91,18 @@ class _Harness:
                 status=status,
                 transcript=Transcript(format="txt", content="Therapist: Hello. Client: Hi."),
                 created_at=queued_at,
+                updated_at=updated_at,
                 processing_started_at=stamp,
             )
         )
 
-    def deliver(self, session: TherapySession, retry: str = "0") -> dict[str, str]:
+    def deliver(
+        self, session: TherapySession, retry: str = "0", recheck: int = 0
+    ) -> dict[str, str]:
         request = MagicMock()
         request.headers = {"X-CloudTasks-TaskRetryCount": retry}
         return sessions_routes.generate_soap_job(
-            GenerateSoapJob(session_id=session.id, user_id=self.user_id),
+            GenerateSoapJob(session_id=session.id, user_id=self.user_id, recheck=recheck),
             request,
             None,
             self.service,
@@ -117,7 +123,7 @@ def harness(
     def _run(*, session_id: str, user_id: str, session_service: Any, **kw: Any) -> Any:
         return session_service.generate_session_note(session_id, user_id, **kw)
 
-    monkeypatch.setattr(sessions_routes, "run_soap_generation_job", _run)
+    monkeypatch.setattr(delivery, "run_soap_generation_job", _run)
     return _Harness(mock_session_repo, mock_repo, mock_notes_repo, mock_user_id)
 
 
@@ -132,19 +138,84 @@ def test_a_settled_session_is_not_drafted_again(harness: _Harness, status: Sessi
     assert session.status == status
 
 
-@pytest.mark.parametrize("retry", ["0", FINAL_RETRY])
-def test_a_delivery_while_another_attempt_drafts_answers_503(harness: _Harness, retry: str) -> None:
-    held = datetime.now(UTC) - timedelta(seconds=30)
-    session = harness.seed(SessionStatus.PROCESSING, stamp=held)
+@pytest.mark.parametrize(
+    "updated_at",
+    [None, "edited"],  # "edited": the session was edited while its note drafts
+)
+def test_a_delivery_while_another_attempt_drafts_answers_503(
+    harness: _Harness, updated_at: str | None
+) -> None:
+    now = datetime.now(UTC)
+    held = now - timedelta(minutes=7)
+    edited = now - timedelta(minutes=1) if updated_at else None
+    session = harness.seed(SessionStatus.PROCESSING, stamp=held, updated_at=edited)
 
     with pytest.raises(HTTPException) as raised:
-        harness.deliver(session, retry=retry)
+        harness.deliver(session, retry="3")
 
     assert raised.value.status_code == 503
     assert harness.generator.calls == 0
-    # Even on the final attempt: the holder settles the session, not this one.
     assert session.status == SessionStatus.PROCESSING
     assert session.processing_started_at == held
+
+
+@pytest.fixture
+def queued(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    enqueue = MagicMock()
+    monkeypatch.setattr(delivery, "enqueue", enqueue)
+    return enqueue
+
+
+@pytest.mark.parametrize("already_queued", [False, True])
+def test_a_final_attempt_that_finds_a_hold_queues_a_check_for_when_it_ends(
+    harness: _Harness, queued: MagicMock, already_queued: bool
+) -> None:
+    held = datetime.now(UTC) - timedelta(seconds=300)
+    session = harness.seed(SessionStatus.PROCESSING, stamp=held)
+    if already_queued:
+        queued.side_effect = AlreadyExists("dup")
+
+    assert harness.deliver(session, retry=FINAL_RETRY) == {"status": "recheck_queued"}
+
+    assert harness.generator.calls == 0
+    assert session.processing_started_at == held
+    [call] = queued.call_args_list
+    assert call.args[2] == {"session_id": session.id, "user_id": harness.user_id, "recheck": 1}
+    assert call.kwargs["dedup_key"] == f"{session.id}-recheck-1"
+    # The hold is the 900 s deadline plus 60 s; 300 s of it are spent.
+    assert 660 <= call.kwargs["delay_seconds"] <= 666
+    assert call.kwargs["dispatch_deadline_seconds"] == 900
+
+
+def test_the_check_drafts_a_session_whose_holder_never_settled_it(
+    harness: _Harness, queued: MagicMock
+) -> None:
+    expired = datetime.now(UTC) - timedelta(seconds=961)
+    session = harness.seed(SessionStatus.PROCESSING, stamp=expired)
+
+    assert harness.deliver(session, recheck=1) == {"status": "ok"}
+
+    assert harness.generator.calls > 0
+    assert session.status == SessionStatus.PENDING_REVIEW
+    queued.assert_not_called()
+
+
+@pytest.mark.parametrize("cause", ["cap", "enqueue_failed"])
+def test_a_hold_nothing_will_check_is_reported(
+    harness: _Harness, queued: MagicMock, caplog: pytest.LogCaptureFixture, cause: str
+) -> None:
+    session = harness.seed(SessionStatus.PROCESSING, stamp=datetime.now(UTC))
+    recheck = delivery.MAX_HOLD_RECHECKS if cause == "cap" else 0
+    if cause == "enqueue_failed":
+        queued.side_effect = RuntimeError("queue down")
+
+    with caplog.at_level(logging.ERROR, logger=delivery.logger.name):
+        result = harness.deliver(session, retry=FINAL_RETRY, recheck=recheck)
+
+    assert result == {"status": "held_unchecked"}
+    assert queued.call_count == (0 if cause == "cap" else 1)
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "session_audio_failure"]
+    assert (record.levelno, record.stage) == (logging.ERROR, "note")  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("stamp", ["none", "stale", "queue_time"])
@@ -183,7 +254,7 @@ def test_each_attempt_logs_one_line_of_ids(
     drafted = harness.seed(SessionStatus.PROCESSING)
     leased = harness.seed(SessionStatus.PROCESSING, stamp=datetime.now(UTC))
 
-    with caplog.at_level(logging.INFO, logger=sessions_routes.logger.name):
+    with caplog.at_level(logging.INFO, logger=delivery.logger.name):
         harness.deliver(drafted)
         harness.deliver(drafted, retry="1")
         with pytest.raises(HTTPException):
@@ -191,9 +262,9 @@ def test_each_attempt_logs_one_line_of_ids(
 
     lines = [r.getMessage() for r in caplog.records if "generate-soap attempt" in r.getMessage()]
     assert [line.split(" duration_s=")[0] for line in lines] == [
-        f"generate-soap attempt: session={drafted.id} retry=0 outcome=drafted",
-        f"generate-soap attempt: session={drafted.id} retry=1 outcome=skipped_done",
-        f"generate-soap attempt: session={leased.id} retry=2 outcome=skipped_leased",
+        f"generate-soap attempt: session={drafted.id} retry=0 recheck=0 outcome=drafted",
+        f"generate-soap attempt: session={drafted.id} retry=1 recheck=0 outcome=skipped_done",
+        f"generate-soap attempt: session={leased.id} retry=2 recheck=0 outcome=skipped_leased",
     ]
 
 

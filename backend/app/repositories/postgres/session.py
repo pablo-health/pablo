@@ -207,7 +207,7 @@ class PostgresTherapySessionRepository(TherapySessionRepository):
         return session
 
     def take_generation_lease(
-        self, session_id: str, *, now: datetime, stale_before: datetime
+        self, session_id: str, *, now: datetime, stale_before: datetime, queued_after: datetime
     ) -> bool:
         # cast: an UPDATE returns a CursorResult, which carries rowcount.
         result = cast(
@@ -221,8 +221,13 @@ class PostgresTherapySessionRepository(TherapySessionRepository):
                     TherapySessionRow.processing_started_at.is_(None)
                     | (TherapySessionRow.processing_started_at < stale_before)
                     | (
-                        TherapySessionRow.processing_started_at
-                        <= func.coalesce(TherapySessionRow.updated_at, TherapySessionRow.created_at)
+                        (TherapySessionRow.processing_started_at >= queued_after)
+                        & (
+                            TherapySessionRow.processing_started_at
+                            <= func.coalesce(
+                                TherapySessionRow.updated_at, TherapySessionRow.created_at
+                            )
+                        )
                     ),
                 )
                 .values(processing_started_at=now)

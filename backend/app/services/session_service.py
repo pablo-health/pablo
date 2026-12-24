@@ -12,7 +12,7 @@ through to it for session-scoped endpoints.
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..api_errors import APIError, BadRequestError, ConflictError, NotFoundError, ServerError
@@ -44,9 +44,9 @@ from ..repositories import (
     PatientRepository,
     TherapySessionRepository,
 )
-from ..settings import get_settings
 from ..utcnow import utc_now
 from .imported_notes import refuse_imported
+from .note_generation_lease import take_generation_lease
 from .note_generation_service import (
     EmptyNoteGenerationError,
     NoteGenerationService,
@@ -137,23 +137,6 @@ class TransientSOAPGenerationError(ServerError):
     default_message = "Note generation is temporarily unavailable; retrying."
 
 
-class NoteGenerationLeasedError(TransientSOAPGenerationError):
-    """Another attempt is drafting this session's note; check back later."""
-
-
-class NoteGenerationSettledError(Exception):
-    """The session is no longer ``PROCESSING``: an earlier attempt settled it."""
-
-    def __init__(self, status: str) -> None:
-        self.status = status
-        super().__init__(status)
-
-
-# How long past the queue's dispatch deadline a drafting attempt's hold on its
-# session lasts, so a delivery that arrives as the deadline passes still waits.
-_LEASE_MARGIN_SECONDS = 60
-
-
 class InvalidStatusTransitionError(BadRequestError):
     """Raised when a session status transition is not allowed."""
 
@@ -175,10 +158,7 @@ class SessionAlreadyInStatusError(ConflictError):
 
     def __init__(self, status: str) -> None:
         self.status = status
-        super().__init__(
-            f"Session is already in status '{status}'",
-            {"status": status},
-        )
+        super().__init__(f"Session is already in status '{status}'", {"status": status})
 
 
 class SessionInTerminalStatusError(ConflictError):
@@ -188,10 +168,7 @@ class SessionInTerminalStatusError(ConflictError):
 
     def __init__(self, status: str) -> None:
         self.status = status
-        super().__init__(
-            f"Cannot modify session in terminal status '{status}'",
-            {"status": status},
-        )
+        super().__init__(f"Cannot modify session in terminal status '{status}'", {"status": status})
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,8 +416,7 @@ class SessionService:
                 content=request.transcript.content,
             ),
             created_at=now,
-            # Stamped by the drafting attempt that takes the session (its lease).
-            processing_started_at=None,
+            processing_started_at=None,  # stamped by the attempt that drafts
         )
         session.client_present_end_seconds = _client_present_end(session)
         session = self.session_repo.create(session)
@@ -483,37 +459,21 @@ class SessionService:
         It does not touch patient metadata (the session is counted at creation),
         so retrying the job while ``PROCESSING`` is safe and never double-counts.
 
-        A queue can deliver the job more than once (a retry, or a redelivery
-        after its dispatch deadline while the first attempt still runs), so an
-        attempt drafts only once it holds the session: it stamps
-        ``processing_started_at`` in one conditional write, and that hold lasts
-        the dispatch deadline plus a margin. A transient failure releases it.
-
         Returns ``(session, patient, note)``.
 
         Raises:
             SessionNotFoundError: If the session no longer exists / isn't visible.
             PatientNotFoundError: If the session's patient is gone.
-            NoteGenerationSettledError: If the session is no longer
-                ``PROCESSING``; no model call is made.
-            NoteGenerationLeasedError: If another attempt holds the session.
+            NoteGenerationSettledError, NoteGenerationLeasedError: See the lease.
             SOAPGenerationFailedError: If note generation fails.
         """
         session = self.session_repo.get(session_id, user_id)
         if session is None:
             raise SessionNotFoundError(f"Session {session_id} not found")
-        if session.status != SessionStatus.PROCESSING:
-            raise NoteGenerationSettledError(session.status)
         patient = self.patient_repo.get(session.patient_id, user_id)
         if not patient:
             raise PatientNotFoundError(f"Patient {session.patient_id} not found")
-        now = _now()
-        hold = get_settings().soap_generation_dispatch_deadline_seconds + _LEASE_MARGIN_SECONDS
-        if not self.session_repo.take_generation_lease(
-            session.id, now=now, stale_before=now - timedelta(seconds=hold)
-        ):
-            raise NoteGenerationLeasedError
-        session.processing_started_at = now
+        take_generation_lease(self.session_repo, session, _now())
 
         # Pick the note type from any pre-existing Note row (e.g. set at
         # schedule time, or by a transcript upload onto an existing session).
@@ -1009,8 +969,7 @@ class SessionService:
             else _client_present_end(session)
         )
         session.status = SessionStatus.PROCESSING
-        # Cleared so the next drafting attempt reads the session as free.
-        session.processing_started_at = None
+        session.processing_started_at = None  # free for the next drafting attempt
         session.updated_at = _now()
         session = self.session_repo.update(session)
         _commit_intermediate(user_id)
