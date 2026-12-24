@@ -100,7 +100,12 @@ def test_people_words_forms() -> None:
 
 
 def _practice(**overrides: Any) -> SimpleNamespace:
-    values = {"id": "practice-1", "owner_email": "test@example.com", "owner_user_id": None, "people_term": None}
+    values = {
+        "id": "practice-1",
+        "owner_email": "test@example.com",
+        "owner_user_id": None,
+        "people_term": None,
+    }
     values.update(overrides)
     return SimpleNamespace(**values)
 

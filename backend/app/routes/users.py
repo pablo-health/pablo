@@ -33,7 +33,6 @@ from ..auth.service import (
     get_tenant_context,
     session_meets_mfa_requirement,
 )
-# The engine's one owner rule, under the names the settings routes import from here.
 from ..db.practice_owner import is_owner as _is_practice_owner
 from ..db.practice_owner import is_owner_or_admin as _is_practice_admin
 from ..models import (
