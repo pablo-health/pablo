@@ -224,8 +224,9 @@ class SessionStatusResponse(BaseModel):
     """Idle-session liveness for the caller's own session.
 
     ``enforced`` False means the server-side idle control is off (dev
-    mode) and the client should fall back to its local activity clock. ``seconds_remaining`` is time left before the
-    session idles out absent further authenticated requests.
+    mode) and the client should fall back to its local activity clock.
+    ``seconds_remaining`` is time left before the session idles out absent
+    further authenticated requests.
     """
 
     enforced: bool
