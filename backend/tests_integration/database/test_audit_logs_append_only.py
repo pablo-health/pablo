@@ -12,7 +12,8 @@ append-only (owners bypass them) without also breaking the legitimate
 purge. The trigger fires even for the owner and is the actual enforcement
 point. This test locks in the contract:
 
-  * UPDATE on an audit_logs row is blocked (append-only).
+  * UPDATE on an audit_logs row is blocked (append-only), with or without
+    ``app.allow_audit_purge``.
   * DELETE on an audit_logs row is blocked (append-only).
   * TRUNCATE of audit_logs is blocked (append-only) — a row-level UPDATE/DELETE
     trigger does NOT fire on TRUNCATE, so a separate statement-level
@@ -136,6 +137,41 @@ class TestAuditLogsAppendOnly:
                 )
             conn.rollback()
         assert "append-only" in str(exc.value)
+
+    def test_update_is_blocked_with_purge_guc(self, engine: Engine, tenant_schema: str) -> None:
+        # The purge setting opens DELETE only: an UPDATE still raises, and the
+        # row is unchanged, rather than reporting one row and changing nothing.
+        user_id = "append-only-update-purge"
+        row_id = _seed_audit_row(engine, tenant_schema, user_id)
+
+        with engine.connect() as conn:
+            conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
+            conn.execute(
+                text("SELECT set_config('app.current_user_id', :u, false)"),
+                {"u": user_id},
+            )
+            conn.execute(text("SET LOCAL app.allow_audit_purge = 'on'"))
+            with pytest.raises(IntegrityError) as exc:
+                conn.execute(
+                    text("UPDATE audit_logs SET action = 'tamper' WHERE id = CAST(:id AS uuid)"),
+                    {"id": row_id},
+                )
+            conn.rollback()
+        with engine.begin() as conn:
+            conn.execute(
+                text("SELECT set_config('app.current_user_id', :u, true)"),
+                {"u": user_id},
+            )
+            action = conn.execute(
+                text(
+                    f"SELECT action FROM {tenant_schema}.audit_logs "  # noqa: S608 — fixture schema
+                    "WHERE id = CAST(:id AS uuid)"
+                ),
+                {"id": row_id},
+            ).scalar()
+        assert getattr(exc.value.orig, "pgcode", None) == "23514"
+        assert "UPDATE blocked" in str(exc.value)
+        assert action == "read"
 
     def test_retention_path_delete_succeeds(self, engine: Engine, tenant_schema: str) -> None:
         user_id = "append-only-purge"
