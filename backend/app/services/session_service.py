@@ -46,6 +46,7 @@ from ..repositories import (
 )
 from ..utcnow import utc_now
 from .imported_notes import refuse_imported
+from .note_generation_lease import take_generation_lease
 from .note_generation_service import (
     EmptyNoteGenerationError,
     NoteGenerationService,
@@ -157,10 +158,7 @@ class SessionAlreadyInStatusError(ConflictError):
 
     def __init__(self, status: str) -> None:
         self.status = status
-        super().__init__(
-            f"Session is already in status '{status}'",
-            {"status": status},
-        )
+        super().__init__(f"Session is already in status '{status}'", {"status": status})
 
 
 class SessionInTerminalStatusError(ConflictError):
@@ -170,10 +168,7 @@ class SessionInTerminalStatusError(ConflictError):
 
     def __init__(self, status: str) -> None:
         self.status = status
-        super().__init__(
-            f"Cannot modify session in terminal status '{status}'",
-            {"status": status},
-        )
+        super().__init__(f"Cannot modify session in terminal status '{status}'", {"status": status})
 
 
 @dataclass(frozen=True, slots=True)
@@ -421,7 +416,7 @@ class SessionService:
                 content=request.transcript.content,
             ),
             created_at=now,
-            processing_started_at=now,
+            processing_started_at=None,  # stamped by the attempt that drafts
         )
         session.client_present_end_seconds = _client_present_end(session)
         session = self.session_repo.create(session)
@@ -469,6 +464,7 @@ class SessionService:
         Raises:
             SessionNotFoundError: If the session no longer exists / isn't visible.
             PatientNotFoundError: If the session's patient is gone.
+            NoteGenerationSettledError, NoteGenerationLeasedError: See the lease.
             SOAPGenerationFailedError: If note generation fails.
         """
         session = self.session_repo.get(session_id, user_id)
@@ -477,6 +473,7 @@ class SessionService:
         patient = self.patient_repo.get(session.patient_id, user_id)
         if not patient:
             raise PatientNotFoundError(f"Patient {session.patient_id} not found")
+        take_generation_lease(self.session_repo, session, _now())
 
         # Pick the note type from any pre-existing Note row (e.g. set at
         # schedule time, or by a transcript upload onto an existing session).
@@ -532,6 +529,8 @@ class SessionService:
                     "Note generation transiently failed for session %s; leaving for retry",
                     session.id,
                 )
+                session.processing_started_at = None
+                self.session_repo.update(session)
                 _commit_intermediate(user_id)
                 raise TransientSOAPGenerationError from e
             logger.warning(
@@ -970,7 +969,7 @@ class SessionService:
             else _client_present_end(session)
         )
         session.status = SessionStatus.PROCESSING
-        session.processing_started_at = _now()
+        session.processing_started_at = None  # free for the next drafting attempt
         session.updated_at = _now()
         session = self.session_repo.update(session)
         _commit_intermediate(user_id)

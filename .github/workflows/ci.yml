@@ -144,7 +144,10 @@ jobs:
         run: |
           pipx inject poetry poetry-plugin-export
           poetry export --only=main --without-hashes -f requirements.txt -o /tmp/requirements-audit.txt
-          scripts/ci_audit_retry.sh pipx run pip-audit -r /tmp/requirements-audit.txt --no-deps --disable-pip
+          # GHSA-rr9w-vmjp-9cg9: pillow, transitive via reportlab; nothing calls
+          # PIL.ImageMath. Remove when the lock moves to a pillow that fixes it.
+          scripts/ci_audit_retry.sh pipx run pip-audit -r /tmp/requirements-audit.txt --no-deps --disable-pip \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       - name: Audit transcription worker lock
         if: steps.classify.outputs.deps == 'true'
