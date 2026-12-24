@@ -139,9 +139,11 @@ Do these once the installer prints "Pablo is running".
 - **Idle logoff.** The backend ends a session after 15 minutes without
   activity (`idle_timeout_seconds`). Requests the browser makes on its own
   timer are marked as background and do not count, so an open tab nobody
-  is using still signs out. The clock lives in Redis. If Redis
-  cannot be reached, requests are refused rather than let through
-  (`idle_session_fail_open=false`). The browser warns before the cutoff.
+  is using still signs out. The clock lives in Redis, or in the database
+  when Redis is off. If it cannot be read, requests are refused rather than
+  let through (`idle_session_fail_open=false`). The browser warns before
+  the cutoff. A sign-in also ends after 12 hours however active
+  (`session_absolute_lifetime_seconds`).
 - **Leavers.** Disable the account in Pablo (admin, disable user) and in
   Identity Platform. Pablo's disable stops the app; Identity Platform's
   stops sign-in.

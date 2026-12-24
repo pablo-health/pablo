@@ -141,6 +141,7 @@ PLATFORM_NO_RLS: dict[str, str] = {
     ),
     "email_tenant_mappings": f"sign-in email to practice; {_APP_SCOPED} (email)",
     "icd10_codes": "global reference data, the same for every practice",
+    "idle_sessions": f"each sign-in's idle clock; {_APP_SCOPED} (session_hash)",
     "launch_intents": f"one-time launch handles; {_APP_SCOPED} (intent_hash, user_id)",
     "passkey_backup_codes": f"{_APP_SCOPED} (user_id)",
     "passkey_challenges": f"{_APP_SCOPED} (challenge_hash)",
