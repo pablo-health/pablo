@@ -43,6 +43,8 @@ pytestmark = pytest.mark.skipif(
     ),
 )
 
+register_builtin_note_types(get_default_registry())
+
 _UNDER_TEST = "f68be61ba242"
 _PARENT = "5ee4889a9239"
 _MODERATE = {"mdm_problems": "moderate", "mdm_data": "limited", "mdm_risk": "moderate"}
@@ -53,11 +55,6 @@ _CODES = (
     "service_code, add_on_code, codes_source, note_em_code, note_add_on_code, "
     "billing_question, billing_question_codes, codes_reopened, codes_changed_at"
 )
-
-
-@pytest.fixture(autouse=True)
-def _builtins() -> None:
-    register_builtin_note_types(get_default_registry())
 
 
 @pytest.fixture
