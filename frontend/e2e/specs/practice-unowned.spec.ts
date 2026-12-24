@@ -3,12 +3,13 @@
 /**
  * A practice registered under no owner address is owned by the first
  * clinician to sign in, and by nobody else: a colleague can neither export it
- * nor sign its agreement, and the owner can do both.
+ * nor change when its session audio is deleted, and the owner can do both.
  *
  * What only the real stack can prove: the owner is recorded by a real sign-in
- * into a practice that names no owner, and the export and agreement routes
+ * into a practice that names no owner, and the export and settings routes
  * judge both accounts by that record. Blank and whitespace owner addresses,
- * admins and every gate are in backend/tests/test_practice_admin_routes.py.
+ * admins and the agreement (this stack bundles none to sign) are in
+ * backend/tests/test_practice_admin_routes.py and test_user_profile.py.
  *
  * In a practice of its own with two clinicians (fixtures/freshPractice.ts,
  * "unowned"), signed into owner first so the owner is never in doubt.
@@ -29,10 +30,11 @@ interface Status {
   is_practice_admin?: boolean
 }
 
-interface BaaStatus {
-  accepted: boolean
-  current_version: string
+interface Retention {
+  audio_retention_days: number
 }
+
+const RETENTION = "/api/users/me/practice/audio-retention"
 
 /** The refusal *call* ends in, as its status and error code. */
 async function refusal(call: Promise<unknown>): Promise<{ status: number; code: string }> {
@@ -70,20 +72,19 @@ test("only the clinician who signed in first owns a practice with no owner addre
     is_practice_admin: true,
   })
 
-  const { current_version: version } = await owner.api.get<BaaStatus>("/api/users/me/baa-status")
-  const agreement = { accepted: true, version }
-
   expect(await refusal(colleague.post("/api/admin/tenant-export", {}))).toEqual({
     status: 403,
     code: "NOT_PRACTICE_ADMIN",
   })
-  expect(await refusal(colleague.post("/api/users/me/practice/baa/resign", agreement))).toEqual({
+  expect(await refusal(colleague.put(RETENTION, { audio_retention_days: 30 }))).toEqual({
     status: 403,
     code: "NOT_PRACTICE_OWNER",
   })
 
-  const signed = await owner.api.post<BaaStatus>("/api/users/me/practice/baa/resign", agreement)
-  expect(signed).toMatchObject({ accepted: true, current_version: version })
+  const { audio_retention_days: kept } = await owner.api.get<Retention>(RETENTION)
+  const changed = await owner.api.put<Retention>(RETENTION, { audio_retention_days: kept + 1 })
+  expect(changed.audio_retention_days).toBe(kept + 1)
+  await owner.api.put(RETENTION, { audio_retention_days: kept })
 
   const { page } = owner
   await page.goto("/dashboard/settings/export")

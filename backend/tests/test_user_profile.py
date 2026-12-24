@@ -1434,6 +1434,20 @@ class TestBaaResign:
         assert response.status_code == 403
         assert practice.baa_practice_name == "Jane Doe"
 
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_a_blank_owner_email_lets_only_the_recorded_owner_resign(
+        self, client: Any, mock_user: User, mock_user_repo: InMemoryUserRepository, blank: str
+    ) -> None:
+        mock_user_repo.update(mock_user)
+        practice = self._practice(owner_email=blank)
+        refused = self._post(client, practice, "2026-09-26")
+        assert refused.status_code == 403
+        assert refused.json()["error"]["code"] == "NOT_PRACTICE_OWNER"
+        assert practice.baa_practice_name == "Jane Doe"
+
+        practice.owner_user_id = mock_user.id
+        assert self._post(client, practice, "2026-09-26").status_code == 200
+
     def test_a_practice_admin_cannot_resign(
         self,
         client: Any,
