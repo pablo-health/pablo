@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import pytest
+from app.db import DEFAULT_PRACTICE_OWN_SCHEMA
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -42,7 +43,9 @@ pytestmark = pytest.mark.skipif(
 # ownership away flips this, and every case below that reads it changes with it.
 EXPECT_APP_ROLE_OWNS_AUDIT = True
 
-_SCHEMA = "practice"
+# The deployment's own practice schema, where audit rows live. The template
+# ("practice") has FORCE ROW LEVEL SECURITY off, so it would hide the RLS cases.
+_SCHEMA = DEFAULT_PRACTICE_OWN_SCHEMA
 _USER = "audit-capability-user"
 _CHECK_VIOLATION = "23514"
 _INSUFFICIENT_PRIVILEGE = "42501"
@@ -155,13 +158,22 @@ class TestAuditLogsOwnerPowers:
             # After the owner-role change, each of these: InsufficientPrivilege.
             "ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_append_only",
             "DROP TRIGGER audit_logs_append_only ON audit_logs",
-            "ALTER TABLE audit_logs NO FORCE ROW LEVEL SECURITY",
         ],
-        ids=["disable_trigger", "drop_trigger", "no_force_rls"],
+        ids=["disable_trigger", "drop_trigger"],
     )
     def test_owner_statement(self, engine: Engine, sql: str) -> None:
         with _audit_row(engine, purge=False) as (conn, _row_id):
             _run_owner_power(conn, sql)
+
+    def test_no_force_rls(self, engine: Engine) -> None:
+        # After the owner-role change: InsufficientPrivilege, FORCE stays on.
+        forced = text("SELECT relforcerowsecurity FROM pg_class WHERE oid = to_regclass(:t)")
+        table = {"t": f"{_SCHEMA}.audit_logs"}
+        with _audit_row(engine, purge=False) as (conn, _row_id):
+            assert conn.execute(forced, table).scalar() is True
+            _run_owner_power(conn, "ALTER TABLE audit_logs NO FORCE ROW LEVEL SECURITY")
+            if EXPECT_APP_ROLE_OWNS_AUDIT:
+                assert conn.execute(forced, table).scalar() is False
 
     def test_disabled_trigger_lets_a_delete_through(self, engine: Engine) -> None:
         # What a disabled trigger is worth: the row goes with no purge setting.
