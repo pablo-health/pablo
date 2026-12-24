@@ -20,13 +20,14 @@ import re
 _TASK_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,500}$")
 
 
-def enqueue(
+def enqueue(  # noqa: PLR0913 - the queue options are keyword-only
     queue_name: str,
     handler_path: str,
     payload: dict,
     *,
     dedup_key: str | None = None,
     delay_seconds: int = 0,
+    dispatch_deadline_seconds: int | None = None,
 ) -> None:
     """Enqueue a Cloud Tasks HTTP job.
 
@@ -37,6 +38,10 @@ def enqueue(
     this function does NOT swallow it (let the caller decide).
 
     delay_seconds: deliver the task this many seconds from now.
+
+    dispatch_deadline_seconds: how long the queue waits on the handler before
+    it retries; ``None`` keeps the queue's default. See
+    :func:`enqueue_cloud_task`.
 
     Retries, backoff, maxAttempts, and dead-letter routing live in queue
     config (gcloud tasks queues update), never in app code.
@@ -57,4 +62,5 @@ def enqueue(
         payload,
         task_name=dedup_key,
         schedule_delay_seconds=delay_seconds,
+        dispatch_deadline_seconds=dispatch_deadline_seconds,
     )
