@@ -384,17 +384,17 @@ def process_transcription_result(
             # idempotency key as a second line of defence.
             _meter_recorded_session(user_id, session_id)
 
-        # Hand the multi-second SOAP generation to the durable shared worker.
-        # It re-resolves the tenant schema from user_id (no schema/PHI in the
-        # payload), runs the LLM off this request thread, and flips the session
-        # to PENDING_REVIEW / FAILED. task_name=session_id dedupes a retry or a
-        # double-channel completion within the queue's retention window.
+        # Hand the SOAP generation to the durable shared worker, which re-resolves
+        # the tenant from user_id (no schema/PHI in the payload) and settles the
+        # session. task_name=session_id dedupes a retry or a double-channel
+        # completion within the queue's retention window.
         try:
             enqueue_cloud_task(
                 queue_name=settings.soap_generation_task_queue,
                 endpoint_path="/api/internal/jobs/generate-soap",
                 payload={"session_id": session_id, "user_id": user_id},
                 task_name=session_id,
+                dispatch_deadline_seconds=settings.soap_generation_dispatch_deadline_seconds,
             )
         except AlreadyExists:
             logger.info("generate-soap already enqueued for session %s (dedup)", session_id)
