@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-import { expect, test } from "@playwright/test"
 import { expectNoAccessibilityViolations } from "../fixtures/accessibility"
-import { ApiClient, ensureEmulatorUser } from "../fixtures/api"
+import { expect, test } from "../fixtures/auth"
 import {
   givePortalContactDetails,
   givePortalInvitation,
@@ -14,13 +13,10 @@ test.use({ bypassCSP: true })
 
 test("the patient portal has no automatically detectable accessibility violations @a11y", async ({
   page,
+  api,
 }) => {
   await page.setViewportSize({ width: 412, height: 915 })
-  const email = "e2e-accessibility@example.com"
-  const password = "E2e-accessibility-password-long-enough"
-  await ensureEmulatorUser(email, password)
-  const api = await ApiClient.forUser(email, password)
-  await api.put("/api/portal/settings", { enabled: true })
+  // The worker's clinician, who owns the shared practice; its fixture turns the portal on.
   const { slug } = await api.post<{ slug: string }>("/api/portal/practice-slug")
 
   await page.goto(`/portal/${slug}`)
