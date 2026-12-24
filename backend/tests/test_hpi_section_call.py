@@ -30,6 +30,7 @@ from app.notes.section_calls import (
     SectionField,
     model_key,
     section_call_fields,
+    transcript_first,
     without_fields,
 )
 from app.notes.spec_templates import TEMPLATES_DIR
@@ -288,14 +289,16 @@ def test_the_history_call_has_its_own_model_key() -> None:
 
 def test_the_instruction_is_short_and_uses_the_charts_word_for_the_person() -> None:
     prompt = build_prompt(list(_fields().values()), "patient", "[S0] [00:01] Patient: Fine.")
-    instruction = prompt.split("\n\nFields:", 1)[0]
+    opening = transcript_first("[S0] [00:01] Patient: Fine.")
+    assert prompt.startswith(opening)
+    instruction = prompt.removeprefix(opening).split("\n\nFields:", 1)[0]
     assert len(instruction.splitlines()) <= 12
     assert "the patient's last line" in instruction
     assert '"Not discussed."' in instruction
     assert "client" not in instruction.lower()
     assert "- subjective.mania (Mania): What changed since the last visit" in prompt
     assert "- subjective.chief_complaint (Chief complaint; text and quotes): " in prompt
-    assert prompt.endswith("Transcript (each line numbered [Sn]):\n[S0] [00:01] Patient: Fine.")
+    assert prompt.index("Fields:") > len(opening)
 
 
 def test_the_history_call_never_hears_of_a_dictated_addendum() -> None:

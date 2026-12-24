@@ -2,6 +2,7 @@
 
 /** One line of words for an availability rule, as the settings and the calendar show it. */
 
+import { MEDIUM_DATE, formatCivilDate } from "@/lib/dates"
 import { formatClockTime } from "@/lib/workingHours"
 import type { SessionWords } from "@/lib/peopleTerm"
 import type { AvailabilityRule } from "@/types/availability"
@@ -27,6 +28,36 @@ function timeRange(start: unknown, end: unknown): string {
   return `${formatClockTime(String(start))} – ${formatClockTime(String(end))}`
 }
 
+const ONE_DAY: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric", year: "numeric" }
+
+/** "Thu, Jan 21, 2027" for a "2027-01-21" date. */
+export function oneDay(date: string): string {
+  return formatCivilDate(date, ONE_DAY, "en-US")
+}
+
+function civil(value: unknown): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value))
+  return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null
+}
+
+/**
+ * The days a time-off rule covers, in words: "Thu, Jan 21, 2027" for one day,
+ * "Jan 21 – 28, 2027" for a range. Anything that is not a date shows as given.
+ */
+export function timeOffDates(rule: AvailabilityRule): string {
+  const p = rule.params
+  if (rule.rule_type === "block_specific_dates") {
+    const dates = Array.isArray(p.dates) ? p.dates : []
+    return dates.map((d) => oneDay(String(d))).join(" · ")
+  }
+  if (rule.rule_type !== "block_date_range") return ""
+  const start = civil(p.start_date)
+  const end = civil(p.end_date)
+  if (!start || !end) return `${p.start_date} – ${p.end_date}`
+  if (start.getTime() === end.getTime()) return oneDay(String(p.start_date))
+  return new Intl.DateTimeFormat("en-US", MEDIUM_DATE).formatRange(start, end)
+}
+
 export function summarize(rule: AvailabilityRule, visit: SessionWords): string {
   const p = rule.params
   switch (rule.rule_type) {
@@ -49,9 +80,8 @@ export function summarize(rule: AvailabilityRule, visit: SessionWords): string {
     case "buffer_after":
       return `${p.minutes} min buffer after every appointment`
     case "block_date_range":
-      return `${p.start_date} to ${p.end_date} blocked`
     case "block_specific_dates":
-      return `${(Array.isArray(p.dates) ? p.dates : []).join(", ")} blocked`
+      return `${timeOffDates(rule)} blocked`
     case "session_defaults": {
       const parts: string[] = []
       if (p.duration_minutes != null) parts.push(`${p.duration_minutes} min ${visit.many}`)

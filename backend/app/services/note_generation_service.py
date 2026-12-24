@@ -72,6 +72,7 @@ from ..notes.section_calls import (
     code_written_fields,
     model_key,
     section_call_fields,
+    transcript_first,
     without_fields,
 )
 from ..notes.visit_times import (
@@ -87,6 +88,7 @@ from . import history_section_call, hpi_section_call, psychotherapy_section_call
 from .ai_features import AIFeature
 from .chart_field_extraction import SCHEMA_TITLE, extract_statements
 from .hedged_structured_llm_gateway import generation_gateway
+from .llm_prefix_cache import shared_prefix
 from .source_attribution_service import (
     build_attribution_prompt,
     build_claims_from_soap,
@@ -379,20 +381,23 @@ class RegistryNoteGenerationService(NoteGenerationService):
             s.key == PSYCHOTHERAPY_SECTION_KEY for s in definition.sections
         )
         turns = client_present_turns(segments, client_present_end_seconds)
-        draft = self._generate_via_registry(
-            definition,
-            transcript,
-            patient,
-            session_date,
-            inputs or {},
-            client_present_end_seconds,
-            segments=segments,
-            dictated=dictated,
-            asks_start=asks_start,
-            turns=turns,
-            chart=chart,
-            current_note=current_note,
-        )
+        # The section calls open with this transcript, sent so the provider can reuse it.
+        visit = transcript_first(format_transcript_with_segment_ids(transcript.content))
+        with shared_prefix(visit):
+            draft = self._generate_via_registry(
+                definition,
+                transcript,
+                patient,
+                session_date,
+                inputs or {},
+                client_present_end_seconds,
+                segments=segments,
+                dictated=dictated,
+                asks_start=asks_start,
+                turns=turns,
+                chart=chart,
+                current_note=current_note,
+            )
         content = draft.content
         # Judged on what the calls wrote, before code below rewrites a field
         # (a time read back as not stated) and after it may fill one (the
@@ -696,13 +701,16 @@ class RegistryNoteGenerationService(NoteGenerationService):
         """
         routed = {call: section_call_fields(definition, call) for call in SECTION_DRAFTS}
         started = [
-            self._start_section_call(
-                call,
-                fields,
-                person,
-                transcript_content,
-                current_note,
-                (chart_block or "") if call in CHART_CALLS else "",
+            _extraction_executor().submit(
+                contextvars.copy_context().run,
+                self._section_call_runner(
+                    call,
+                    fields,
+                    person,
+                    transcript_content,
+                    current_note,
+                    (chart_block or "") if call in CHART_CALLS else "",
+                ),
             )
             for call, fields in routed.items()
             if fields and call != PSYCHOTHERAPY
@@ -793,24 +801,6 @@ class RegistryNoteGenerationService(NoteGenerationService):
             person,
             transcript_content,
             context_note,
-        )
-
-    def _start_section_call(
-        self,
-        call: str,
-        fields: list[SectionField],
-        person: str,
-        transcript_content: str,
-        current_note: Mapping[str, Any] | None,
-        given: str = "",
-    ) -> Future[dict[str, dict[str, Any]]]:
-        """A section call (:data:`SECTION_DRAFTS`), started beside the draft."""
-        context = contextvars.copy_context()
-        return _extraction_executor().submit(
-            context.run,
-            self._section_call_runner(
-                call, fields, person, transcript_content, current_note, given
-            ),
         )
 
     def _complete_labels(self, prompt: str) -> dict[str, Any]:

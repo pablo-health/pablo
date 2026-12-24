@@ -56,6 +56,14 @@ CLAIM_APPOINTMENT_COLUMNS = (
     "diagnosis_codes",
     "place_of_service",
     "video_link",
+    "add_on_code",
+    "codes_source",
+    "note_em_code",
+    "note_add_on_code",
+    "billing_question",
+    "billing_question_codes",
+    "codes_reopened",
+    "codes_changed_at",
 )
 CLAIM_PATIENT_COLUMNS = (
     "id",
@@ -69,7 +77,6 @@ CLAIM_PATIENT_COLUMNS = (
     "state",
     "postal_code",
     "phone",
-    "rate_cents",
     "deleted_at",
 )
 CLAIM_COVERAGE_COLUMNS = (
@@ -215,7 +222,6 @@ _CLAIM_SOURCE_SQL = """
         state character varying,
         postal_code character varying,
         phone character varying,
-        rate_cents integer,
         coverage_id uuid,
         payer_id uuid,
         member_id character varying,
@@ -234,7 +240,15 @@ _CLAIM_SOURCE_SQL = """
         default_fee_cents integer,
         npi_number character varying,
         taxonomy_code character varying,
-        visit_paid boolean
+        visit_paid boolean,
+        add_on_code character varying,
+        codes_source character varying,
+        note_em_code character varying,
+        note_add_on_code character varying,
+        billing_question character varying,
+        billing_question_codes jsonb,
+        codes_reopened boolean,
+        codes_changed_at timestamp with time zone
     )
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
@@ -243,7 +257,7 @@ _CLAIM_SOURCE_SQL = """
                a.service_code, a.unit_count, a.modifiers, a.diagnosis_codes,
                a.place_of_service, a.video_link,
                p.first_name, p.last_name, p.date_of_birth, p.sex, p.address_line1,
-               p.address_line2, p.city, p.state, p.postal_code, p.phone, p.rate_cents,
+               p.address_line2, p.city, p.state, p.postal_code, p.phone,
                c.id, c.payer_id, c.member_id, c.group_number, c.plan_name,
                c.subscriber_relationship, c.subscriber_first_name,
                c.subscriber_last_name, c.subscriber_date_of_birth, c.subscriber_sex,
@@ -254,7 +268,10 @@ _CLAIM_SOURCE_SQL = """
                    SELECT 1 FROM __SCHEMA__.patient_charges ch
                    WHERE ch.appointment_id = a.id AND ch.kind = 'session'
                      AND ch.status IN ('succeeded', 'disputed')
-               )
+               ),
+               a.add_on_code, a.codes_source, a.note_em_code, a.note_add_on_code,
+               a.billing_question, a.billing_question_codes, a.codes_reopened,
+               a.codes_changed_at
         FROM __SCHEMA__.appointments a
         JOIN __SCHEMA__.patients p
           ON p.id = a.patient_id AND p.deleted_at IS NULL

@@ -24,7 +24,8 @@ from ..api_errors import (
     ServiceUnavailableError,
     UnprocessableEntityError,
 )
-from ..auth.service import get_tenant_context, require_admin, require_admin_hardware_key
+from ..auth.route_access import subscription_exempt
+from ..auth.service import get_tenant_context
 from ..calendar_providers.oauth_state import (
     OAuthStateError,
     mint_state,
@@ -55,13 +56,15 @@ from ..services import AuditService, get_audit_service
 from ..services.token_encryption import TokenEncryptionError, derive_subkey, encrypt_tokens
 from ..settings import get_settings
 from ..utcnow import utc_now
+from .practice_export_admin import require_practice_export_admin
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/admin/drive-copy",
     tags=["admin"],
-    dependencies=[Depends(get_tenant_context)],
+    # A practice copies its records in any subscription state.
+    dependencies=[Depends(get_tenant_context), Depends(subscription_exempt)],
 )
 
 _STATE_PURPOSE = "google-drive-oauth-state"
@@ -156,7 +159,9 @@ def _already_connected() -> ConflictError:
     return ConflictError("Google Drive is already connected", code="ALREADY_CONNECTED")
 
 
-@router.get("", response_model=DriveCopyStatus, dependencies=[Depends(require_admin)])
+@router.get(
+    "", response_model=DriveCopyStatus, dependencies=[Depends(require_practice_export_admin)]
+)
 def drive_copy_status(
     client: GoogleDriveClient | None = Depends(get_drive_client),
     store: DriveCopyStore = Depends(get_drive_copy_store),
@@ -168,7 +173,7 @@ def drive_copy_status(
 @router.post("/connect", response_model=ConnectResponse)
 def drive_copy_connect(
     body: ConnectRequest,
-    admin: User = Depends(require_admin_hardware_key),
+    admin: User = Depends(require_practice_export_admin),
     client: GoogleDriveClient | None = Depends(get_drive_client),
     store: DriveCopyStore = Depends(get_drive_copy_store),
 ) -> ConnectResponse:
@@ -201,7 +206,7 @@ def drive_copy_callback(
     request: Request,
     code: str = Query(..., description="The authorization code Google returned"),
     state: str = Query("", description="The state minted when the connect started"),
-    admin: User = Depends(require_admin_hardware_key),
+    admin: User = Depends(require_practice_export_admin),
     client: GoogleDriveClient | None = Depends(get_drive_client),
     store: DriveCopyStore = Depends(get_drive_copy_store),
     audit: AuditService = Depends(get_audit_service),
@@ -283,7 +288,7 @@ def drive_copy_callback(
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
 def drive_copy_disconnect(
     request: Request,
-    admin: User = Depends(require_admin_hardware_key),
+    admin: User = Depends(require_practice_export_admin),
     client: GoogleDriveClient | None = Depends(get_drive_client),
     store: DriveCopyStore = Depends(get_drive_copy_store),
     audit: AuditService = Depends(get_audit_service),

@@ -37,6 +37,8 @@ from .helpers import (
 _DB_URL = os.environ.get("DATABASE_URL", "")
 _VISIT_PAID = "76377404541f"
 _VISIT_PAID_PARENT = "c3e81f5a0d27"
+_NO_CLIENT_RATE = "5ee4889a9239"
+_NO_CLIENT_RATE_PARENT = "e3b7c1d9a5f2"
 
 pytestmark = pytest.mark.skipif(
     not _DB_URL or os.environ.get("DATABASE_BACKEND") != "postgres",
@@ -146,7 +148,44 @@ class TestTheVisitPaidRevision:
 
             _walk(engine, schema, "upgrade", "head")
             assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
-            assert _claim_source_columns(engine, schema)[-1] == "visit_paid"
+            assert "visit_paid" in _claim_source_columns(engine, schema)
             assert "patient_charges" in _directory_policies(engine, schema)
+        finally:
+            _drop(engine, schema)
+
+
+def _role_reads_rate(engine: Engine, schema: str) -> bool:
+    with engine.connect() as conn:
+        return bool(
+            conn.execute(
+                text("SELECT has_column_privilege(:r, :t, 'rate_cents', 'SELECT')"),
+                {"r": _ROLE, "t": f"{schema}.patients"},
+            ).scalar()
+        )
+
+
+class TestTheNoClientRateRevision:
+    """The claim source stops returning the client's rate, and the role stops reading it."""
+
+    def test_it_sits_on_its_parent(self) -> None:
+        script = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI_PATH)))
+        assert script.get_revision(_NO_CLIENT_RATE).down_revision == _NO_CLIENT_RATE_PARENT
+
+    def test_it_downgrades_and_upgrades_a_role_owned_claim_source(self, engine: Engine) -> None:
+        schema = _new_schema(engine, "no_client_rate")
+        pinned = [f"search_path=pg_catalog, {schema}, pg_temp"]
+        try:
+            assert "rate_cents" not in _claim_source_columns(engine, schema)
+            assert not _role_reads_rate(engine, schema)
+
+            _walk(engine, schema, "downgrade", _NO_CLIENT_RATE_PARENT)
+            assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
+            assert "rate_cents" in _claim_source_columns(engine, schema)
+            assert _role_reads_rate(engine, schema)
+
+            _walk(engine, schema, "upgrade", "head")
+            assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
+            assert "rate_cents" not in _claim_source_columns(engine, schema)
+            assert not _role_reads_rate(engine, schema)
         finally:
             _drop(engine, schema)

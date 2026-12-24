@@ -101,7 +101,7 @@ export interface ParseReading {
 }
 
 /** A rule that applies to every appointment type, which is what the general
- * settings cards (working-hours grid, limits, blocked time) edit. A rule
+ * settings cards (the week, time off, limits) edit. A rule
  * scoped to one type is listed separately, so it is never shown, edited or
  * deleted as if it were the practice's general setting. */
 export function isPracticeWide(rule: Pick<AvailabilityRule, "appointment_type_id">): boolean {
@@ -201,4 +201,65 @@ export interface FreeSlotsResponse {
   // `slots` list otherwise reads identically whether nothing is set up or
   // the day is simply full — check this first.
   configured: boolean
+}
+
+/** Where a block of the week is worked: an office, or video from anywhere. */
+export type WeekPlace = "office" | "video"
+
+/** Hours on one weekday in one place (GET/PUT /api/availability/week). */
+export interface WeekBlock {
+  day_of_week: number
+  start: string
+  end: string
+  place: WeekPlace
+  location_id?: string | null
+  video_from_office?: boolean | null
+  week?: "a" | "b" | null
+  enforcement?: EnforcementLevel
+}
+
+/** A flexible break, drawn over the week and changed under More options. */
+export interface WeekBand {
+  rule_id: string
+  label: string
+  duration_minutes: number
+  window_start: string
+  window_end: string
+  days_of_week: number[]
+}
+
+export type WeekRepeats = "every_week" | "two_weeks"
+
+export interface AvailabilityWeek {
+  user_id: string
+  name: string
+  timezone: string
+  can_edit: boolean
+  repeats: WeekRepeats
+  week_a_start: string | null
+  blocks: WeekBlock[]
+  bands: WeekBand[]
+}
+
+export interface SaveWeekRequest {
+  repeats: WeekRepeats
+  week_a_start?: string | null
+  blocks: WeekBlock[]
+}
+
+/** One of the practice's offices (GET /api/practice/locations). */
+export interface PracticeLocation {
+  id: string
+  name: string
+  position: number
+  archived_at: string | null
+  color?: string | null
+  icon?: string | null
+}
+
+export interface PracticeLocationList {
+  data: PracticeLocation[]
+  total: number
+  /** True only with two or more open offices; below that a block is "in office" or video. */
+  choose_office: boolean
 }

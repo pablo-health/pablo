@@ -32,7 +32,7 @@ from app.repositories import (
     InMemoryTherapySessionRepository,
     get_appointment_repository,
 )
-from app.routes.sessions import _is_final_soap_attempt
+from app.routes._generate_soap_delivery import is_final_soap_attempt as _is_final_soap_attempt
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.services import AuditService  # noqa: TC002 — runtime fixture type

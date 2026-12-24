@@ -1,0 +1,659 @@
+Google Meet Transcript
+Session Date: August 7, 2024
+Duration: 1:02:52
+
+[00:00:05]
+Dr. Fabled Fernsby: Hello there. I'm Dr. Fabled Fernsby. It is a pleasure to meet you today, Faux. Please, make yourself comfortable. How are you doing today?
+
+[00:00:18]
+Faux Farraday: Hi, Dr. Fernsby. Thank you. It's nice to meet you too. Honestly, I'm feeling a little nervous about being here, but overall I'm hanging in there. Just glad to finally be taking this step.
+
+[00:00:32]
+Dr. Fabled Fernsby: It is completely normal to feel nervous before a first psychiatric evaluation. It takes a lot of courage to reach out and schedule an appointment, so I want to acknowledge you for taking this step. Before we dive into what brings you in, I want to mention one quick piece of housekeeping. I use an AI-based clinical documentation tool during our sessions. It securely listens to our conversation and helps me draft my clinical notes. This allows me to focus entirely on you and look at you instead of staring at my keyboard typing the whole time. Is it alright with you if we use that tool today?
+
+[00:01:05]
+Faux Farraday: Oh, yeah, absolutely. That makes total sense, and actually, I'd prefer you looking at me rather than typing away anyway. So yes, you have my consent for that.
+
+[00:01:17]
+Dr. Fabled Fernsby: Excellent, thank you, Faux. I appreciate that. So, to get us started, I'd like to hear in your own words what has been going on recently. What is the main thing that brings you into the clinic today?
+
+[00:01:34]
+Faux Farraday: Well, it's really a combination of things that have been piling up, but if I had to boil it down, it's this incredibly heavy, low mood, really poor sleep, and just constant, non-stop worry. It's been going on for about eight months now, and it's gotten to the point where I feel like I'm barely keeping my head above water.
+
+[00:02:01]
+Dr. Fabled Fernsby: I hear how heavy that feels for you, Faux. Eight months is a long time to carry that kind of weight. Can you tell me a bit more about how this all started? Do you remember a specific trigger around eight months ago, or did it creep up on you gradually?
+
+[00:02:18]
+Faux Farraday: It was a bit of both, honestly. Around eight months ago, late last summer, we had some major restructuring at the software firm where I work as a systems analyst. There were layoffs, and while I kept my job, my workload basically doubled overnight. At first, I thought, okay, this is just a stressful phase, I can power through it. But then the stress didn't go away, and instead of just feeling stressed about work, this deep dark cloud settled over me. By autumn, I realized I wasn't just tired from work; I was feeling completely empty and anxious all the time.
+
+[00:02:59]
+Dr. Fabled Fernsby: That sounds like a significant increase in chronic stress at work, which can absolutely be a catalyst. You mentioned a "deep dark cloud" and feeling "empty." Let's explore that low mood a bit further. How would you describe your mood on a day-to-day basis over these past several months?
+
+[00:03:19]
+Faux Farraday: Most days, it just feels gray. Like, I wake up and immediately feel this heavy sensation in my chest, like a physical weight. It’s hard to find motivation to do anything, even basic things. I used to really love hiking and playing guitar, but now, the thought of picking up my guitar just feels exhausting. I look at it sitting in the corner and feel absolutely nothing, or sometimes I just feel guilty that I'm not playing it. I’ve pretty much stopped doing all my hobbies.
+
+[00:03:52]
+Dr. Fabled Fernsby: What you are describing sounds very much like anhedonia, which is the loss of pleasure or interest in things you normally enjoy. Is that lack of interest present most of the day, nearly every day?
+
+[00:04:06]
+Faux Farraday: Yes, definitely. It's pretty much a constant state now. I can’t remember the last time I actually felt excited about something or genuinely laughed. Even when I’m hanging out with friends, which I don't do much anymore, I feel like I'm just acting, like I'm wearing a mask and pretending to be okay, but inside I just feel detached and empty.
+
+[00:04:31]
+Dr. Fabled Fernsby: That sounds incredibly isolating, Faux. Feeling like you have to wear a mask around people you care about takes a massive amount of energy. Speaking of energy, how have your physical energy levels been throughout all of this?
+
+[00:04:47]
+Faux Farraday: Oh, they are completely bottomed out. I feel physically depleted from the moment I wake up until I go to bed. It feels like my body is made of lead. Just walking up the stairs in my house or doing the dishes feels like I'm running a marathon. I've been drinking way more coffee just to get through my work hours, but that doesn't really give me real energy, it just makes my heart race and makes the anxiety worse.
+
+[00:05:15]
+Dr. Fabled Fernsby: It's a difficult cycle when you use caffeine to combat the fatigue, only for it to fuel the physical symptoms of anxiety. Let's talk about that anxiety and worry you mentioned. You said you have "non-stop worry." What are the main things you find yourself worrying about?
+
+[00:05:33]
+Faux Farraday: It started with work—worrying about missing deadlines, making a mistake that gets me fired, or not being fast enough. But now, it’s like my brain just looks for things to worry about. I worry about my health, I worry about whether my friends secretly dislike me because I've been so distant, I worry about the future, and then I worry about the fact that I'm worrying so much. It's like this constant, loud background noise in my head that I can't turn down, no matter what I do.
+
+[00:06:05]
+Dr. Fabled Fernsby: It sounds like the anxiety has generalized beyond the initial work stress and is now attaching itself to multiple areas of your life. Do you experience physical symptoms of anxiety when this worry spikes, besides the rapid heart rate from caffeine?
+
+[00:06:21]
+Faux Farraday: Definitely. My muscles are incredibly tense all the time, especially in my shoulders and neck. I get these frequent tension headaches. I also notice that my stomach feels like it's tied in knots, and sometimes I get shaky or sweaty when the worry gets really intense, especially during meetings at work. It feels like my body is constantly on high alert, waiting for something bad to happen.
+
+[00:06:48]
+Dr. Fabled Fernsby: That chronic state of "high alert" is exhausting for both the mind and the body. How is this affecting your ability to concentrate and get things done, particularly at your job?
+
+[00:07:01]
+Faux Farraday: It's been a disaster, to be honest. My concentration is shot. I will sit down at my computer to write a report, and I'll find myself staring at the same paragraph for twenty minutes without digesting a single word. My mind either drifts off into these anxious spirals about failing, or it just goes completely blank because I'm so tired. I've been making small, careless errors that I never used to make, which of course feeds right back into my anxiety about getting fired. It's a terrible loop.
+
+[00:07:35]
+Dr. Fabled Fernsby: It really is a vicious cycle: the anxiety and fatigue impair your focus, which leads to mistakes, which then feeds the anxiety. Thank you for explaining that so clearly. I want to ask about your thoughts during these low periods. Do you find yourself experiencing a lot of self-criticism, guilt, or feelings of worthlessness?
+
+[00:07:58]
+Faux Farraday: Yes, very much so. I feel like a failure. I look at where I am in life, and I feel like I should be handling this better. I'm thirty-four, I have a decent career, but I feel like I'm falling apart over things other people seem to handle easily. I feel guilty for being a bad friend lately because I cancel plans, and I feel like a burden to my family because I don't have the energy to engage with them. I just feel like I’m letting everyone down, including myself.
+
+[00:08:31]
+Dr. Fabled Fernsby: Those feelings of guilt and self-blame are very common in depression, but they are incredibly painful to carry. I want to ask you a very important, standard question we ask everyone. When you are feeling this low or overwhelmed, do you ever have thoughts of suicide, or feel like life is not worth living?
+
+[00:08:52]
+Faux Farraday: I've had moments where I think, "Man, it would be so much easier if I just didn't wake up tomorrow," or "I wish I could just pause my existence for a while." But I've never thought about actually hurting myself or ending my life. I don't have a plan or any desire to do that. It's more of a passive wish to just escape the constant exhaustion and stress.
+
+[00:09:16]
+Dr. Fabled Fernsby: Thank you for being so open and honest with me about that, Faux. It is very important to make that distinction. Passive thoughts of wanting to escape or sleep and not wake up are a reflection of how intense your suffering is right now, and we will monitor that closely. Let's transition to your sleep, which you mentioned has been really poor. Can you describe what a typical night of sleep looks like for you lately?
+
+[00:09:42]
+Faux Farraday: It’s a struggle from start to finish. I usually go to bed around 10:30 PM, but I will lie there for two to three hours just tossing and turning. My mind starts racing the second my head hits the pillow, reviewing all the things I didn't get done today and everything I have to do tomorrow. Then, if I finally fall asleep around 1:00 or 1:30 AM, I almost always wake up around 3:30 or 4:00 AM. And once I wake up at that time, my mind is immediately wide awake and anxious, and I can't get back to sleep. I just watch the clock count down until my alarm goes off at 6:30.
+
+[00:10:23]
+Dr. Fabled Fernsby: So you are dealing with both initial insomnia—difficulty falling asleep—and middle-to-late insomnia, which is waking up early and being unable to return to sleep. That explains why your energy is so low during the day. Are you experiencing any nightmares or vivid dreams that disrupt your sleep, or is it purely the racing thoughts?
+
+[00:10:45]
+Faux Farraday: It’s mostly just the racing thoughts and the physical restlessness. I don't really have nightmares, at least not that I remember. It’s just this immediate jolt of adrenaline when I wake up at 3:30, like an alarm went off in my brain.
+
+[00:11:00]
+Dr. Fabled Fernsby: I see. That early morning awakening with a jolt of anxiety is a classic biological symptom of clinical depression. What about your appetite? Have you noticed any changes in your eating habits or your weight over these last eight months?
+
+[00:11:17]
+Faux Farraday: Yeah, my appetite has dropped significantly. Food just doesn't taste like anything to me right now. I have to force myself to eat. I’ve lost about ten pounds since this started, without trying to. I just forget to eat, or I feel too nauseous from the anxiety to actually swallow anything substantial. I've been relying a lot on protein shakes just to get some calories in.
+
+[00:11:44]
+Dr. Fabled Fernsby: A ten-pound weight loss over eight months due to decreased appetite is quite significant. It sounds like you are doing your best to manage it with protein shakes, which is good, but it's clear these symptoms are taking a physical toll. Now, to make sure we have a complete picture of your mental health, I'd like to do a brief psychiatric review of systems. This involves asking about some symptoms you might not be experiencing, just to rule them out. Is it okay if we go through those?
+
+[00:12:12]
+Faux Farraday: Absolutely, please go ahead. Whatever you need to ask.
+
+[00:12:17]
+Dr. Fabled Fernsby: Great. First, I want to ask if you have ever had periods in your life, lasting at least several days, where your mood was the exact opposite of what you’re feeling now—meaning, feeling extremely high, euphoric, or "on top of the world" in a way that felt unnatural, or feeling incredibly irritable and angry for days on end?
+
+[00:12:38]
+Faux Farraday: No, definitely not. I've had normal happy periods in my life, obviously, before all this started, but never anything extreme or euphoric like that. I've never felt "on top of the world" in a weird way, nor have I had prolonged periods of unexplained rage.
+
+[00:12:56]
+Dr. Fabled Fernsby: Okay, good. During those times, did you ever experience a significantly decreased need for sleep—for example, only sleeping two or three hours a night but waking up feeling completely energized and refreshed, not tired at all?
+
+[00:13:12]
+Faux Farraday: No, never. If I get two or three hours of sleep, like I have been lately, I feel absolutely terrible and exhausted. I've never had a time where I slept that little and felt energized.
+
+[00:13:25]
+Dr. Fabled Fernsby: Have you ever experienced racing thoughts that were so fast you couldn't keep up with them, or felt a pressure to keep talking constantly, or had people tell you that you were talking too fast?
+
+[00:13:38]
+Faux Farraday: No, nothing like that. My thoughts can be repetitive and anxious, like they're looping, but they aren't racing in a way that feels out of control or too fast to speak. And nobody has ever commented on my speech being too fast.
+
+[00:13:54]
+Dr. Fabled Fernsby: Have you ever engaged in impulsive or risky behaviors that were out of character for you, such as spending excessive amounts of money you didn't have, reckless driving, or making impulsive, poorly thought-out life decisions during these high periods?
+
+[00:14:10]
+Faux Farraday: No, I’m actually a pretty cautious person by nature. I've never had any episodes of reckless spending or anything like that.
+
+[00:14:19]
+Dr. Fabled Fernsby: Thank you. That helps me rule out any history of manic or hypomanic episodes. Next, I want to ask a couple of questions to screen for any unusual sensory experiences or thoughts. Have you ever heard voices, seen things, or smelled things that other people couldn't hear, see, or smell?
+
+[00:14:38]
+Faux Farraday: No, I have never experienced anything like that.
+
+[00:14:43]
+Dr. Fabled Fernsby: Have you ever had beliefs or ideas that others around you felt were unusual or untrue? For example, feeling like you have special powers, or feeling like people are plotting against you, spying on you, or trying to harm you in some way?
+
+[00:14:59]
+Faux Farraday: No, nothing like that. I mean, I worry that my coworkers might talk about my performance, but I know that's just my anxiety and paranoia about my work quality, not some grand conspiracy or anyone actually spying on me. I don't believe I have any special powers or anything.
+
+[00:15:19]
+Dr. Fabled Fernsby: That is a very helpful distinction, Faux. It sounds like you have good insight into how your anxiety shapes your thoughts.
+
+[00:15:35]
+Dr. Fabled Fernsby: I'd like to transition now to talking a bit about your past psychiatric history. Have you ever sought mental health treatment before this, either in the form of therapy or medication?
+
+[00:15:52]
+Faux Farraday: Yes, I have. I actually did some outpatient therapy when I was in college. I think I was about twenty or twenty-one at the time. I was feeling really overwhelmed with schoolwork, and my anxiety was starting to flare up, so I went to the student counseling center.
+
+[00:16:11]
+Dr. Fabled Fernsby: Okay. How long did you participate in that college counseling, and what was that experience like for you?
+
+[00:16:24]
+Faux Farraday: It was helpful, actually. I think I went for about six or seven sessions. It was mostly talk therapy, focusing on time management and some basic cognitive behavioral strategies to help manage my academic stress. It wasn't super deep, but it gave me some tools to get through that semester.
+
+[00:16:45]
+Dr. Fabled Fernsby: That's great to hear. It's good that you found some relief back then. Have you seen any other therapists since college, before reaching out to me?
+
+[00:16:59]
+Faux Farraday: No, not really. I've had periods where I thought about going back to therapy, but I usually just tried to manage things on my own. I bought some self-help books and tried mindfulness apps, which worked on and off, but I didn't see a professional again until now.
+
+[00:17:18]
+Dr. Fabled Fernsby: Understood. And what about psychiatric medications? Have you ever been prescribed anything for anxiety, depression, or sleep in the past?
+
+[00:17:31]
+Faux Farraday: Yes, I did try an antidepressant once. It was back in 2021, during the pandemic. My anxiety was getting really bad with all the isolation, and my primary care doctor suggested I try medication. She prescribed me sertraline.
+
+[00:17:49]
+Dr. Fabled Fernsby: Ah, sertraline, which is also known as Zoloft. Do you remember what dose you were taking, and how long you stayed on it?
+
+[00:18:01]
+Faux Farraday: It was a pretty low dose, I think. It was fifty milligrams. I only stayed on it for about three or four weeks, though.
+
+[00:18:12]
+Dr. Fabled Fernsby: What led you to stop taking it after only three or four weeks?
+
+[00:18:21]
+Faux Farraday: I just couldn't tolerate the side effects. It gave me really bad stomach issues. I had constant nausea and acid reflux, and my stomach was just in knots all day. It actually made my anxiety worse because I was constantly feeling physically sick and worrying about it.
+
+[00:18:39]
+Dr. Fabled Fernsby: That sounds incredibly uncomfortable. Gastrointestinal upset is a relatively common side effect when starting SSRIs, but for some people, it can be severe enough that it's just not worth continuing. Did you discuss this with your doctor before stopping?
+
+[00:18:56]
+Faux Farraday: I did. I called her office and explained what was happening. She told me I could stop taking it, which I did. But we never actually ended up trying a different medication. I think I was just so put off by the whole experience that I decided to just try to push through without meds.
+
+[00:19:15]
+Dr. Fabled Fernsby: That is completely understandable. A bad experience with side effects can certainly make anyone hesitant to try another medication. It’s important for me to know that history so we can look at other options that might be gentler on your digestive system if we decide to go the medication route again.
+
+[00:19:34]
+Faux Farraday: Yeah, I'd definitely prefer to avoid anything that's going to mess with my stomach like that again if we can help it.
+
+[00:19:42]
+Dr. Fabled Fernsby: Absolutely. We will keep that in mind as we discuss options later today. Now, have you ever been hospitalized for psychiatric reasons?
+
+[00:19:54]
+Faux Farraday: No, never.
+
+[00:19:58]
+Dr. Fabled Fernsby: Have you ever had any emergency room visits or urgent care visits related to your mental health, such as for a panic attack that felt like a medical emergency?
+
+[00:20:11]
+Faux Farraday: No, I haven't. I've had some really intense panic attacks where my heart was racing and I felt like I couldn't breathe, but I always managed to talk myself down or just wait it out at home. I've never gone to the ER for them.
+
+[00:20:26]
+Dr. Fabled Fernsby: And have you ever had any history of suicide attempts, or times when you engaged in self-harming behaviors?
+
+[00:20:36]
+Faux Farraday: No, I have never tried to hurt myself or end my life. Even when things have been really dark and I've felt hopeless, I've never had those kinds of active urges or plans.
+
+[00:20:49]
+Dr. Fabled Fernsby: Thank you for sharing that, Faux. I appreciate your openness. I want to shift gears slightly and ask about any history of trauma. Have you ever experienced or witnessed an event that was deeply traumatic, life-threatening, or where you felt your safety was severely compromised?
+
+[00:21:10]
+Faux Farraday: Well, there was one major thing. When I was nineteen, I was in a pretty serious car accident. I was driving home late at night, and another driver ran a red light and T-boned my car on the driver's side.
+
+[00:21:28]
+Dr. Fabled Fernsby: Oh, that sounds terrifying. Were you severely injured in the accident?
+
+[00:21:37]
+Faux Farraday: Fortunately, I didn't have any life-threatening injuries, but I did have a concussion, some broken ribs, and a lot of severe bruising. I had to spend a couple of days in the hospital for observation and pain management. The car was completely totaled. It was a really scary experience.
+
+[00:21:56]
+Dr. Fabled Fernsby: That is a very significant trauma to experience, especially at nineteen. How did that accident affect you in the months and years that followed?
+
+[00:22:08]
+Faux Farraday: It took me a really long time to get comfortable driving again. For the first year or so, I had terrible anxiety whenever I had to get into a car. I would get flashbacks to the sound of the impact and the glass shattering, especially if I heard loud noises or screeching tires.
+
+[00:22:28]
+Dr. Fabled Fernsby: Do you still experience those flashbacks or intrusive memories today, or has that subsided over time?
+
+[00:22:38]
+Faux Farraday: The intense flashbacks have mostly gone away, thankfully. It's been fifteen years now. But I do still have some lingering issues. I still get very nervous driving in heavy rain or snow, and I absolutely hate driving on major highways if I can avoid it.
+
+[00:22:58]
+Dr. Fabled Fernsby: What does that avoidance look like in your day-to-day life now? Do you actively plan your routes to avoid highways or certain intersections?
+
+[00:23:09]
+Faux Farraday: Yes, I do. If I have to go somewhere new, I will look up the route beforehand to see if I can take side roads or local streets instead of the interstate, even if it adds twenty or thirty minutes to the trip. If I absolutely have to take the highway, my hands get sweaty on the steering wheel, and I feel really tense the entire time.
+
+[00:23:31]
+Dr. Fabled Fernsby: That is a very clear example of persistent avoidance. It sounds like that accident has left a lasting footprint on your nervous system, even though it happened quite a while ago.
+
+[00:23:44]
+Faux Farraday: Yeah, it definitely has. I've just learned to live with it and adapt my driving habits, but the anxiety is definitely still there under the surface when I'm on the road.
+
+[00:23:56]
+Dr. Fabled Fernsby: Thank you for sharing that with me. It’s helpful to understand how that past experience might still be contributing to your overall anxiety levels today. Next, I’d like to ask a few questions about substance use. This is a routine part of our evaluation because substances can sometimes interact with medications or mimic or worsen psychiatric symptoms. How often do you drink alcohol?
+
+[00:24:22]
+Faux Farraday: I'm a pretty light drinker. I usually only drink on weekends, maybe two or three drinks total over the course of a Friday or Saturday night. I might have a couple of beers while watching a game or a glass of wine with dinner.
+
+[00:24:39]
+Dr. Fabled Fernsby: Okay, so about two to three drinks on weekends. Do you ever find yourself drinking during the week to cope with stress or to help you sleep when you're feeling anxious?
+
+[00:24:52]
+Faux Farraday: No, I try to make it a rule not to drink during the workweek. I know that if I drink on a weeknight, I'll sleep even worse, and I'll feel sluggish the next day at work, which only makes my stress worse. So I keep it strictly to social drinking on weekends.
+
+[00:25:11]
+Dr. Fabled Fernsby: That shows a lot of self-awareness. Alcohol can indeed disrupt sleep architecture, making anxiety worse the next day. Have you ever felt that your drinking was out of control, or has anyone close to you ever expressed concern about how much you drink?
+
+[00:25:28]
+Faux Farraday: No, never. I've never had any issues with blackouts, missing work, or anything like that. It's strictly a social thing for me.
+
+[00:25:38]
+Dr. Fabled Fernsby: What about recreational drug use? Do you use cannabis, and if so, how often?
+
+[00:25:47]
+Faux Farraday: I do use cannabis occasionally. Maybe once or twice a month, usually in social settings with friends, or sometimes on a weekend night if I'm having a really hard time winding down. I usually just have a low-dose edible.
+
+[00:26:03]
+Dr. Fabled Fernsby: When you do use cannabis, how does it affect your anxiety? Does it help you relax, or does it ever make you feel more anxious or paranoid?
+
+[00:26:14]
+Faux Farraday: Most of the time, it helps me relax and quiet my mind a bit. But there have been a couple of times, if I took a little too much, where it actually made my heart race and made me feel a bit paranoid. Because of that, I'm pretty cautious with it and stick to very low doses.
+
+[00:26:33]
+Dr. Fabled Fernsby: That makes sense. Cannabis can be a bit of a double-edged sword; in small amounts, it can feel calming, but in higher doses, it can trigger or exacerbate anxiety and panic. Do you use any other recreational drugs, or have you ever misused prescription medications?
+
+[00:26:53]
+Faux Farraday: No, nothing else. I've never tried any other drugs, and I've never used prescription meds other than how they were prescribed to me.
+
+[00:27:03]
+Dr. Fabled Fernsby: Understood. And what about nicotine use? Do you smoke cigarettes, vape, or use any other nicotine products?
+
+[00:27:12]
+Faux Farraday: No, I've never smoked or vaped. I've never used any nicotine products at all.
+
+[00:27:19]
+Dr. Fabled Fernsby: Great. And how about caffeine consumption? How much coffee, tea, or soda do you drink in an average day?
+
+[00:27:28]
+Faux Farraday: I usually have one cup of coffee in the morning to help me wake up. Sometimes I'll have a cup of black or green tea in the afternoon if I'm feeling a slump, but I try to avoid caffeine after 2:00 PM because of my sleep issues.
+
+[00:27:44]
+Dr. Fabled Fernsby: Limiting caffeine after 2:00 PM is an excellent sleep hygiene practice, especially when you are already struggling with insomnia. Now, let's talk about your family history. Mental health conditions can often run in families, so it's helpful to know if any of your biological relatives have experienced similar struggles. Do you know if your mother or father has ever been diagnosed with depression, anxiety, or any other mental health conditions?
+
+[00:28:13]
+Faux Farraday: Yes, my mother has struggled with depression for as long as I can remember. She has been on antidepressants on and off since her late thirties, I think. She's currently taking something, though I'm not entirely sure what the name of the drug is.
+
+[00:28:30]
+Dr. Fabled Fernsby: Okay, so your mother has a history of depression and has found some benefit from antidepressant treatment. How has her depression impacted her life, from what you've observed?
+
+[00:28:42]
+Faux Farraday: When she was younger, she would have these periods where she was just very withdrawn, tired, and stayed in bed a lot. But once she got on medication and started doing some therapy, she stabilized a lot. She still has her down days, but she manages it pretty well now.
+
+[00:29:00]
+Dr. Fabled Fernsby: That's helpful to know. What about your father? Has he ever had any mental health struggles, or has he ever sought treatment?
+
+[00:29:10]
+Faux Farraday: No, my dad is pretty stoic. He's never been diagnosed with anything, and he doesn't really talk about mental health. He's always seemed pretty stable, though he can be a bit of a workaholic.
+
+[00:29:23]
+Dr. Fabled Fernsby: Do you have any siblings, and if so, do they have any history of anxiety, depression, or other issues?
+
+[00:29:32]
+Faux Farraday: I have an older sister. She has some anxiety, mostly related to her kids and her job, but she's never taken medication or been hospitalized for it. I think she goes to therapy occasionally when things get stressful, but nothing too severe.
+
+[00:29:48]
+Dr. Fabled Fernsby: What about extended family, such as grandparents, aunts, uncles, or cousins? Any history of mental health struggles there, or perhaps any history of substance abuse?
+
+[00:30:01]
+Faux Farraday: Yes, on my father's side, I have an uncle—his brother—who has struggled with severe alcohol use disorder. He's been in and out of rehab a couple of times over the years. It's caused a lot of strain in their family, and he's had a lot of health problems because of it.
+
+[00:30:21]
+Dr. Fabled Fernsby: I see. That sounds like it has been a difficult situation for your family to navigate. Is there any other family history of suicide, bipolar disorder, or schizophrenia that you are aware of?
+
+[00:30:35]
+Faux Farraday: No, not that I know of. Just my mother's depression and my uncle's alcoholism. That's really all that's ever been talked about.
+
+[00:30:50]
+Dr. Fabled Fernsby: Thank you for sharing that, Faux. It helps paint a clearer picture of what you might be genetically predisposed to. Let's shift our focus to your current social situation. Can you tell me a little bit about what you do for work and what your day-to-day life looks like?
+
+[00:31:11]
+Faux Farraday: Sure. I work as a logistics analyst for a regional shipping and supply chain company. Basically, I coordinate freight schedules, optimize routes, and try to troubleshoot issues when shipments are delayed. It's a lot of data, spreadsheets, and endless emails.
+
+[00:31:34]
+Dr. Fabled Fernsby: A logistics analyst. That sounds like a role that requires a high level of organization, attention to detail, and probably carries a fair amount of daily pressure. How long have you been in this role, and how are you managing the stress of it lately?
+
+[00:31:52]
+Faux Farraday: I've been with this company for about four years now. At first, I really liked the puzzle-solving aspect of it. But over the last year, with all the global supply chain disruptions, it has become incredibly chaotic. I feel like I'm constantly putting out fires. Lately, with my concentration being so poor and my energy levels so low, it has been a massive struggle just to keep up. I feel like I'm drowning in tasks, and I'm constantly terrified I'm going to make a major scheduling error that costs the company thousands of dollars.
+
+[00:32:25]
+Dr. Fabled Fernsby: That sounds incredibly exhausting, especially when you are already dealing with a baseline of low energy and high anxiety. Outside of work, who do you live with, and what does your support system look like at home?
+
+[00:32:41]
+Faux Farraday: I live with my partner, Sham. We've been together for about five years now, and we rent an apartment together. Sham is incredibly supportive and tries to help out as much as possible, but I feel like a burden lately. I've been so irritable and withdrawn that I worry I'm dragging them down with me.
+
+[00:33:02]
+Dr. Fabled Fernsby: It's common to feel like a burden when you're struggling with depression, but it's wonderful that Sham is supportive. Do you have a circle of friends or other family members nearby that you can lean on?
+
+[00:33:17]
+Faux Farraday: I do have a good group of close friends from college who live in the area. We used to get together almost every weekend for board games, hiking, or just dinner. They are really great people, very supportive. But honestly, over the last three or four months, I've been declining their invitations. I just don't have the social battery for it. I feel like a wet blanket, so I just stay home.
+
+[00:33:43]
+Dr. Fabled Fernsby: So you've been isolating yourself a bit from your social circle, which is another very classic symptom of depression. It takes a lot of energy to socialize when you're feeling this way. Aside from work and relationships, are there other stressors in your life right now? For instance, how are things financially?
+
+[00:34:03]
+Faux Farraday: To be honest, finances have been a huge source of stress lately. Our rent went up by fifteen percent when we renewed our lease a few months ago. On top of that, I have student loans that kicked back in, and with inflation, everything just feels so expensive. Sham works in retail management, and while we both make decent salaries, we are living paycheck to paycheck right now. We haven't been able to save anything, and any unexpected expense, like a car repair, just throws us into a panic. It keeps me up at night, just running the numbers over and over in my head.
+
+[00:34:39]
+Dr. Fabled Fernsby: Financial anxiety is incredibly heavy and can absolutely amplify sleep issues and daily worry. Thank you for sharing that with me. I'd like to transition now to your medical history. Do you have any chronic medical conditions or physical health issues that we should be aware of?
+
+[00:35:00]
+Faux Farraday: Yes, I have hypothyroidism. I was diagnosed with that about six years ago.
+
+[00:35:09]
+Dr. Fabled Fernsby: I see. Hypothyroidism can certainly play a role in energy levels and mood if it's not fully managed. What medication do you take for that, and at what dosage?
+
+[00:35:21]
+Faux Farraday: I take levothyroxine, 75 micrograms daily. I take it first thing in the morning on an empty stomach, just like my doctor prescribed.
+
+[00:35:31]
+Dr. Fabled Fernsby: Excellent, that's exactly how it should be taken. When was the last time you had your thyroid levels checked by a doctor?
+
+[00:35:41]
+Faux Farraday: I had them checked about three months ago at my annual physical. My primary care doctor said my TSH levels were right in the normal range, so she kept my dosage at the 75 micrograms.
+
+[00:35:54]
+Dr. Fabled Fernsby: That's great to hear. It's always important to rule out thyroid fluctuations when assessing depression and fatigue, so I'm glad to know that's stable. Do you have any other medical conditions, or perhaps any seasonal allergies?
+
+[00:36:11]
+Faux Farraday: Nothing major, just seasonal allergies. I get them pretty bad in the spring and fall. I usually just take an over-the-counter antihistamine like Claritin when they flare up.
+
+[00:36:23]
+Dr. Fabled Fernsby: Okay, standard seasonal allergies. Are you taking any other prescription medications, over-the-counter drugs, or herbal supplements regularly?
+
+[00:36:34]
+Faux Farraday: No, just the levothyroxine daily, and then the occasional Claritin. I don't take any other regular medications.
+
+[00:36:44]
+Dr. Fabled Fernsby: And do you have any known drug allergies?
+
+[00:36:50]
+Faux Farraday: Yes, I am allergic to penicillin. I got a really bad, itchy red rash all over my body when I was a kid after taking it for strep throat. I've avoided it ever since.
+
+[00:37:04]
+Dr. Fabled Fernsby: That is very important to note. A penicillin rash is a classic allergic reaction, and we will make sure that is prominently flagged in your chart. Who is your primary care provider, the doctor who manages your thyroid?
+
+[00:37:20]
+Faux Farraday: Her name is Dr. Spurious Spratt. She's with Faketown Family Medicine.
+
+[00:37:27]
+Dr. Fabled Fernsby: Dr. Spratt, perfect. With your permission, I would like to coordinate care with her once we establish a treatment plan. Have you ever worked with any other mental health providers in the past, such as a psychiatrist or a therapist?
+
+[00:37:44]
+Faux Farraday: I saw a therapist for a brief period about two years ago. Her name was Fictive Fenn. I went to see her for about three months when I was going through a particularly stressful transition at my job. It was helpful at the time to talk through coping strategies, but I stopped going once things settled down. I've never seen a psychiatrist or been on any psychiatric medications before.
+
+[00:38:11]
+Dr. Fabled Fernsby: Okay, so you had a positive, brief experience with therapy with Fictive Fenn. It's good to know that counseling has been helpful for you in the past. Now, I'd like to review the screening questionnaires you filled out in the waiting room. You completed the PHQ-9, which screens for depression, and the GAD-7, which screens for anxiety. Your score on the PHQ-9 was a 16, which falls into the moderate-to-severe depression range. Your score on the GAD-7 was a 13, which indicates moderate anxiety. Looking at these scores, they certainly reflect the high level of distress you've been describing.
+
+[00:38:52]
+Faux Farraday: Yeah, honestly, filling those out was a bit of an eye-opener. It made me realize just how many symptoms I've been dealing with on a daily basis. Sometimes you just push through and don't realize how bad it's gotten until you see it checked off on paper.
+
+[00:39:10]
+Dr. Fabled Fernsby: Absolutely, putting a number to it can be validating, even if it is a bit sobering. On the PHQ-9, one of the questions asks about thoughts that you would be better off dead, or of hurting yourself in some way. You marked "several days" for that question. Can you tell me a bit more about what those thoughts have been like for you?
+
+[00:39:34]
+Faux Farraday: Well, to be precise, about two months ago, when the work stress and the financial anxiety were both hitting a peak at the same time, I had a period where I was just so exhausted. I remember lying in bed on a Sunday night, absolute dreading Monday morning, and thinking, "I wish I just didn't have to wake up tomorrow." Or thinking it would be so much easier if I could just disappear or sleep for a month. It wasn't that I wanted to actively end my life, it was more of a passive wish to escape the pressure.
+
+[00:40:10]
+Dr. Fabled Fernsby: I appreciate your honesty and clarity about that, Faux. It takes courage to speak about those feelings. When you were having those thoughts of wishing you wouldn't wake up, did you ever formulate a specific plan of how you would end your life?
+
+[00:40:27]
+Faux Farraday: No, never. I've never thought about how I would do it, and I've never gathered any materials or anything like that. It has never gone beyond that passive feeling of wanting the pain and stress to stop.
+
+[00:40:41]
+Dr. Fabled Fernsby: And how are you feeling right now, today? Have you had any of those passive thoughts of not wanting to wake up or wishing to disappear in the last few weeks?
+
+[00:40:53]
+Faux Farraday: No, not recently. Over the last month, even though I've still been very depressed and anxious, I haven't had those specific thoughts. I think making this appointment actually gave me a little bit of hope that things could change, so those thoughts have cleared up for now.
+
+[00:41:10]
+Dr. Fabled Fernsby: That is incredibly reassuring to hear, and I'm so glad that taking this step has provided a sense of hope. Do you have any access to firearms in your home, or do you own any weapons?
+
+[00:41:24]
+Faux Farraday: No, absolutely not. I don't own any guns, and Sham doesn't either. There are no firearms in our apartment.
+
+[00:41:34]
+Dr. Fabled Fernsby: Thank you for confirming that. Restricting access to lethal means is a standard safety question we ask everyone. Have you ever attempted suicide in the past, or have you ever engaged in any form of self-harm, like cutting or burning yourself?
+
+[00:41:51]
+Faux Farraday: No, I have never tried to commit suicide, and I've never self-harmed.
+
+[00:42:01]
+Dr. Fabled Fernsby: What do you feel are your main protective factors—the things in your life that keep you grounded and motivate you to keep going, even on the hardest days?
+
+[00:42:13]
+Faux Farraday: Definitely Sham. I love them so much, and I could never do anything that would hurt them or leave them with that kind of pain. My sister, too, and my parents. And we have a dog, a golden retriever named Rusty, who depends on me. Honestly, just the thought of what it would do to my family keeps me firmly here. I also still have hope that I can get back to my old self. I don't want to give up on my life; I just want my life to feel livable again.
+
+[00:42:45]
+Dr. Fabled Fernsby: Those are powerful, beautiful protective factors, Faux. Loving your partner, your family, Rusty, and having that core desire to feel better and make your life livable again are incredibly strong foundations to build on. On a similar note, have you ever had any thoughts of wanting to harm anyone else, or have you ever had urges to be violent?
+
+[00:43:09]
+Faux Farraday: No, never. I've never had any thoughts of hurting anyone else. I'm a pretty gentle person, even when I'm angry or frustrated.
+
+[00:43:19]
+Dr. Fabled Fernsby: Thank you. Based on what you've shared, your risk for suicide or violence is currently low. You have passive thoughts that occurred in the past but are not present now, no plan, no intent, no access to highly lethal means, and very strong protective factors. I want to pause for a moment and share some observations. As we've been talking, I've been observing your mental status. You are dressed neatly, and your grooming is excellent, which shows you are still maintaining self-care despite your low energy. I do notice that your posture is somewhat slumped, and you've been fidgeting with your watch strap, which physically reflects that moderate anxiety and fatigue we discussed. Your eye contact is good, and your speech is entirely clear, logical, and easy to follow. Your emotional expression, or affect, seems a bit restricted and downcast, which perfectly aligns with your PHQ-9 score of 16, but you are fully cooperative and highly self-aware. Does that observation feel accurate to how you're feeling inside right now?
+
+[00:44:23]
+Faux Farraday: Yes, that sounds exactly right. I do feel physically tense and tired, and I know I probably look a bit exhausted. But I'm trying my best to stay engaged and explain things clearly.
+
+[00:44:38]
+Dr. Fabled Fernsby: You are doing an exceptional job of explaining things, Faux. Your self-awareness is a major asset as we move forward. Now that we have a solid understanding of your social and medical history, your safety, and your current symptoms, let's discuss some treatment options.
+
+[00:44:59]
+Faux Farraday: Okay, I'm ready. I really want to hear what you think would be the best path forward for me.
+
+[00:45:00]
+Dr. Fabled Fernsby: To begin, I want to dedicate some time right now to dive deeper into two of the most disruptive symptoms you’re experiencing: your sleep issues and that persistent, circular worry. Since we have some time today, I’d like to offer some supportive therapy and psychoeducation around how these two symptoms feed into one another, and talk about some concrete strategies you can start using tonight. How does that sound to you?
+
+[00:45:25]
+Faux Farraday: Honestly, that sounds incredibly helpful. The sleep is probably the hardest part right now because when I don't sleep, my brain just feels like it's on fire the next day, and I can't handle the anxiety at all.
+
+[00:45:39]
+Dr. Fabled Fernsby: That makes complete sense. There is a bi-directional relationship between sleep and anxiety. When we are anxious, our nervous system is in a state of hyperarousal—essentially a mild "fight or flight" response. This floods our system with cortisol and adrenaline, which are designed to keep us awake and alert to danger. So, when you lie down to sleep, your body is misinterpreting your anxiety as a sign of an active threat, making physical relaxation impossible.
+
+[00:46:08]
+Faux Farraday: That explains so much. I literally feel like my heart starts racing the moment my head hits the pillow, even if I was feeling relatively tired on the couch just five minutes before. It's like my bed has become a trigger.
+
+[00:46:21]
+Dr. Fabled Fernsby: You’ve hit on a crucial concept in sleep medicine: stimulus control. When you spend hours lying in bed awake, tossing, turning, and worrying, your brain starts to create a learned association. Instead of associating the bed with peace, comfort, and sleep, your brain associates the bed with frustration, alertness, and anxiety. This is why you feel tired on the couch but wide awake the second you get into bed.
+
+[00:46:48]
+Faux Farraday: Wow, yes. That is exactly what happens. It’s comforting to know there’s a biological reason for it, because I was starting to feel like I was just losing my mind. How do I break that association?
+
+[00:47:02]
+Dr. Fabled Fernsby: The primary rule of stimulus control is to rebuild that positive association. To do this, we use a simple but challenging rule: the 20-minute rule. If you are in bed and cannot fall asleep—or fall back asleep—within about 15 to 20 minutes, you must get out of bed. You don't need to look at the clock; just estimate. If you're starting to feel frustrated or restless, that's your cue to get up.
+
+[00:47:29]
+Faux Farraday: Get out of bed? Even if it's three in the morning and I'm freezing and exhausted? What am I supposed to do instead?
+
+[00:47:38]
+Dr. Fabled Fernsby: I know it sounds counterintuitive when you are desperate for sleep, but yes, even at three in the morning. You want to go to another room, keep the lights very dim, and do something quiet and low-stimulation. You could read a boring book, do a puzzle, or listen to soft, calming music. What you must avoid is looking at screens—no phone, no tablet, no TV—because the blue light mimics sunlight and further suppresses melatonin, the sleep hormone.
+
+[00:48:07]
+Faux Farraday: Okay, so I go to the living room, read a book in dim light. At what point do I go back to bed?
+
+[00:48:15]
+Dr. Fabled Fernsby: You only return to bed when you feel physically sleepy—when your eyelids are heavy and you feel like you are actually about to drift off. If you get back into bed and find yourself awake and worrying again for another 15 or 20 minutes, you repeat the process. You get back up. The goal here is to teach your brain a strict rule: the bed is only for sleep and intimacy. It is never a place for worrying, planning, or fighting for sleep.
+
+[00:48:43]
+Faux Farraday: It sounds like it might make me even more tired the first few nights, but I can see how it would break that cycle of lying there dreading the clock.
+
+[00:48:54]
+Dr. Fabled Fernsby: You are absolutely right. It can be tough the first few days because it temporarily reduces your sleep time, but it builds up what we call "sleep debt." This sleep debt actually helps you fall asleep faster and stay asleep longer over the subsequent nights, gradually consolidating your sleep. It's a key component of Cognitive Behavioral Therapy for Insomnia, which is the gold standard treatment.
+
+[00:49:19]
+Faux Farraday: I'm definitely willing to try that. What about the worry itself? It feels like once a thought enters my head, I can't stop pulling on the thread until I've imagined the absolute worst-case scenario.
+
+[00:49:32]
+Dr. Fabled Fernsby: That process is called cognitive distortion, specifically "catastrophizing." When you have generalized anxiety, your brain treats thoughts as if they are facts. It behaves like a smoke detector that goes off every time you toast bread, treating the toast like a massive house fire. One technique we can use to manage this is called "Worry Time." Have you ever heard of that?
+
+[00:49:57]
+Faux Farraday: No, I haven't. It sounds like a designated time to just be miserable?
+
+[00:50:04]
+Dr. Fabled Fernsby: In a way, yes, but with strict boundaries! Right now, your worry is running your entire day. It's like a background program on your computer that's constantly draining the battery. With "Worry Time," you choose a specific, consistent 15-to-20-minute window every day—say, 5:30 PM to 5:50 PM. This is your official time to worry as much as you want.
+
+[00:50:29]
+Faux Farraday: And what happens during the rest of the day when a worry pops up?
+
+[00:50:35]
+Dr. Fabled Fernsby: Throughout the day, when a worry arises, you acknowledge it. You can write it down briefly in a notepad or on your phone and say to yourself, "I see this worry, but it's not Worry Time yet. I will think about this at 5:30 PM." Then, you gently redirect your attention back to whatever you were doing.
+
+[00:50:56]
+Faux Farraday: Does that actually work? It feels like the worry would just force its way back in.
+
+[00:51:03]
+Dr. Fabled Fernsby: It takes practice, much like training a muscle. At first, the worries will keep knocking on the door. But by writing them down, you are assuring your brain that you aren't ignoring them—you're just postponing them. When 5:30 PM rolls around, you sit down and look at your list. Interestingly, many people find that by the time they reach their designated Worry Time, many of the items on their list no longer seem as urgent or terrifying as they did earlier in the day.
+
+[00:51:33]
+Faux Farraday: That makes sense. A lot of times, something feels like a life-or-death crisis at 10:00 AM, but by the evening, I've realized there's a simple solution or it's out of my control anyway.
+
+[00:51:45]
+Dr. Fabled Fernsby: Exactly. And for the worries that still feel significant, you use that 20-minute window to actively problem-solve. You ask yourself: "Is this problem within my control right now?" If it is, you write down one or two small, actionable steps you can take. If it isn't within your control, you practice accepting that uncertainty and letting it go. Once the 20 minutes are up, you close the notebook, stand up, change your physical environment, and transition back to your evening.
+
+[00:52:16]
+Faux Farraday: I really like the structure of that. It feels like it gives me some control back, because right now, the worries just boss me around all day long.
+
+[00:52:26]
+Dr. Fabled Fernsby: You are reclaiming your mental real estate, Faux. Another concept I want to touch on is how we talk to ourselves during these anxious moments. When you notice yourself thinking, "I'm never going to get this work done, I'm going to fail, and I'll get fired," that is the anxiety talking. I want us to work on gently challenging those thoughts. Instead of trying to force yourself to think super positively—which often feels fake and doesn't work—we aim for realistic, balanced thoughts.
+
+[00:52:58]
+Faux Farraday: What would a balanced thought look like for that scenario?
+
+[00:53:03]
+Dr. Fabled Fernsby: Instead of "I'm going to fail and get fired," a balanced alternative might be: "I have a lot of work right now, and it feels overwhelming. However, I have managed heavy workloads before, and even if I don't finish everything perfectly today, I can communicate with my manager, and it's highly unlikely I will be fired immediately." How does that feel compared to the catastrophizing thought?
+
+[00:53:29]
+Faux Farraday: It feels much lighter. It feels like it lowers the stakes. When the stakes are so high, I freeze up and get nothing done, which just makes the anxiety worse.
+
+[00:53:41]
+Dr. Fabled Fernsby: You've identified the classic anxiety-avoidance cycle. We freeze or avoid because the pressure feels immense, which then creates a backlog of work, which validates our original fear that we can't handle it. By lowering the stakes with balanced thoughts, we make it easier to take that first small step. Action is often the best antidote to anxiety.
+
+[00:54:05]
+Faux Farraday: It really is. When I actually manage to start a task, I usually feel a wave of relief. It's just getting over that initial wall of dread that feels impossible right now.
+
+[00:54:16]
+Dr. Fabled Fernsby: And that's where we need to show ourselves compassion. Right now, your brain is working with limited resources because of the depression and lack of sleep. It's like trying to run a marathon on an empty tank. I want you to practice setting what I call "micro-goals." If looking at your whole to-do list makes you want to crawl back into bed, pick just one single, tiny task. Tell yourself, "I am going to work on this one spreadsheet for ten minutes, and then I can stop if I need to."
+
+[00:54:47]
+Faux Farraday: Ten minutes feels manageable. Even on my worst days, I think I could commit to ten minutes.
+
+[00:54:54]
+Dr. Fabled Fernsby: Often, once you get through those ten minutes, the friction of starting is broken, and you might find the momentum to keep going. But even if you do stop after ten minutes, you still achieved your goal. That’s a win. We need to start registering those wins to chip away at the feeling of hopelessness that depression brings.
+
+[00:55:15]
+Faux Farraday: I've been so hard on myself lately. I keep comparing what I can do now to what I could do six months ago, and I just feel like a failure.
+
+[00:55:25]
+Dr. Fabled Fernsby: That self-criticism is a core symptom of depression, but it behaves like an added weight you're carrying. If you had a broken leg, you wouldn't expect yourself to run a sprint, and you wouldn't call yourself a failure for needing crutches. Right now, your brain is healing. Giving yourself permission to operate at a lower capacity temporarily is not giving up—it is a necessary part of recovery.
+
+[00:55:51]
+Faux Farraday: That is a really helpful way to look at it. I need to treat myself with the same kindness I would offer to a friend who was struggling like this.
+
+[00:56:02]
+Dr. Fabled Fernsby: Absolutely. If a close friend came to you and said they were exhausted, overwhelmed, and struggling to sleep, would you tell them they were a failure?
+
+[00:56:11]
+Faux Farraday: No, of course not. I'd tell them to rest, that they are doing the best they can, and that things will get better.
+
+[00:56:19]
+Dr. Fabled Fernsby: Exactly. So, when that critical inner voice starts up, I want you to try to pause, take a breath, and ask yourself: "What would I say to a friend in this exact situation?" and then try to offer that same grace to yourself. It takes practice, but it can significantly reduce the emotional burden you are carrying.
+
+[00:56:41]
+Faux Farraday: I will try to do that. It feels weird at first, but I can see how beating myself up is only making me more depressed.
+
+[00:56:50]
+Dr. Fabled Fernsby: It is a habit of mind, and like any habit, it can be unlearned. We've covered a lot of ground today regarding sleep hygiene, stimulus control, worry containment, and cognitive reframing. How are you feeling about these strategies as we prepare to discuss our formal treatment plan?
+
+[00:57:09]
+Faux Farraday: I feel surprisingly hopeful. Having some concrete things to try, like the 20-minute rule and Worry Time, makes me feel like I'm not just helpless. I can actually take active steps to start feeling better.
+
+[00:57:24]
+Dr. Fabled Fernsby: I am so glad to hear that, Faux. You are far from helpless, and taking these active steps is a huge part of your recovery. Let's transition now to discussing our formal clinical assessment and outlining a comprehensive treatment plan to support you on all fronts.
+
+[00:57:42]
+Faux Farraday: Okay, let's do it. What are the official diagnoses you are seeing?
+
+[00:57:48]
+Dr. Fabled Fernsby: Based on our thorough evaluation today, the symptoms you've described align with two primary diagnoses. First, Major Depressive Disorder, single episode, moderate severity, which is coded as F32.1. This captures your persistent low mood, lack of energy, feelings of worthlessness, and sleep disturbance over the past several months.
+
+[00:58:12]
+Faux Farraday: Okay, that makes sense. And what about the constant worry?
+
+[00:58:17]
+Dr. Fabled Fernsby: The second diagnosis is Generalized Anxiety Disorder, which is coded as F41.1. This reflects the excessive, difficult-to-control worry about multiple areas of your life, physical tension, irritability, and restlessness that have been present for at least six months. These two conditions very frequently co-occur, and they tend to feed into one another, as we discussed.
+
+[00:58:43]
+Faux Farraday: It's a relief to have names for what's going on. It feels validating to know this is a recognized clinical picture and not just me failing at life.
+
+[00:58:53]
+Dr. Fabled Fernsby: It is absolutely a recognized medical condition, Faux, and it is highly treatable. Our treatment plan is going to target both the depression and the anxiety simultaneously. First, we discussed starting a medication. I recommend escitalopram, which is a Selective Serotonin Reuptake Inhibitor, or SSRI. We will start at a low dose of 10 milligrams daily.
+
+[00:59:17]
+Faux Farraday: Okay. What should I expect with that? Are there side effects I need to watch out for?
+
+[00:59:23]
+Dr. Fabled Fernsby: In the first week or two, you might experience some mild, temporary side effects like light nausea, a slight headache, or a brief increase in anxiety as your body adjusts. These usually resolve within 7 to 10 days. More long-term, some people experience sexual side effects, such as a lower libido or difficulty reaching orgasm. It typically takes about 4 to 6 weeks to feel the full therapeutic benefit of the medication.
+
+[00:59:52]
+Faux Farraday: Okay, I can handle some mild side effects if it means getting relief in the long run. I will keep an eye on how I feel and let you know.
+
+[01:00:03]
+Dr. Fabled Fernsby: Excellent. In addition to the medication, I am going to order a lab test to check your Thyroid-Stimulating Hormone, or TSH. We want to rule out any underlying thyroid issues, like hypothyroidism, which can mimic or worsen symptoms of depression and fatigue.
+
+[01:00:20]
+Faux Farraday: That makes sense. I can get that blood work done this week.
+
+[01:00:24]
+Dr. Fabled Fernsby: Perfect. Along with the medication and labs, the plan includes the sleep hygiene and stimulus control techniques we discussed today. I also strongly recommend a referral to a therapist who specializes in Cognitive Behavioral Therapy to help you work on these worry management and cognitive reframing techniques in greater depth.
+
+[01:00:46]
+Faux Farraday: I think that would be really beneficial. Having someone to talk to weekly would help keep me on track.
+
+[01:00:53]
+Dr. Fabled Fernsby: Absolutely. For safety, although your current risk is low, we want to establish a solid safety plan. If you ever find yourself experiencing active suicidal thoughts or feeling like you cannot keep yourself safe, please utilize the 988 Suicide & Crisis Lifeline, which is free, confidential, and available 24/7 by call or text. You can also go to the nearest emergency room or contact me immediately.
+
+[01:01:21]
+Faux Farraday: I understand. I will keep that number saved, and I promise to reach out if things ever get that dark.
+
+[01:01:29]
+Dr. Fabled Fernsby: Thank you, Faux. We will schedule a follow-up appointment in four weeks to see how you are tolerating the escitalopram, review your TSH lab results, and check in on your progress with sleep and worry. How does this plan feel to you?
+
+[01:01:46]
+Faux Farraday: It feels incredibly comprehensive and manageable. I feel like I finally have a roadmap to get out of this dark place. Thank you so much, Dr. Fernsby.
+
+[01:01:57]
+Dr. Fabled Fernsby: You are so very welcome, Faux. I am confident we can get you back to feeling like yourself. I am going to quickly dictate my notes for today's session to finalize everything, and then we will get you scheduled. Let's see: client is a 34-year-old presenting with symptoms consistent with Major Depressive Disorder, single episode, moderate, F32.1, and Generalized Anxiety Disorder, F41.1. Plan includes starting escitalopram 10 mg daily, checking TSH, implementing sleep hygiene and stimulus control, referral to therapy, safety plan with 988 reviewed, and follow-up in four weeks. Psychotherapy time 16 minutes, 90833 with 99205.
+
+[01:02:40]
+Faux Farraday: Perfect. I'll head out to the front desk and get that follow-up scheduled. Thanks again.
+
+[01:02:46]
+Dr. Fabled Fernsby: Take care, Faux. I will see you in four weeks. Have a peaceful evening and a good night's rest.
+
+[Session ends 01:02:52]
+
+---
+Total Duration: 1:02:52
+Speakers: 2
+Dr. Fabled Fernsby (Therapist)
+Faux Farraday (Client, 34)

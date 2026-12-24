@@ -26,12 +26,12 @@ SERVICE_WINDOW_HAS_NO_PLACE = (
     "Hours set for one service have no place; the place comes from the clinician's own hours."
 )
 UNKNOWN_OFFICE = "That office does not exist."
-ARCHIVED_OFFICE = "That office is archived. Restore it first, or choose another place."
+ARCHIVED_OFFICE = "That office is closed. Choose another place."
 NO_ACTIVE_OFFICE = "Every office is archived. Restore one, or make these video hours."
 WEEK_OUT_OF_STEP = (
     "This two-week pattern starts on a different week from your other alternating hours."
 )
-TWO_PLACES_AT_ONCE = "These hours overlap hours you already have in a different place."
+TWO_PLACES_AT_ONCE = "Two places overlap on the same day. Change one, then save again."
 
 
 def check_block_write(
@@ -88,12 +88,18 @@ def check_block_write(
     return params
 
 
+def legacy_office_id(offices: PracticeLocationRepository) -> str | None:
+    """The office a stored block that names none reads as: the first active one."""
+    active = offices.list()
+    return active[0].id if active else None
+
+
 def _first_office_id(offices: PracticeLocationRepository) -> str:
     offices.ensure_first_office()
-    active = offices.list()
-    if not active:
+    office_id = legacy_office_id(offices)
+    if office_id is None:
         raise UnprocessableEntityError(NO_ACTIVE_OFFICE)
-    return active[0].id
+    return office_id
 
 
 def _refuse_week_out_of_step(params: dict[str, Any], others: list[dict[str, Any]]) -> None:
@@ -124,7 +130,7 @@ def _refuse_two_places_at_once(
     span = _span(params)
     if span is None:
         return
-    implicit: list[str] = []  # office 1, looked up only if a stored block leaves it unnamed
+    implicit: list[str | None] = []  # looked up only if a stored block leaves its office unnamed
 
     def place(block: dict[str, Any]) -> tuple[str, str | None]:
         if block.get("place", "office") == "video":
@@ -132,8 +138,7 @@ def _refuse_two_places_at_once(
         if "location_id" in block:
             return ("office", block["location_id"])
         if not implicit:
-            offices.ensure_first_office()
-            implicit.append(offices.list(include_archived=True)[0].id)
+            implicit.append(legacy_office_id(offices))
         return ("office", implicit[0])
 
     for other in others:

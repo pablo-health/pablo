@@ -120,8 +120,6 @@ from ..services import (
     SessionInTerminalStatusError,
     SessionNotFoundError,
     SessionService,
-    SOAPGenerationFailedError,
-    TransientSOAPGenerationError,
     get_audit_service,
 )
 from ..services.audio_retention import AudioOnSigning
@@ -144,11 +142,7 @@ from ..services.session_audio_failure import (
     UPLOAD_STARTS_BEFORE_ALERT,
     session_audio_failure_extra,
 )
-from ..services.session_generation_worker import (
-    UnknownTenantError,
-    resolve_tenant_schema_for_user,
-    run_soap_generation_job,
-)
+from ..services.session_generation_worker import resolve_tenant_schema_for_user
 from ..services.session_service import DEFAULT_NOTE_TYPE
 from ..services.transcription_queue_service import (
     MockTranscriptionQueueService,
@@ -159,6 +153,7 @@ from ..undo_window import UNDO_WINDOW_DAYS, IncludeDeletedMode
 from ..uploads import read_bounded
 from ..utcnow import utc_now
 from ._deps import require_session_note_write
+from ._generate_soap_delivery import GenerateSoapJob, deliver_generate_soap
 from .notes import get_audio_on_signing, get_note_generation_service, get_registry
 from .patient_documents import get_patient_documents_service
 
@@ -395,6 +390,7 @@ def upload_session(
         "/api/internal/jobs/generate-soap",
         {"session_id": session.id, "user_id": user.id},
         dedup_key=session.id,
+        dispatch_deadline_seconds=settings.soap_generation_dispatch_deadline_seconds,
     )
     # The end-to-end stack has no task queue (``enqueue`` only logs in
     # development), so where its drafting stand-in is configured the job runs
@@ -410,34 +406,6 @@ def upload_session(
     audit.log_session_action(AuditAction.SESSION_CREATED, user, http_request, session, patient)
 
     return SessionResponse.from_session(session, patient.display_name, _embed_note(None))
-
-
-class GenerateSoapJob(BaseModel):
-    """Cloud Tasks payload for off-request SOAP generation.
-
-    Opaque identifiers only — deliberately no tenant schema name (it can
-    identify a tenant) and no transcript/PHI. The worker re-resolves the schema
-    from ``user_id`` server-side.
-    """
-
-    session_id: str
-    user_id: str
-
-
-def _is_final_soap_attempt(request: Request) -> bool:
-    """Whether this is the last Cloud Tasks delivery for a SOAP job.
-
-    Cloud Tasks stamps ``X-CloudTasks-TaskRetryCount`` (0 on the first attempt).
-    Compared against ``soap_generation_max_attempts`` so the worker can fail the
-    session permanently only once the queue has exhausted its retries — before
-    that, a transient failure returns 5xx and the queue retries with backoff.
-    """
-    raw = request.headers.get("X-CloudTasks-TaskRetryCount")
-    try:
-        retry_count = int(raw) if raw is not None else 0
-    except ValueError:
-        retry_count = 0
-    return retry_count >= get_settings().soap_generation_max_attempts - 1
 
 
 @router.post("/api/internal/jobs/generate-soap", status_code=status.HTTP_200_OK)
@@ -466,47 +434,16 @@ def generate_soap_job(
     Cloud Tasks the job is done. A *transient* failure (e.g. an LLM 429) instead
     returns ``503`` so the queue retries with backoff, until the final attempt —
     at which point it is recorded as ``failed`` and answered ``200``.
+
+    A delivery for a session an earlier attempt already settled answers ``200``
+    with no model call and no audit row. One while another attempt is drafting
+    answers ``503``; on the final attempt it queues a check for when the hold
+    ends (:mod:`._generate_soap_delivery`).
     """
-    try:
-        session, patient, note = run_soap_generation_job(
-            session_id=payload.session_id,
-            user_id=payload.user_id,
-            session_service=session_service,
-            transient_is_terminal=_is_final_soap_attempt(http_request),
-        )
-    except UnknownTenantError:
-        logger.warning(
-            "generate-soap job: no active tenant for session %s — dropping (non-retryable)",
-            payload.session_id,
-        )
-        return {"status": "unknown_tenant"}
-    except SessionNotFoundError:
-        logger.warning(
-            "generate-soap job: session %s not found — dropping (non-retryable)",
-            payload.session_id,
-        )
-        return {"status": "not_found"}
-    except TransientSOAPGenerationError as exc:
-        # Retryable provider failure (e.g. 429), not the final attempt. The
-        # session is left in its pre-generation status; answer 5xx so Cloud
-        # Tasks retries this same job with backoff.
-        logger.warning(
-            "generate-soap job: transient failure for session %s — retrying via queue",
-            payload.session_id,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Note generation temporarily unavailable; retrying.",
-        ) from exc
-    except SOAPGenerationFailedError:
-        # Session already marked FAILED + committed inside the service. Don't
-        # 5xx — a deterministic generation failure must not loop the queue.
-        logger.error(
-            "generate-soap job: note generation failed for session %s",
-            payload.session_id,
-            extra=session_audio_failure_extra("note", payload.user_id),
-        )
-        return {"status": "failed"}
+    drafted = deliver_generate_soap(payload, http_request, session_service)
+    if isinstance(drafted, dict):
+        return drafted
+    session, patient, note = drafted
 
     # Audit the PHI write at its creation point, in the tenant now in scope.
     owner = user_repo.get(payload.user_id)
@@ -1333,6 +1270,7 @@ def upload_transcript_to_session(
             "/api/internal/jobs/generate-soap",
             {"session_id": session.id, "user_id": user.id},
             dedup_key=session.id,
+            dispatch_deadline_seconds=settings.soap_generation_dispatch_deadline_seconds,
         )
     except AlreadyExists:
         # A generation job for this session is already queued (e.g. a

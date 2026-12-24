@@ -16,6 +16,8 @@ import logging
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
+from ..logging_config import bind_log_tenant_id
+
 logger = logging.getLogger("hipaa_log_review")
 
 # (session, practice_schema) -> labels for that practice's title line.
@@ -87,18 +89,22 @@ def practice_roster(session: Any, practice_schema: str) -> Roster | None:
 
 def practice_record(session: Any, practice_schema: str) -> dict[str, Any]:
     """The practice under review, as the report names it. A schema with no
-    registry row (or a row since deleted) still gets a record that says so."""
+    registry row (or a row since deleted) still gets a record that says so.
+
+    Binds the practice id to the log context, so the review's model call is
+    attributed to it; ``_review_tenant`` puts the previous one back."""
     from sqlalchemy import text  # noqa: PLC0415
 
     row = session.execute(
         text(
-            "SELECT name, owner_email, is_pentest, deleted_at"
+            "SELECT id, name, owner_email, is_pentest, deleted_at"
             " FROM platform.practices WHERE schema_name = :s"
         ),
         {"s": practice_schema},
     ).first()
     if row is None:
         return {"name": None, "owner_email": None, "is_test": False, "deleted": False}
+    bind_log_tenant_id(row.id)
     return {
         "name": row.name,
         "owner_email": row.owner_email,

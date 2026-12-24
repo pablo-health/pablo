@@ -22,6 +22,7 @@ import {
   giveCoverage,
   giveInsurablePatient,
   givePracticeReadyToBill,
+  givePricedType,
   giveVisitReadyToBill,
 } from "../fixtures/scenarios"
 import { billingMenuLink } from "../fixtures/billing"
@@ -33,7 +34,7 @@ const ROUTINE_VISIT = {
   unit_count: 1,
 }
 
-const RATE_CENTS = 15000
+const FEE_CENTS = 15000
 
 /** What the fake's disagreeing 835 pays of the charge; the rest is the gap. */
 const PAID_CENTS = 9000
@@ -64,9 +65,10 @@ test.describe.serial("a remittance that contradicts itself", () => {
     await clearinghouse.expect835("disagreeing")
 
     await givePracticeReadyToBill(api)
-    const patient = await giveInsurablePatient(api, { rate_cents: RATE_CENTS })
+    const patient = await giveInsurablePatient(api)
     await giveCoverage(api, patient.id)
-    await giveVisitReadyToBill(api, patient.id, ROUTINE_VISIT)
+    const type = await givePricedType(api, FEE_CENTS)
+    await giveVisitReadyToBill(api, patient.id, { ...ROUTINE_VISIT, appointment_type_id: type.id })
 
     // Nothing on this client's ledger yet, so a row appearing later is this
     // claim's and not something the fixtures left behind.
@@ -100,7 +102,7 @@ test.describe.serial("a remittance that contradicts itself", () => {
       `/api/claims/${claimId}`,
     )
     expect(detail.total_paid_cents).toBe(PAID_CENTS)
-    expect(detail.total_charge_cents).toBe(RATE_CENTS)
+    expect(detail.total_charge_cents).toBe(FEE_CENTS)
 
     // (b) And the client's ledger gained NOTHING. This is the assertion the
     //     whole feature exists for: a real person was not billed an amount
@@ -121,7 +123,7 @@ test.describe.serial("a remittance that contradicts itself", () => {
 
     const billed = await patientResponsibilityRows(api, patient.id)
     expect(billed).toHaveLength(1)
-    expect(billed[0].amount_cents).toBe(RATE_CENTS - PAID_CENTS)
+    expect(billed[0].amount_cents).toBe(FEE_CENTS - PAID_CENTS)
     expect(billed[0].claim_id).toBe(claimId)
   })
 
@@ -138,9 +140,10 @@ test.describe.serial("a remittance that contradicts itself", () => {
     await clearinghouse.expect835("partial")
 
     await givePracticeReadyToBill(api)
-    const patient = await giveInsurablePatient(api, { rate_cents: RATE_CENTS })
+    const patient = await giveInsurablePatient(api)
     await giveCoverage(api, patient.id)
-    await giveVisitReadyToBill(api, patient.id, ROUTINE_VISIT)
+    const type = await givePricedType(api, FEE_CENTS)
+    await giveVisitReadyToBill(api, patient.id, { ...ROUTINE_VISIT, appointment_type_id: type.id })
 
     await page.goto("/dashboard/billing")
     const row = page.getByTestId("unbilled-row").filter({ hasText: patient.first_name })

@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from ..auth.service import TenantContext
 from ..db.drive_copy_models import PracticeDriveCopyRow
+from ..db.platform_models import PracticeRow
 from ..db.tenant_session import tenant_db_session
 from ..models.export import ExportOptions
 from ..portal.clinicians import practice_clinicians
@@ -53,6 +54,7 @@ from ..routes.patients import (
     get_patient_repository,
     get_therapy_session_repository,
 )
+from ..routes.users import _is_practice_admin
 from ..services import get_audit_service
 from ..services.email_sender import OutboundEmail
 from ..services.practice_export_service import PracticeExportState, stream_practice_archive
@@ -168,19 +170,29 @@ def _claim(schema: str, now: datetime) -> _Claimed | None:
         )
 
 
-def _is_active_admin(user: User | None) -> bool:
-    # What require_admin checks, minus its development bypass: nobody is at the keyboard here.
-    return user is not None and user.status != "disabled" and user.is_admin
+def _practice(session: Session, schema: str) -> PracticeRow | None:
+    return session.scalars(select(PracticeRow).where(PracticeRow.schema_name == schema)).first()
+
+
+def _administers(practice: PracticeRow | None, user: User | None) -> bool:
+    # What require_practice_export_admin checks, minus the hardware key: nobody is at the keyboard.
+    return (
+        practice is not None
+        and user is not None
+        and user.status != "disabled"
+        and _is_practice_admin(practice, user)
+    )
 
 
 def _connector(schema: str, user_id: str) -> tuple[User, tzinfo] | None:
-    """The connecting administrator and their calendar timezone, while they still administer."""
+    """The connecting owner or admin and their calendar timezone, while they still administer."""
     with tenant_db_session(schema, user_id) as session:
         users = get_user_repository()
         user = users.get(user_id)
-        if not _is_active_admin(user) or user_id not in practice_clinicians(session, schema):
+        if user_id not in practice_clinicians(session, schema):
             return None
-        assert user is not None  # noqa: S101 — narrowed by _is_active_admin
+        if user is None or not _administers(_practice(session, schema), user):
+            return None
         return user, _practice_timezone(users, user_id)
 
 
@@ -367,6 +379,7 @@ def _record_failure(schema: str, claimed: _Claimed, code: str, sender: EmailSend
 
 
 def _admin_addresses(session: Session, schema: str) -> list[str]:
+    practice = _practice(session, schema)
     users = get_user_repository()
     found = (users.get(user_id) for user_id in practice_clinicians(session, schema))
-    return [user.email for user in found if user is not None and _is_active_admin(user)]
+    return [user.email for user in found if user is not None and _administers(practice, user)]

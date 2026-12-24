@@ -174,6 +174,16 @@ FRESH_HOURS = SeededPractice(
     name="Fresh Practice Hours",
     emptied=("availability_rules",),
 )
+# Its own practice for the painted week spec: saving a week replaces all of a
+# clinician's hours, which every spec seeding hours in the shared practice
+# would see. Its hours and offices are emptied on every bring-up.
+FRESH_WEEK = SeededPractice(
+    id="e2e-fresh-week",
+    schema="practice_e2e_fresh_week",
+    email="e2e-fresh-week@example.com",
+    name="Fresh Practice Week",
+    emptied=("availability_rules", "practice_locations"),
+)
 # Its own practice for the spec about starting a recording against a client's
 # answer about AI-assisted notes. That answer only counts while the practice
 # asks its clients, and the spec about the setting turns it off in the shared
@@ -333,6 +343,7 @@ SEEDED = (
     FRESH_HOSTED,
     FRESH_RESERVED,
     FRESH_HOURS,
+    FRESH_WEEK,
     FRESH_CONSENT,
     FRESH_RETENTION,
     FRESH_ADMINS,

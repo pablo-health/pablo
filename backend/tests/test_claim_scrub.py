@@ -313,6 +313,10 @@ def test_plausible_dob_passes() -> None:
 def test_zero_charge_is_blocking() -> None:
     findings = _findings(lines=[line(charge_cents=0)], total_charge_cents=0)
     assert _codes(findings) == ["charge_zero"]
+    assert findings[0].message == (
+        "Line 1 has no charge. Book the visit as an appointment type with a fee, "
+        "or set a fee on its type, then rebuild the claim."
+    )
 
 
 def test_positive_charge_passes() -> None:

@@ -172,3 +172,5 @@ def downgrade() -> None:
     ).scalar()
     if role_exists:
         op.execute(f"REVOKE SELECT ON patient_charges FROM {DIRECTORY_ROLE}")  # noqa: S608 — constants
+        # The body above reads the client's rate, which the app's definitions no longer grant.
+        op.execute(f"GRANT SELECT (rate_cents) ON patients TO {DIRECTORY_ROLE}")

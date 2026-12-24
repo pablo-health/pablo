@@ -6,7 +6,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from ..notes.section_calls import section_prompt
 from .hpi_section_call import uncovered_text
+from .source_attribution_service import format_transcript_with_segment_ids
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -55,29 +57,21 @@ def response_schema(fields: Sequence[SectionField], *, title: str) -> dict[str, 
     }
 
 
+_INSTRUCTIONS = """\
+Draft these related history fields about the {term}.
+Use concise, third-person clinical prose. Preserve pertinent positives and negatives.
+Use each field hint's uncovered wording (such as "Not asked." or "Not stated.") when \
+the visit did not cover it.
+Do not write who said, asked, noted, or documented a finding."""
+
+
 def build_prompt(
     fields: Sequence[SectionField],
     person: str,
-    transcript_content: str,
+    indexed_transcript: str,
     current_note: str | None = None,
 ) -> str:
-    lines = [
-        f"Draft these related history fields about the {person}.",
-        "Use concise, third-person clinical prose. Preserve pertinent positives and negatives.",
-        'Use each field hint\'s uncovered wording (such as "Not asked." or "Not stated.") when '
-        "the visit did not cover it.",
-        "Do not write who said, asked, noted, or documented a finding.",
-        "",
-        "Fields:",
-    ]
-    for routed in fields:
-        lines.append(
-            f"- {routed.path} ({routed.field.label}): {routed.field.ai_hint or routed.field.label}"
-        )
-    if current_note:
-        lines.extend(["", current_note])
-    lines.extend(["", "Transcript:", transcript_content])
-    return "\n".join(lines)
+    return section_prompt(_INSTRUCTIONS, person, fields, indexed_transcript, current_note)
 
 
 def compose(reply: Mapping[str, Any], fields: Sequence[SectionField]) -> dict[str, dict[str, Any]]:
@@ -111,7 +105,9 @@ def draft_sections(
         return {}
     reply = complete(
         SYSTEM_PROMPT,
-        build_prompt(fields, person, transcript_content, current_note),
+        build_prompt(
+            fields, person, format_transcript_with_segment_ids(transcript_content), current_note
+        ),
         response_schema(fields, title=title),
     )
     return compose(reply, fields)

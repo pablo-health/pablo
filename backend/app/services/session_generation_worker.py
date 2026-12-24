@@ -23,6 +23,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ..db import arm_current_user_id, get_db_session, set_tenant_schema
+from ..logging_config import bind_log_tenant_id
 
 if TYPE_CHECKING:
     from ..models import Patient, TherapySession
@@ -44,6 +45,12 @@ def resolve_tenant_for_user(user_id: str) -> tuple[str, str] | None:
     ``users`` row, in standalone sessions. Returns ``None`` if the
     user is missing or resolves to no active practice; the caller treats that
     as non-retryable (no schema to safely write into).
+
+    Binds the practice id to the log context as the request path does, so a
+    job's lines, and the usage record of every model call it makes, are
+    attributed to the practice the job runs for. A queued job is a request,
+    which unbinds it when it ends; an in-process job runs in a context of its
+    own.
     """
     from ..auth.service import _resolve_practice
     from ..db import create_standalone_session
@@ -54,7 +61,10 @@ def resolve_tenant_for_user(user_id: str) -> tuple[str, str] | None:
         email = user.email if user is not None else None
     if user is None:
         return None
-    return _resolve_practice(user_id, email)
+    resolved = _resolve_practice(user_id, email)
+    if resolved is not None:
+        bind_log_tenant_id(resolved[0])
+    return resolved
 
 
 def resolve_tenant_schema_for_user(user_id: str) -> str | None:
