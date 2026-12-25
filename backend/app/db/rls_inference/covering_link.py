@@ -6,7 +6,9 @@ Appointment writes stay with the row's own clinician, except this one: a
 clinician holding a live ``covering`` grant on the visit's client may set
 ``session_id`` on that visit while it has none. The policy admits the row;
 the trigger refuses any other column changing when the writer is not the
-row's clinician. ``schema`` arguments must already be validated.
+row's clinician. Both act only while ``app.covering_link`` is armed for the
+transaction (:data:`ARM`), so every other UPDATE behaves as without them.
+``schema`` arguments must already be validated.
 """
 
 from __future__ import annotations
@@ -15,6 +17,10 @@ POLICY = "rls_covering_link"
 GUARD_FUNCTION = "appointments_covering_link_guard"
 
 _CALLER = "current_setting('app.current_user_id', true)"
+_ARMED = "coalesce(current_setting('app.covering_link', true), '') = 'on'"
+
+#: Arms (``'on'``) or disarms (``''``) the covering link for this transaction.
+ARM = "SELECT set_config('app.covering_link', :on, true)"
 
 
 def _covers(schema: str) -> str:
@@ -33,8 +39,8 @@ def covering_link_policy_statements(schema: str) -> list[str]:
     return [
         f"DROP POLICY IF EXISTS {POLICY} ON {qualified}",
         f"CREATE POLICY {POLICY} ON {qualified} FOR UPDATE "
-        f"USING (session_id IS NULL AND {covers}) "
-        f"WITH CHECK (session_id IS NOT NULL AND {covers})",
+        f"USING ({_ARMED} AND session_id IS NULL AND {covers}) "
+        f"WITH CHECK ({_ARMED} AND session_id IS NOT NULL AND {covers})",
     ]
 
 
@@ -45,7 +51,8 @@ def guard_statements(schema: str) -> list[str]:
         CREATE OR REPLACE FUNCTION {schema}.{GUARD_FUNCTION}() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
-            IF coalesce({_CALLER}, '') <> ''
+            IF {_ARMED}
+               AND coalesce({_CALLER}, '') <> ''
                AND OLD.user_id::text <> {_CALLER}
                AND (OLD.session_id IS NOT NULL OR NEW.session_id IS NULL
                     OR (to_jsonb(NEW) - 'session_id' - 'updated_at')

@@ -11,8 +11,10 @@ What each test would catch: a covered client left busy, or an uncovered one
 named; a session that cannot be started from a covered visit, or that links
 by rewriting the visit's codes; a covering clinician setting codes; the
 calendar or the visit still open once the cover has ended, or before it has
-begun; and, in the database itself, a covering write that changes anything but
-an unlinked visit's ``session_id``.
+begun; in the database itself, a covering write that changes anything but
+an unlinked visit's ``session_id``, or that reaches a row without the link armed;
+a client merge refused because the covering clinician's pass ran first; and a
+second start of the same visit answered without the session that won.
 
 Run: ``make test-integration``.
 """
@@ -25,10 +27,13 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import text
+from app.away.coverage import link_covered_visit
+from app.db.rls_inference.covering_link import ARM
+from app.patients import merge
+from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session as OrmSession
 
-import tests_integration.api.test_coverage as _coverage
 from tests_integration.api.test_coverage import (
     _AWAY,
     _COVER,
@@ -39,13 +44,18 @@ from tests_integration.api.test_coverage import (
     _set_away,
     _today,
 )
+from tests_integration.api.test_coverage import as_clinician as _as_clinician
+from tests_integration.api.test_coverage import clean as _clean
+from tests_integration.api.test_coverage import client as _client
+from tests_integration.api.test_coverage import seed as _seed
+from tests_integration.api.test_coverage import tenant_schema as _tenant_schema
 
 # The practice and signed-in client of test_coverage, as fixtures of this module.
-tenant_schema = _coverage.tenant_schema
-seed = _coverage.seed
-clean = _coverage.clean
-as_clinician = _coverage.as_clinician
-client = _coverage.client
+tenant_schema = _tenant_schema
+seed = _seed
+clean = _clean
+as_clinician = _as_clinician
+client = _client
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -258,9 +268,12 @@ class TestOutsideTheCover:
 class TestTheDatabaseGuard:
     """The policy and trigger hold without the route: what a covering write may change."""
 
-    def _update(self, engine: Engine, schema: str, who: str, sql: str, **params: str) -> int:
+    def _update(
+        self, engine: Engine, schema: str, who: str, sql: str, *, armed: bool = True, **params: str
+    ) -> int:
         with engine.begin() as conn:
             _scoped(conn, schema, who)
+            conn.execute(text(ARM), {"on": "on" if armed else ""})
             return conn.execute(text(sql), params).rowcount
 
     def _session(self, engine: Engine, schema: str, pid: str) -> str:
@@ -314,3 +327,129 @@ class TestTheDatabaseGuard:
             "UPDATE appointments SET notes = 'mine', session_id = NULL WHERE id = CAST(:v AS uuid)"
         )
         assert self._update(engine, s, _AWAY, own, v=visits.covered) == 1
+
+    def test_unarmed_a_covering_write_reaches_nothing(
+        self,
+        client: TestClient,
+        as_clinician: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        seed: _Seed,
+        visits: _Visits,
+    ) -> None:
+        _accept_now(client, as_clinician)
+        s = tenant_schema
+        mine = self._session(engine, s, seed.away[0])
+        link = "UPDATE appointments SET session_id = CAST(:s AS uuid) WHERE id = CAST(:v AS uuid)"
+        assert self._update(engine, s, _COVER, link, armed=False, s=mine, v=visits.covered) == 0
+        # The client merge's per-clinician move, run as the covering clinician.
+        move = (
+            "UPDATE appointments AS t SET patient_id = CAST(:b AS uuid) "
+            "WHERE t.patient_id = CAST(:a AS uuid)"
+        )
+        moved = self._update(engine, s, _COVER, move, armed=False, a=seed.away[0], b=seed.away[1])
+        assert moved == 0
+        assert _row(engine, s, visits.covered) == (None, None)
+
+    def test_a_second_link_answers_with_the_session_that_won(
+        self,
+        client: TestClient,
+        as_clinician: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        seed: _Seed,
+        visits: _Visits,
+    ) -> None:
+        _accept_now(client, as_clinician)
+        first = self._session(engine, tenant_schema, seed.away[0])
+        second = self._session(engine, tenant_schema, seed.away[0])
+        now = datetime.now(UTC)
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _COVER)
+            orm = OrmSession(bind=conn)
+            assert link_covered_visit(orm, visits.covered, first, now) == first
+            assert link_covered_visit(orm, visits.covered, second, now) == first
+            # Disarmed again: an ordinary write to another unlinked visit reaches nothing.
+            stray = (
+                "UPDATE appointments SET session_id = CAST(:s AS uuid) WHERE id = CAST(:v AS uuid)"
+            )
+            assert conn.execute(text(stray), {"s": second, "v": visits.later}).rowcount == 0
+        assert _row(engine, tenant_schema, visits.covered) == (first, None)
+
+    def test_without_row_security_the_guard_acts_only_when_armed(
+        self,
+        client: TestClient,
+        as_clinician: dict[str, str],
+        tenant_schema: str,
+        visits: _Visits,
+    ) -> None:
+        """A connection that bypasses row security, as a compose stack's: the trigger alone."""
+        url = os.environ.get("INTEGRATION_SUPERUSER_DATABASE_URL")
+        if not url:
+            pytest.skip("INTEGRATION_SUPERUSER_DATABASE_URL is not set")
+        _accept_now(client, as_clinician)
+        superuser = create_engine(url)
+        edit = "UPDATE appointments SET notes = 'moved' WHERE id = CAST(:v AS uuid)"
+        try:
+            # Unarmed, a colleague's write is whatever the connection allows, as on main.
+            moved = self._update(
+                superuser, tenant_schema, _COVER, edit, armed=False, v=visits.covered
+            )
+            assert moved == 1
+            with pytest.raises(DBAPIError, match="only links a session"):
+                self._update(superuser, tenant_schema, _COVER, edit, v=visits.covered)
+        finally:
+            superuser.dispose()
+
+
+def _chart(engine: Engine, schema: str, created: str) -> str:
+    pid = str(uuid.uuid4())
+    with engine.begin() as conn:
+        _scoped(conn, schema, _AWAY)
+        conn.execute(
+            text(
+                "INSERT INTO patients (id, first_name, last_name, first_name_lower, "
+                "last_name_lower, status, session_count, created_at, updated_at) "
+                "VALUES (CAST(:p AS uuid), 'Dup', 'Client', 'dup', 'client', 'active', 0, "
+                "CAST(:c AS timestamptz), now())"
+            ),
+            {"p": pid, "c": created},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
+                "VALUES (CAST(:p AS uuid), :u, :u, 'primary')"
+            ),
+            {"p": pid, "u": _AWAY},
+        )
+    return pid
+
+
+class TestClientMergeWhileCovering:
+    def test_a_covered_client_merges_with_the_covering_clinicians_pass_first(
+        self,
+        client: TestClient,
+        as_clinician: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        visits: _Visits,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        older = _chart(engine, tenant_schema, "2025-01-01T00:00:00Z")
+        newer = _chart(engine, tenant_schema, "2026-01-01T00:00:00Z")
+        _visit(engine, tenant_schema, newer, 3)
+        _accept_now(client, as_clinician)
+        listed = merge.practice_clinicians
+        # The bug showed only when the covering clinician's move ran before the visit's own.
+        monkeypatch.setattr(
+            merge,
+            "practice_clinicians",
+            lambda session, schema: sorted(listed(session, schema), key=lambda u: u != _COVER),
+        )
+        as_clinician["id"] = _AWAY
+        response = client.post(
+            f"/api/patients/{newer}/merge",
+            json={"other_id": older, "confirm_same_person": True, "confirm_last_name": "client"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["moved"]["appointments"] == 1

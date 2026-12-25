@@ -29,12 +29,12 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import text
 
-import tests_integration.api.test_patient_clinicians_routes as _grants
 from tests_integration.api.test_coverage import _scoped
 from tests_integration.api.test_patient_clinicians_routes import _A, _B, _C, _CLINICIANS, _OWNER
+from tests_integration.api.test_patient_clinicians_routes import tenant_schema as _tenant_schema
 
 #: The practice of test_patient_clinicians_routes: the owner, A, B, C and one more.
-tenant_schema = _grants.tenant_schema
+tenant_schema = _tenant_schema
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

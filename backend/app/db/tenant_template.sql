@@ -26,7 +26,8 @@ CREATE FUNCTION __TENANT_SCHEMA__.appointments_covering_link_guard() RETURNS tri
     LANGUAGE plpgsql
     AS $$
         BEGIN
-            IF coalesce(current_setting('app.current_user_id', true), '') <> ''
+            IF coalesce(current_setting('app.covering_link', true), '') = 'on'
+               AND coalesce(current_setting('app.current_user_id', true), '') <> ''
                AND OLD.user_id::text <> current_setting('app.current_user_id', true)
                AND (OLD.session_id IS NOT NULL OR NEW.session_id IS NULL
                     OR (to_jsonb(NEW) - 'session_id' - 'updated_at')
@@ -5658,17 +5659,17 @@ CREATE POLICY rls_client_merge_update ON __TENANT_SCHEMA__.client_merges FOR UPD
 
 COMMENT ON POLICY rls_client_merge_update ON __TENANT_SCHEMA__.client_merges IS 'rls-fingerprint-v1-8c2e9cd1da373c6df0417935bfc1e10dbabea35129506a03c551050c25986242';
 
-CREATE POLICY rls_covering_link ON __TENANT_SCHEMA__.appointments FOR UPDATE USING (((session_id IS NULL) AND (EXISTS ( SELECT 1
+CREATE POLICY rls_covering_link ON __TENANT_SCHEMA__.appointments FOR UPDATE USING (((COALESCE(current_setting('app.covering_link'::text, true), ''::text) = 'on'::text) AND (session_id IS NULL) AND (EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.patient_clinicians pc
-  WHERE ((pc.patient_id = appointments.patient_id) AND ((pc.user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((pc.role)::text = 'covering'::text) AND ((pc.starts_at IS NULL) OR (pc.starts_at <= now())) AND ((pc.expires_at IS NULL) OR (pc.expires_at > now()))))))) WITH CHECK (((session_id IS NOT NULL) AND (EXISTS ( SELECT 1
+  WHERE ((pc.patient_id = appointments.patient_id) AND ((pc.user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((pc.role)::text = 'covering'::text) AND ((pc.starts_at IS NULL) OR (pc.starts_at <= now())) AND ((pc.expires_at IS NULL) OR (pc.expires_at > now()))))))) WITH CHECK (((COALESCE(current_setting('app.covering_link'::text, true), ''::text) = 'on'::text) AND (session_id IS NOT NULL) AND (EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.patient_clinicians pc
   WHERE ((pc.patient_id = appointments.patient_id) AND ((pc.user_id)::text = current_setting('app.current_user_id'::text, true)) AND ((pc.role)::text = 'covering'::text) AND ((pc.starts_at IS NULL) OR (pc.starts_at <= now())) AND ((pc.expires_at IS NULL) OR (pc.expires_at > now())))))));
 
-COMMENT ON POLICY rls_covering_link ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-dd087fe11aece2ec27af981f45394681d1baf1a189d3e3e81d52bf1734b10a01';
+COMMENT ON POLICY rls_covering_link ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-e64e024fae883ec001dc6f3990640ed1e4d4852bfb4f0f492c5c5a366b8aee91';
 
 CREATE POLICY rls_grant_read ON __TENANT_SCHEMA__.appointments FOR SELECT USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
-COMMENT ON POLICY rls_grant_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-dd087fe11aece2ec27af981f45394681d1baf1a189d3e3e81d52bf1734b10a01';
+COMMENT ON POLICY rls_grant_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-e64e024fae883ec001dc6f3990640ed1e4d4852bfb4f0f492c5c5a366b8aee91';
 
 CREATE POLICY rls_grant_read ON __TENANT_SCHEMA__.therapy_sessions FOR SELECT USING (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying));
 
@@ -5886,7 +5887,7 @@ CREATE POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.appointments FOR DEL
    FROM __TENANT_SCHEMA__.patients p
   WHERE ((p.id = appointments.patient_id) AND (p.deleted_at IS NOT NULL))))));
 
-COMMENT ON POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-dd087fe11aece2ec27af981f45394681d1baf1a189d3e3e81d52bf1734b10a01';
+COMMENT ON POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-e64e024fae883ec001dc6f3990640ed1e4d4852bfb4f0f492c5c5a366b8aee91';
 
 CREATE POLICY rls_patient_purge_delete ON __TENANT_SCHEMA__.chat_conversations FOR DELETE USING (((COALESCE(current_setting('app.allow_patient_purge'::text, true), ''::text) = 'on'::text) AND (EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.patients p
@@ -5973,7 +5974,7 @@ CREATE POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.appointments FOR SELEC
    FROM __TENANT_SCHEMA__.patients p
   WHERE ((p.id = appointments.patient_id) AND (p.deleted_at IS NOT NULL))))));
 
-COMMENT ON POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-dd087fe11aece2ec27af981f45394681d1baf1a189d3e3e81d52bf1734b10a01';
+COMMENT ON POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-e64e024fae883ec001dc6f3990640ed1e4d4852bfb4f0f492c5c5a366b8aee91';
 
 CREATE POLICY rls_patient_purge_read ON __TENANT_SCHEMA__.chat_conversations FOR SELECT USING (((COALESCE(current_setting('app.allow_patient_purge'::text, true), ''::text) = 'on'::text) AND (EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.patients p
@@ -6154,7 +6155,7 @@ COMMENT ON POLICY rls_patient_self_insert ON __TENANT_SCHEMA__.refill_requests I
 
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.appointments FOR SELECT USING (((patient_id)::text = current_setting('app.current_patient_id'::text, true)));
 
-COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-dd087fe11aece2ec27af981f45394681d1baf1a189d3e3e81d52bf1734b10a01';
+COMMENT ON POLICY rls_patient_self_read ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-e64e024fae883ec001dc6f3990640ed1e4d4852bfb4f0f492c5c5a366b8aee91';
 
 CREATE POLICY rls_patient_self_read ON __TENANT_SCHEMA__.chat_conversations FOR SELECT USING ((((patient_id)::text = current_setting('app.current_patient_id'::text, true)) AND (owner_user_id IS NULL)));
 
@@ -6386,7 +6387,7 @@ COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointment_types IS '
 
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointments USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 
-COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-dd087fe11aece2ec27af981f45394681d1baf1a189d3e3e81d52bf1734b10a01';
+COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointments IS 'rls-fingerprint-v1-e64e024fae883ec001dc6f3990640ed1e4d4852bfb4f0f492c5c5a366b8aee91';
 
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.availability_rules USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 

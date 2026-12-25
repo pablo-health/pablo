@@ -1646,8 +1646,12 @@ def start_session_from_appointment(
     #    starts from the active problems; the clinician edits them per visit.
     prefill = [] if appt.diagnosis_codes or covering else problems.visit_codes(appt.patient_id)
     if covering:
-        if not link_covered_visit(get_db_session(), appointment_id, session.id, utc_now()):
-            raise ConflictError("Session already started for this appointment")
+        linked = link_covered_visit(get_db_session(), appointment_id, session.id, utc_now())
+        if linked != session.id:
+            raise ConflictError(
+                "Session already started for this appointment",
+                {"session_id": linked} if linked else None,
+            )
     else:
         link: dict[str, Any] = {"session_id": session.id}
         if prefill:
