@@ -45,15 +45,15 @@ CREATE FUNCTION __TENANT_SCHEMA__.appointments_covering_link_guard() RETURNS tri
 CREATE FUNCTION __TENANT_SCHEMA__.audit_logs_append_only() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-        BEGIN
-            IF current_setting('app.allow_audit_purge', true) = 'on' THEN
-                RETURN COALESCE(OLD, NEW);
-            END IF;
-            RAISE EXCEPTION USING
-                MESSAGE = 'audit_logs is append-only (' || TG_OP || ' blocked)',
-                ERRCODE = 'check_violation';
-        END;
-        $$;
+    BEGIN
+        IF TG_OP = 'DELETE' AND current_setting('app.allow_audit_purge', true) = 'on' THEN
+            RETURN OLD;
+        END IF;
+        RAISE EXCEPTION USING
+            MESSAGE = 'audit_logs is append-only (' || TG_OP || ' blocked)',
+            ERRCODE = 'check_violation';
+    END;
+    $$;
 
 
 

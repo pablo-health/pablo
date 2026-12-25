@@ -130,15 +130,15 @@ class TestAuditLogsUnderPurgeSetting:
             if EXPECT_APP_ROLE_OWNS_AUDIT:
                 assert _action(conn, "audit_logs", row_id) is None
 
-    def test_update_reports_one_row_and_changes_nothing(self, engine: Engine) -> None:
-        # The trigger returns OLD under the setting, so the UPDATE "succeeds"
-        # as a no-op. Once UPDATE always raises: check_violation.
+    def test_update_raises_and_changes_nothing(self, engine: Engine) -> None:
+        # The setting opens DELETE only; the savepoint keeps the row readable after.
         with _audit_row(engine, purge=True) as (conn, row_id):
-            result = conn.execute(
-                text("UPDATE audit_logs SET action = 'tamper' WHERE id = CAST(:id AS uuid)"),
-                {"id": row_id},
-            )
-            assert result.rowcount == 1
+            with pytest.raises(DBAPIError) as exc, conn.begin_nested():
+                conn.execute(
+                    text("UPDATE audit_logs SET action = 'tamper' WHERE id = CAST(:id AS uuid)"),
+                    {"id": row_id},
+                )
+            assert _pgcode(exc) == _CHECK_VIOLATION
             assert _action(conn, "audit_logs", row_id) == "read"
 
     def test_truncate(self, engine: Engine) -> None:
