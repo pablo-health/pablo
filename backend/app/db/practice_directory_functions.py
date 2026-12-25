@@ -113,7 +113,12 @@ def create_staff_guard_function(db: Session | Connection, schema: str) -> None:
 def _create(db: Session | Connection, schema: str, definer: _Definer) -> None:
     if directory_function_owner(db, schema, definer.name) == DIRECTORY_ROLE:
         return
+    # A revision mid-chain creates the head body, which may read a column a later
+    # revision adds (as ``_existing_columns`` allows for grants): defer the check to the call.
+    checks = db.execute(text("SELECT current_setting('check_function_bodies')")).scalar_one()
+    db.execute(text("SELECT set_config('check_function_bodies', 'off', true)"))
     db.execute(text(definer.sql.replace(_SCHEMA, schema)))
+    db.execute(text("SELECT set_config('check_function_bodies', :on, true)"), {"on": checks})
 
 
 def drop_directory_function(db: Session | Connection, schema: str) -> None:

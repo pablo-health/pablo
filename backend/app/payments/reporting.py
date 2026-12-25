@@ -176,12 +176,14 @@ def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetim
         return row.created_at
 
     owed = sorted((row for row in rows if is_owed(row, bills)), key=owed_since)
-    visit_paid = any(row.kind == SESSION_KIND and row.status in MONEY_ARRIVED for row in rows)
+    arrived = [row for row in rows if row.kind == SESSION_KIND and row.status in MONEY_ARRIVED]
     remaining: dict[str, int] = {}
     for row in owed:
         if row.kind == SESSION_KIND:
-            paid = visit_paid if row.appointment_id is not None else row.status in MONEY_ARRIVED
-            remaining[row.id] = 0 if paid else row.amount_cents
+            paid = arrived if row.appointment_id is not None else [r for r in arrived if r is row]
+            # A part refund leaves the visit paid, but the refunded part is owed again.
+            refunded = sum(r.refunded_cents for r in paid)
+            remaining[row.id] = min(row.amount_cents, refunded) if paid else row.amount_cents
         else:  # patient_resp
             remaining[row.id] = 0 if row.settled_by_charge_id is not None else row.amount_cents
 

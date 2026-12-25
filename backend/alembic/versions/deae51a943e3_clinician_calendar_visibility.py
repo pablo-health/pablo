@@ -14,7 +14,7 @@ Idempotent, like every revision in this chain: it is fanned out once per
 practice schema.
 
 Revision ID: deae51a943e3
-Revises: f68be61ba242
+Revises: d3f81a6c2e47
 Create Date: 2026-12-25
 """
 
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 __all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
 
 revision: str = "deae51a943e3"
-down_revision: str | Sequence[str] | None = "f68be61ba242"
+down_revision: str | Sequence[str] | None = "d3f81a6c2e47"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

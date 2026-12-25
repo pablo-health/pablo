@@ -214,6 +214,7 @@ async def receive_payment_event(
         acting_user_id=acting_user_id,
         fee_cents=update.fee_cents,
         net_cents=update.net_cents,
+        refunded_cents=update.refunded_cents,
     )
 
     _check_outcome(applied, event_id, event_type, payment_intent_id)
