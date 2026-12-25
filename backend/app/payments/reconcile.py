@@ -225,7 +225,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
         current = conn.execute(
             text(
                 """
-                SELECT status, status_detail FROM patient_charges
+                SELECT status, status_detail, refunded_cents FROM patient_charges
                  WHERE processor_kind = :processor
                    AND stripe_payment_intent_id = :pi
                    FOR UPDATE
@@ -236,7 +236,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
 
         if current is None:
             return ChargeApply(ChargeOutcome.NOT_FOUND)
-        prior_status, prior_detail = current
+        prior_status, prior_detail, prior_refunded = current
         if prior_status in transition.early_from:
             return ChargeApply(ChargeOutcome.EARLY)
         reopens = kind is PaymentEventKind.DISPUTE_OPENED and prior_detail in _CLOSED_OUTCOMES
@@ -246,6 +246,12 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
         if prior_status == "disputed" and new_status == "part_refunded":
             # The dispute is still open and its close moves only from ``disputed``.
             new_status, status_detail = prior_status, prior_detail
+        if kind is PaymentEventKind.DISPUTE_CLOSED and new_status == "succeeded" and prior_refunded:
+            # A won dispute leaves an earlier part refund standing.
+            new_status = "part_refunded"
+        if kind is PaymentEventKind.REFUNDED and prior_detail in _CLOSED_OUTCOMES:
+            # Keep the outcome: it is what refuses the dispute's late open.
+            status_detail = prior_detail
 
         updated = conn.execute(
             text(

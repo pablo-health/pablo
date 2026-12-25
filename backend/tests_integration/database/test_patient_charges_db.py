@@ -820,6 +820,97 @@ class TestPartialRefunds:
         assert opened == "stale"
         assert self._row(engine, tenant_schema, pi) == ("dispute_lost", "lost", 3000)
 
+    def test_a_won_close_then_a_part_refund_refuses_the_late_open(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        refunded_client: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The refund between them must keep the outcome the open is refused on."""
+        from app.payments import reconcile
+        from app.payments.processor import PaymentEventKind
+
+        monkeypatch.setattr(reconcile, "get_engine", lambda: engine)
+        pi = self._paid_charge(engine, tenant_schema, refunded_client)
+
+        closed = self._event(tenant_schema, pi, PaymentEventKind.DISPUTE_CLOSED, "succeeded", "won")
+        assert closed == "applied"
+        assert self._refund(engine, tenant_schema, pi, 3000, full=False) == "applied"
+        opened = self._event(
+            tenant_schema, pi, PaymentEventKind.DISPUTE_OPENED, "disputed", "fraudulent"
+        )
+        assert opened == "stale"
+        assert self._row(engine, tenant_schema, pi) == ("part_refunded", "won", 3000)
+
+    def test_every_delivery_order_keeps_the_ledger_invariants(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        refunded_client: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Every order of every history of open, close (won or lost), two parts and a full refund.
+
+        A charge has one dispute, so no history closes it both ways.
+        """
+        from itertools import combinations, permutations
+
+        from app.payments import reconcile
+        from app.payments.balance import MONEY_ARRIVED
+        from app.payments.processor import PaymentEventKind
+
+        monkeypatch.setattr(reconcile, "get_engine", lambda: engine)
+        events = {
+            "open": (PaymentEventKind.DISPUTE_OPENED, "disputed", "fraudulent", None),
+            "won": (PaymentEventKind.DISPUTE_CLOSED, "succeeded", "won", None),
+            "lost": (PaymentEventKind.DISPUTE_CLOSED, "dispute_lost", "lost", None),
+            "part": (PaymentEventKind.REFUNDED, "part_refunded", None, 3000),
+            "more": (PaymentEventKind.REFUNDED, "part_refunded", None, 8000),
+            "full": (PaymentEventKind.REFUNDED, "refunded", None, 15000),
+        }
+        histories = [
+            names
+            for size in range(1, len(events) + 1)
+            for names in combinations(events, size)
+            if not {"won", "lost"} <= set(names)
+        ]
+        broken: list[str] = []
+        finals: dict[tuple[str, ...], set[tuple[str, int]]] = {}
+        orders = 0
+        for history in histories:
+            for order in permutations(history):
+                orders += 1
+                pi = self._paid_charge(engine, tenant_schema, refunded_client)
+                refunded, closed = 0, False
+                for name in order:
+                    outcome = self._event(tenant_schema, pi, *events[name])
+                    status, _detail, now_refunded = self._row(engine, tenant_schema, pi)
+                    closed = closed or name in ("won", "lost")
+                    if outcome not in ("applied", "stale"):
+                        broken.append(f"{order}: {name} came back {outcome}")
+                    if not refunded <= now_refunded <= 15000:
+                        broken.append(f"{order}: refunded {refunded} -> {now_refunded}")
+                    if closed and status == "disputed":
+                        broken.append(f"{order}: disputed after {name}, a close already seen")
+                    refunded = now_refunded
+                ends_as = ("refunded", "dispute_lost") if "lost" in history else ("refunded",)
+                if "full" in history and status not in ends_as:
+                    broken.append(f"{order}: full refund ended {status}")
+                if "lost" in history and status in MONEY_ARRIVED:
+                    broken.append(f"{order}: lost dispute ended {status}, still collected")
+                finals.setdefault(history, set()).add((status, refunded))
+
+        for history, ends in finals.items():
+            # Refunded and charged back: which the row records is not decided yet.
+            # Neither ending holds money, which the loop above checks.
+            if "lost" in history and {"part", "more", "full"} & set(history):
+                continue
+            if len(ends) > 1:
+                broken.append(f"{history}: the order decides the end, {sorted(ends)}")
+        assert orders == 586
+        assert not broken, "\n".join(broken)
+
     def test_a_late_smaller_part_does_not_shrink_the_refund(
         self,
         engine: Engine,
