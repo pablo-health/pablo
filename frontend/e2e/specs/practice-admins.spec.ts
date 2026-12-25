@@ -11,9 +11,8 @@
  * stands in for "a practice setting" because it is the one every clinician
  * sees, read-only unless they may change it.
  *
- * Its own seeded practice ("admins", with a colleague address): the shared
- * practice is registered under no owner address and so treats every clinician
- * as its owner, which would make the colleague's refusal impossible to see.
+ * Its own seeded practice ("admins", with a colleague address), so the owner
+ * and the colleague are fixed rather than whichever worker signed in first.
  *
  * Deliberately not here: an admin trying to grant, revoking the owner and the
  * audit rows, which tests_integration/api/test_practice_admin_routes.py covers

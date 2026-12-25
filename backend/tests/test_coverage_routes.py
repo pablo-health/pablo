@@ -161,7 +161,10 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     app.dependency_overrides[get_current_user] = lambda: acting["user"]
     practice_session = MagicMock()
     practice_session.get.return_value = SimpleNamespace(
-        id="practice-1", owner_email="therapist@example.com", schema_name="practice_x"
+        id="practice-1",
+        owner_user_id=None,
+        owner_email="therapist@example.com",
+        schema_name="practice_x",
     )
     monkeypatch.setattr(
         "app.auth.service._resolve_practice", lambda *_a: ("practice-1", "practice_x")
@@ -531,12 +534,15 @@ class TestOnlyTheOwnerOrAnAdminChangesPayers:
         assert resp.status_code == 200
         assert resp.json()["timely_filing_days"] == 30
 
-    def test_a_practice_with_no_owner_on_record_lets_anyone_in(
+    def test_a_blank_owner_email_lets_only_the_recorded_owner_in(
         self, harness: dict[str, Any], payer_id: str
     ) -> None:
         harness["practice"].owner_email = ""
-        resp = harness["client"].post("/api/payers", json={"name": "Cigna", "payer_id": "62308"})
-        assert resp.status_code == 201
+        body = {"name": "Cigna", "payer_id": "62308"}
+        self._assert_refused(harness["client"].post("/api/payers", json=body))
+
+        harness["practice"].owner_user_id = _COLLEAGUE_ID
+        assert harness["client"].post("/api/payers", json=body).status_code == 201
 
 
 # ---------------------------------------------------------------------------

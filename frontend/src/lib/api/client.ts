@@ -335,9 +335,9 @@ export const FORBIDDEN_REFRESH_RETRY_CODES = new Set(["EMAIL_NOT_VERIFIED"])
 
 /**
  * Backend auth 401 codes that name a dead session — the token is expired (and
- * a refresh didn't help), malformed/invalid, revoked, or the account is
- * disabled. ``TOKEN_REVOKED`` / ``USER_DISABLED`` are terminal on arrival — no
- * refresh is attempted for them. The chat stream classifies its 401s against
+ * a refresh didn't help), malformed/invalid, revoked, the account disabled, or
+ * the sign-in past its lifetime. The last three are terminal on arrival: no
+ * refresh is attempted (a refresh keeps the sign-in time). The chat stream classifies its 401s against
  * this set; ``apiClient`` goes further, see ``isTerminalAuth401``.
  */
 export const TERMINAL_AUTH_CODES = new Set([
@@ -345,6 +345,7 @@ export const TERMINAL_AUTH_CODES = new Set([
   "INVALID_TOKEN",
   "TOKEN_REVOKED",
   "USER_DISABLED",
+  "SESSION_EXPIRED",
 ])
 
 /**

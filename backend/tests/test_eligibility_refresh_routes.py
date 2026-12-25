@@ -84,7 +84,10 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     )
     practice_session = MagicMock()
     practice_session.get.return_value = SimpleNamespace(
-        id="practice-1", owner_email="therapist@example.com", schema_name="practice_x"
+        id="practice-1",
+        owner_user_id=None,
+        owner_email="therapist@example.com",
+        schema_name="practice_x",
     )
     monkeypatch.setattr(
         "app.auth.service._resolve_practice", lambda *_a: ("practice-1", "practice_x")

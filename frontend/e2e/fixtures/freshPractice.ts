@@ -51,6 +51,7 @@ export type FreshPracticeName =
   | "panels"
   | "hold"
   | "merge"
+  | "unowned"
 
 const PASSWORD = "E2e-fresh-practice-password-long-enough"
 

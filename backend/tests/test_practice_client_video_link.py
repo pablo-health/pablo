@@ -18,6 +18,7 @@ def _practice(**overrides: Any) -> SimpleNamespace:
     values = {
         "id": "practice-1",
         "owner_email": "test@example.com",
+        "owner_user_id": None,
         "send_clients_video_link": True,
     }
     values.update(overrides)

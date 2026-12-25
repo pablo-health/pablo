@@ -26,8 +26,9 @@
  */
 
 import { randomUUID } from "node:crypto"
-import { type Browser, type Page, type Response, expect, test } from "@playwright/test"
+import type { Browser, Page, Response } from "@playwright/test"
 import { ApiClient, createEmulatorUser } from "../fixtures/api"
+import { expect, test } from "../fixtures/auth"
 import { BASE_URL } from "../fixtures/stack"
 
 interface BillingProfile {
@@ -60,9 +61,16 @@ const EMPTY: Partial<BillingProfile> = {
   contact_email: null,
 }
 
-/** A fresh account, signed in, with the practice emptied around the test. */
+/**
+ * A fresh account, signed in, with the practice emptied around the test.
+ *
+ * The account joins the shared practice as a plain clinician, so its *owner*
+ * makes it an admin for the test: the billing profile is the practice's, and
+ * only an owner or admin may change it.
+ */
 async function withNewPractice(
   browser: Browser,
+  owner: ApiClient,
   body: (page: Page, api: ApiClient) => Promise<void>,
 ) {
   // randomUUID rather than Math.random: this string becomes a password, and a
@@ -73,10 +81,20 @@ async function withNewPractice(
   const password = `E2e-password-${stamp}-long-enough`
   await createEmulatorUser(email, password)
 
-  const context = await browser.newContext({ baseURL: BASE_URL })
+  // Empty, or the context starts signed in as the worker's clinician.
+  const context = await browser.newContext({
+    baseURL: BASE_URL,
+    storageState: { cookies: [], origins: [] },
+  })
   const page = await context.newPage()
   const api = await ApiClient.forUser(email, password)
   const restore = await api.get<BillingProfile>("/api/practice/billing-profile")
+  const listed = await owner.get<{ clinicians: { user_id: string; email: string }[] }>(
+    "/api/practice/admins",
+  )
+  const userId = listed.clinicians.find((c) => c.email === email)?.user_id
+  expect(userId, "the new account is a clinician of the shared practice").toBeDefined()
+  await owner.put(`/api/practice/admins/${userId}`, {})
 
   try {
     await api.patch("/api/practice/billing-profile", EMPTY)
@@ -100,12 +118,16 @@ async function withNewPractice(
       phone: restore.phone,
       contact_email: restore.contact_email,
     })
+    await owner.delete(`/api/practice/admins/${userId}`)
     await context.close()
   }
 }
 
-test("a practice with nothing on file sets itself up through the wizard", async ({ browser }) => {
-  await withNewPractice(browser, async (page, api) => {
+test("a practice with nothing on file sets itself up through the wizard", async ({
+  browser,
+  api: owner,
+}) => {
+  await withNewPractice(browser, owner, async (page, api) => {
     const before = await api.get<BillingProfile>("/api/practice/billing-profile")
     expect(before.legal_name).toBeNull()
     expect(before.city).toBeNull()
@@ -182,8 +204,8 @@ test("a practice with nothing on file sets itself up through the wizard", async 
   })
 })
 
-test("setup resumes where a new therapist left off", async ({ browser }) => {
-  await withNewPractice(browser, async (page) => {
+test("setup resumes where a new therapist left off", async ({ browser, api: owner }) => {
+  await withNewPractice(browser, owner, async (page) => {
     await page.goto("/dashboard/billing/setup")
 
     // Wait for the answer to land rather than racing the save — and for the

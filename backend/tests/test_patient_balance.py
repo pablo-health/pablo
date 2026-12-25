@@ -95,6 +95,18 @@ def test_a_refunded_charge_collected_nothing() -> None:
     assert summary.owed_cents == 10_000
 
 
+def test_a_part_refund_keeps_the_rest_collected() -> None:
+    """$30 back on a $150 visit: $120 collected, and the $30 is owed again."""
+    charge = _charge(status="part_refunded", amount_cents=15_000)
+    summary = patient_balance([charge.model_copy(update={"refunded_cents": 3_000})])
+
+    assert (summary.owed_cents, summary.collected_cents, summary.balance_cents) == (
+        15_000,
+        12_000,
+        3_000,
+    )
+
+
 def test_a_disputed_charge_still_counts_as_collected() -> None:
     """The practice is holding the money until the bank decides otherwise."""
     summary = patient_balance([_charge(kind="session", status="disputed")])

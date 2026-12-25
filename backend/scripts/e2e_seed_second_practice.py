@@ -83,6 +83,9 @@ class SeededPractice:
     #: More addresses that sign into the same practice as clinicians who do
     #: not own it. The owner is ``email``.
     colleagues: tuple[str, ...] = ()
+    #: Register the practice under no owner address, as the deployment's own
+    #: practice is: the first account to sign in is recorded as its owner.
+    unowned: bool = False
 
 
 SECOND_PRACTICE = SeededPractice(
@@ -203,10 +206,18 @@ FRESH_RETENTION = SeededPractice(
     email="e2e-fresh-retention@example.com",
     name="Fresh Practice Retention",
 )
+# Its own practice for the spec about away dates: away dates in the shared
+# practice would acknowledge every other portal spec's messages.
+FRESH_AWAY = SeededPractice(
+    id="e2e-fresh-away",
+    schema="practice_e2e_fresh_away",
+    email="e2e-fresh-away@example.com",
+    name="Fresh Practice Away",
+)
 # A practice with two clinicians, for the spec about practice admins: the
-# owner makes the colleague an admin and takes it away again. The shared
-# practice cannot host it, because it is registered under no owner address and
-# so treats every clinician as its owner. Grants are emptied on every bring-up.
+# owner makes the colleague an admin and takes it away again. Its own, because
+# the grant would change what every other clinician of the shared practice may
+# do. Grants are emptied on every bring-up.
 FRESH_ADMINS = SeededPractice(
     id="e2e-fresh-admins",
     schema="practice_e2e_fresh_admins",
@@ -333,6 +344,25 @@ FRESH_MERGE = SeededPractice(
     emptied=("practice_admins",),
     colleagues=("e2e-fresh-merge-colleague@example.com",),
 )
+# A practice registered under no owner address, with two clinicians, for the
+# spec about who owns such a practice (practice-unowned.spec.ts): the first to
+# sign in is its owner, and the colleague may neither export it nor sign its
+# agreement. Its own, because the shared practice's owner is fixed at seed
+# time (SHARED_OWNER_EMAIL).
+FRESH_UNOWNED = SeededPractice(
+    id="e2e-fresh-unowned",
+    schema="practice_e2e_fresh_unowned",
+    email="e2e-fresh-unowned@example.com",
+    name="Fresh Practice Unowned",
+    emptied=("practice_admins",),
+    colleagues=("e2e-fresh-unowned-colleague@example.com",),
+    unowned=True,
+)
+# The worker's clinician (frontend/e2e/fixtures/auth.ts, workers: 1) owns the
+# shared practice by address, so ownership cannot drift to whichever account a
+# shard happens to sign in first.
+SHARED_OWNER_EMAIL = "e2e-clinician-0@example.com"
+
 SEEDED = (
     SECOND_PRACTICE,
     FRESH_YES,
@@ -346,6 +376,7 @@ SEEDED = (
     FRESH_WEEK,
     FRESH_CONSENT,
     FRESH_RETENTION,
+    FRESH_AWAY,
     FRESH_ADMINS,
     FRESH_COVERAGE,
     FRESH_TRANSFER,
@@ -359,6 +390,7 @@ SEEDED = (
     FRESH_PANELS,
     FRESH_HOLD,
     FRESH_MERGE,
+    FRESH_UNOWNED,
 )
 
 # Kept for anything that still reads the second practice by its old names.
@@ -393,7 +425,7 @@ def _seed(practice: SeededPractice) -> bool:
                     name=practice.name,
                     schema_name=practice.schema,
                     tenant_id=practice.id,
-                    owner_email=practice.email,
+                    owner_email="" if practice.unowned else practice.email,
                     owner_user_id=None,
                     product="pablo",
                     status="active",
@@ -464,10 +496,32 @@ def _seed(practice: SeededPractice) -> bool:
     return True
 
 
+def _own_shared_practice() -> bool:
+    """Name the worker's clinician as the shared practice's owner, if it names nobody."""
+    from app.db import DEFAULT_PRACTICE_ID, create_standalone_session
+    from app.db.platform_models import PracticeRow
+
+    session = create_standalone_session()
+    try:
+        practice = session.get(PracticeRow, DEFAULT_PRACTICE_ID)
+        if practice is None:
+            logger.error("the shared practice %s is not registered", DEFAULT_PRACTICE_ID)
+            return False
+        if not practice.owner_email.strip():
+            practice.owner_email = SHARED_OWNER_EMAIL
+            session.commit()
+            logger.info("named %s owner of %s", SHARED_OWNER_EMAIL, DEFAULT_PRACTICE_ID)
+    finally:
+        session.close()
+    return True
+
+
 def main() -> int:
     from app.db import get_engine
     from app.db.provisioning import create_practice_schema
 
+    if not _own_shared_practice():
+        return 1
     for practice in SEEDED:
         if not _seed(practice):
             return 1

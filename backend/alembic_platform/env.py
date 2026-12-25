@@ -44,6 +44,7 @@ from sqlalchemy import engine_from_config, pool, text
 # directory, which is not reliably ``backend/`` for every caller.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import app.db.idle_session_models
 import app.db.payer_profile_models
 import app.db.practice_hold_models  # noqa: F401  — registers its table on PlatformBase.metadata
 from app.db import PLATFORM_SCHEMA

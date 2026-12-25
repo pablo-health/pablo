@@ -25,6 +25,7 @@ def _practice(**overrides: Any) -> SimpleNamespace:
     fields: dict[str, Any] = {
         "id": "practice-1",
         "owner_email": "owner@example.com",
+        "owner_user_id": None,
         "name": "Center for Wellness",
         "address": "5 Oak Ave",
         "baa_accepted_at": ACCEPTED_AT,
@@ -87,13 +88,16 @@ class TestGate:
         assert refused.value.status_code == 403
         assert _code(refused.value) == "PRACTICE_AGREEMENT_PENDING"
 
-    @pytest.mark.parametrize("owner_email", ["test@example.com", ""])
-    def test_owner_still_needs_their_own_acceptance(
-        self, mock_user: User, owner_email: str
-    ) -> None:
+    @pytest.mark.parametrize("recorded", [False, True], ids=["by-email", "recorded"])
+    def test_owner_still_needs_their_own_acceptance(self, mock_user: User, recorded: bool) -> None:
+        practice = (
+            _practice(owner_email="", owner_user_id=mock_user.id)
+            if recorded
+            else _practice(owner_email="test@example.com")
+        )
         with (
             _baa_required(),
-            _in_practice(_practice(owner_email=owner_email)),
+            _in_practice(practice),
             pytest.raises(HTTPException) as refused,
         ):
             require_baa_acceptance(_member(mock_user))

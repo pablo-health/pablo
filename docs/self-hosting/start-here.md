@@ -146,6 +146,11 @@ Then you are in.
 
 ![The dashboard](images/dashboard.png)
 
+The first account to sign in owns the practice. Only the owner, and
+colleagues the owner makes practice admins under **Settings**, can change
+practice-wide settings or export the practice, so sign in yourself before
+you invite anyone.
+
 ## 5. Transcription
 
 Pablo drafts your session notes from a transcript of the session.

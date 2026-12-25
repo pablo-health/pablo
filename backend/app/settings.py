@@ -118,19 +118,27 @@ class Settings(TestIdentitySettings, PracticeHoldSettings, NoteDraftingQueueSett
         description=(
             "Maximum allowed gap between authenticated requests before "
             "the session is forcibly expired (HIPAA §164.312(a)(2)(iii)). "
-            "Requires Redis; no-op when USE_REDIS=false."
+            "Kept in Redis when USE_REDIS=true, otherwise in the database."
+        ),
+    )
+    session_absolute_lifetime_seconds: int = Field(
+        default=12 * 60 * 60,
+        ge=0,
+        description=(
+            "Longest a sign-in may stay in use, however active, counted from the "
+            "token's auth_time; a token refresh keeps auth_time, so it cannot "
+            "extend this. Past it a request gets 401 SESSION_EXPIRED. 0 disables."
         ),
     )
     idle_session_fail_open: bool = Field(
         default=False,
         description=(
-            "Behaviour when the idle-session Redis check raises an error "
+            "Behaviour when the idle-session check raises an error "
             "(transient outage). False (default, HIPAA-safe): fail closed — "
             "reject the request with 503 so the auto-logoff control is never "
             "silently disabled. True: allow the request through (availability "
             "over strict enforcement). Note: this governs the *error* path "
-            "only; when Redis is intentionally disabled (USE_REDIS=false) the "
-            "check is a no-op regardless."
+            "only."
         ),
     )
 
@@ -409,7 +417,8 @@ class Settings(TestIdentitySettings, PracticeHoldSettings, NoteDraftingQueueSett
         description=(
             "OIDC issuer URL (the `iss` claim) of an additional accepted "
             "token issuer, e.g. https://keycloak.example.com/realms/pablo. "
-            "Empty disables the OIDC backend (Firebase-only)."
+            "Empty disables the OIDC backend (Firebase-only). Its tokens "
+            "must carry `auth_time`; a token without it is refused."
         ),
     )
     oidc_audience: str = Field(

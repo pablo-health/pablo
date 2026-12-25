@@ -26,6 +26,7 @@ from .events import (
     event_metadata,
     extract_balance_transaction,
     extract_charge_fields,
+    extract_refunded_cents,
     fetch_payment_intent_metadata,
     verify_signature,
 )
@@ -229,11 +230,11 @@ class StripeProcessor:
             return None
         if intent_status == "succeeded":
             fee_cents, net_cents = extract_balance_transaction("payment_intent.succeeded", intent)
-            return LedgerUpdate(payment_id, "succeeded", None, fee_cents, net_cents)
+            return LedgerUpdate(payment_id, "succeeded", None, fee_cents, net_cents, None)
         # Anything else never charged the card. The detail falls back to the
         # intent's own status, as confirm_charge's does.
         _, detail, _ = extract_charge_fields("payment_intent.payment_failed", intent)
-        return LedgerUpdate(payment_id, "failed", detail or intent_status, None, None)
+        return LedgerUpdate(payment_id, "failed", detail or intent_status, None, None, None)
 
     # --- Webhook events -----------------------------------------------------
 
@@ -262,6 +263,7 @@ class StripeProcessor:
             status_detail=status_detail,
             fee_cents=fee_cents,
             net_cents=net_cents,
+            refunded_cents=extract_refunded_cents(event.event_type, obj),
         )
 
     def event_metadata(self, event: PaymentEvent, settings: Settings) -> dict[str, Any]:

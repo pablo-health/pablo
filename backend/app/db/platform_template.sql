@@ -351,6 +351,13 @@ CREATE TABLE platform.icd10_codes (
     category character varying(80)
 );
 
+CREATE TABLE platform.idle_sessions (
+    session_hash character varying(64) NOT NULL,
+    last_active_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL
+);
+
 CREATE TABLE platform.launch_intents (
     intent_hash character varying(64) NOT NULL,
     user_id uuid NOT NULL,
@@ -816,6 +823,9 @@ ALTER TABLE ONLY platform.email_tenant_mappings
 ALTER TABLE ONLY platform.icd10_codes
     ADD CONSTRAINT icd10_codes_pkey PRIMARY KEY (code);
 
+ALTER TABLE ONLY platform.idle_sessions
+    ADD CONSTRAINT idle_sessions_pkey PRIMARY KEY (session_hash);
+
 ALTER TABLE ONLY platform.launch_intents
     ADD CONSTRAINT launch_intents_pkey PRIMARY KEY (intent_hash);
 
@@ -989,6 +999,8 @@ CREATE INDEX ix_platform_credential_bank_accounts_practice_id ON platform.creden
 CREATE INDEX ix_platform_credential_liability_policies_practice_id ON platform.credential_liability_policies USING btree (practice_id);
 
 CREATE INDEX ix_platform_credential_licenses_practice_id ON platform.credential_licenses USING btree (practice_id);
+
+CREATE INDEX ix_platform_idle_sessions_expires_at ON platform.idle_sessions USING btree (expires_at);
 
 CREATE INDEX ix_platform_launch_intents_expires_at ON platform.launch_intents USING btree (expires_at);
 

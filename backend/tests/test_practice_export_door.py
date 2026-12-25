@@ -73,9 +73,10 @@ def _user(name: str, *, platform_admin: bool = False) -> User:
 
 @dataclass
 class _Practice:
-    """The one column the owner check reads."""
+    """The two columns the owner check reads."""
 
     owner_email: str
+    owner_user_id: str | None = None
 
 
 class _PlatformSession:

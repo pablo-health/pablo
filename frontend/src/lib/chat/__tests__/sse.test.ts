@@ -11,14 +11,12 @@ const { handleTerminalAuthLogout } = vi.hoisted(() => ({
   handleTerminalAuthLogout: vi.fn(),
 }))
 
-vi.mock("@/lib/api/client", () => ({
-  TOKEN_REFRESH_RETRY_CODES: new Set(["TOKEN_EXPIRED", "INVALID_TOKEN"]),
-  TERMINAL_AUTH_CODES: new Set([
-    "TOKEN_EXPIRED",
-    "INVALID_TOKEN",
-    "TOKEN_REVOKED",
-    "USER_DISABLED",
-  ]),
+vi.mock("@/lib/api/client", async (importActual) => ({
+  // The real code sets, so a code added to them is tested here too.
+  TOKEN_REFRESH_RETRY_CODES: (await importActual<typeof import("@/lib/api/client")>())
+    .TOKEN_REFRESH_RETRY_CODES,
+  TERMINAL_AUTH_CODES: (await importActual<typeof import("@/lib/api/client")>())
+    .TERMINAL_AUTH_CODES,
   buildApiUrl: (endpoint: string) => `http://test${endpoint}`,
   getAuthHeader: vi.fn().mockResolvedValue({ Authorization: "Bearer tok" }),
   handleTerminalAuthLogout,
@@ -72,16 +70,19 @@ describe("streamChatMessages terminal-auth handling", () => {
     expect(cb.onError).toHaveBeenCalled()
   })
 
-  it("boots with reason=session_expired on a revoked token without retrying", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(err401("TOKEN_REVOKED"))
-    vi.stubGlobal("fetch", fetchMock)
-    const cb = callbacks()
+  it.each(["TOKEN_REVOKED", "SESSION_EXPIRED"])(
+    "boots with reason=session_expired on %s without retrying",
+    async (code) => {
+      const fetchMock = vi.fn().mockResolvedValue(err401(code))
+      vi.stubGlobal("fetch", fetchMock)
+      const cb = callbacks()
 
-    await streamChatMessages("conv-1", { content: "hi" }, cb)
+      await streamChatMessages("conv-1", { content: "hi" }, cb)
 
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(handleTerminalAuthLogout).toHaveBeenCalledWith("session_expired")
-  })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(handleTerminalAuthLogout).toHaveBeenCalledWith("session_expired")
+    },
+  )
 
   it("does NOT boot on non-auth pre-stream errors", async () => {
     vi.stubGlobal(

@@ -116,7 +116,9 @@ def client(
     )
 
     session = MagicMock()
-    session.get.return_value = SimpleNamespace(id=PRACTICE_ID, owner_email=owner_email)
+    session.get.return_value = SimpleNamespace(
+        id=PRACTICE_ID, owner_user_id=None, owner_email=owner_email
+    )
     with (
         patch(
             "app.auth.service._resolve_practice",

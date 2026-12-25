@@ -126,7 +126,7 @@ describe.each(["nested", "flat"] as const)(
     })
   })
 
-  it.each(["TOKEN_REVOKED", "USER_DISABLED"])(
+  it.each(["TOKEN_REVOKED", "USER_DISABLED", "SESSION_EXPIRED"])(
     "boots to /login for terminal code %s without retrying",
     async (code) => {
       const client = await freshClient()

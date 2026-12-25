@@ -156,10 +156,11 @@ def extract_charge_fields(event_type: str, obj: dict[str, Any]) -> tuple[str, st
         return new_status, (outcome or None), _dispute_payment_intent_id(obj)
 
     if event_type == "charge.refunded":
-        # Partial and full refunds both land here. The ledger records that a
-        # refund happened and leaves the amounts to the processor, which is
-        # where a practice issues and reads them.
-        return "refunded", None, str(obj.get("payment_intent") or "")
+        # Partial and full refunds both land here; ``refunded`` is Stripe's own "all of it".
+        # With no amount on the event there is nothing to keep, so it reads as all of it.
+        part = extract_refunded_cents(event_type, obj) is not None and obj.get("refunded") is False
+        new_status = "part_refunded" if part else "refunded"
+        return new_status, None, str(obj.get("payment_intent") or "")
 
     if event_type == "payment_intent.succeeded":
         return "succeeded", None, str(obj.get("id") or "")
@@ -167,6 +168,14 @@ def extract_charge_fields(event_type: str, obj: dict[str, Any]) -> tuple[str, st
     error = obj.get("last_payment_error") or {}
     detail = error.get("decline_code") or error.get("code")
     return "failed", (str(detail) if detail else None), str(obj.get("id") or "")
+
+
+def extract_refunded_cents(event_type: str, obj: dict[str, Any]) -> int | None:
+    """The Charge's cumulative ``amount_refunded`` on a refund event, else ``None``."""
+    refunded = obj.get("amount_refunded")
+    if event_type != "charge.refunded" or not isinstance(refunded, int):
+        return None
+    return refunded
 
 
 def event_metadata(event_type: str, obj: dict[str, Any]) -> dict[str, Any]:
