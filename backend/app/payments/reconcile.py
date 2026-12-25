@@ -58,18 +58,23 @@ class _Transition(NamedTuple):
 #: deliver in order: a dispute can close before it opens, and a refund can land
 #: mid-dispute. A status in neither tuple is the same or a later state than the
 #: event's, so refusing it is the right answer and a redelivery would change
-#: nothing. ``refunded`` and ``dispute_lost`` are never left.
+#: nothing. ``refunded`` and ``dispute_lost`` are never left, and a late part
+#: refund does not move a row a full one already reached.
 _TRANSITIONS: dict[PaymentEventKind, _Transition] = {
     PaymentEventKind.SUCCEEDED: _Transition(("pending", "failed")),
     PaymentEventKind.FAILED: _Transition(("pending",)),
     # From ``failed``: money came back either way, and the success that
     # follows is refused from ``refunded``, so the row ends where the money is.
     PaymentEventKind.REFUNDED: _Transition(
-        ("succeeded", "failed", "refunded", "disputed"), ("pending",)
+        ("succeeded", "failed", "refunded", "part_refunded", "disputed"), ("pending",)
     ),
-    PaymentEventKind.DISPUTE_OPENED: _Transition(("succeeded",), ("pending", "failed")),
-    # From ``succeeded`` too: the close can arrive before the open.
-    PaymentEventKind.DISPUTE_CLOSED: _Transition(("succeeded", "disputed"), ("pending", "failed")),
+    PaymentEventKind.DISPUTE_OPENED: _Transition(
+        ("succeeded", "part_refunded"), ("pending", "failed")
+    ),
+    # From ``succeeded`` and ``part_refunded`` too: the close can arrive before the open.
+    PaymentEventKind.DISPUTE_CLOSED: _Transition(
+        ("succeeded", "part_refunded", "disputed"), ("pending", "failed")
+    ),
 }
 
 #: A dispute's terminal outcomes, which a dispute closing writes to
@@ -168,6 +173,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
     acting_user_id: str,
     fee_cents: int | None = None,
     net_cents: int | None = None,
+    refunded_cents: int | None = None,
 ) -> ChargeApply:
     """Update the practice's ledger row for ``payment_intent_id``.
 
@@ -199,7 +205,8 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
     row's current value rather than overwritten outright: most events that
     reach this function carry neither (a dispute closing has nothing to say
     about the fee), and a bare overwrite would blow away a fee already
-    recorded from an earlier event.
+    recorded from an earlier event. ``refunded_cents`` is cumulative, so it only
+    grows: a part refund delivered after a later one changes nothing.
     """
     _validate_schema_name(schema_name)
     engine = get_engine()
@@ -218,7 +225,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
         current = conn.execute(
             text(
                 """
-                SELECT status, status_detail FROM patient_charges
+                SELECT status, status_detail, refunded_cents FROM patient_charges
                  WHERE processor_kind = :processor
                    AND stripe_payment_intent_id = :pi
                    FOR UPDATE
@@ -229,12 +236,22 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
 
         if current is None:
             return ChargeApply(ChargeOutcome.NOT_FOUND)
-        prior_status, prior_detail = current
+        prior_status, prior_detail, prior_refunded = current
         if prior_status in transition.early_from:
             return ChargeApply(ChargeOutcome.EARLY)
         reopens = kind is PaymentEventKind.DISPUTE_OPENED and prior_detail in _CLOSED_OUTCOMES
-        if prior_status not in allowed or reopens:
+        unrefunds = prior_status == "refunded" and new_status == "part_refunded"
+        if prior_status not in allowed or reopens or unrefunds:
             return ChargeApply(ChargeOutcome.STALE)
+        if prior_status == "disputed" and new_status == "part_refunded":
+            # The dispute is still open and its close moves only from ``disputed``.
+            new_status, status_detail = prior_status, prior_detail
+        if kind is PaymentEventKind.DISPUTE_CLOSED and new_status == "succeeded" and prior_refunded:
+            # A won dispute leaves an earlier part refund standing.
+            new_status = "part_refunded"
+        if kind is PaymentEventKind.REFUNDED and prior_detail in _CLOSED_OUTCOMES:
+            # Keep the outcome: it is what refuses the dispute's late open.
+            status_detail = prior_detail
 
         updated = conn.execute(
             text(
@@ -244,6 +261,8 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
                        status_detail = :status_detail,
                        fee_cents = COALESCE(:fee_cents, fee_cents),
                        net_cents = COALESCE(:net_cents, net_cents),
+                       refunded_cents = LEAST(amount_cents, GREATEST(
+                           refunded_cents, COALESCE(:refunded_cents, refunded_cents))),
                        updated_at = :now
                  WHERE processor_kind = :processor
                    AND stripe_payment_intent_id = :pi
@@ -256,6 +275,7 @@ def apply_charge_outcome(  # noqa: PLR0913 — keyword-only outcome fields, not 
                 "status_detail": status_detail,
                 "fee_cents": fee_cents,
                 "net_cents": net_cents,
+                "refunded_cents": refunded_cents,
                 "now": datetime.now(UTC),
                 "processor": processor_kind,
                 "pi": payment_intent_id,

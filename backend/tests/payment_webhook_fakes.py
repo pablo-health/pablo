@@ -76,6 +76,7 @@ class FakeConn:
         self.statements: list[tuple[str, dict[str, Any] | None]] = []
         self.current_status = current_status
         self.status_detail: str | None = None
+        self.refunded_cents = 0
         self.updated = updated
         self.row_owner = row_owner
 
@@ -83,9 +84,9 @@ class FakeConn:
         sql = str(statement)
         self.statements.append((sql, params))
 
-        if "SELECT status, status_detail FROM patient_charges" in sql:
+        if "SELECT status, status_detail, refunded_cents FROM patient_charges" in sql:
             found = self.current_status is not None
-            row = (self.current_status, self.status_detail) if found else None
+            row = (self.current_status, self.status_detail, self.refunded_cents) if found else None
             return SimpleNamespace(first=lambda: row)
 
         if "UPDATE patient_charges" in sql:
@@ -93,6 +94,7 @@ class FakeConn:
             if self.updated and params is not None:
                 self.current_status = params["new_status"]
                 self.status_detail = params["status_detail"]
+                self.refunded_cents = max(self.refunded_cents, params["refunded_cents"] or 0)
             return SimpleNamespace(first=lambda: row)
 
         return SimpleNamespace(first=lambda: None)

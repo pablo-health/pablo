@@ -14,6 +14,7 @@ import random
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from app.models.claims import ClaimReceipt
 from app.models.payments import PatientCharge
 from app.payments.reporting import (
@@ -179,6 +180,16 @@ def test_a_retried_visit_ages_from_its_first_attempt() -> None:
 
     assert _bucket_cents(report, "90+") == 15_000
     assert _bucket_cents(report, "0-30") == 0
+
+
+@pytest.mark.parametrize("appointment_id", [_VISIT, None])
+def test_a_part_refund_ages_only_the_refunded_part(appointment_id: str | None) -> None:
+    """The visit stays paid; the $30 handed back is what the client owes again."""
+    row = _charge(status="part_refunded", amount_cents=15_000, appointment_id=appointment_id)
+
+    report = aging_report([row.model_copy(update={"refunded_cents": 3_000})], as_of=_NOW)
+
+    assert sum(bucket.cents for bucket in report.buckets) == 3_000
 
 
 def test_loose_rows_from_different_patients_do_not_share_a_bucket_group() -> None:

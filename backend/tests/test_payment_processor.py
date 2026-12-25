@@ -122,7 +122,7 @@ class InMemoryProcessor:
         return ChargeAttempt(succeeded=True, detail=None)
 
     def read_charge(self, credentials: PaymentCredentials, payment_id: str) -> LedgerUpdate | None:
-        return LedgerUpdate(payment_id, "succeeded", None, None, None)
+        return LedgerUpdate(payment_id, "succeeded", None, None, None, None)
 
     def verify_event(self, body: bytes, headers: Mapping[str, str], settings: Any) -> bool:
         return headers.get("x-test-signature") == _SIGNATURE
@@ -150,6 +150,7 @@ class InMemoryProcessor:
             status_detail=event.body.get("outcome"),
             fee_cents=None,
             net_cents=None,
+            refunded_cents=None,
         )
 
     def event_metadata(self, event: PaymentEvent, settings: Any) -> dict[str, Any]:

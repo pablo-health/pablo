@@ -26,6 +26,7 @@ _COUNTED = [
     ("charges", "session", "succeeded", "collected_cents"),
     ("charges", "copay", "disputed", "collected_cents"),
     ("charges", "payment", "succeeded", "collected_cents"),
+    ("charges", "session", "part_refunded", "collected_cents"),
 ]
 _IGNORED = [
     ("active_clients", "covering", None),
