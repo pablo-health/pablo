@@ -205,12 +205,13 @@ class AuditAction(StrEnum):
     PRACTICE_RENAMED = "practice_renamed"
     BAA_RESIGNED = "baa_resigned"
 
-    # Admin (the owner's to give), per-practice roles and a member's kind; ids, roles, kinds.
+    # Admin (the owner's), roles, a member's kind and calendar visibility; ids, roles, levels.
     PRACTICE_ADMIN_GRANTED = "practice_admin_granted"
     PRACTICE_ADMIN_REVOKED = "practice_admin_revoked"
     PRACTICE_ROLE_GRANTED = "practice_role_granted"
     PRACTICE_ROLE_REVOKED = "practice_role_revoked"
     PRACTICE_MEMBER_KIND_CHANGED = "practice_member_kind_changed"
+    CALENDAR_VISIBILITY_CHANGED = "calendar_visibility_changed"
     # Joining and leaving (app.services.practice_invites, app.routes.practice_members). Ids only.
     PRACTICE_INVITE_CREATED = "practice_invite_created"
     PRACTICE_INVITE_REVOKED = "practice_invite_revoked"

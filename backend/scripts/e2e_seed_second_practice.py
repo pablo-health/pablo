@@ -269,6 +269,18 @@ FRESH_OVERVIEW = SeededPractice(
     emptied=("practice_admins",),
     colleagues=("e2e-fresh-overview-colleague@example.com",),
 )
+# A practice with two clinicians, for the spec about colleagues' calendars:
+# the owner goes away, the colleague covers, sees the covered client's visit
+# and starts its session. Its own, because a level and away dates would change
+# what every other clinician of the shared practice sees.
+FRESH_CALENDARS = SeededPractice(
+    id="e2e-fresh-calendars",
+    schema="practice_e2e_fresh_calendars",
+    email="e2e-fresh-calendars@example.com",
+    name="Fresh Practice Calendars",
+    emptied=("clinician_calendar_visibility",),
+    colleagues=("e2e-fresh-calendars-colleague@example.com",),
+)
 # Three practices for the membership specs (frontend/e2e/specs/membership.spec.ts):
 # an account is granted into one, re-granted to another, and moved between
 # them, and the third is deactivated and brought back. Their own, because a
@@ -382,6 +394,7 @@ SEEDED = (
     FRESH_TRANSFER,
     FRESH_SELF_BOOKING,
     FRESH_OVERVIEW,
+    FRESH_CALENDARS,
     FRESH_MEMBERSHIP_ONE,
     FRESH_MEMBERSHIP_TWO,
     FRESH_MEMBERSHIP_GONE,

@@ -220,7 +220,8 @@ def require_visit_coding(user: User, visit: Appointment, fields: Iterable[str]) 
     """403 when *fields* name a billing code the caller may not write on *visit*.
 
     Only the visit's own clinician may: the appointments row is writable by its
-    ``user_id`` alone, so anyone else's save would match no row.
+    ``user_id`` alone (a covering clinician may only link a session), so anyone
+    else's save would match no row.
     """
     if BILLING_CODE_FIELDS.isdisjoint(fields):
         return

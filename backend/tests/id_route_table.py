@@ -329,6 +329,7 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "GET /api/payers/{payer_row_id}/enrollments/{transaction_type}/tasks/{task_id}/links/{link_index}": _BILLING,  # noqa: E501
     "PUT /api/practice/admins/{user_id}": _OPERATIONS,
     "DELETE /api/practice/admins/{user_id}": _OPERATIONS,
+    "PUT /api/practice/calendar-visibility/{user_id}": _OPERATIONS,
     "DELETE /api/practice/domains/{domain}": _OPERATIONS,
     "POST /api/practice/domains/{domain}/primary": _OPERATIONS,
     "GET /api/practice/members/{user_id}/clients": _OPERATIONS,

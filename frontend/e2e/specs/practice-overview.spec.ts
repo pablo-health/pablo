@@ -3,7 +3,8 @@
 /**
  * The practice owner sees a colleague's visit on the practice calendar
  * without the client's name, and the colleague, who is neither owner nor
- * admin, is refused the calendar and the summary.
+ * admin, is refused the summary. What the colleague sees of the calendar is
+ * calendar-visibility.spec.ts's.
  *
  * What only the real stack can prove: two real accounts resolve to one
  * practice, the visit written as the colleague is read past the row policies
@@ -44,7 +45,7 @@ async function status(api: ApiClient, path: string): Promise<number> {
   )
 }
 
-test("the owner sees a colleague's visit without the client's name; the colleague is refused", async () => {
+test("the owner sees a colleague's visit without the client's name; the colleague is refused the summary", async () => {
   const owner = await freshPracticeApi("overview")
   await ensureEmulatorUser(COLLEAGUE.email, COLLEAGUE.password)
   const colleague = await ApiClient.forUser(COLLEAGUE.email, COLLEAGUE.password)
@@ -77,6 +78,5 @@ test("the owner sees a colleague's visit without the client's name; the colleagu
   })
   expect(JSON.stringify(calendar)).not.toContain("Overview")
 
-  expect(await status(colleague, `/api/practice/calendar?${window}`)).toBe(403)
   expect(await status(colleague, `/api/practice/summary?${window}`)).toBe(403)
 })

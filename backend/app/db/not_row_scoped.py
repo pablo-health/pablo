@@ -119,6 +119,9 @@ _CORE_NOT_ROW_SCOPED: frozenset[str] = frozenset(
         # sets them reads every row, and any request asks about its own.
         "practice_staff",
         "practice_member_roles",
+        # ``clinician_calendar_visibility`` — how much of colleagues' calendars
+        # each clinician sees. Same reason: the owner or an admin sets every row.
+        "clinician_calendar_visibility",
         # ``clinician_away_periods`` — when a clinician is away and what their
         # clients are told. Its ``user_id`` would earn it the "your own rows"
         # policy, but a client writing in reads their clinician's period to

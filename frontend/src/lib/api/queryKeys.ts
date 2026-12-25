@@ -411,6 +411,9 @@ const baseQueryKeys = {
   },
 
   // Who besides the owner may change practice-wide settings
+  calendarVisibility: {
+    all: ["calendarVisibility"] as const,
+  },
   practiceAdmins: {
     all: ["practiceAdmins"] as const,
   },

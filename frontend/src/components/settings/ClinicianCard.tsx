@@ -3,10 +3,10 @@
 /**
  * ClinicianCard
  *
- * The practice owner or an admin inviting colleagues and withdrawing open
- * invitations. Only the owner sees who has already joined, and removes them
- * from there, because the clinicians list (`/api/practice/admins`) is the
- * owner's alone.
+ * The practice owner or an admin inviting colleagues, withdrawing open
+ * invitations and setting how much of colleagues' calendars each one sees.
+ * Only the owner sees who has already joined, and removes them from there,
+ * because the clinicians list (`/api/practice/admins`) is the owner's alone.
  */
 
 "use client"
@@ -24,6 +24,7 @@ import {
 } from "@/hooks/usePracticeInvites"
 import { ApiError } from "@/lib/api/client"
 import { formatDate } from "@/lib/dates"
+import { CalendarVisibilitySection } from "./CalendarVisibilitySection"
 import { RemoveClinicianDialog } from "./RemoveClinicianDialog"
 import { ClinicianCardExtras } from "./settingsSlots.extensions"
 import { ListRow, SettingsCard } from "./ui"
@@ -139,6 +140,8 @@ export function ClinicianCard({ isOwner }: { isOwner: boolean }) {
         {removing && (
           <RemoveClinicianDialog clinician={removing} onClose={() => setRemoving(null)} />
         )}
+
+        <CalendarVisibilitySection />
 
         <ClinicianCardExtras />
 

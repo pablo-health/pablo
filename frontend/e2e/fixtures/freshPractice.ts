@@ -43,6 +43,7 @@ export type FreshPracticeName =
   | "transfer"
   | "self-booking"
   | "overview"
+  | "calendars"
   | "membership-one"
   | "membership-two"
   | "membership-gone"
