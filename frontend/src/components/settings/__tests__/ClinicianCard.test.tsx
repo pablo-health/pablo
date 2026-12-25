@@ -72,6 +72,7 @@ beforeEach(() => {
   pending = [invite("i1", "riley@example.com")]
   api.get.mockImplementation(async (path: string) => {
     if (path === "/api/practice/admins") return { clinicians: CLINICIANS }
+    if (path === "/api/practice/calendar-visibility") return { clinicians: [] }
     if (path === "/api/practice/invites") return { invites: [...pending] }
     if (path === "/api/practice/members/c/clients") return LEAVER_CLIENTS
     throw new Error(`unexpected GET ${path}`)

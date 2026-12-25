@@ -3,29 +3,46 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { PracticeWeek } from "@/components/practice/PracticeWeek"
 import { addDays } from "@/components/portal/appointments/formatting"
 import { mondayOf, usePracticeCalendar, weekDays } from "@/hooks/usePracticeCalendar"
-import { usePracticeSummary } from "@/hooks/usePracticeSummary"
 import { useUserTimeZone } from "@/hooks/usePreferences"
 import { ApiError } from "@/lib/api/client"
+import { startSessionFromAppointment } from "@/lib/api/outsideSessions"
 import { formatCivilDate, todayCivilDate } from "@/lib/dates"
 
-/** Every clinician's week, read-only, for the owner and admins. The server decides who that is. */
+/** The session a covered visit already has, or a new one; either way, its note. */
+async function sessionFor(appointmentId: string): Promise<string> {
+  try {
+    return (await startSessionFromAppointment(appointmentId)).id
+  } catch (error) {
+    const started = error instanceof ApiError ? error.details?.session_id : undefined
+    if (typeof started === "string") return started
+    throw error
+  }
+}
+
+/** Every clinician's week as the caller may see it, read-only but for a covered visit. */
 export default function PracticeCalendarPage() {
+  const router = useRouter()
   const timeZone = useUserTimeZone()
   const [weekOffset, setWeekOffset] = useState(0)
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
   const monday = addDays(mondayOf(todayCivilDate(timeZone)), 7 * weekOffset)
   const calendar = usePracticeCalendar(monday, timeZone)
-  const summary = usePracticeSummary()
+  const [openError, setOpenError] = useState(false)
 
   if (calendar.error instanceof ApiError && calendar.error.status === 403) {
     return (
       <div className="space-y-4">
         <h1 className="text-3xl font-display font-semibold text-neutral-900">Practice calendar</h1>
-        <p className="text-neutral-700">The practice calendar is for the practice owner and admins.</p>
+        <p className="text-neutral-700">
+          {calendar.error.code === "CALENDAR_OFF"
+            ? "Colleagues' calendars are turned off for you. The practice owner or an admin can change that in Settings."
+            : "The practice calendar is for the practice's clinicians."}
+        </p>
         <Link href="/dashboard" className="text-primary-700 underline">
           Back to your desk
         </Link>
@@ -33,7 +50,14 @@ export default function PracticeCalendarPage() {
     )
   }
 
-  const clinicians = summary.data?.clinicians ?? []
+  const clinicians = calendar.data?.clinicians ?? []
+  const openVisit = (appointmentId: string) => {
+    setOpenError(false)
+    sessionFor(appointmentId).then(
+      (sessionId) => router.push(`/dashboard/sessions/${sessionId}`),
+      () => setOpenError(true),
+    )
+  }
   const names = new Map(clinicians.map((c) => [c.clinician_id, c.name || "Unnamed clinician"]))
   const toggle = (id: string) =>
     setHidden((prev) => {
@@ -91,7 +115,13 @@ export default function PracticeCalendarPage() {
           blocks={blocks}
           clinicianNames={names}
           timeZone={timeZone}
+          onOpenVisit={openVisit}
         />
+      )}
+      {openError && (
+        <p role="alert" className="text-sm text-neutral-700">
+          That visit didn&apos;t open. Try again in a moment.
+        </p>
       )}
     </div>
   )

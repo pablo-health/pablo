@@ -14,7 +14,8 @@ shown or counted; an inactive client, a deleted note or session, or a claim
 paid outside the window counted; a group shown
 once per leader or member; a summary count attributed to the wrong
 clinician, or a clinician with nothing left out; a client id or name in the
-summary; anyone but the owner or an admin let in; a window past 62 days.
+summary; anyone but the owner or an admin let into the summary; a window
+past 62 days.
 
 Run: ``make test-integration``.
 """
@@ -552,13 +553,13 @@ class TestSummary:
 
 
 class TestWhoMaySee:
-    @pytest.mark.parametrize("path", ["/api/practice/calendar", "/api/practice/summary"])
-    def test_a_clinician_who_is_neither_owner_nor_admin_is_refused(
-        self, api: TestClient, signed_in: dict[str, str], world: _World, path: str
+    def test_a_clinician_who_is_neither_owner_nor_admin_is_refused_the_summary(
+        self, api: TestClient, signed_in: dict[str, str], world: _World
     ) -> None:
+        # Their calendar view is test_calendar_visibility_routes's.
         for who in (_A, _OUTSIDER):
             signed_in["id"] = who
-            response = api.get(path, params=_WINDOW)
+            response = api.get("/api/practice/summary", params=_WINDOW)
             assert response.status_code == 403, response.text
             assert response.json()["error"]["code"] == "NOT_PRACTICE_ADMIN"
 

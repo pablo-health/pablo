@@ -5355,6 +5355,7 @@ class ClaimReminderRow(Base):
 
 # Tables kept in their own module, imported here so they are on ``Base``.
 from . import (  # noqa: E402, F401
+    calendar_visibility_models,
     client_email_consent_models,
     client_merge_models,
     coverage_upload_models,

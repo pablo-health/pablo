@@ -32,6 +32,7 @@ from ..auth.service import (
     require_active_subscription,
     require_baa_acceptance,
 )
+from ..away.coverage import link_covered_visit
 from ..calendar_providers.capabilities import CalendarCapability, CalendarWriteTarget
 from ..calendar_providers.consent_copy import capability_promise
 from ..calendar_providers.disconnect import forget_google_calendar
@@ -52,6 +53,7 @@ from ..models.availability_rule_params import (
     validate_rule_params,
 )
 from ..models.enums import (
+    ClinicianRole,
     SessionSource,
     SessionStatus,
     session_type_from_label,
@@ -96,7 +98,7 @@ from ..models.scheduling import (
 )
 from ..notes import NoteTypeAuthorizer, get_default_registry, get_note_type_authorizer
 from ..notes.practice_types import validate_note_inputs
-from ..permissions.clinician_roles import BILLING_CODE_FIELDS, require_visit_coding
+from ..permissions.clinician_roles import BILLING_CODE_FIELDS, require_visit_coding, roles_held
 from ..permissions.practice_roles import require_clinician
 from ..practice_locations.block_write import check_block_write
 from ..problems.dependencies import get_problem_service
@@ -1613,6 +1615,12 @@ def start_session_from_appointment(
             detail=f"Note type {requested_note_type!r} not allowed for this subscription",
         )
 
+    # 4b. A colleague's visit is linked only by a clinician covering its client,
+    #     and only its session; the codes stay with the visit's clinician.
+    covering = appt.user_id != user.id and (
+        roles_held(user.id, [appt.patient_id]).get(appt.patient_id) is ClinicianRole.COVERING
+    )
+
     # 5. Create session from appointment data
     request = ScheduleSessionRequest(
         patient_id=appt.patient_id,
@@ -1636,11 +1644,15 @@ def start_session_from_appointment(
 
     # 6. Link appointment → session. A visit with no diagnosis codes yet
     #    starts from the active problems; the clinician edits them per visit.
-    prefill = [] if appt.diagnosis_codes else problems.visit_codes(appt.patient_id)
-    link: dict[str, Any] = {"session_id": session.id}
-    if prefill:
-        link["diagnosis_codes"] = prefill
-    service.update_appointment(appointment_id, user.id, **link)
+    prefill = [] if appt.diagnosis_codes or covering else problems.visit_codes(appt.patient_id)
+    if covering:
+        if not link_covered_visit(get_db_session(), appointment_id, session.id, utc_now()):
+            raise ConflictError("Session already started for this appointment")
+    else:
+        link: dict[str, Any] = {"session_id": session.id}
+        if prefill:
+            link["diagnosis_codes"] = prefill
+        service.update_appointment(appointment_id, user.id, **link)
 
     # 7. Audit
     audit.log_session_action(AuditAction.SESSION_CREATED, user, http_request, session, patient)

@@ -15,6 +15,8 @@ vi.mock("@/hooks/usePracticeAdmins", () => ({
   usePracticeAdmins: () => ({ data: undefined }),
 }))
 
+vi.mock("../CalendarVisibilitySection", () => ({ CalendarVisibilitySection: () => null }))
+
 vi.mock("@/hooks/usePracticeInvites", () => {
   const mutation = { mutate: vi.fn(), reset: vi.fn(), isPending: false, error: null }
   return {

@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import or_, select, update
 
 from ..db import read_once_as
-from ..db.models import AuditLogRow, PatientClinicianRow, PatientRow
+from ..db.models import AppointmentRow, AuditLogRow, PatientClinicianRow, PatientRow
 from ..models.enums import ClinicianRole
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.audit import COVERAGE_PERIOD_KEY
@@ -153,6 +153,25 @@ def end_coverage(session: Session, period: AwayPeriod, now: datetime) -> list[st
         .returning(PatientClinicianRow.patient_id)
     )
     return [str(row[0]) for row in as_clinician(session, period.covering_user_id, statement)]
+
+
+def link_covered_visit(
+    session: Session, appointment_id: str, session_id: str, now: datetime
+) -> bool:
+    """Link a covering clinician's session to a colleague's visit that has none.
+
+    The only appointment write a covering grant allows
+    (:mod:`app.db.rls_inference.covering_link`). ``False`` when the visit was
+    linked first, or the caller no longer covers its client.
+    """
+    statement = (
+        update(AppointmentRow)
+        .where(AppointmentRow.id == appointment_id, AppointmentRow.session_id.is_(None))
+        .values(session_id=session_id, updated_at=now)
+        .returning(AppointmentRow.id)
+        .execution_options(synchronize_session=False)
+    )
+    return session.execute(statement).first() is not None
 
 
 def extend_coverage_to_new_client(

@@ -68,6 +68,7 @@ from .routes import (
     billing_report,
     booking_links,
     calendar_import,
+    calendar_visibility,
     chat,
     claim_status,
     claim_webhooks,
@@ -401,6 +402,7 @@ app.include_router(practice_billing.router)
 app.include_router(practice_locations.router)
 app.include_router(practice_domains.router)
 app.include_router(practice_admins.router)
+app.include_router(calendar_visibility.router)
 app.include_router(practice_members.router)
 app.include_router(practice_roles.router)
 app.include_router(practice_overview.router)

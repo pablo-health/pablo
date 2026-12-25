@@ -5,38 +5,31 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClientProvider } from "@tanstack/react-query"
 import { createAppQueryClient } from "@/components/providers"
 import { ApiError } from "@/lib/api/client"
-import type { CalendarBlock, PracticeSummary } from "@/lib/api/practiceOverview"
+import type { CalendarBlock, CalendarClinician } from "@/lib/api/practiceOverview"
 import PracticeCalendarPage from "../page"
 
 const getPracticeCalendar = vi.hoisted(() => vi.fn())
-const getPracticeSummary = vi.hoisted(() => vi.fn())
+const startSessionFromAppointment = vi.hoisted(() => vi.fn())
+const push = vi.hoisted(() => vi.fn())
 
 vi.mock("@/lib/api/practiceOverview", () => ({
   getPracticeCalendar: (...args: unknown[]) => getPracticeCalendar(...args),
-  getPracticeSummary: (...args: unknown[]) => getPracticeSummary(...args),
 }))
+vi.mock("@/lib/api/outsideSessions", () => ({
+  startSessionFromAppointment: (...args: unknown[]) => startSessionFromAppointment(...args),
+}))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }))
 vi.mock("@/hooks/usePreferences", () => ({
   useUserTimeZone: () => "America/New_York",
 }))
 
-function summaryRow(clinician_id: string, name: string | null) {
-  return {
-    clinician_id,
-    name,
-    active_clients: 0,
-    sessions: 0,
-    group_sessions: 0,
-    unfinalized_notes: 0,
-    open_claims: 0,
-    denied_claims: 0,
-    collected_cents: 0,
-    insurance_paid_cents: 0,
-  }
-}
+const CLINICIANS: CalendarClinician[] = [
+  { clinician_id: "clin-ana", name: "Ana Reyes" },
+  { clinician_id: "clin-ben", name: "Ben Okafor" },
+]
 
-const SUMMARY: PracticeSummary = {
-  clinicians: [summaryRow("clin-ana", "Ana Reyes"), summaryRow("clin-ben", "Ben Okafor")],
-  unattributed_collected_cents: 0,
+function week(blocks: CalendarBlock[], clinicians = CLINICIANS) {
+  return { blocks, clinicians }
 }
 
 function block(overrides: Partial<CalendarBlock>): CalendarBlock {
@@ -51,6 +44,7 @@ function block(overrides: Partial<CalendarBlock>): CalendarBlock {
     first_name: null,
     last_name: null,
     group_name: null,
+    covered: false,
     ...overrides,
   }
 }
@@ -105,8 +99,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(NOW)
   getPracticeCalendar.mockReset()
-  getPracticeSummary.mockReset()
-  getPracticeSummary.mockResolvedValue(SUMMARY)
+  startSessionFromAppointment.mockReset()
+  push.mockReset()
   consoleError = vi.spyOn(console, "error")
 })
 
@@ -139,7 +133,7 @@ async function loaded() {
 
 describe("PracticeCalendarPage", () => {
   it("asks for this week, Monday to Monday in the clinician's zone", async () => {
-    getPracticeCalendar.mockResolvedValue({ blocks: [] })
+    getPracticeCalendar.mockResolvedValue(week([]))
     renderPage()
 
     await waitFor(() => expect(getPracticeCalendar).toHaveBeenCalled())
@@ -149,8 +143,8 @@ describe("PracticeCalendarPage", () => {
     })
   })
 
-  it("puts each clinician's blocks in their day columns, with names from the summary", async () => {
-    getPracticeCalendar.mockResolvedValue({ blocks: WEEK })
+  it("puts each clinician's blocks in their day columns, with names from the calendar", async () => {
+    getPracticeCalendar.mockResolvedValue(week(WEEK))
     renderPage()
     await loaded()
 
@@ -163,7 +157,7 @@ describe("PracticeCalendarPage", () => {
   })
 
   it("hides a clinician's blocks when unticked, keeping a group another clinician leads", async () => {
-    getPracticeCalendar.mockResolvedValue({ blocks: WEEK })
+    getPracticeCalendar.mockResolvedValue(week(WEEK))
     renderPage()
     await loaded()
 
@@ -181,7 +175,7 @@ describe("PracticeCalendarPage", () => {
   })
 
   it("reads Client without a grant, names every leader of a group, and mutes a cancellation", async () => {
-    getPracticeCalendar.mockResolvedValue({ blocks: WEEK })
+    getPracticeCalendar.mockResolvedValue(week(WEEK))
     renderPage()
     await loaded()
 
@@ -204,12 +198,10 @@ describe("PracticeCalendarPage", () => {
     expect(mon).not.toHaveClass("opacity-60")
   })
 
-  it("calls a clinician the summary has no name for Unnamed clinician", async () => {
-    getPracticeSummary.mockResolvedValue({
-      ...SUMMARY,
-      clinicians: [SUMMARY.clinicians[0], summaryRow("clin-ben", null)],
-    })
-    getPracticeCalendar.mockResolvedValue({ blocks: WEEK })
+  it("calls a clinician the calendar has no name for Unnamed clinician", async () => {
+    getPracticeCalendar.mockResolvedValue(
+      week(WEEK, [CLINICIANS[0], { clinician_id: "clin-ben", name: null }]),
+    )
     renderPage()
     await loaded()
 
@@ -218,7 +210,7 @@ describe("PracticeCalendarPage", () => {
   })
 
   it("says so when the week is empty, and moves a week at a time", async () => {
-    getPracticeCalendar.mockResolvedValue({ blocks: [] })
+    getPracticeCalendar.mockResolvedValue(week([]))
     renderPage()
 
     expect(await screen.findByText("Nothing scheduled this week.")).toBeInTheDocument()
@@ -239,17 +231,14 @@ describe("PracticeCalendarPage", () => {
     expect(await screen.findByText(/Week of December 14, 2026/)).toBeInTheDocument()
   })
 
-  it("tells anyone but the owner and admins who the page is for, without a toast or a console error", async () => {
+  it("tells someone who is not a clinician who the page is for, without a toast or a console error", async () => {
     getPracticeCalendar.mockRejectedValue(
-      new ApiError("NOT_PRACTICE_ADMIN", "Only the practice owner…", undefined, 403),
-    )
-    getPracticeSummary.mockRejectedValue(
       new ApiError("NOT_PRACTICE_ADMIN", "Only the practice owner…", undefined, 403),
     )
     const { showToast } = renderPage()
 
     expect(
-      await screen.findByText("The practice calendar is for the practice owner and admins."),
+      await screen.findByText("The practice calendar is for the practice's clinicians."),
     ).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Back to your desk" })).toHaveAttribute(
       "href",
@@ -259,5 +248,71 @@ describe("PracticeCalendarPage", () => {
     expect(getPracticeCalendar).toHaveBeenCalledTimes(1)
     expect(showToast).not.toHaveBeenCalled()
     expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it("says when colleagues' calendars are off, without a toast or a console error", async () => {
+    getPracticeCalendar.mockRejectedValue(
+      new ApiError("CALENDAR_OFF", "Seeing colleagues' calendars is turned off", undefined, 403),
+    )
+    const { showToast } = renderPage()
+
+    expect(
+      await screen.findByText(/Colleagues' calendars are turned off for you\./),
+    ).toBeInTheDocument()
+    expect(showToast).not.toHaveBeenCalled()
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it("reads a busy block as Busy with whose time it is, and nothing about the visit", async () => {
+    getPracticeCalendar.mockResolvedValue(
+      week([block({ id: null, kind: "busy", status: null, clinician_ids: ["clin-ben"] })]),
+    )
+    renderPage()
+    await loaded()
+
+    const [busy] = dayBlocks("Mon, Dec 14")
+    expect(busy).toContain("Busy")
+    expect(busy).toContain("Ben Okafor")
+    expect(busy).not.toContain("Confirmed")
+    expect(busy).not.toContain("Client")
+    expect(screen.queryByRole("button", { name: "Open the visit" })).toBeNull()
+  })
+
+  it("opens a covered visit to its session, and only a covered one", async () => {
+    getPracticeCalendar.mockResolvedValue(
+      week([
+        block({ id: "covered", covered: true, patient_id: "p-1", first_name: "Jo" }),
+        block({
+          id: "named",
+          start_at: "2026-12-15T15:00:00Z",
+          end_at: "2026-12-15T15:50:00Z",
+          patient_id: "p-2",
+          first_name: "Sam",
+        }),
+      ]),
+    )
+    startSessionFromAppointment.mockResolvedValue({ id: "sess-1" })
+    renderPage()
+    await loaded()
+
+    const buttons = screen.getAllByRole("button", { name: "Open the visit" })
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0])
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard/sessions/sess-1"))
+    expect(startSessionFromAppointment).toHaveBeenCalledWith("covered")
+  })
+
+  it("opens the session a covered visit already has", async () => {
+    getPracticeCalendar.mockResolvedValue(
+      week([block({ id: "covered", covered: true, patient_id: "p-1", first_name: "Jo" })]),
+    )
+    startSessionFromAppointment.mockRejectedValue(
+      new ApiError("CONFLICT", "Session already started", { session_id: "sess-0" }, 409),
+    )
+    renderPage()
+    await loaded()
+
+    fireEvent.click(screen.getByRole("button", { name: "Open the visit" }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/dashboard/sessions/sess-0"))
   })
 })

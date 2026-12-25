@@ -44,21 +44,24 @@ _DENIED = "denied"
 
 @dataclass(frozen=True)
 class CalendarBlock:
-    """One visit or group meeting.
+    """One visit or group meeting, or a ``busy`` block standing for one.
 
     The client fields are set only for a client the caller holds a grant on.
+    A busy block carries only who and when (``app.calendar_visibility``).
     """
 
-    id: str
+    id: str | None
     kind: str
     clinician_ids: list[str]
     start_at: datetime
     end_at: datetime
-    status: str
+    status: str | None
     patient_id: str | None = None
     first_name: str | None = None
     last_name: str | None = None
     group_name: str | None = None
+    #: The caller covers this visit's client, so may start its session.
+    covered: bool = False
 
 
 def read_calendar(db: Session, start: datetime, end: datetime) -> list[CalendarBlock]:
@@ -107,6 +110,14 @@ def read_calendar(db: Session, start: datetime, end: datetime) -> list[CalendarB
     return sorted(blocks, key=lambda b: (b.start_at, b.id))
 
 
+def clinician_names(db: Session, ids: list[str]) -> dict[str, str | None]:
+    """Each clinician's name, from the platform's users."""
+    rows = db.execute(
+        select(PlatformUserRow.id, PlatformUserRow.name).where(PlatformUserRow.id.in_(ids))
+    )
+    return dict(rows.tuples().all())
+
+
 @dataclass
 class ClinicianSummary:
     """One clinician's counts and sums. No client is named or identified."""
@@ -140,13 +151,7 @@ def read_summary(
     session is older than ``stale_before`` and it still awaits a signature.
     """
     ids = practice_clinicians(db, practice.schema_name)
-    names = dict(
-        db.execute(
-            select(PlatformUserRow.id, PlatformUserRow.name).where(PlatformUserRow.id.in_(ids))
-        )
-        .tuples()
-        .all()
-    )
+    names = clinician_names(db, ids)
     rows = {i: ClinicianSummary(clinician_id=i, name=names.get(i)) for i in ids}
     summary = PracticeSummary(
         clinicians=sorted(rows.values(), key=lambda r: ((r.name or "").lower(), r.clinician_id))

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..rls_state import TablePlan
 from .client_merge import MERGES, MOVES, ledger_policy_statements, move_arm_statements
+from .covering_link import covering_link_policy_statements
 from .owner import OWNER_POLICY_NAME, _owner_policy_statement
 from .patient import _patient_principal_policy_statements
 from .purge import _patient_purge_policy_statements
@@ -24,7 +25,8 @@ NOTE_CHILD_TABLES: frozenset[str] = frozenset(
 )
 
 #: Clinician-owned tables that any clinician with a live grant on the row's
-#: client may also read. Writes stay with the row's ``user_id``.
+#: client may also read. Writes stay with the row's ``user_id``, but for the
+#: covering link on appointments (:mod:`.covering_link`).
 GRANT_READABLE_TABLES: frozenset[str] = frozenset({"therapy_sessions", "appointments"})
 
 #: Claim tables the practice's owner and admins may read and write on any
@@ -472,6 +474,8 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
                 f"))"
             )
             description = "RLS (user_id; reads also by patient grant) enabled on %s"
+        if table_name == "appointments":
+            statements.extend(covering_link_policy_statements(schema_name))
     elif "patient_id" in columns:
         statements.append(
             f"CREATE POLICY rls_patient_access ON {qualified} "

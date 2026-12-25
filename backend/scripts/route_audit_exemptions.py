@@ -376,6 +376,10 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("get", "/api/practice/domains"),  # practice hostnames; no patient data
         ("get", "/api/practice/domains/describe"),  # parses a typed hostname; reads nothing
         ("get", "/api/practice/admins"),  # clinicians and who is an admin; no patient data
+        (
+            "get",
+            "/api/practice/calendar-visibility",
+        ),  # clinicians and their levels; no patient data
         ("get", "/api/practice/roles"),  # members, kinds and roles; no patient data
         # practice_invites.py — invitations for clinicians to join the
         # practice; create, revoke and redeem are audited.
