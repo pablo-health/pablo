@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from app.db.practice_directory import DIRECTORY_POLICY
+from app.db.practice_directory import DIRECTORY_POLICY, DIRECTORY_WRITE_POLICY
 from app.db.provisioning import TEMPLATE_ROW_SECURITY_MARKER
 from app.db.rls_apply import (
     DesiredTable,
@@ -62,8 +62,9 @@ def test_the_committed_template_reads_whole() -> None:
         # a policy has a policy that does nothing.
         assert bool(table.policies) == table.forced, name
         # Every policy the reconcile manages carries its fingerprint. The
-        # practice directory's read policy is not the reconcile's, and has none.
-        assert set(table.comments) == set(table.policies) - {DIRECTORY_POLICY}, name
+        # practice directory's policies are not the reconcile's, and have none.
+        unmanaged = {DIRECTORY_POLICY, DIRECTORY_WRITE_POLICY}
+        assert set(table.comments) == set(table.policies) - unmanaged, name
         assert all(c.startswith(FINGERPRINT_PREFIX) for c in table.comments.values()), name
     assert {name for name, table in desired.items() if DIRECTORY_POLICY in table.policies} == {
         "appointment_types",
@@ -78,6 +79,8 @@ def test_the_committed_template_reads_whole() -> None:
         "patients",
         "therapy_sessions",
     }
+    writes = {name for name, table in desired.items() if DIRECTORY_WRITE_POLICY in table.policies}
+    assert writes == {"appointments"}
 
 
 def test_a_table_the_sql_creates_with_no_row_security_is_still_listed() -> None:

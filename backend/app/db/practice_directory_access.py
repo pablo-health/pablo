@@ -9,8 +9,10 @@ from sqlalchemy import text
 from .practice_directory_definitions import (
     _ARMED,
     _DEFINERS,
+    _GRANTED,
     _POLICY,
     DIRECTORY_ROLE,
+    DIRECTORY_WRITE_POLICY,
     POLICY_READS,
     _Definer,
 )
@@ -60,6 +62,20 @@ def apply_practice_directory_access(db: Session | Connection, schema: str) -> No
             )
         )
 
+    for table, columns in _writes(definer for definer, _ in present).items():
+        granted = _existing_columns(db, schema, table, columns)
+        db.execute(
+            text(f"GRANT UPDATE ({', '.join(granted)}) ON {schema}.{table} TO {DIRECTORY_ROLE}")
+        )
+        allowed = f"{_ARMED} AND {_GRANTED.format(schema=schema)}"
+        db.execute(text(f"DROP POLICY IF EXISTS {DIRECTORY_WRITE_POLICY} ON {schema}.{table}"))
+        db.execute(
+            text(
+                f"CREATE POLICY {DIRECTORY_WRITE_POLICY} ON {schema}.{table} FOR UPDATE "
+                f"TO {DIRECTORY_ROLE} USING ({allowed}) WITH CHECK ({allowed})"
+            )
+        )
+
     for table, columns in POLICY_READS:
         # Absent while an earlier revision runs this pass; the one that grants it runs later.
         if granted := _existing_columns(db, schema, table, columns):
@@ -87,7 +103,7 @@ def directory_access_sql(schema: str) -> str:
     its owner: the same end state :func:`apply_practice_directory_access`
     leaves, written out as SQL. The tenant template carries this with the
     schema placeholder for ``schema``, so a new practice gets it when the
-    template is applied. The read policies are not here: the template
+    template is applied. The read and write policies are not here: the template
     captures those as it captures every other policy.
 
     Statement order matters. The path is pinned while the function still
@@ -98,6 +114,10 @@ def directory_access_sql(schema: str) -> str:
     statements.extend(
         f"GRANT SELECT ({', '.join(columns)}) ON {schema}.{table} TO {DIRECTORY_ROLE};"
         for table, columns in (*_reads(_DEFINERS).items(), *POLICY_READS)
+    )
+    statements.extend(
+        f"GRANT UPDATE ({', '.join(columns)}) ON {schema}.{table} TO {DIRECTORY_ROLE};"
+        for table, columns in _writes(_DEFINERS).items()
     )
     for definer in _DEFINERS:
         function = definer.regprocedure(schema)
@@ -114,11 +134,22 @@ def directory_access_sql(schema: str) -> str:
 
 def _reads(definers: Iterable[_Definer]) -> dict[str, tuple[str, ...]]:
     """Every column the functions read, one entry per table, in first-read order."""
-    reads: dict[str, dict[str, None]] = {}
-    for definer in definers:
-        for table, columns in definer.reads:
-            reads.setdefault(table, {}).update(dict.fromkeys(columns))
-    return {table: tuple(columns) for table, columns in reads.items()}
+    return _columns(definer.reads for definer in definers)
+
+
+def _writes(definers: Iterable[_Definer]) -> dict[str, tuple[str, ...]]:
+    """Every column the functions update, one entry per table."""
+    return _columns(definer.writes for definer in definers)
+
+
+def _columns(
+    uses: Iterable[tuple[tuple[str, tuple[str, ...]], ...]],
+) -> dict[str, tuple[str, ...]]:
+    found: dict[str, dict[str, None]] = {}
+    for use in uses:
+        for table, columns in use:
+            found.setdefault(table, {}).update(dict.fromkeys(columns))
+    return {table: tuple(columns) for table, columns in found.items()}
 
 
 def _existing_columns(

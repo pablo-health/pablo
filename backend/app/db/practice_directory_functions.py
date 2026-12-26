@@ -10,6 +10,7 @@ from sqlalchemy import text
 from .practice_directory_definitions import (
     _CALENDAR,
     _CLAIM_SOURCE,
+    _CODE_VISIT,
     _DEFINERS,
     _DIRECTORY,
     _ENROLLMENT,
@@ -110,6 +111,11 @@ def create_staff_guard_function(db: Session | Connection, schema: str) -> None:
     _create(db, schema, _STAFF_GUARD)
 
 
+def create_code_visit_function(db: Session | Connection, schema: str) -> None:
+    """Create this schema's visit coder; the same rules as the directory's."""
+    _create(db, schema, _CODE_VISIT)
+
+
 def _create(db: Session | Connection, schema: str, definer: _Definer) -> None:
     if directory_function_owner(db, schema, definer.name) == DIRECTORY_ROLE:
         return
@@ -150,6 +156,11 @@ def drop_practice_overview_functions(db: Session | Connection, schema: str) -> N
 def drop_staff_guard_function(db: Session | Connection, schema: str) -> None:
     """Drop this schema's practice_staff guard, as its owner when that is the role."""
     _drop(db, schema, _STAFF_GUARD)
+
+
+def drop_code_visit_function(db: Session | Connection, schema: str) -> None:
+    """Drop this schema's visit coder, as its owner when that is the role."""
+    _drop(db, schema, _CODE_VISIT)
 
 
 def _drop(db: Session | Connection, schema: str, definer: _Definer) -> None:

@@ -14,17 +14,19 @@ import json
 import os
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
 from app import db as app_db
-from app.claims.visit_coding import VisitCoding
+from app.claims.visit_coding import CODED_FIELDS, VisitCoding
 from app.db.migrate_tenants import _alembic_config_for, upgrade_tenant_schema
 from app.models import Note
 from app.notes import get_default_registry, register_builtin_note_types
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
 if TYPE_CHECKING:
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.engine import Connection, Engine
 
-from .helpers import _A, _B, _as, _Chart, _chart, _drop, _new_schema
+from .helpers import _A, _B, _ROLE, _as, _Chart, _chart, _drop, _new_schema
 
 _DB_URL = os.environ.get("DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -47,6 +49,8 @@ register_builtin_note_types(get_default_registry())
 
 _UNDER_TEST = "f68be61ba242"
 _PARENT = "5ee4889a9239"
+_RECODING = "c6e368e9e5d8"
+_RECODING_PARENT = "b7e2c5a9d314"
 _MODERATE = {"mdm_problems": "moderate", "mdm_data": "limited", "mdm_risk": "moderate"}
 _THERAPY = {"psychotherapy": {"modality_interventions": "CBT for worry."}}
 _DAYS = itertools.count()
@@ -55,6 +59,22 @@ _CODES = (
     "service_code, add_on_code, codes_source, note_em_code, note_add_on_code, "
     "billing_question, billing_question_codes, codes_reopened, codes_changed_at"
 )
+
+
+_USER: Any = SimpleNamespace(id=_A)
+_REQUEST: Any = None
+
+
+@dataclasses.dataclass
+class _Audit:
+    """Records each appointment audit row ``VisitCoding`` writes."""
+
+    rows: list[tuple[Any, str, dict[str, Any]]] = dataclasses.field(default_factory=list)
+
+    def log_appointment_action(
+        self, action: Any, user: Any, request: Any, appointment_id: str, **kwargs: Any
+    ) -> None:
+        self.rows.append((action, appointment_id, kwargs))
 
 
 @pytest.fixture
@@ -318,31 +338,166 @@ class TestTheWriter:
             ["99214", "99215"],
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="the write runs under the signer's row policies, which admit only the visit's "
-        "own clinician; how a colleague's signature reaches the visit is still open",
-    )
-    def test_a_supervisors_signature_codes_the_visit(self, engine: Engine, schema: str) -> None:
-        visit = self._seed(engine, schema)
+    def _grant(
+        self,
+        engine: Engine,
+        schema: str,
+        patient: str,
+        role: str = "supervisor",
+        starts: str | None = None,
+        expires: str | None = None,
+    ) -> None:
+        """A's grant on ``patient``; ``starts`` and ``expires`` are offsets from now."""
         conn = _as(engine, schema, _A)  # the grant table's policy admits only the grantee's row
         try:
             conn.execute(
                 text(
-                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role) "
-                    "VALUES (CAST(:p AS uuid), :a, :a, 'supervisor')"
+                    "INSERT INTO patient_clinicians (patient_id, user_id, granted_by, role, "
+                    "starts_at, expires_at) VALUES (CAST(:p AS uuid), :a, :a, :r, "
+                    "now() + CAST(:s AS interval), now() + CAST(:e AS interval))"
                 ),
-                {"p": visit["note_model"].patient_id, "a": _A},
+                {"p": patient, "a": _A, "r": role, "s": starts, "e": expires},
             )
             conn.commit()
         finally:
             conn.close()
 
+    @pytest.mark.parametrize("role", ["supervisor", "co_treating", "covering"])
+    def test_a_colleagues_signature_codes_the_visit_as_its_clinicians_would(
+        self, engine: Engine, schema: str, role: str
+    ) -> None:
+        own, visit = self._seed(engine, schema), self._seed(engine, schema)
+        self._grant(engine, schema, visit["note_model"].patient_id, role)
+        audits = _Audit(), _Audit()
+
+        self._run(engine, schema, lambda c: c.signed(own["note_model"], _USER, _REQUEST, audits[0]))
         self._run(
-            engine, schema, lambda c: c.write_signed(visit["note_model"], datetime.now(UTC)), _A
+            engine, schema, lambda c: c.signed(visit["note_model"], _USER, _REQUEST, audits[1]), _A
         )
 
-        assert _codes(engine, schema, visit["appointment"])["codes_source"] == "note"
+        def coded(v: dict[str, Any]) -> dict[str, Any]:
+            codes = _codes(engine, schema, v["appointment"])
+            assert codes.pop("codes_changed_at") is not None
+            return codes
+
+        assert coded(visit) == coded(own)
+        assert coded(visit)["codes_source"] == "note"
+        assert [row[1] for row in audits[1].rows] == [visit["appointment"]]
+        assert [(row[0], row[2]["changes"]) for row in audits[1].rows] == [
+            (row[0], row[2]["changes"]) for row in audits[0].rows
+        ]
+
+    def test_a_colleagues_unlock_reopens_the_codes_and_their_signature_closes_them(
+        self, engine: Engine, schema: str
+    ) -> None:
+        reviewed = self._seed(engine, schema)
+        unreviewed = self._seed(engine, schema, note_type="soap", inputs=None)
+        for visit in (reviewed, unreviewed):
+            self._grant(engine, schema, visit["note_model"].patient_id)
+            note: Note = visit["note_model"]
+            self._run(engine, schema, lambda c, n=note: c.write_signed(n, datetime.now(UTC)))
+
+            unlocked = self._run(engine, schema, lambda c, n=note: c.write_unlocked(n), _A)
+
+            assert unlocked == (visit["appointment"], ("codes_reopened",))
+            assert _codes(engine, schema, visit["appointment"])["codes_reopened"] is True
+            self._run(engine, schema, lambda c, n=note: c.write_signed(n, datetime.now(UTC)), _A)
+            assert _codes(engine, schema, visit["appointment"])["codes_reopened"] is False
+
+    @pytest.mark.parametrize(
+        "grant",
+        [None, {"expires": "-1 day"}, {"starts": "1 day"}],
+        ids=["no-grant", "expired", "not-yet-started"],
+    )
+    def test_a_colleague_without_a_live_grant_writes_nothing(
+        self, engine: Engine, schema: str, grant: dict[str, str] | None
+    ) -> None:
+        """An admin or biller holding no grant on the client is this colleague too."""
+        visit = self._seed(engine, schema)
+        note: Note = visit["note_model"]
+        if grant is not None:
+            self._grant(engine, schema, note.patient_id, **grant)
+        before = _codes(engine, schema, visit["appointment"])
+        audit = _Audit()
+
+        self._run(engine, schema, lambda c: c.signed(note, _USER, _REQUEST, audit), _A)
+        self._run(engine, schema, lambda c: c.unlocked(note, _USER, _REQUEST, audit), _A)
+
+        assert audit.rows == []
+        assert _codes(engine, schema, visit["appointment"]) == before
+
+    @pytest.mark.parametrize(
+        ("user", "write"), [(None, "coded"), (_B, "anything")], ids=["unarmed", "no-such-write"]
+    )
+    def test_the_function_refuses_an_unarmed_caller_and_an_unknown_write(
+        self, engine: Engine, schema: str, user: str | None, write: str
+    ) -> None:
+        visit = self._seed(engine, schema)
+        conn = _as(engine, schema, user)
+        try:
+            with pytest.raises(DBAPIError, match="practice_code_visit"):
+                conn.execute(
+                    text(
+                        "SELECT practice_code_visit(CAST(:s AS uuid), CAST(:p AS uuid), :w, "
+                        "'99214', NULL, 'note', NULL, NULL, NULL, NULL, false, now())"
+                    ),
+                    {"s": visit["session"], "p": visit["note_model"].patient_id, "w": write},
+                )
+        finally:
+            conn.close()
+        assert _codes(engine, schema, visit["appointment"])["codes_source"] == "booking"
+
+    def test_the_role_may_update_the_codes_and_no_other_column(
+        self, engine: Engine, schema: str
+    ) -> None:
+        visit = self._seed(engine, schema)
+        conn = _as(engine, schema, _B)
+        try:
+            updatable = conn.execute(
+                text(
+                    "SELECT table_name, column_name FROM information_schema.column_privileges "
+                    "WHERE table_schema = :s AND grantee = :r AND privilege_type = 'UPDATE'"
+                ),
+                {"s": schema, "r": _ROLE},
+            ).all()
+            assert {tuple(row) for row in updatable} == {
+                ("appointments", column) for column in CODED_FIELDS
+            }
+            conn.execute(text(f"SET ROLE {_ROLE}"))
+            # The control: the role writes a code on the armed clinician's own visit.
+            changed = conn.execute(
+                text("UPDATE appointments SET codes_reopened = true WHERE id = CAST(:a AS uuid)"),
+                {"a": visit["appointment"]},
+            ).rowcount
+            assert changed == 1
+            conn.rollback()
+            for table, assignment in (
+                ("appointments", "start_at = now()"),
+                ("appointments", "user_id = NULL"),
+                ("appointments", "session_id = NULL"),
+                ("patients", "first_name = 'X'"),
+                ("notes", "finalized_at = NULL"),
+            ):
+                # The control's rollback took the search path with it.
+                denied = f"UPDATE {schema}.{table} SET {assignment}"  # noqa: S608 — constants
+                conn.execute(text(f"SET ROLE {_ROLE}"))
+                with pytest.raises(ProgrammingError, match="permission denied"):
+                    conn.execute(text(denied))
+                conn.rollback()
+        finally:
+            conn.close()
+        # Its write policy admits no client the armed clinician holds no grant on.
+        conn = _as(engine, schema, _A)
+        try:
+            conn.execute(text(f"SET ROLE {_ROLE}"))
+            ungranted = conn.execute(
+                text("UPDATE appointments SET codes_reopened = true WHERE id = CAST(:a AS uuid)"),
+                {"a": visit["appointment"]},
+            ).rowcount
+            assert ungranted == 0
+            conn.rollback()
+        finally:
+            conn.close()
 
     def test_another_clients_visit_on_the_session_is_untouched(
         self, engine: Engine, schema: str
@@ -375,13 +530,13 @@ class TestTheWriter:
         )
 
 
-def _walk_down(engine: Engine, schema: str) -> None:
+def _walk_down(engine: Engine, schema: str, to: str = _PARENT) -> None:
     with engine.begin() as conn:
         conn.execute(text(f"SET search_path = {schema}, platform, public"))
         cfg = _alembic_config_for(schema)
         cfg.attributes["connection"] = conn
         cfg.attributes["version_table_schema"] = schema
-        command.downgrade(cfg, _PARENT)
+        command.downgrade(cfg, to)
 
 
 def _stamp(engine: Engine, schema: str, revision: str) -> None:
@@ -474,3 +629,77 @@ class TestTheBackfill:
                 )
             }
         assert not columns & {"add_on_code", "codes_source", "codes_reopened"}
+
+
+class TestTheRecoding:
+    """What the writer missed while only the visit's clinician could code it."""
+
+    def test_it_sits_on_its_parent(self) -> None:
+        script = ScriptDirectory.from_config(_alembic_config_for("practice"))
+        assert script.get_revision(_RECODING).down_revision == _RECODING_PARENT
+
+    def test_it_codes_what_a_colleague_signed_and_reopens_what_one_unlocked_once(
+        self, engine: Engine, schema: str
+    ) -> None:
+        _walk_down(engine, schema, _RECODING_PARENT)
+        patient = _chart(engine, schema, _B, _Chart("Ada", "Lovelace"))
+        conn = _as(engine, schema, _B)
+        try:
+            signed = _visit(conn, patient)  # a colleague signed it: still the booking's codes
+            unlocked = _visit(conn, patient, signed=False)
+            closed = _visit(conn, patient)
+            claimed = _visit(conn, patient, claimed=True)
+            # Coded by the clinician's signature; a colleague then unlocked ``unlocked``.
+            conn.execute(
+                text(
+                    "UPDATE appointments SET service_code = '99214', codes_source = 'note' "
+                    "WHERE id = ANY(CAST(:ids AS uuid[]))"
+                ),
+                {"ids": [unlocked["appointment"], closed["appointment"]]},
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        assert upgrade_tenant_schema(engine, schema).status.value == "success"
+
+        coded = _codes(engine, schema, signed["appointment"])
+        assert (coded["service_code"], coded["add_on_code"], coded["codes_source"]) == (
+            "99214",
+            "90836",
+            "note",
+        )
+        assert _codes(engine, schema, unlocked["appointment"])["codes_reopened"] is True
+        assert _codes(engine, schema, closed["appointment"])["codes_reopened"] is False
+        untouched = _codes(engine, schema, claimed["appointment"])
+        assert (untouched["service_code"], untouched["codes_source"]) == ("90837", "booking")
+
+        before = {
+            v["appointment"]: _codes(engine, schema, v["appointment"])
+            for v in (signed, unlocked, closed, claimed)
+        }
+        _stamp(engine, schema, _RECODING_PARENT)
+        assert upgrade_tenant_schema(engine, schema).status.value == "success"
+        assert before == {a: _codes(engine, schema, a) for a in before}
+
+    def test_the_downgrade_takes_the_writer_away(self, engine: Engine, schema: str) -> None:
+        _walk_down(engine, schema, _RECODING_PARENT)
+        with engine.connect() as conn:
+            function = conn.execute(
+                text("SELECT to_regproc(:f)"), {"f": f"{schema}.practice_code_visit"}
+            ).scalar()
+            policies = conn.execute(
+                text(
+                    "SELECT policyname FROM pg_policies WHERE schemaname = :s "
+                    "AND policyname = 'rls_practice_directory_write'"
+                ),
+                {"s": schema},
+            ).all()
+            updatable = conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.column_privileges "
+                    "WHERE table_schema = :s AND grantee = :r AND privilege_type = 'UPDATE'"
+                ),
+                {"s": schema, "r": _ROLE},
+            ).all()
+        assert (function, policies, updatable) == (None, [], [])

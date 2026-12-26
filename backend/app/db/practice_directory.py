@@ -46,6 +46,11 @@ a grant on them. ``practice_clinician_summary(start, end, stale_before)`` is
 counts and sums per clinician, with no client id. Who may call either is
 decided in the app (``app.practice_overview``): the owner and admins.
 
+``practice_code_visit(...)`` is the one that writes: the billing codes of the
+client's visit holding a session, when its own clinician or a colleague with a
+live grant on the client signs or unlocks the note. It updates those columns
+only, under a write policy naming the role that admits only a granted client.
+
 **Why they need a role of their own.** The app's role owns the tenant tables
 and they are ``FORCE ROW LEVEL SECURITY``, so a ``SECURITY DEFINER`` function
 owned by that role runs under the very policies it is meant to see past.
@@ -101,6 +106,7 @@ from .practice_directory_definitions import (
     DIRECTORY_FUNCTION,
     DIRECTORY_POLICY,
     DIRECTORY_ROLE,
+    DIRECTORY_WRITE_POLICY,
     ENROLLMENT_COLUMNS,
     ENROLLMENT_FUNCTION,
     GRANT_COLUMNS,
@@ -133,6 +139,7 @@ __all__ = [
     "DIRECTORY_FUNCTION",
     "DIRECTORY_POLICY",
     "DIRECTORY_ROLE",
+    "DIRECTORY_WRITE_POLICY",
     "ENROLLMENT_COLUMNS",
     "ENROLLMENT_FUNCTION",
     "GRANT_COLUMNS",

@@ -37,6 +37,7 @@ class TestTheTemplateCarriesTheAccess:
     def test_a_new_practice_has_all_of_it_and_the_access_pass_finds_nothing_to_change(
         self, engine: Engine
     ) -> None:
+        from app.claims.visit_coding import CODED_FIELDS
         from app.db.practice_directory import (
             APPOINTMENT_COLUMNS,
             PATIENT_COLUMNS,
@@ -67,6 +68,7 @@ class TestTheTemplateCarriesTheAccess:
                 ("practice_claim_source", _ROLE, path),
                 ("practice_client_directory", _ROLE, path),
                 ("practice_clinician_summary", _ROLE, path),
+                ("practice_code_visit", _ROLE, path),
                 ("practice_enrollment_status", _ROLE, path),
                 ("practice_outside_appointment", _ROLE, path),
                 ("practice_staff_guard", _ROLE, path),
@@ -79,7 +81,12 @@ class TestTheTemplateCarriesTheAccess:
                         # beyond end_at and a grant's role.
                         (
                             "appointments",
-                            (*APPOINTMENT_COLUMNS, *CLAIM_APPOINTMENT_COLUMNS, "end_at"),
+                            (
+                                *APPOINTMENT_COLUMNS,
+                                *CLAIM_APPOINTMENT_COLUMNS,
+                                "end_at",
+                                "session_id",
+                            ),
                         ),
                         ("patient_clinicians", SUMMARY_GRANT_COLUMNS),
                         ("patients", PATIENT_COLUMNS + CLAIM_PATIENT_COLUMNS),
@@ -99,6 +106,8 @@ class TestTheTemplateCarriesTheAccess:
                     )
                     for column in columns
                 }
+                # The visit coder writes the visit's codes and nothing else.
+                | {("appointments", column, "UPDATE") for column in CODED_FIELDS}
             )
             # It may use the schema, and it kept none of the right to create in it.
             assert provisioned["schema"] == (True, False)
@@ -107,6 +116,7 @@ class TestTheTemplateCarriesTheAccess:
             assert [(table, cmd, roles) for table, cmd, roles, _ in policies] == [
                 ("appointment_types", "SELECT", [_ROLE]),
                 ("appointments", "SELECT", [_ROLE]),
+                ("appointments", "UPDATE", [_ROLE]),
                 ("claim_lines", "SELECT", [_ROLE]),
                 ("claims", "SELECT", [_ROLE]),
                 ("clinician_profiles", "SELECT", [_ROLE]),
