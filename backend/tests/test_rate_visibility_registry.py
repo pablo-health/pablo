@@ -47,6 +47,7 @@ RATE_CHECKED: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/billing/unbilled-sessions"),
         ("GET", "/api/billing/balances"),
         ("GET", "/api/billing/report"),
+        ("GET", "/api/billing/reports/balance-adjustments"),
         ("GET", "/api/billing/export"),
     }
 )

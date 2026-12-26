@@ -4333,8 +4333,15 @@ CHARGE_KINDS: tuple[str, ...] = (
 #: Why a practice stopped trying to collect. Required on a ``write_off`` row
 #: and forbidden on every other kind: a write-off with no stated reason is the
 #: one the practice cannot explain to an auditor months later, and a reason on
-#: a copay means somebody set the wrong kind.
-WRITE_OFF_REASONS: tuple[str, ...] = ("hardship", "small_balance", "courtesy", "error")
+#: a copay means somebody set the wrong kind. ``failed_collection`` is money the
+#: practice tried and failed to collect.
+WRITE_OFF_REASONS: tuple[str, ...] = (
+    "hardship",
+    "small_balance",
+    "courtesy",
+    "error",
+    "failed_collection",
+)
 
 #: How the money arrived, for the kinds that collect it. ``card`` is a charge
 #: this system put through the processor; everything else is money the practice
@@ -4448,6 +4455,12 @@ class PatientChargeRow(Base):
             f"write_off_reason IS NULL OR write_off_reason IN ({_sql_in_list(WRITE_OFF_REASONS)})",
             name="ck_patient_charges_write_off_reason",
         ),
+        # A write-off of a balance a claim produced is a practice admin's
+        # decision, so the row names that admin; nothing else is flagged.
+        CheckConstraint(
+            "NOT insured_balance OR (kind = 'write_off' AND approved_by IS NOT NULL)",
+            name="ck_patient_charges_insured_write_off",
+        ),
         # A payment method is a fact about money arriving, so it exists on
         # exactly the kinds that collect and nowhere else. Both halves matter,
         # the same way they do for write_off_reason above: a method on a
@@ -4540,6 +4553,13 @@ class PatientChargeRow(Base):
 
     # Required on ``write_off``, forbidden elsewhere — see ``WRITE_OFF_REASONS``.
     write_off_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+    # On a write-off: whether the balance held a part a claim produced, as
+    # decided when it was written, and the practice admin who approved it.
+    insured_balance: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false"), default=False
+    )
+    approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     # Free text the practice wrote about this row. Shown back to the practice,
     # never to a payer, and never logged: a clinician explaining a hardship

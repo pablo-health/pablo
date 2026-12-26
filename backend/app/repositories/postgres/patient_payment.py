@@ -75,6 +75,8 @@ def _to_charge(row: PatientChargeRow) -> PatientCharge:
         kind=row.kind,
         claim_id=row.claim_id,
         write_off_reason=row.write_off_reason,
+        insured_balance=row.insured_balance,
+        approved_by=row.approved_by,
         note=row.note,
         method=row.method,
         payment_reference=row.payment_reference,
@@ -233,6 +235,8 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
         note: str | None = None,
         method: str | None = None,
         payment_reference: str | None = None,
+        insured_balance: bool = False,
+        approved_by: str | None = None,
     ) -> PatientCharge:
         # The table enforces this, but an IntegrityError names a constraint
         # from inside a flush — a long way from the call that got it wrong,
@@ -251,6 +255,8 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
             kind=kind,
             claim_id=claim_id,
             write_off_reason=write_off_reason,
+            insured_balance=insured_balance,
+            approved_by=approved_by,
             note=note,
             method=method,
             payment_reference=payment_reference,
@@ -266,8 +272,16 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
         self._session.commit()
         return _to_charge(row)
 
-    def add_write_off(
-        self, *, patient_id: str, amount_cents: int, user_id: str, reason: str, note: str | None
+    def add_write_off(  # noqa: PLR0913 — the write-off row's own shape
+        self,
+        *,
+        patient_id: str,
+        amount_cents: int,
+        user_id: str,
+        reason: str,
+        note: str | None,
+        insured_balance: bool = False,
+        approved_by: str | None = None,
     ) -> PatientCharge:
         # A transaction-scoped advisory lock keyed on the client, not a row
         # lock: the balance is a sum over rows and there is no one row that
@@ -291,6 +305,8 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
             user_id=user_id,
             write_off_reason=reason,
             note=note,
+            insured_balance=insured_balance,
+            approved_by=approved_by,
         )
 
     def commit(self) -> None:

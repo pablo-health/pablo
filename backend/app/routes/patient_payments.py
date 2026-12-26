@@ -90,6 +90,7 @@ from ..payments.balance import (
 )
 from ..payments.charge import take_the_money
 from ..payments.copay import copay_cents
+from ..payments.insured_balance import claimed_visits
 from ..payments.provider import PaymentCredentials, get_payment_credential_provider
 from ..payments.registry import get_payment_processor
 from ..permissions.clinician_roles import ClinicianAction, for_client
@@ -240,11 +241,13 @@ def _effective_rate_cents(
     user_id: str,
     appointments: AppointmentRepository,
     appointment_types: AppointmentTypeRepository,
+    claims: ClaimRepository,
 ) -> int | None:
     """What this client's sessions cost: their own rate, else the type's default.
 
     ``None`` when neither is set — a legitimate answer meaning "nobody has said
-    what this costs", never zero. The precedence itself lives in one place
+    what this costs", never zero — and for a visit a live claim covers, whose
+    client share the payer sets. The precedence itself lives in one place
     (:func:`resolve_rate_cents`) and is not re-derived here.
 
     Shared by the charge route and the preview so the figure a clinician is
@@ -253,6 +256,8 @@ def _effective_rate_cents(
     """
     appointment_type = None
     if appointment_id is not None:
+        if claimed_visits(claims, [appointment_id]):
+            return None
         appointment = appointments.get(appointment_id, user_id)
         if appointment is not None and appointment.appointment_type_id is not None:
             appointment_type = appointment_types.get(appointment.appointment_type_id, user_id)
@@ -266,6 +271,7 @@ def _resolve_amount_cents(
     appointments: AppointmentRepository,
     appointment_types: AppointmentTypeRepository,
     coverage: PatientCoverageRepository,
+    claims: ClaimRepository,
 ) -> int:
     """What to charge: the caller's amount, else whatever ``kind`` resolves to.
 
@@ -292,7 +298,7 @@ def _resolve_amount_cents(
         return amount_cents
 
     amount_cents = _effective_rate_cents(
-        patient, payload.appointment_id, user_id, appointments, appointment_types
+        patient, payload.appointment_id, user_id, appointments, appointment_types, claims
     )
     if amount_cents is None or amount_cents <= 0:
         raise HTTPException(
@@ -512,6 +518,7 @@ def get_charge_amount(
     patients: PatientsRepo,
     appointments: AppointmentsRepo,
     appointment_types: AppointmentTypesRepo,
+    claims: ClaimsRepo,
     audit: AuditService = Depends(get_audit_service),
     appointment_id: str | None = None,
 ) -> ChargeAmountResponse:
@@ -533,7 +540,7 @@ def get_charge_amount(
         None
         if rate_hidden
         else _effective_rate_cents(
-            patient, appointment_id, user.id, appointments, appointment_types
+            patient, appointment_id, user.id, appointments, appointment_types, claims
         )
     )
 
@@ -608,7 +615,7 @@ def create_charge(
         # would replace it. With no rate it is the bill; a colleague's unread type fee is a rate.
         if payload.kind == "session" and payload.amount_cents is not None:
             rate_cents = _effective_rate_cents(
-                patient, payload.appointment_id, user.id, appointments, appointment_types
+                patient, payload.appointment_id, user.id, appointments, appointment_types, claims
             )
             hidden = fee_hidden(patient, payload.appointment_id, user.id, appointments)
             if (rate_cents is not None or hidden) and payload.amount_cents != rate_cents:
@@ -624,7 +631,7 @@ def create_charge(
         )
 
     amount_cents = _resolve_amount_cents(
-        payload, patient, user.id, appointments, appointment_types, coverage
+        payload, patient, user.id, appointments, appointment_types, coverage, claims
     )
 
     # Audited HERE, not after the processor answers. The § 164.312(b) event is "this

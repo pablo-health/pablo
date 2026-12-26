@@ -31,12 +31,14 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from ..api_errors import UnprocessableEntityError
+from ..api_errors import ForbiddenError, UnprocessableEntityError
 from ..auth.service import require_baa_acceptance
 from ..models.audit import AuditAction, ResourceType
 from ..models.billing_report import (
     AgingBucketResponse,
     AgingReportResponse,
+    BalanceAdjustmentResponse,
+    BalanceAdjustmentsResponse,
     BillingReportResponse,
     ClaimPaymentLagReportResponse,
     CollectionsRateResponse,
@@ -50,11 +52,13 @@ from ..payments.reporting import (
     collections_rate_report,
     payer_mix_report,
 )
+from ..permissions import clinician_roles, practice_roles
 from ..permissions.clinician_roles import only_rate_visible
 from ..repositories import (
     get_claim_receipt_repository,
     get_claim_repository,
     get_patient_payment_repository,
+    get_patient_repository,
     get_user_repository,
 )
 from ..services import AuditService, get_audit_service
@@ -65,6 +69,7 @@ if TYPE_CHECKING:
     from ..models.claims import Claim, ClaimReceipt
     from ..repositories.claim_receipts import ClaimReceiptRepository
     from ..repositories.claims import ClaimRepository
+    from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..repositories.user import UserRepository
 
@@ -77,6 +82,18 @@ ClaimsRepo = Annotated["ClaimRepository", Depends(get_claim_repository)]
 ClaimReceiptsRepo = Annotated["ClaimReceiptRepository", Depends(get_claim_receipt_repository)]
 PaymentsRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_repository)]
 UsersRepo = Annotated["UserRepository", Depends(get_user_repository)]
+PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
+
+
+def require_admin_or_biller(user: CurrentUser) -> None:
+    """403 unless the caller is a practice admin or holds the biller role."""
+    if clinician_roles.caller_is_owner_or_admin(user) or practice_roles.holds_role_here(
+        user.id, "biller"
+    ):
+        return
+    raise ForbiddenError(
+        "Only a practice admin or a biller can see this report.", code="NOT_ADMIN_OR_BILLER"
+    )
 
 
 @router.get("/report", response_model=BillingReportResponse)
@@ -174,4 +191,76 @@ def get_billing_report(
                 for lag in claim_lag.by_payer
             ]
         ),
+    )
+
+
+@router.get(
+    "/reports/balance-adjustments",
+    response_model=BalanceAdjustmentsResponse,
+    dependencies=[Depends(require_admin_or_biller)],
+)
+def get_balance_adjustments(
+    request: Request,
+    user: CurrentUser,
+    payments: PaymentsRepo,
+    patients: PatientsRepo,
+    users: UsersRepo,
+    start: date,
+    end: date,
+    audit: AuditService = Depends(get_audit_service),
+) -> BalanceAdjustmentsResponse:
+    """Each write-off of a balance a claim produced, written in ``[start, end]``.
+
+    Dated in the practice's timezone, like the report above, and limited to
+    the clients whose amounts this caller's role shows.
+    """
+    if end < start:
+        raise UnprocessableEntityError("The period ends before it starts.")
+    timezone = _practice_timezone(users, user.id)
+    rows = [
+        charge
+        for charge in only_rate_visible(
+            user.id,
+            payments.iter_ledger_for_period(
+                start=datetime.combine(start, time.min, tzinfo=timezone),
+                end=datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone),
+            ),
+            _CLIENT,
+        )
+        if charge.kind == "write_off" and charge.insured_balance
+    ]
+    client_names = {
+        pid: patient.display_name if (patient := patients.get(pid, user.id)) else None
+        for pid in {row.patient_id for row in rows}
+    }
+    approver_names = {
+        uid: approver.name if uid and (approver := users.get(uid)) else None
+        for uid in {row.approved_by for row in rows}
+    }
+
+    audit.log(
+        AuditAction.BILLING_REPORT_VIEWED,
+        user,
+        request,
+        resource_type=ResourceType.BILLING_REPORT,
+        resource_id=f"balance-adjustments:{start.isoformat()}..{end.isoformat()}",
+        changes={"charge_ids": [row.id for row in rows], "patient_ids": sorted(client_names)},
+    )
+    return BalanceAdjustmentsResponse(
+        start=start,
+        end=end,
+        adjustments=[
+            BalanceAdjustmentResponse(
+                charge_id=row.id,
+                written_off_at=row.created_at,
+                patient_id=row.patient_id,
+                client_name=client_names[row.patient_id],
+                amount_cents=row.amount_cents,
+                reason=row.write_off_reason or "",
+                note=row.note,
+                approved_by=row.approved_by or "",
+                approver_name=approver_names[row.approved_by],
+            )
+            for row in rows
+        ],
     )

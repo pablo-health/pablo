@@ -14,6 +14,8 @@ discount:
   and a disclosure-grade audit event carrying the actor, the reason, the
   amount and the claim ids behind the balance — never a diagnosis or a
   payer's member id;
+* a balance a claim produced is written off only for hardship, a failed
+  collection or an error, by a practice admin recorded as its approver;
 * an unseen client is 404, never 403.
 """
 
@@ -29,6 +31,7 @@ from app.models.coverage import PatientCoverage, Payer
 from app.models.patient import Patient
 from app.models.payments import PatientCharge
 from app.payments.balance import patient_balance
+from app.permissions import clinician_roles
 from app.repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -47,6 +50,8 @@ from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.claims_fixtures import claim as claim_fixture
+from tests.claims_fixtures import line as line_fixture
 from tests.test_patient_payments import (
     _FakeAppointments,
     _FakeAppointmentTypes,
@@ -100,6 +105,8 @@ class _FakePayments:
         note: str | None = None,
         method: str | None = None,
         payment_reference: str | None = None,
+        insured_balance: bool = False,
+        approved_by: str | None = None,
     ) -> PatientCharge:
         self._next_id += 1
         charge = PatientCharge(
@@ -109,6 +116,8 @@ class _FakePayments:
             kind=kind,
             claim_id=claim_id,
             write_off_reason=write_off_reason,
+            insured_balance=insured_balance,
+            approved_by=approved_by,
             note=note,
             method=method,
             payment_reference=payment_reference,
@@ -122,7 +131,15 @@ class _FakePayments:
         return charge
 
     def add_write_off(
-        self, *, patient_id: str, amount_cents: int, user_id: str, reason: str, note: str | None
+        self,
+        *,
+        patient_id: str,
+        amount_cents: int,
+        user_id: str,
+        reason: str,
+        note: str | None,
+        insured_balance: bool = False,
+        approved_by: str | None = None,
     ) -> PatientCharge:
         balance_cents = patient_balance(self.list_charges(patient_id)).balance_cents
         if amount_cents > balance_cents:
@@ -137,6 +154,8 @@ class _FakePayments:
             user_id=user_id,
             write_off_reason=reason,
             note=note,
+            insured_balance=insured_balance,
+            approved_by=approved_by,
         )
 
     def paid_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
@@ -160,15 +179,24 @@ def _user() -> User:
     )
 
 
-def _owed_row(amount_cents: int, *, claim_id: str | None = None) -> PatientCharge:
+def _owed_row(
+    amount_cents: int,
+    *,
+    kind: str = "session",
+    claim_id: str | None = None,
+    appointment_id: str | None = None,
+) -> PatientCharge:
+    """A bill: self-pay by default, a payer's patient share with ``kind="patient_resp"``."""
     return PatientCharge(
         id="owed-1",
         patient_id=_PATIENT_ID,
-        kind="patient_resp",
+        appointment_id=appointment_id,
+        kind=kind,
         claim_id=claim_id,
         amount_cents=amount_cents,
         currency="usd",
-        status="succeeded",
+        # A declined session attempt: still the bill, nothing collected.
+        status="succeeded" if kind == "patient_resp" else "failed",
         created_by_user_id=_USER_ID,
         created_at=datetime.now(UTC),
     )
@@ -271,6 +299,12 @@ class TestAccess:
             json={"amount_cents": 500, "reason": "hardship"},
         )
         assert response.status_code == 404
+
+
+@pytest.fixture
+def as_admin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller is a practice admin (the suite's default clinician is not)."""
+    monkeypatch.setattr(clinician_roles, "caller_is_owner_or_admin", lambda _user: True)
 
 
 class TestReasonSet:
@@ -445,11 +479,11 @@ class TestSuccess:
         assert row.kind == "write_off"
         assert row.write_off_reason == "hardship"
 
-    def test_audits_actor_reason_amount_and_claim_ids(self) -> None:
-        payments = _FakePayments([_owed_row(1000, claim_id=_CLAIM_ID)])
+    def test_audits_actor_reason_amount_and_claim_ids(self, as_admin: None) -> None:
+        payments = _FakePayments([_owed_row(1000, kind="patient_resp", claim_id=_CLAIM_ID)])
         audit = AuditService(InMemoryAuditRepository())
         client, audit_service = _client(payments, _FakePatients(), audit=audit)
-        response = _write_off(client, amount_cents=400, reason="hardship")
+        response = _write_off(client, amount_cents=400, reason="hardship", note="lost their job")
         assert response.status_code == 200
 
         logged = audit_service._repo.list_for_user(_USER_ID)
@@ -458,7 +492,153 @@ class TestSuccess:
         assert entry.changes["reason"] == "hardship"
         assert entry.changes["amount_cents"] == 400
         assert entry.changes["claim_ids"] == [_CLAIM_ID]
+        assert entry.changes["insured_balance"] is True
+        assert "lost their job" not in str(entry.changes)
         # No PHI — a member id, diagnosis or name never has a home in this
         # payload's keys or values.
         assert "diagnosis" not in entry.changes
         assert "member_id" not in entry.changes
+
+
+_VISIT_ID = "33333333-3333-4333-8333-333333333333"
+
+
+def _claims_on_visit(*, frequency_code: str = "1", state: str = "submitted") -> Any:
+    claims = InMemoryClaimRepository()
+    claims.create(
+        claim_fixture(
+            id=_CLAIM_ID,
+            state=state,
+            frequency_code=frequency_code,
+            lines=[line_fixture(claim_id=_CLAIM_ID, appointment_id=_VISIT_ID)],
+        )
+    )
+    return claims
+
+
+def _resp_row(amount_cents: int) -> PatientCharge:
+    return _owed_row(amount_cents, kind="patient_resp", claim_id=_CLAIM_ID)
+
+
+class TestInsuredBalance:
+    """A balance a claim produced: no standing setting waives it, and an admin approves it."""
+
+    @pytest.mark.usefixtures("as_admin")
+    def test_courtesy_is_refused_even_with_courtesy_on(self) -> None:
+        payments = _FakePayments([_resp_row(1000)])
+        client, _ = _client(
+            payments, _FakePatients(), policy=WriteOffPolicy(allow_courtesy_writeoffs=True)
+        )
+        response = _write_off(client, amount_cents=500, reason="courtesy", note="regular")
+        _assert_refused(payments, response, status=403, balance=1000)
+        assert "insurance claim" in response.json()["detail"]
+
+    @pytest.mark.usefixtures("as_admin")
+    def test_small_balance_is_refused_even_under_the_threshold(self) -> None:
+        payments = _FakePayments([_resp_row(300)])
+        client, _ = _client(
+            payments, _FakePatients(), policy=WriteOffPolicy(small_balance_cents=500)
+        )
+        response = _write_off(client, amount_cents=300, reason="small_balance")
+        _assert_refused(payments, response, status=403, balance=300)
+
+    @pytest.mark.usefixtures("as_admin")
+    @pytest.mark.parametrize("reason", ["hardship", "failed_collection"])
+    @pytest.mark.parametrize("note", [None, "   "])
+    def test_hardship_and_failed_collection_need_a_note(
+        self, reason: str, note: str | None
+    ) -> None:
+        payments = _FakePayments([_resp_row(1000)])
+        client, _ = _client(payments, _FakePatients())
+        response = _write_off(client, amount_cents=500, reason=reason, note=note)
+        _assert_refused(payments, response, status=422, balance=1000)
+        assert "Add a note" in response.json()["detail"]
+
+    def test_a_clinician_who_is_not_an_admin_is_refused(self) -> None:
+        payments = _FakePayments([_resp_row(1000)])
+        client, _ = _client(payments, _FakePatients())
+        response = _write_off(client, amount_cents=500, reason="hardship", note="lost work")
+        _assert_refused(payments, response, status=403, balance=1000)
+        assert "practice admin" in response.json()["detail"]
+
+    @pytest.mark.usefixtures("as_admin")
+    @pytest.mark.parametrize(
+        ("reason", "note"),
+        [
+            ("hardship", "lost work"),
+            ("failed_collection", "three statements sent"),
+            ("error", None),
+        ],
+    )
+    def test_an_admin_is_recorded_as_the_approver(self, reason: str, note: str | None) -> None:
+        payments = _FakePayments([_resp_row(1000)])
+        client, _ = _client(payments, _FakePatients())
+        response = _write_off(client, amount_cents=1000, reason=reason, note=note)
+        _assert_written_off(payments, response, amount_cents=1000, reason=reason, remaining=0)
+        row = payments.write_offs(_PATIENT_ID)[0]
+        assert (row.insured_balance, row.approved_by, row.note) == (True, _USER_ID, note)
+
+    @pytest.mark.usefixtures("as_admin")
+    def test_a_balance_mixing_self_pay_and_insured_parts_is_insured(self) -> None:
+        mixed = [_owed_row(800), _resp_row(200).model_copy(update={"id": "owed-2"})]
+        payments = _FakePayments(mixed)
+        client, _ = _client(
+            payments, _FakePatients(), policy=WriteOffPolicy(allow_courtesy_writeoffs=True)
+        )
+        response = _write_off(client, amount_cents=500, reason="courtesy")
+        _assert_refused(payments, response, status=403, balance=1000)
+
+    def test_a_settled_patient_responsibility_leaves_the_rest_self_pay(self) -> None:
+        settled = _resp_row(200).model_copy(update={"id": "owed-2", "settled_by_charge_id": "p"})
+        payment = _owed_row(200).model_copy(
+            update={"id": "paid", "kind": "payment", "status": "succeeded", "method": "cash"}
+        )
+        payments = _FakePayments([_owed_row(800), settled, payment])
+        client, _ = _client(
+            payments, _FakePatients(), policy=WriteOffPolicy(allow_courtesy_writeoffs=True)
+        )
+        response = _write_off(client, amount_cents=500, reason="courtesy")
+        _assert_written_off(payments, response, amount_cents=500, reason="courtesy", remaining=300)
+        assert payments.write_offs(_PATIENT_ID)[0].insured_balance is False
+
+    def test_a_bill_on_a_visit_with_a_live_claim_is_insured(self) -> None:
+        payments = _FakePayments([_owed_row(1000, appointment_id=_VISIT_ID)])
+        client, _ = _client(
+            payments,
+            _FakePatients(),
+            policy=WriteOffPolicy(allow_courtesy_writeoffs=True),
+            claims=_claims_on_visit(),
+        )
+        response = _write_off(client, amount_cents=500, reason="courtesy")
+        _assert_refused(payments, response, status=403, balance=1000)
+
+    def test_a_voided_claim_leaves_the_visit_self_pay(self) -> None:
+        payments = _FakePayments([_owed_row(1000, appointment_id=_VISIT_ID)])
+        client, _ = _client(
+            payments,
+            _FakePatients(),
+            policy=WriteOffPolicy(allow_courtesy_writeoffs=True),
+            claims=_claims_on_visit(frequency_code="8"),
+        )
+        response = _write_off(client, amount_cents=500, reason="courtesy")
+        _assert_written_off(payments, response, amount_cents=500, reason="courtesy", remaining=500)
+
+
+class TestFailedCollectionOnSelfPay:
+    def test_needs_a_note(self) -> None:
+        payments = _FakePayments([_owed_row(1000)])
+        client, _ = _client(payments, _FakePatients())
+        response = _write_off(client, amount_cents=500, reason="failed_collection")
+        _assert_refused(payments, response, status=422, balance=1000)
+
+    def test_with_a_note_any_clinician_may_write_it_off(self) -> None:
+        payments = _FakePayments([_owed_row(1000)])
+        client, _ = _client(payments, _FakePatients())
+        response = _write_off(
+            client, amount_cents=500, reason="failed_collection", note="two letters, no reply"
+        )
+        _assert_written_off(
+            payments, response, amount_cents=500, reason="failed_collection", remaining=500
+        )
+        row = payments.write_offs(_PATIENT_ID)[0]
+        assert (row.insured_balance, row.approved_by) == (False, None)
