@@ -13,9 +13,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen } from "@testing-library/react"
 
 import { ReportsView } from "../ReportsView"
-import type { BillingReportResponse } from "@/types/billingReport"
+import { ApiError } from "@/lib/api/client"
+import type { BalanceAdjustmentsResponse, BillingReportResponse } from "@/types/billingReport"
 
 const mockUseBillingReport = vi.fn()
+const mockUseBalanceAdjustments = vi.fn()
 const filesClaims = vi.hoisted(() => ({ value: true as boolean | undefined }))
 
 vi.mock("../billingSlots.extensions", () => ({
@@ -29,6 +31,7 @@ vi.mock("@/hooks/usePreferences", () => ({
 
 vi.mock("@/hooks/useBilling", () => ({
   useBillingReport: () => mockUseBillingReport(),
+  useBalanceAdjustments: () => mockUseBalanceAdjustments(),
 }))
 
 function emptyReport(): BillingReportResponse {
@@ -60,6 +63,7 @@ function setup(data: BillingReportResponse) {
 describe("ReportsView", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUseBalanceAdjustments.mockReturnValue({ data: undefined, error: null })
   })
 
   it("shows every section's empty state for an empty practice", () => {
@@ -128,6 +132,58 @@ describe("ReportsView", () => {
     render(<ReportsView />)
 
     expect(screen.getByText("boom")).toBeInTheDocument()
+  })
+})
+
+describe("ReportsView insurance balance write-offs", () => {
+  const adjustments: BalanceAdjustmentsResponse = {
+    start: "2026-09-01",
+    end: "2026-09-30",
+    adjustments: [
+      {
+        charge_id: "wo-1",
+        written_off_at: "2026-09-15T17:00:00Z",
+        patient_id: "p-1",
+        client_name: "Ada Early",
+        amount_cents: 4000,
+        reason: "failed_collection",
+        note: "three statements, no answer",
+        approved_by: "admin-1",
+        approver_name: "Pat Admin",
+      },
+    ],
+  }
+
+  it("lists each write-off with its reason, note and approver", () => {
+    mockUseBalanceAdjustments.mockReturnValue({ data: adjustments, error: null })
+    setup(emptyReport())
+
+    expect(screen.getByText("Insurance balance write-offs")).toBeInTheDocument()
+    expect(screen.getByText("Ada Early")).toBeInTheDocument()
+    expect(screen.getByText("$40.00")).toBeInTheDocument()
+    expect(screen.getByText("Collection efforts failed")).toBeInTheDocument()
+    expect(screen.getByText("three statements, no answer")).toBeInTheDocument()
+    expect(screen.getByText("Pat Admin")).toBeInTheDocument()
+  })
+
+  it("says so when nothing was written off", () => {
+    mockUseBalanceAdjustments.mockReturnValue({
+      data: { ...adjustments, adjustments: [] },
+      error: null,
+    })
+    setup(emptyReport())
+
+    expect(screen.getByText(/No balance from an insurance claim/)).toBeInTheDocument()
+  })
+
+  it("is left out for a caller who is neither an admin nor a biller", () => {
+    mockUseBalanceAdjustments.mockReturnValue({
+      data: undefined,
+      error: new ApiError("NOT_ADMIN_OR_BILLER", "Only a practice admin…", undefined, 403),
+    })
+    setup(emptyReport())
+
+    expect(screen.queryByText("Insurance balance write-offs")).not.toBeInTheDocument()
   })
 })
 
