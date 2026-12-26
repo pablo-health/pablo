@@ -80,6 +80,8 @@ class BalanceAdjustmentResponse(BaseModel):
 
     charge_id: str
     written_off_at: datetime
+    #: The day it was written, in the practice's timezone, which the period is cut in.
+    written_off_on: date
     patient_id: str
     client_name: str | None
     amount_cents: int

@@ -112,6 +112,7 @@ def test_lists_each_insured_write_off_in_the_period(roles: dict[str, bool], role
         {
             "charge_id": "wo-1",
             "written_off_at": "2026-09-15T17:00:00Z",
+            "written_off_on": "2026-09-15",
             "patient_id": PATIENT_ID,
             "client_name": "Ada Early",
             "amount_cents": 4_000,
@@ -145,3 +146,20 @@ def test_the_read_is_audited_with_ids_and_no_note(roles: dict[str, bool]) -> Non
         e for e in audit._repo.list_for_user(USER_ID) if e.action == "billing_report_viewed"
     )
     assert entry.changes == {"charge_ids": ["wo-1"], "patient_ids": [PATIENT_ID]}
+
+
+def test_the_period_is_cut_in_the_practice_timezone_through_its_last_day(
+    roles: dict[str, bool],
+) -> None:
+    roles["admin"] = True
+    charges = [
+        _write_off(id="aug-31-eastern", created_at=datetime(2026, 9, 1, 3, 0, tzinfo=UTC)),
+        _write_off(id="sep-30-afternoon", created_at=datetime(2026, 9, 30, 15, 0, tzinfo=UTC)),
+        _write_off(id="sep-30-21h-eastern", created_at=datetime(2026, 10, 1, 1, 0, tzinfo=UTC)),
+        _write_off(id="oct-1-eastern", created_at=datetime(2026, 10, 1, 5, 0, tzinfo=UTC)),
+    ]
+
+    response = _client(charges).get(_URL, params=_SEPTEMBER)
+
+    listed = [(row["charge_id"], row["written_off_on"]) for row in response.json()["adjustments"]]
+    assert listed == [("sep-30-afternoon", "2026-09-30"), ("sep-30-21h-eastern", "2026-09-30")]

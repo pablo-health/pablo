@@ -142,7 +142,8 @@ describe("ReportsView insurance balance write-offs", () => {
     adjustments: [
       {
         charge_id: "wo-1",
-        written_off_at: "2026-09-15T17:00:00Z",
+        written_off_at: "2026-09-16T01:00:00Z",
+        written_off_on: "2026-09-15",
         patient_id: "p-1",
         client_name: "Ada Early",
         amount_cents: 4000,
@@ -164,6 +165,18 @@ describe("ReportsView insurance balance write-offs", () => {
     expect(screen.getByText("Collection efforts failed")).toBeInTheDocument()
     expect(screen.getByText("three statements, no answer")).toBeInTheDocument()
     expect(screen.getByText("Pat Admin")).toBeInTheDocument()
+    expect(screen.getByText("9/15/2026")).toBeInTheDocument()
+  })
+
+  it("says the read failed rather than hiding the section", () => {
+    mockUseBalanceAdjustments.mockReturnValue({
+      data: undefined,
+      error: new ApiError("INTERNAL", "boom", undefined, 500),
+    })
+    setup(emptyReport())
+
+    expect(screen.getByText("Insurance balance write-offs")).toBeInTheDocument()
+    expect(screen.getByText(/Couldn.t load the write-offs/)).toBeInTheDocument()
   })
 
   it("says so when nothing was written off", () => {

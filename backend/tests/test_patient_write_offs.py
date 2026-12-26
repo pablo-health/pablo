@@ -589,7 +589,7 @@ class TestInsuredBalance:
         _assert_refused(payments, response, status=403, balance=1000)
 
     def test_a_settled_patient_responsibility_leaves_the_rest_self_pay(self) -> None:
-        settled = _resp_row(200).model_copy(update={"id": "owed-2", "settled_by_charge_id": "p"})
+        settled = _resp_row(200).model_copy(update={"id": "owed-2", "settled_by_charge_id": "paid"})
         payment = _owed_row(200).model_copy(
             update={"id": "paid", "kind": "payment", "status": "succeeded", "method": "cash"}
         )
@@ -611,6 +611,32 @@ class TestInsuredBalance:
         )
         response = _write_off(client, amount_cents=500, reason="courtesy")
         _assert_refused(payments, response, status=403, balance=1000)
+
+    def test_after_an_insured_write_off_a_later_self_pay_bill_is_not_insured(self) -> None:
+        claimed = _owed_row(1000, appointment_id=_VISIT_ID)
+        cleared = _owed_row(1000).model_copy(
+            update={
+                "id": "off-1",
+                "kind": "write_off",
+                "write_off_reason": "hardship",
+                "insured_balance": True,
+                "approved_by": _USER_ID,
+                "status": "succeeded",
+            }
+        )
+        later = _owed_row(500, appointment_id="v2").model_copy(update={"id": "owed-2"})
+        payments = _FakePayments([claimed, cleared, later])
+        client, _ = _client(
+            payments,
+            _FakePatients(),
+            policy=WriteOffPolicy(allow_courtesy_writeoffs=True),
+            claims=_claims_on_visit(),
+        )
+        response = _write_off(client, amount_cents=500, reason="courtesy")
+        assert response.status_code == 200, response.json()
+        row = payments.write_offs(_PATIENT_ID)[-1]
+        assert (row.write_off_reason, row.insured_balance) == ("courtesy", False)
+        assert payments.balance_cents(_PATIENT_ID) == 0
 
     def test_a_voided_claim_leaves_the_visit_self_pay(self) -> None:
         payments = _FakePayments([_owed_row(1000, appointment_id=_VISIT_ID)])
