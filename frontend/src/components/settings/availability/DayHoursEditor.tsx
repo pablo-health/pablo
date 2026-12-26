@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { formatClockTime } from "@/lib/workingHours"
 import { DAY_NAMES } from "./PaintedWeek"
-import { placeLook } from "./paintedWeek"
+import { placeLook } from "./paintedWeekModel"
 
 const SELECT_CLASS = "h-8 rounded-md border border-input bg-background px-2 text-xs"
 
