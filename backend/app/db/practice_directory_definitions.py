@@ -8,6 +8,8 @@ from .staff_guards import HOLDS_CLIENTS, lock_sql
 
 #: The role that owns the directory functions. Created by the platform chain.
 DIRECTORY_ROLE = "pablo_practice_directory"
+#: The role that owns the one function writing a visit's codes; the directory role reads only.
+VISIT_CODER_ROLE = "pablo_visit_coder"
 DIRECTORY_FUNCTION = "practice_client_directory"
 OUTSIDE_APPOINTMENT_FUNCTION = "practice_outside_appointment"
 CLAIM_SOURCE_FUNCTION = "practice_claim_source"
@@ -144,8 +146,8 @@ _POLICY = DIRECTORY_POLICY
 #: The same principal check the functions make, on the policies too: a
 #: ``SET ROLE`` from a connection with no clinician armed reads nothing.
 _ARMED = "coalesce(current_setting('app.current_user_id', true), '') <> ''"
-#: The update policy on each table a directory function writes, for the role alone.
-DIRECTORY_WRITE_POLICY = "rls_practice_directory_write"
+#: The update policy on the table the visit coder writes, for that role alone.
+VISIT_CODER_POLICY = "rls_visit_coder_write"
 #: A row the role may write: one whose client the armed clinician holds a live grant on.
 _GRANTED = (
     "{schema}.has_patient_access(patient_id, "
@@ -576,15 +578,16 @@ _CODE_VISIT_SQL = """
 
 
 class _Definer(NamedTuple):
-    """One function the directory role owns, and what it reads."""
+    """One function a definer role owns, and what it reads and writes."""
 
     name: str
     #: The argument types, as ``to_regprocedure`` wants them.
     signature: str
     sql: str
     reads: tuple[tuple[str, tuple[str, ...]], ...]
-    #: The columns it may update, under the write policy.
+    #: The columns it may update, under the visit coder's policy.
     writes: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    owner: str = DIRECTORY_ROLE
 
     def regprocedure(self, schema: str) -> str:
         return f"{schema}.{self.name}{self.signature}"
@@ -662,11 +665,15 @@ _CODE_VISIT = _Definer(
     "character varying, character varying, character varying, jsonb, boolean, "
     "timestamp with time zone)",
     _CODE_VISIT_SQL,
+    # No read policy of its own: it sees the rows the caller sees. The visit's
+    # own policies read a grant's role and a client's deletion.
     (
         ("appointments", ("id", "user_id", "patient_id", "session_id", *CODED_COLUMNS)),
-        ("patient_clinicians", GRANT_COLUMNS),
+        ("patient_clinicians", SUMMARY_GRANT_COLUMNS),
+        ("patients", ("id", "deleted_at")),
     ),
     (("appointments", CODED_COLUMNS),),
+    VISIT_CODER_ROLE,
 )
 _DEFINERS = (
     _DIRECTORY,
@@ -676,7 +683,6 @@ _DEFINERS = (
     _CALENDAR,
     _SUMMARY,
     _STAFF_GUARD,
-    _CODE_VISIT,
 )
 
 #: Every table a directory function reads; a policy on one must name only what the role may read.

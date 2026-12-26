@@ -46,12 +46,14 @@ a grant on them. ``practice_clinician_summary(start, end, stale_before)`` is
 counts and sums per clinician, with no client id. Who may call either is
 decided in the app (``app.practice_overview``): the owner and admins.
 
-``practice_code_visit(...)`` is the one that writes: the billing codes of the
-client's visit holding a session, when its own clinician or a colleague with a
-live grant on the client signs or unlocks the note. It updates those columns
-only. A write policy naming the role admits a client the caller holds a live
-grant on; the visit's own clinician gets through ``rls_user_isolation``, as
-before, even once their grant has ended.
+``practice_code_visit(...)`` writes, so it has a role of its own,
+``pablo_visit_coder``, and the directory role stays read-only. It writes the
+billing codes of the client's visit holding a session, when its own clinician
+or a colleague with a live grant on the client signs or unlocks the note: those
+nine columns and no other. It reads only the rows the caller could, under the
+table's own policies. A write policy naming the role admits a client the caller
+holds a live grant on; the visit's own clinician gets through
+``rls_user_isolation``, even once their grant has ended.
 
 **Why they need a role of their own.** The app's role owns the tenant tables
 and they are ``FORCE ROW LEVEL SECURITY``, so a ``SECURITY DEFINER`` function
@@ -108,13 +110,14 @@ from .practice_directory_definitions import (
     DIRECTORY_FUNCTION,
     DIRECTORY_POLICY,
     DIRECTORY_ROLE,
-    DIRECTORY_WRITE_POLICY,
     ENROLLMENT_COLUMNS,
     ENROLLMENT_FUNCTION,
     GRANT_COLUMNS,
     OUTSIDE_APPOINTMENT_FUNCTION,
     PATIENT_COLUMNS,
     SUMMARY_FUNCTION,
+    VISIT_CODER_POLICY,
+    VISIT_CODER_ROLE,
 )
 from .practice_directory_functions import (
     as_directory_owner,
@@ -141,13 +144,14 @@ __all__ = [
     "DIRECTORY_FUNCTION",
     "DIRECTORY_POLICY",
     "DIRECTORY_ROLE",
-    "DIRECTORY_WRITE_POLICY",
     "ENROLLMENT_COLUMNS",
     "ENROLLMENT_FUNCTION",
     "GRANT_COLUMNS",
     "OUTSIDE_APPOINTMENT_FUNCTION",
     "PATIENT_COLUMNS",
     "SUMMARY_FUNCTION",
+    "VISIT_CODER_POLICY",
+    "VISIT_CODER_ROLE",
     "apply_practice_directory_access",
     "as_directory_owner",
     "create_claim_source_function",

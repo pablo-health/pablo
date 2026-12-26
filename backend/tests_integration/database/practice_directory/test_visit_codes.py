@@ -36,6 +36,8 @@ if TYPE_CHECKING:
 
 from .helpers import _A, _B, _ROLE, _as, _Chart, _chart, _drop, _new_schema
 
+_CODER = "pablo_visit_coder"
+
 _DB_URL = os.environ.get("DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(
     not _DB_URL or os.environ.get("DATABASE_BACKEND") != "postgres",
@@ -485,17 +487,26 @@ class TestTheWriter:
         visit = self._seed(engine, schema)
         conn = _as(engine, schema, _B)
         try:
-            updatable = conn.execute(
-                text(
-                    "SELECT table_name, column_name FROM information_schema.column_privileges "
-                    "WHERE table_schema = :s AND grantee = :r AND privilege_type = 'UPDATE'"
-                ),
-                {"s": schema, "r": _ROLE},
-            ).all()
-            assert {tuple(row) for row in updatable} == {
-                ("appointments", column) for column in CODED_FIELDS
+            updatable = {
+                role: {
+                    tuple(row)
+                    for row in conn.execute(
+                        text(
+                            "SELECT table_name, column_name FROM "
+                            "information_schema.column_privileges WHERE table_schema = :s "
+                            "AND grantee = :r AND privilege_type <> 'SELECT'"
+                        ),
+                        {"s": schema, "r": role},
+                    )
+                }
+                for role in (_CODER, _ROLE)
             }
-            conn.execute(text(f"SET ROLE {_ROLE}"))
+            assert updatable == {
+                _CODER: {("appointments", column) for column in CODED_FIELDS},
+                # The directory role reads and never writes.
+                _ROLE: set(),
+            }
+            conn.execute(text(f"SET ROLE {_CODER}"))
             # The control: the role writes a code on the armed clinician's own visit.
             changed = conn.execute(
                 text("UPDATE appointments SET codes_reopened = true WHERE id = CAST(:a AS uuid)"),
@@ -512,16 +523,21 @@ class TestTheWriter:
             ):
                 # The control's rollback took the search path with it.
                 denied = f"UPDATE {schema}.{table} SET {assignment}"  # noqa: S608 — constants
-                conn.execute(text(f"SET ROLE {_ROLE}"))
+                conn.execute(text(f"SET ROLE {_CODER}"))
                 with pytest.raises(ProgrammingError, match="permission denied"):
                     conn.execute(text(denied))
                 conn.rollback()
+            # Nor can a directory function write a code: its role has no UPDATE.
+            conn.execute(text(f"SET ROLE {_ROLE}"))
+            with pytest.raises(ProgrammingError, match="permission denied"):
+                conn.execute(text(f"UPDATE {schema}.appointments SET codes_reopened = true"))  # noqa: S608 — constants
+            conn.rollback()
         finally:
             conn.close()
         # Its write policy admits no client the armed clinician holds no grant on.
         conn = _as(engine, schema, _A)
         try:
-            conn.execute(text(f"SET ROLE {_ROLE}"))
+            conn.execute(text(f"SET ROLE {_CODER}"))
             ungranted = conn.execute(
                 text("UPDATE appointments SET codes_reopened = true WHERE id = CAST(:a AS uuid)"),
                 {"a": visit["appointment"]},
@@ -728,15 +744,18 @@ class TestTheRecoding:
             policies = conn.execute(
                 text(
                     "SELECT policyname FROM pg_policies WHERE schemaname = :s "
-                    "AND policyname = 'rls_practice_directory_write'"
+                    "AND CAST(:r AS name) = ANY(roles)"
                 ),
-                {"s": schema},
+                {"s": schema, "r": _CODER},
             ).all()
-            updatable = conn.execute(
+            held = conn.execute(
                 text(
                     "SELECT column_name FROM information_schema.column_privileges "
-                    "WHERE table_schema = :s AND grantee = :r AND privilege_type = 'UPDATE'"
+                    "WHERE table_schema = :s AND grantee = :r"
                 ),
-                {"s": schema, "r": _ROLE},
+                {"s": schema, "r": _CODER},
             ).all()
-        assert (function, policies, updatable) == (None, [], [])
+            usage = conn.execute(
+                text("SELECT has_schema_privilege(:r, :s, 'USAGE')"), {"s": schema, "r": _CODER}
+            ).scalar()
+        assert (function, policies, held, usage) == (None, [], [], False)

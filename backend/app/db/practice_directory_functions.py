@@ -117,7 +117,7 @@ def create_code_visit_function(db: Session | Connection, schema: str) -> None:
 
 
 def _create(db: Session | Connection, schema: str, definer: _Definer) -> None:
-    if directory_function_owner(db, schema, definer.name) == DIRECTORY_ROLE:
+    if directory_function_owner(db, schema, definer.name) == definer.owner:
         return
     # A revision mid-chain creates the head body, which may read a column a later
     # revision adds (as ``_existing_columns`` allows for grants): defer the check to the call.
@@ -165,55 +165,52 @@ def drop_code_visit_function(db: Session | Connection, schema: str) -> None:
 
 def _drop(db: Session | Connection, schema: str, definer: _Definer) -> None:
     statement = text(f"DROP FUNCTION IF EXISTS {definer.regprocedure(schema)}")
-    if directory_function_owner(db, schema, definer.name) != DIRECTORY_ROLE:
+    if directory_function_owner(db, schema, definer.name) != definer.owner:
         db.execute(statement)
         return
-    with as_directory_owner(db, schema):
+    with as_directory_owner(db, schema, definer.owner):
         db.execute(statement)
 
 
 @contextmanager
-def as_directory_owner(db: Session | Connection, schema: str) -> Iterator[None]:
-    """Run statements as the directory role, for replacing or dropping its function.
+def as_directory_owner(
+    db: Session | Connection, schema: str, role: str = DIRECTORY_ROLE
+) -> Iterator[None]:
+    """Run statements as a definer role, for replacing or dropping its function.
 
     The role needs ``CREATE`` on the schema to replace a function there; it
     has it only while this block runs.
     """
-    _require_role(db)
-    db.execute(text(f"GRANT CREATE ON SCHEMA {schema} TO {DIRECTORY_ROLE}"))
+    require_directory_role(db, role)
+    db.execute(text(f"GRANT CREATE ON SCHEMA {schema} TO {role}"))
     # LOCAL: the role ends with the transaction, whatever the caller does next.
-    db.execute(text(f"SET LOCAL ROLE {DIRECTORY_ROLE}"))
+    db.execute(text(f"SET LOCAL ROLE {role}"))
     try:
         yield
     finally:
         db.execute(text("RESET ROLE"))
-        db.execute(text(f"REVOKE CREATE ON SCHEMA {schema} FROM {DIRECTORY_ROLE}"))
+        db.execute(text(f"REVOKE CREATE ON SCHEMA {schema} FROM {role}"))
 
 
-def require_directory_role(db: Session | Connection) -> None:
-    """Fail with the fix if the directory role is missing or cannot be assumed.
+def require_directory_role(db: Session | Connection, role: str = DIRECTORY_ROLE) -> None:
+    """Fail with the fix if a definer role is missing or cannot be assumed.
 
     Provisioning calls this before it applies the template's row-level
-    security section, which names the role: Postgres' own "role does not
+    security section, which names the roles: Postgres' own "role does not
     exist" would name neither the cause nor the remedy.
     """
-    _require_role(db)
-
-
-def _definer(function: str) -> _Definer:
-    return next(d for d in _DEFINERS if d.name == function)
-
-
-def _require_role(db: Session | Connection) -> None:
-    """Fail with the fix, rather than with Postgres' "role does not exist"."""
     ready = db.execute(
         text("SELECT pg_has_role(current_user, :role, 'SET') FROM pg_roles WHERE rolname = :role"),
-        {"role": DIRECTORY_ROLE},
+        {"role": role},
     ).scalar()
     if not ready:
         msg = (
-            f"The database role {DIRECTORY_ROLE} is missing, or the role Pablo connects "
+            f"The database role {role} is missing, or the role Pablo connects "
             f"as cannot SET ROLE to it. Run the platform migrations, or create it by "
             f"hand: see {DIRECTORY_ROLE_DOC}."
         )
         raise RuntimeError(msg)
+
+
+def _definer(function: str) -> _Definer:
+    return next(d for d in (*_DEFINERS, _CODE_VISIT) if d.name == function)

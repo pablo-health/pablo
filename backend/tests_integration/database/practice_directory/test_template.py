@@ -68,7 +68,7 @@ class TestTheTemplateCarriesTheAccess:
                 ("practice_claim_source", _ROLE, path),
                 ("practice_client_directory", _ROLE, path),
                 ("practice_clinician_summary", _ROLE, path),
-                ("practice_code_visit", _ROLE, path),
+                ("practice_code_visit", "pablo_visit_coder", path),
                 ("practice_enrollment_status", _ROLE, path),
                 ("practice_outside_appointment", _ROLE, path),
                 ("practice_staff_guard", _ROLE, path),
@@ -81,12 +81,7 @@ class TestTheTemplateCarriesTheAccess:
                         # beyond end_at and a grant's role.
                         (
                             "appointments",
-                            (
-                                *APPOINTMENT_COLUMNS,
-                                *CLAIM_APPOINTMENT_COLUMNS,
-                                "end_at",
-                                "session_id",
-                            ),
+                            (*APPOINTMENT_COLUMNS, *CLAIM_APPOINTMENT_COLUMNS, "end_at"),
                         ),
                         ("patient_clinicians", SUMMARY_GRANT_COLUMNS),
                         ("patients", PATIENT_COLUMNS + CLAIM_PATIENT_COLUMNS),
@@ -106,8 +101,6 @@ class TestTheTemplateCarriesTheAccess:
                     )
                     for column in columns
                 }
-                # The visit coder writes the visit's codes and nothing else.
-                | {("appointments", column, "UPDATE") for column in CODED_FIELDS}
             )
             # It may use the schema, and it kept none of the right to create in it.
             assert provisioned["schema"] == (True, False)
@@ -116,7 +109,7 @@ class TestTheTemplateCarriesTheAccess:
             assert [(table, cmd, roles) for table, cmd, roles, _ in policies] == [
                 ("appointment_types", "SELECT", [_ROLE]),
                 ("appointments", "SELECT", [_ROLE]),
-                ("appointments", "UPDATE", [_ROLE]),
+                ("appointments", "UPDATE", ["pablo_visit_coder"]),
                 ("claim_lines", "SELECT", [_ROLE]),
                 ("claims", "SELECT", [_ROLE]),
                 ("clinician_profiles", "SELECT", [_ROLE]),
@@ -128,9 +121,28 @@ class TestTheTemplateCarriesTheAccess:
                 ("therapy_sessions", "SELECT", [_ROLE]),
             ]
 
+            # The visit coder reads what its function and the tables' own
+            # policies read, writes the codes, and holds no other right.
+            coder = _directory_access(engine, schema, "pablo_visit_coder")
+            assert coder["columns"] == sorted(
+                {
+                    (table, column, "SELECT")
+                    for table, columns in (
+                        ("appointments", ("id", "user_id", "patient_id", "session_id")),
+                        ("appointments", CODED_FIELDS),
+                        ("patient_clinicians", SUMMARY_GRANT_COLUMNS),
+                        ("patients", ("id", "deleted_at")),
+                    )
+                    for column in columns
+                }
+                | {("appointments", column, "UPDATE") for column in CODED_FIELDS}
+            )
+            assert coder["schema"] == (True, False)
+
             # The code that does the same work, run over it: nothing differs.
             with engine.begin() as conn:
                 apply_practice_directory_access(conn, schema)
             assert _directory_access(engine, schema) == provisioned
+            assert _directory_access(engine, schema, "pablo_visit_coder") == coder
         finally:
             _drop(engine, schema)

@@ -2,15 +2,19 @@
 
 """appointments: a colleague's signature or unlock writes the visit's codes
 
-Adds ``practice_code_visit``, owned by the directory role, which writes the
-visit's billing columns for its own clinician or a colleague holding a live
-grant on the client (``app.claims.visit_coding``). The role gets UPDATE on
-those columns only, under a write policy admitting only a granted client.
+Adds ``practice_code_visit``, owned by ``pablo_visit_coder`` (made on the
+platform chain by ``91d86b57775e``), which writes the visit's billing columns
+for its own clinician or a colleague holding a live grant on the client
+(``app.claims.visit_coding``). The role gets UPDATE on those columns only,
+under a write policy admitting only a granted client, and SELECT on the
+columns the function and the tables' own policies read. The directory role
+gets nothing.
 
 Then it codes what the writer missed until now, as ``f68be61ba242`` did: each
 signed, reviewed, unclaimed visit still coded by its booking, and each
 note-coded visit whose note is unlocked again is marked reopened. A second run
-changes nothing. Downgrade drops the function, the policy and the grants.
+changes nothing. Downgrade drops the function, the policy and the role's grants
+here; the platform revision's downgrade drops the role.
 
 Revision ID: c6e368e9e5d8
 Revises: b7e2c5a9d314
@@ -77,20 +81,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    from app.db.practice_directory import (  # noqa: PLC0415
-        DIRECTORY_ROLE,
-        DIRECTORY_WRITE_POLICY,
-    )
+    from app.db.practice_directory import VISIT_CODER_POLICY, VISIT_CODER_ROLE  # noqa: PLC0415
     from app.db.practice_directory_functions import drop_code_visit_function  # noqa: PLC0415
 
     bind = op.get_bind()
     schema = _schema(bind)
     drop_code_visit_function(bind, schema)
-    bind.execute(text(f"DROP POLICY IF EXISTS {DIRECTORY_WRITE_POLICY} ON {schema}.appointments"))
+    bind.execute(text(f"DROP POLICY IF EXISTS {VISIT_CODER_POLICY} ON {schema}.appointments"))
     if bind.execute(
-        text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": DIRECTORY_ROLE}
+        text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": VISIT_CODER_ROLE}
     ).first():
-        bind.execute(text(f"REVOKE UPDATE ON {schema}.appointments FROM {DIRECTORY_ROLE}"))
-        # No other directory function reads it.
-        revoke = f"REVOKE SELECT (session_id) ON {schema}.appointments FROM {DIRECTORY_ROLE}"  # noqa: S608 — validated
-        bind.execute(text(revoke))
+        # Revoking on the table revokes the column grants too.
+        tables = f"{schema}.appointments, {schema}.patient_clinicians, {schema}.patients"
+        bind.execute(text(f"REVOKE ALL ON {tables} FROM {VISIT_CODER_ROLE}"))
+        bind.execute(text(f"REVOKE USAGE ON SCHEMA {schema} FROM {VISIT_CODER_ROLE}"))

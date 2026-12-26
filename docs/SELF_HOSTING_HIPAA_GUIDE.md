@@ -156,16 +156,18 @@ Do these once the installer prints "Pablo is running".
   shared session twice, building a claim for a colleague's visit, the
   practice calendar and per-clinician counts, checking that a staff-only
   account holds no clients, and writing a visit's billing codes when a
-  colleague signs or unlocks its note. They run as a role
-  `pablo_practice_directory` that cannot log in and cannot bypass
-  row-level security. It reads only the columns those functions name,
-  listed in `backend/app/db/practice_directory_definitions.py`. The one
-  thing it writes is the nine billing-code columns of `appointments`, and
-  only on a visit of the calling clinician's own or of a client they hold
-  a live grant on. The migrations create it; on the VM the app's role has
-  `CREATEROLE`, so nothing is needed by hand. If you ever run migrations
-  as a different database user, see the note in
-  `backend/app/db/practice_directory.py`.
+  colleague signs or unlocks its note. They run as two roles, neither of
+  which can log in or bypass row-level security. One,
+  `pablo_practice_directory`, reads only the columns those functions name,
+  listed in `backend/app/db/practice_directory_definitions.py`, and writes
+  nothing. The other, `pablo_visit_coder`, writes only the nine
+  billing-code columns of `appointments`, and only on the calling
+  clinician's own visit or a visit of a client they hold a live grant on.
+  The migrations create both; on the VM the app's role has `CREATEROLE`,
+  so nothing is needed by hand. If you ever run migrations as a different
+  database user than the app connects as, grant the app's user both:
+  `GRANT pablo_practice_directory, pablo_visit_coder TO <app user> WITH
+  INHERIT FALSE, SET TRUE;`.
 
 ## Encryption
 

@@ -6432,8 +6432,6 @@ CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.patients FOR SELE
 
 CREATE POLICY rls_practice_directory_read ON __TENANT_SCHEMA__.therapy_sessions FOR SELECT TO pablo_practice_directory USING ((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text));
 
-CREATE POLICY rls_practice_directory_write ON __TENANT_SCHEMA__.appointments FOR UPDATE TO pablo_practice_directory USING (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying))) WITH CHECK (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying)));
-
 CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointment_types USING (((user_id)::text = current_setting('app.current_user_id'::text, true))) WITH CHECK (((user_id)::text = current_setting('app.current_user_id'::text, true)));
 
 COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.appointment_types IS 'rls-fingerprint-v1-6e98419bf5a40c0bc01b8b370a27670bf9f0a47985e7bf5b249ea6d3f6bd03b5';
@@ -6514,6 +6512,8 @@ CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries USING (((
 
 COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries IS 'rls-fingerprint-v1-15d381ab7711336c96bd345977f928db01288ce7ce18c31f9cef10f34774425d';
 
+CREATE POLICY rls_visit_coder_write ON __TENANT_SCHEMA__.appointments FOR UPDATE TO pablo_visit_coder USING (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying))) WITH CHECK (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying)));
+
 -- Practice directory access: grants, pinned search paths and function ownership.
 
 GRANT USAGE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
@@ -6522,7 +6522,7 @@ GRANT SELECT (id, first_name, last_name, date_of_birth, email, status, deleted_a
 
 GRANT SELECT (patient_id, user_id, starts_at, expires_at, role) ON __TENANT_SCHEMA__.patient_clinicians TO pablo_practice_directory;
 
-GRANT SELECT (id, outside_source, outside_calendar_id, outside_event_id, status, created_at, user_id, patient_id, appointment_type_id, start_at, service_code, unit_count, modifiers, diagnosis_codes, place_of_service, video_link, add_on_code, codes_source, note_em_code, note_add_on_code, billing_question, billing_question_codes, codes_reopened, codes_changed_at, end_at, session_id) ON __TENANT_SCHEMA__.appointments TO pablo_practice_directory;
+GRANT SELECT (id, outside_source, outside_calendar_id, outside_event_id, status, created_at, user_id, patient_id, appointment_type_id, start_at, service_code, unit_count, modifiers, diagnosis_codes, place_of_service, video_link, add_on_code, codes_source, note_em_code, note_add_on_code, billing_question, billing_question_codes, codes_reopened, codes_changed_at, end_at) ON __TENANT_SCHEMA__.appointments TO pablo_practice_directory;
 
 GRANT SELECT (id, patient_id, payer_id, member_id, group_number, plan_name, subscriber_relationship, subscriber_first_name, subscriber_last_name, subscriber_date_of_birth, subscriber_sex, subscriber_address_line1, subscriber_address_line2, subscriber_city, subscriber_state, subscriber_postal_code, active, created_at) ON __TENANT_SCHEMA__.patient_coverage TO pablo_practice_directory;
 
@@ -6544,7 +6544,15 @@ GRANT SELECT (user_id) ON __TENANT_SCHEMA__.practice_admins TO pablo_practice_di
 
 GRANT SELECT (user_id, role) ON __TENANT_SCHEMA__.practice_member_roles TO pablo_practice_directory;
 
-GRANT UPDATE (service_code, add_on_code, codes_source, note_em_code, note_add_on_code, billing_question, billing_question_codes, codes_reopened, codes_changed_at) ON __TENANT_SCHEMA__.appointments TO pablo_practice_directory;
+GRANT USAGE ON SCHEMA __TENANT_SCHEMA__ TO pablo_visit_coder;
+
+GRANT SELECT (id, user_id, patient_id, session_id, service_code, add_on_code, codes_source, note_em_code, note_add_on_code, billing_question, billing_question_codes, codes_reopened, codes_changed_at) ON __TENANT_SCHEMA__.appointments TO pablo_visit_coder;
+
+GRANT SELECT (patient_id, user_id, role, starts_at, expires_at) ON __TENANT_SCHEMA__.patient_clinicians TO pablo_visit_coder;
+
+GRANT SELECT (id, deleted_at) ON __TENANT_SCHEMA__.patients TO pablo_visit_coder;
+
+GRANT UPDATE (service_code, add_on_code, codes_source, note_em_code, note_add_on_code, billing_question, billing_question_codes, codes_reopened, codes_changed_at) ON __TENANT_SCHEMA__.appointments TO pablo_visit_coder;
 
 ALTER FUNCTION __TENANT_SCHEMA__.practice_client_directory() SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
 
@@ -6604,8 +6612,8 @@ REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
 
 ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
 
-GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_visit_coder;
 
-ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) OWNER TO pablo_practice_directory;
+ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) OWNER TO pablo_visit_coder;
 
-REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_visit_coder;
