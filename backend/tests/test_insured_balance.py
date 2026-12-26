@@ -170,7 +170,7 @@ class TestHasInsuredPart:
         ledger = [
             _row("session", 50, 0, appointment_id=_V2),
             _row("write_off", 50, 1, write_off_reason="courtesy"),
-            _row("patient_resp", 200, 2, claim_id="c1"),
+            _row("patient_resp", 50, 2, claim_id="c1"),
         ]
         assert has_insured_part(ledger, set()) is True
 
