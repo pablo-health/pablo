@@ -159,6 +159,7 @@ from .routes import (
     telehealth,
     telehealth_webhooks,
     users,
+    visit_codes,
     visit_times,
     waitlist,
 )
@@ -518,6 +519,7 @@ app.include_router(
     patient_booking.router, dependencies=[Depends(require_portal_module("appointments"))]
 )
 app.include_router(sessions.router)
+app.include_router(visit_codes.router)
 app.include_router(visit_times.router)
 app.include_router(internal_transcription.router)
 app.include_router(dashboard.router)

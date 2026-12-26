@@ -11,6 +11,7 @@
 
 import { useId, useState } from "react"
 import { useFilesClaims } from "./billingSlots.extensions"
+import { VisitBillingQuestion } from "./VisitBillingQuestion"
 import { useAppointmentTypes } from "@/hooks/useAppointmentTypes"
 import { useUpdateAppointment } from "@/hooks/useAppointments"
 import { usePatientAbility } from "@/hooks/usePatients"
@@ -58,6 +59,7 @@ interface VisitCodesEditorProps {
 /**
  * The editor, shown only where the practice files claims, the caller's role may
  * code, and the visit is on the caller's own calendar: the server refuses the rest.
+ * Anyone else sees only an open billing question, without its choices.
  */
 export function VisitCodesSection(props: VisitCodesEditorProps) {
   const filesClaims = useFilesClaims() === true
@@ -66,7 +68,8 @@ export function VisitCodesSection(props: VisitCodesEditorProps) {
   })
   const { data: me } = useUserProfile()
   const ownVisit = me !== undefined && me.id === props.appointment.user_id
-  if (!filesClaims || !mayCode || !ownVisit) return null
+  if (!filesClaims) return null
+  if (!mayCode || !ownVisit) return <VisitBillingQuestion appointmentId={props.appointment.id} />
   return <VisitCodesEditor {...props} />
 }
 
@@ -103,6 +106,7 @@ function VisitCodesEditor({ appointment, onSaved }: VisitCodesEditorProps) {
   return (
     <fieldset className="grid gap-3" data-testid="visit-codes">
       <legend className="text-sm font-semibold text-neutral-900">Billing codes</legend>
+      <VisitBillingQuestion appointmentId={appointment.id} />
       <div className="grid grid-cols-[1fr_5rem] gap-3">
         <div className="grid gap-1 text-sm">
           <label htmlFor={`${ids}-code`}>Service code</label>

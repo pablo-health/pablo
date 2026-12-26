@@ -110,6 +110,8 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "GET /api/appointments/{appointment_id}": _SCHEDULING,
     "PATCH /api/appointments/{appointment_id}": _SCHEDULING,
     "DELETE /api/appointments/{appointment_id}/cancel-series": _SCHEDULING,
+    "GET /api/appointments/{appointment_id}/billing-codes": _SCHEDULING,
+    "PUT /api/appointments/{appointment_id}/billing-codes": _SCHEDULING,
     "POST /api/appointments/{appointment_id}/edit-series": _SCHEDULING,
     "POST /api/appointments/{appointment_id}/google-change": _SCHEDULING,
     "POST /api/appointments/{appointment_id}/start-session": _SCHEDULING,
