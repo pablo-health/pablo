@@ -151,13 +151,20 @@ Do these once the installer prints "Pablo is running".
   by IAM on the project. Every such session is in Google's admin activity
   log, which the audit sink keeps.
 - **Database roles.** Row-level security limits each clinician to the
-  clients they hold a grant on. Two narrow reads see past that (recognising
-  a colleague's client from a calendar; not booking a shared session twice).
-  They run as a role `pablo_practice_directory` that cannot log in, cannot
-  bypass row-level security, and reads only id, name, date of birth and
-  email. The migrations create it; on the VM the app's role has
-  `CREATEROLE`, so nothing is needed by hand. If you ever run migrations as
-  a different database user, see the note in
+  clients they hold a grant on. A few functions see past that, each for
+  one job: recognising a colleague's client from a calendar, not booking a
+  shared session twice, building a claim for a colleague's visit, the
+  practice calendar and per-clinician counts, checking that a staff-only
+  account holds no clients, and writing a visit's billing codes when a
+  colleague signs or unlocks its note. They run as a role
+  `pablo_practice_directory` that cannot log in and cannot bypass
+  row-level security. It reads only the columns those functions name,
+  listed in `backend/app/db/practice_directory_definitions.py`. The one
+  thing it writes is the nine billing-code columns of `appointments`, and
+  only on a visit of the calling clinician's own or of a client they hold
+  a live grant on. The migrations create it; on the VM the app's role has
+  `CREATEROLE`, so nothing is needed by hand. If you ever run migrations
+  as a different database user, see the note in
   `backend/app/db/practice_directory.py`.
 
 ## Encryption

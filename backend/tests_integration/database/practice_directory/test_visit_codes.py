@@ -329,14 +329,45 @@ class TestTheWriter:
         )
         assert codes["codes_reopened"] is True
 
-    def test_the_edits_not_the_draft_give_the_question(self, engine: Engine, schema: str) -> None:
+    def test_the_edits_not_the_draft_give_the_question_and_an_unlock_keeps_it(
+        self, engine: Engine, schema: str
+    ) -> None:
         visit = self._seed(engine, schema, edits="E/M code: 99215.")
         self._run(engine, schema, lambda c: c.write_signed(visit["note_model"], datetime.now(UTC)))
-        codes = _codes(engine, schema, visit["appointment"])
-        assert (codes["billing_question"], codes["billing_question_codes"]) == (
-            "code_undecided",
-            ["99214", "99215"],
-        )
+        question = ("code_undecided", ["99214", "99215"])
+
+        def asked() -> tuple[Any, Any]:
+            codes = _codes(engine, schema, visit["appointment"])
+            return codes["billing_question"], codes["billing_question_codes"]
+
+        assert asked() == question
+        self._run(engine, schema, lambda c: c.write_unlocked(visit["note_model"]))
+        assert asked() == question
+
+    def test_the_visits_own_clinician_codes_it_without_a_live_grant(
+        self, engine: Engine, schema: str
+    ) -> None:
+        """A restricted note's author may sign it after their grant on the client has ended."""
+        visit = self._seed(engine, schema)
+        note: Note = visit["note_model"]
+        conn = _as(engine, schema, _B)
+        try:
+            expired = conn.execute(
+                text(
+                    "UPDATE patient_clinicians SET expires_at = now() - interval '1 day' "
+                    "WHERE patient_id = CAST(:p AS uuid) AND user_id = :u"
+                ),
+                {"p": note.patient_id, "u": _B},
+            ).rowcount
+            conn.commit()
+        finally:
+            conn.close()
+        assert expired == 1
+
+        self._run(engine, schema, lambda c: c.write_signed(note, datetime.now(UTC)))
+        assert _codes(engine, schema, visit["appointment"])["codes_source"] == "note"
+        self._run(engine, schema, lambda c: c.write_unlocked(note))
+        assert _codes(engine, schema, visit["appointment"])["codes_reopened"] is True
 
     def _grant(
         self,
@@ -377,7 +408,8 @@ class TestTheWriter:
 
         def coded(v: dict[str, Any]) -> dict[str, Any]:
             codes = _codes(engine, schema, v["appointment"])
-            assert codes.pop("codes_changed_at") is not None
+            changed_at = codes.pop("codes_changed_at")
+            assert changed_at is not None
             return codes
 
         assert coded(visit) == coded(own)
@@ -649,13 +681,15 @@ class TestTheRecoding:
             unlocked = _visit(conn, patient, signed=False)
             closed = _visit(conn, patient)
             claimed = _visit(conn, patient, claimed=True)
+            draft = _visit(conn, patient, signed=False)  # never signed: still the booking's codes
+            deleted = _visit(conn, patient, signed=False, deleted=True)
             # Coded by the clinician's signature; a colleague then unlocked ``unlocked``.
             conn.execute(
                 text(
                     "UPDATE appointments SET service_code = '99214', codes_source = 'note' "
                     "WHERE id = ANY(CAST(:ids AS uuid[]))"
                 ),
-                {"ids": [unlocked["appointment"], closed["appointment"]]},
+                {"ids": [unlocked["appointment"], closed["appointment"], deleted["appointment"]]},
             )
             conn.commit()
         finally:
@@ -671,12 +705,15 @@ class TestTheRecoding:
         )
         assert _codes(engine, schema, unlocked["appointment"])["codes_reopened"] is True
         assert _codes(engine, schema, closed["appointment"])["codes_reopened"] is False
-        untouched = _codes(engine, schema, claimed["appointment"])
-        assert (untouched["service_code"], untouched["codes_source"]) == ("90837", "booking")
+        assert _codes(engine, schema, deleted["appointment"])["codes_reopened"] is False
+        for booked in (claimed, draft):
+            untouched = _codes(engine, schema, booked["appointment"])
+            assert (untouched["service_code"], untouched["codes_source"]) == ("90837", "booking")
+            assert untouched["codes_reopened"] is False
 
         before = {
             v["appointment"]: _codes(engine, schema, v["appointment"])
-            for v in (signed, unlocked, closed, claimed)
+            for v in (signed, unlocked, closed, claimed, draft, deleted)
         }
         _stamp(engine, schema, _RECODING_PARENT)
         assert upgrade_tenant_schema(engine, schema).status.value == "success"

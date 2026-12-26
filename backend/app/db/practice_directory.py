@@ -49,7 +49,9 @@ decided in the app (``app.practice_overview``): the owner and admins.
 ``practice_code_visit(...)`` is the one that writes: the billing codes of the
 client's visit holding a session, when its own clinician or a colleague with a
 live grant on the client signs or unlocks the note. It updates those columns
-only, under a write policy naming the role that admits only a granted client.
+only. A write policy naming the role admits a client the caller holds a live
+grant on; the visit's own clinician gets through ``rls_user_isolation``, as
+before, even once their grant has ended.
 
 **Why they need a role of their own.** The app's role owns the tenant tables
 and they are ``FORCE ROW LEVEL SECURITY``, so a ``SECURITY DEFINER`` function
