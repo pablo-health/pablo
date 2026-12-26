@@ -9,7 +9,7 @@ again, since a function's result columns cannot change in place.
 
 Then the backfill: a visit whose note is signed with a complete MDM review and
 that has no claim gets the codes signing would write
-(``app.claims.reviewed_codes.signed_codes``). Only visits still coded by their
+(``app.claims.visit_code_backfill``). Only visits still coded by their
 booking are read, so a second run changes nothing. Downgrade restores the body
 below and drops the columns.
 
@@ -145,35 +145,6 @@ _PREVIOUS_SQL = """
 
 """
 
-# Signed, reviewed, still coded by the booking, and never claimed: a void sits beside
-# the claim it voids, so any claim line on the visit counts.
-_UNCODED_SQL = """
-    SELECT a.id, n.note_type, n.note_type_version, n.note_inputs,
-           coalesce(n.content_edited, n.content) AS content, n.psychotherapy_window
-    FROM appointments a
-    JOIN notes n ON n.session_id = a.session_id AND n.patient_id = a.patient_id
-    WHERE a.codes_source = 'booking'
-      AND n.finalized_at IS NOT NULL
-      AND n.deleted_at IS NULL
-      AND n.note_inputs -> 'mdm_problems' IS NOT NULL
-      AND NOT EXISTS (
-          SELECT 1 FROM claim_lines l
-          WHERE l.appointment_id = a.id
-      )
-"""
-_CODE_SQL = """
-    UPDATE appointments
-    SET service_code = :em, add_on_code = :add_on, codes_source = 'note',
-        note_em_code = :em, note_add_on_code = :add_on, billing_question = :question,
-        billing_question_codes = CAST(:question_codes AS jsonb), codes_reopened = false,
-        codes_changed_at = CASE
-            WHEN service_code IS DISTINCT FROM :em OR add_on_code IS DISTINCT FROM :add_on
-            THEN now() ELSE codes_changed_at END
-    WHERE id = :id
-"""
-#: The tables the backfill reads or writes. It runs as their owner, past their row policies.
-_BACKFILL_TABLES = ("appointments", "notes", "claim_lines")
-
 logger = logging.getLogger("alembic.runtime.migration")
 
 
@@ -189,57 +160,13 @@ def _schema(bind: Connection) -> str:
     return str(schema)
 
 
-def _backfill(bind: Connection, schema: str) -> int:
-    """Code every uncoded, unclaimed visit whose signed note gives codes; how many it coded."""
-    import json  # noqa: PLC0415
-
-    from app.claims.reviewed_codes import signed_codes  # noqa: PLC0415
-
-    flags = bind.execute(
-        text(
-            "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c "
-            "WHERE c.relnamespace = CAST(:schema AS regnamespace) AND c.relname = ANY(:tables)"
-        ),
-        {"schema": schema, "tables": list(_BACKFILL_TABLES)},
-    ).all()
-    for table, _, _ in flags:
-        bind.execute(text(f"ALTER TABLE {schema}.{table} NO FORCE ROW LEVEL SECURITY"))
-        bind.execute(text(f"ALTER TABLE {schema}.{table} DISABLE ROW LEVEL SECURITY"))
-    coded = 0
-    try:
-        for row in bind.execute(text(_UNCODED_SQL)).mappings().all():
-            codes = signed_codes(
-                row["note_type"],
-                row["note_type_version"],
-                row["note_inputs"],
-                row["content"],
-                row["psychotherapy_window"],
-            )
-            if codes is None:
-                continue
-            question_codes = list(codes.question_codes) if codes.question_codes else None
-            coded += bind.execute(
-                text(_CODE_SQL),
-                {
-                    "id": row["id"],
-                    "em": codes.em_code,
-                    "add_on": codes.add_on,
-                    "question": codes.question,
-                    "question_codes": json.dumps(question_codes) if question_codes else None,
-                },
-            ).rowcount
-    finally:
-        for table, enabled, forced in flags:
-            if enabled:
-                bind.execute(text(f"ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY"))
-            if forced:
-                bind.execute(text(f"ALTER TABLE {schema}.{table} FORCE ROW LEVEL SECURITY"))
-    return coded
-
-
 def upgrade() -> None:
     # Imported here, not at module level: revision walkers import every
     # migration without env.py's sys.path setup (see e2b7c4f19d38).
+    from app.claims.visit_code_backfill import (  # noqa: PLC0415
+        code_signed_visits,
+        past_row_policies,
+    )
     from app.db import DEFAULT_PRACTICE_SCHEMA  # noqa: PLC0415
     from app.db.practice_directory import (  # noqa: PLC0415
         apply_practice_directory_access,
@@ -256,7 +183,9 @@ def upgrade() -> None:
     if schema != DEFAULT_PRACTICE_SCHEMA:
         # The template schema carries no policies and nothing reads it.
         apply_practice_directory_access(bind, schema)
-    logger.info("visit_billing_codes: coded %d visits from signed notes", _backfill(bind, schema))
+    with past_row_policies(bind, schema):
+        coded = code_signed_visits(bind)
+    logger.info("visit_billing_codes: coded %d visits from signed notes", coded)
 
 
 def downgrade() -> None:

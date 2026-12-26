@@ -14,6 +14,7 @@ CLAIM_SOURCE_FUNCTION = "practice_claim_source"
 ENROLLMENT_FUNCTION = "practice_enrollment_status"
 CALENDAR_FUNCTION = "practice_calendar"
 SUMMARY_FUNCTION = "practice_clinician_summary"
+CODE_VISIT_FUNCTION = "practice_code_visit"
 #: Where an operator finds how to create the role by hand.
 DIRECTORY_ROLE_DOC = "docs/SELF_HOSTING_HIPAA_GUIDE.md#database-roles"
 
@@ -143,6 +144,26 @@ _POLICY = DIRECTORY_POLICY
 #: The same principal check the functions make, on the policies too: a
 #: ``SET ROLE`` from a connection with no clinician armed reads nothing.
 _ARMED = "coalesce(current_setting('app.current_user_id', true), '') <> ''"
+#: The update policy on each table a directory function writes, for the role alone.
+DIRECTORY_WRITE_POLICY = "rls_practice_directory_write"
+#: A row the role may write: one whose client the armed clinician holds a live grant on.
+_GRANTED = (
+    "{schema}.has_patient_access(patient_id, "
+    "(current_setting('app.current_user_id', true))::character varying)"
+)
+
+#: Every column the visit coder writes: the visit's billing codes and nothing else.
+CODED_COLUMNS = (
+    "service_code",
+    "add_on_code",
+    "codes_source",
+    "note_em_code",
+    "note_add_on_code",
+    "billing_question",
+    "billing_question_codes",
+    "codes_reopened",
+    "codes_changed_at",
+)
 
 # Substituted per schema, as the tenant template substitutes its own.
 _SCHEMA = "__SCHEMA__"
@@ -489,6 +510,71 @@ _SUMMARY_SQL = """
 """
 
 
+# Writes the billing codes of the client's visit holding one session, for its own
+# clinician or one holding a live grant on the client. ``p_write`` picks the columns:
+# ``coded`` every one, ``cleared`` the reopening and question (only while a reopening
+# is not the note's), ``reopened`` the flag alone. The visit's id, or NULL.
+_CODE_VISIT_SQL = """
+    CREATE OR REPLACE FUNCTION __SCHEMA__.practice_code_visit(
+        p_session_id uuid,
+        p_patient_id uuid,
+        p_write text,
+        p_service_code character varying,
+        p_add_on_code character varying,
+        p_codes_source character varying,
+        p_note_em_code character varying,
+        p_note_add_on_code character varying,
+        p_billing_question character varying,
+        p_billing_question_codes jsonb,
+        p_codes_reopened boolean,
+        p_changed_at timestamp with time zone
+    )
+    RETURNS uuid
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+    DECLARE
+        caller text := coalesce(current_setting('app.current_user_id', true), '');
+        coded boolean := p_write = 'coded';
+        written uuid;
+    BEGIN
+        IF caller = '' OR p_write IS NULL OR p_write NOT IN ('coded', 'cleared', 'reopened') THEN
+            RAISE EXCEPTION USING
+                MESSAGE = 'practice_code_visit: no clinician armed, or no such write',
+                ERRCODE = 'insufficient_privilege';
+        END IF;
+        WITH w AS (
+            UPDATE __SCHEMA__.appointments a SET
+                service_code = CASE WHEN coded THEN p_service_code ELSE a.service_code END,
+                add_on_code = CASE WHEN coded THEN p_add_on_code ELSE a.add_on_code END,
+                codes_source = CASE WHEN coded THEN p_codes_source ELSE a.codes_source END,
+                note_em_code = CASE WHEN coded THEN p_note_em_code ELSE a.note_em_code END,
+                note_add_on_code = CASE
+                    WHEN coded THEN p_note_add_on_code ELSE a.note_add_on_code END,
+                billing_question = CASE
+                    WHEN p_write = 'reopened' THEN a.billing_question ELSE p_billing_question END,
+                billing_question_codes = CASE
+                    WHEN p_write = 'reopened' THEN a.billing_question_codes
+                    ELSE p_billing_question_codes END,
+                codes_reopened = p_codes_reopened,
+                codes_changed_at = CASE
+                    WHEN coded AND (a.service_code IS DISTINCT FROM p_service_code
+                                    OR a.add_on_code IS DISTINCT FROM p_add_on_code)
+                    THEN p_changed_at ELSE a.codes_changed_at END
+            WHERE a.session_id = p_session_id
+              AND a.patient_id = p_patient_id
+              AND (a.user_id::text = caller
+                   OR __SCHEMA__.has_patient_access(a.patient_id, caller::character varying))
+              AND (p_write <> 'cleared' OR (a.codes_reopened AND a.codes_source <> 'note'))
+            RETURNING a.id
+        )
+        SELECT w.id INTO written FROM w LIMIT 1;
+        RETURN written;
+    END;
+    $$
+"""
+
+
 class _Definer(NamedTuple):
     """One function the directory role owns, and what it reads."""
 
@@ -497,6 +583,8 @@ class _Definer(NamedTuple):
     signature: str
     sql: str
     reads: tuple[tuple[str, tuple[str, ...]], ...]
+    #: The columns it may update, under the write policy.
+    writes: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def regprocedure(self, schema: str) -> str:
         return f"{schema}.{self.name}{self.signature}"
@@ -568,6 +656,18 @@ _STAFF_GUARD = _Definer(
         ("appointments", ("user_id", "start_at", "status")),
     ),
 )
+_CODE_VISIT = _Definer(
+    CODE_VISIT_FUNCTION,
+    "(uuid, uuid, text, character varying, character varying, character varying, "
+    "character varying, character varying, character varying, jsonb, boolean, "
+    "timestamp with time zone)",
+    _CODE_VISIT_SQL,
+    (
+        ("appointments", ("id", "user_id", "patient_id", "session_id", *CODED_COLUMNS)),
+        ("patient_clinicians", GRANT_COLUMNS),
+    ),
+    (("appointments", CODED_COLUMNS),),
+)
 _DEFINERS = (
     _DIRECTORY,
     _OUTSIDE_APPOINTMENT,
@@ -576,6 +676,7 @@ _DEFINERS = (
     _CALENDAR,
     _SUMMARY,
     _STAFF_GUARD,
+    _CODE_VISIT,
 )
 
 #: Every table a directory function reads; a policy on one must name only what the role may read.

@@ -92,8 +92,9 @@ def _directory_access(engine: Engine, schema: str) -> dict[str, object]:
         ).one()
         policies = conn.execute(
             text(
-                "SELECT tablename, cmd, roles, qual FROM pg_policies "
-                "WHERE schemaname = :s AND policyname = 'rls_practice_directory_read' ORDER BY 1"
+                "SELECT tablename, cmd, roles, qual FROM pg_policies WHERE schemaname = :s "
+                "AND policyname IN ('rls_practice_directory_read', 'rls_practice_directory_write') "
+                "ORDER BY 1, 2"
             ),
             {"s": schema},
         ).all()

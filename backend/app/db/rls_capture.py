@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from .practice_directory import DIRECTORY_POLICY
+from .practice_directory import DIRECTORY_POLICY, DIRECTORY_WRITE_POLICY
 from .rls_state import FINGERPRINT_PREFIX, SCHEMA_PLACEHOLDER
 
 if TYPE_CHECKING:
@@ -115,7 +115,7 @@ def row_security_section(
         if not wanted(key[1]):
             continue
         fingerprint = fingerprinted.pop(key, None)
-        if fingerprint is None and name != DIRECTORY_POLICY:
+        if fingerprint is None and name not in (DIRECTORY_POLICY, DIRECTORY_WRITE_POLICY):
             continue
         create = neutral(captured)
         if key not in existing:

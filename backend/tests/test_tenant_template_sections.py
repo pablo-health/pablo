@@ -21,7 +21,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from app.db.practice_directory import DIRECTORY_POLICY, DIRECTORY_ROLE, directory_access_sql
+from app.claims.visit_coding import CODED_FIELDS
+from app.db.practice_directory import (
+    DIRECTORY_POLICY,
+    DIRECTORY_ROLE,
+    DIRECTORY_WRITE_POLICY,
+    directory_access_sql,
+)
 from app.db.provisioning import (
     _TENANT_TEMPLATE_SQL_PATH,
     TEMPLATE_ROW_SECURITY_MARKER,
@@ -81,8 +87,10 @@ def test_every_policy_in_the_section_is_forced_and_fingerprinted() -> None:
         )
     )
     assert created, "the section carries no policies"
-    # The practice directory's read policies are the exception: the reconcile
+    # The practice directory's policies are the exception: the reconcile
     # does not manage them, so it wrote no fingerprint to capture.
+    written = {(name, table) for name, table in created if name == DIRECTORY_WRITE_POLICY}
+    assert written == {(DIRECTORY_WRITE_POLICY, "__TENANT_SCHEMA__.appointments")}
     directory = {(name, table) for name, table in created if name == DIRECTORY_POLICY}
     assert {table for _, table in directory} == {
         "__TENANT_SCHEMA__.appointment_types",
@@ -97,7 +105,7 @@ def test_every_policy_in_the_section_is_forced_and_fingerprinted() -> None:
         "__TENANT_SCHEMA__.patients",
         "__TENANT_SCHEMA__.therapy_sessions",
     }
-    assert created - directory <= commented
+    assert created - directory - written <= commented
     forced = set(
         re.findall(
             r"^ALTER TABLE ONLY (\S+) FORCE ROW LEVEL SECURITY;$", row_security, re.MULTILINE
@@ -144,7 +152,11 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "practice_admins",
         "practice_member_roles",
     ):
-        assert sql.count(f" ON practice_x.{table} TO {DIRECTORY_ROLE};") == 1
+        reads = [line for line in sql.splitlines() if line.startswith("GRANT SELECT")]
+        assert (
+            sum(line.endswith(f" ON practice_x.{table} TO {DIRECTORY_ROLE};") for line in reads)
+            == 1
+        )
     for function in (
         "practice_client_directory()",
         "practice_outside_appointment(text, text, text)",
@@ -154,6 +166,9 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "practice_clinician_summary(timestamp with time zone, timestamp with time zone, "
         "timestamp with time zone)",
         "practice_staff_guard()",
+        "practice_code_visit(uuid, uuid, text, character varying, character varying, "
+        "character varying, character varying, character varying, character varying, jsonb, "
+        "boolean, timestamp with time zone)",
     ):
         assert f"ALTER FUNCTION practice_x.{function} OWNER TO {DIRECTORY_ROLE};" in sql
         assert (
@@ -161,7 +176,12 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
             "SET search_path = pg_catalog, practice_x, pg_temp;" in sql
         )
     # The role may create in the schema only while it is being made an owner.
-    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 7
+    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 8
+    # It may update the visit's codes and no other column of any table.
+    [write] = [line for line in sql.splitlines() if line.startswith("GRANT UPDATE")]
+    assert write == (
+        f"GRANT UPDATE ({', '.join(CODED_FIELDS)}) ON practice_x.appointments TO {DIRECTORY_ROLE};"
+    )
     assert sql.rstrip().endswith(f"REVOKE CREATE ON SCHEMA practice_x FROM {DIRECTORY_ROLE};")
 
 
