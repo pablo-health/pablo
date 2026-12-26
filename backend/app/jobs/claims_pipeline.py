@@ -2,7 +2,7 @@
 
 """The claims pipeline on a schedule: send, ask, and watch.
 
-Four stages, run in order for every active practice with a clearinghouse
+Five stages, run in order for every active practice with a clearinghouse
 configured, clinician by clinician in that clinician's own tenant session
 (see ``app.claims.fanout``):
 
@@ -15,7 +15,10 @@ configured, clinician by clinician in that clinician's own tenant session
   the payer accepted in this same run can then be paid in it too, rather
   than waiting a whole interval to notice;
 * ``watchdog`` — stall what has timed out and raise the deadline ladder
-  (``app.claims.watchdog``).
+  (``app.claims.watchdog``);
+* ``eligibility`` — queue the scheduled coverage re-checks that are due
+  (``app.claims.eligibility_schedule``), unless the practice has automatic
+  checks off or a refresh run open.
 
 Bounded twice: ``--max-tenants`` caps how many practices one run visits
 and ``--max-per-tenant`` how many claims each stage handles per clinician.
@@ -49,6 +52,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..claims.credentials import get_clearinghouse_credential_provider
+from ..claims.eligibility_refresh import _open_run
+from ..claims.eligibility_schedule import queue_due_checks
 from ..claims.fanout import (
     PracticeContext,
     TenantRun,
@@ -68,6 +73,7 @@ from ..claims.submit_worker import submit_pending
 from ..claims.watchdog import run_watchdog
 from ..db import create_standalone_session, get_engine
 from ..logging_config import configure_job_logging
+from ..services.practice_billing_profile import eligibility_auto_check_enabled
 from ..settings import get_settings
 
 if TYPE_CHECKING:
@@ -78,7 +84,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-STAGES: tuple[str, ...] = ("submit", "status", "remit", "watchdog")
+STAGES: tuple[str, ...] = ("submit", "status", "remit", "watchdog", "eligibility")
 DEFAULT_MAX_TENANTS = 500
 DEFAULT_MAX_PER_TENANT = 200
 
@@ -266,9 +272,20 @@ def _run_practice_locked(
             )
             totals.update({f"watchdog_{k}": v for k, v in asdict(watched).items()})
             run.commit()
+        if "eligibility" in stages:
+            totals["eligibility_queued"] += _queue_eligibility(run, user_id)
 
     totals["clinicians"] = for_each_clinician(practice, work)
     return totals
+
+
+def _queue_eligibility(run: TenantRun, user_id: str) -> int:
+    session, now = run.pipeline.session, run.pipeline.now()
+    # A refresh run is already asking about every coverage; asking again doubles the calls.
+    if not eligibility_auto_check_enabled(session) or _open_run(session, now) is not None:
+        run.commit()
+        return 0
+    return queue_due_checks(session, user_id, now=now, commit=run.commit)
 
 
 def run_pipeline(
