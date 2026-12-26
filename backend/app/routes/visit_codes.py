@@ -22,6 +22,7 @@ from ..claims.visit_coding import (
 )
 from ..models import User
 from ..models.audit import AuditAction
+from ..models.validators import normalize_service_code
 from ..notes.mdm import ADD_ON_CODES, EM_CODES
 from ..permissions.clinician_roles import ClinicianAction, for_client, require_visit_coding
 from ..scheduling_engine.models.appointment import Appointment
@@ -41,7 +42,10 @@ class VisitCodesRequest(BaseModel):
     @field_validator("service_code")
     @classmethod
     def _normalized(cls, v: str) -> str:
-        return v.strip().upper()
+        code = normalize_service_code(v)
+        if code is None:
+            raise ValueError("Enter a service code")
+        return code
 
     @model_validator(mode="after")
     def _add_on_rides_on_em(self) -> "VisitCodesRequest":

@@ -170,6 +170,7 @@ def test_a_reopened_visit_is_refused_with_the_reason(
         {"service_code": "90837", "add_on_code": "90836"},
         {"service_code": "99214", "add_on_code": "90840"},
         {"service_code": "", "add_on_code": None},
+        {"service_code": "   ", "add_on_code": None},
     ],
 )
 def test_an_add_on_rides_only_on_an_em_code(
@@ -191,6 +192,17 @@ def test_the_clinician_reads_the_question_and_may_answer_it(
     assert response.status_code == 200
     assert response.json() == {**dataclasses.asdict(_QUESTION), "may_choose": True}
     assert AuditAction.APPOINTMENT_VIEWED in [e.action for e in audited_entries(mock_audit_service)]
+
+
+def test_a_clinician_whose_role_may_not_code_reads_their_own_visit_without_choices(
+    client: TestClient, writer: _Recording, mock_user_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        clinician_roles, "roles_held", lambda _u, ids: dict.fromkeys(ids, ClinicianRole.SUPERVISOR)
+    )
+    _seen(_visit(mock_user_id))
+
+    assert client.get(_URL).json()["may_choose"] is False
 
 
 def test_the_appointment_edit_hands_the_writer_the_code_it_replaced(

@@ -104,6 +104,72 @@ def test_answering_the_add_on_question(
     assert codes["note_add_on_code"] is None
 
 
+def test_answering_the_add_on_question_moves_the_changed_time(engine: Engine, schema: str) -> None:
+    visit = _signed(engine, schema, minutes=None)
+    before = _codes(engine, schema, visit["appointment"])
+
+    _choose(engine, schema, visit, "99214", "90836")
+
+    assert (
+        _codes(engine, schema, visit["appointment"])["codes_changed_at"]
+        > before["codes_changed_at"]
+    )
+
+
+def test_another_em_code_on_the_add_on_question_is_the_clinicians(
+    engine: Engine, schema: str
+) -> None:
+    visit = _signed(engine, schema, minutes=None)
+
+    _choose(engine, schema, visit, "99213", "90836")
+
+    assert _codes(engine, schema, visit["appointment"])["codes_source"] == "hand"
+
+
+@pytest.mark.parametrize(
+    ("em", "add_on", "source"),
+    [
+        ("99214", "90836", "note"),  # the decision-making choices' code
+        ("99215", "90836", "note"),  # the code the note states
+        ("99213", "90836", "hand"),  # neither
+        ("99214", None, "hand"),  # the offered code without the note's add-on
+    ],
+)
+def test_answering_the_code_question(
+    engine: Engine, schema: str, em: str, add_on: str | None, source: str
+) -> None:
+    visit = _signed(engine, schema, edits="E/M code: 99215.")
+    assert _codes(engine, schema, visit["appointment"])["billing_question"] == "code_undecided"
+
+    _choose(engine, schema, visit, em, add_on)
+
+    codes = _codes(engine, schema, visit["appointment"])
+    assert (codes["service_code"], codes["add_on_code"], codes["codes_source"]) == (
+        em,
+        add_on,
+        source,
+    )
+    assert codes["billing_question"] is None
+
+
+def test_dropping_the_notes_add_on_is_the_clinicians(engine: Engine, schema: str) -> None:
+    visit = _signed(engine, schema)
+    assert _codes(engine, schema, visit["appointment"])["billing_question"] is None
+
+    _choose(engine, schema, visit, "99214", None)
+
+    assert _codes(engine, schema, visit["appointment"])["codes_source"] == "hand"
+
+
+def test_saving_an_answered_question_again_keeps_it_the_notes(engine: Engine, schema: str) -> None:
+    visit = _signed(engine, schema, minutes=None)
+    _choose(engine, schema, visit, "99214", "90836")
+
+    _choose(engine, schema, visit, "99214", "90836")
+
+    assert _codes(engine, schema, visit["appointment"])["codes_source"] == "note"
+
+
 def test_a_code_the_note_did_not_give_is_the_clinicians_and_the_notes_stay(
     engine: Engine, schema: str
 ) -> None:
@@ -165,7 +231,22 @@ def test_a_hand_edit_of_the_service_code_marks_the_codes_the_clinicians(
 
     stamped = _hand_edit(engine, schema, appointment, "99213")
     codes = _codes(engine, schema, appointment)
-    assert stamped == ("codes_source", "codes_changed_at")
+    assert stamped == ("codes_changed_at", "codes_source")
     assert codes["codes_source"] == "hand"
     assert codes["codes_changed_at"] > before["codes_changed_at"]
     assert codes["service_code"] == "99214"  # the appointment update writes the code itself
+    assert codes["add_on_code"] == "90836"
+
+
+@pytest.mark.parametrize("new", ["90837", ""])
+def test_a_hand_edit_to_a_code_that_is_not_em_drops_the_add_on(
+    engine: Engine, schema: str, new: str
+) -> None:
+    visit = _signed(engine, schema)
+    assert _codes(engine, schema, visit["appointment"])["add_on_code"] == "90836"
+
+    stamped = _hand_edit(engine, schema, visit["appointment"], new)
+
+    codes = _codes(engine, schema, visit["appointment"])
+    assert stamped == ("add_on_code", "codes_changed_at", "codes_source")
+    assert (codes["add_on_code"], codes["codes_source"]) == (None, "hand")

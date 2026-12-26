@@ -19,7 +19,7 @@ from sqlalchemy import case, select, update
 from ..db import get_db_session
 from ..db.models import AppointmentRow
 from ..models.audit import AuditAction
-from ..notes.mdm import ADD_ON_CODES
+from ..notes.mdm import ADD_ON_CODES, EM_CODES
 from ..utcnow import utc_now
 from .reviewed_codes import ADD_ON_UNDECIDED, CODE_UNDECIDED, note_signed_codes
 
@@ -92,6 +92,11 @@ def _from_note(codes: VisitCodes, em_code: str, add_on: str | None) -> bool:
     if codes.billing_question == CODE_UNDECIDED:
         offered = codes.billing_question_codes or []
         return em_code in offered and add_on == codes.note_add_on_code
+    if codes.codes_source == "note" and (em_code, add_on) == (
+        codes.service_code,
+        codes.add_on_code,
+    ):
+        return True  # an answered question's pair, saved again
     return codes.note_em_code is not None and (em_code, add_on) == (
         codes.note_em_code,
         codes.note_add_on_code,
@@ -182,18 +187,23 @@ class VisitCoding:
     ) -> tuple[str, ...]:
         """Mark the codes hand-set when an appointment edit moved the service code from ``was``.
 
+        A code that is not E/M drops the add-on, which bills only beside one.
         Returns the fields written, for the edit's audit row.
         """
-        if updates.get("service_code", was) == was:
+        code = updates.get("service_code", was)
+        if code == was:
             return ()
+        values: dict[str, object] = {"codes_source": "hand", "codes_changed_at": now}
+        if code not in EM_CODES:
+            values["add_on_code"] = None
         statement = (
             update(AppointmentRow)
             .where(AppointmentRow.id == appointment_id)
-            .values(codes_source="hand", codes_changed_at=now)
+            .values(values)
             .execution_options(synchronize_session=False)
         )
         get_db_session().execute(statement)
-        return ("codes_source", "codes_changed_at")
+        return tuple(sorted(values))
 
     def write_unlocked(self, note: Note) -> Written | None:
         """Mark the codes of ``note``'s visit reopened until it is signed again."""

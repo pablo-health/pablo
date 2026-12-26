@@ -35,8 +35,17 @@ describe("VisitBillingQuestion", () => {
     state.codes = codes()
   })
 
-  it("asks about the add-on in plain words and answers it on the visit", async () => {
+  it("shows the question to the visit's own clinician without choices by default", () => {
     render(<VisitBillingQuestion appointmentId="appt-1" />)
+
+    expect(
+      screen.getByText("Add-on not decided: the note has psychotherapy but no confirmed minutes."),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("button")).not.toBeInTheDocument()
+  })
+
+  it("asks about the add-on in plain words and answers it on the visit", async () => {
+    render(<VisitBillingQuestion appointmentId="appt-1" choicesOpen />)
 
     expect(
       screen.getByText("Add-on not decided: the note has psychotherapy but no confirmed minutes."),
@@ -50,7 +59,7 @@ describe("VisitBillingQuestion", () => {
 
   it("shows someone who is not the visit's clinician the question without choices", () => {
     state.codes = codes({ may_choose: false })
-    render(<VisitBillingQuestion appointmentId="appt-1" />)
+    render(<VisitBillingQuestion appointmentId="appt-1" choicesOpen />)
 
     expect(screen.getByText(/Add-on not decided/)).toBeInTheDocument()
     expect(screen.queryByRole("button")).not.toBeInTheDocument()
@@ -58,7 +67,7 @@ describe("VisitBillingQuestion", () => {
 
   it("asks for a signature again instead of choices on a reopened visit", () => {
     state.codes = codes({ codes_reopened: true })
-    render(<VisitBillingQuestion appointmentId="appt-1" />)
+    render(<VisitBillingQuestion appointmentId="appt-1" choicesOpen />)
 
     expect(screen.getByText("The note is unlocked; sign it again first.")).toBeInTheDocument()
     expect(screen.queryByRole("button")).not.toBeInTheDocument()
