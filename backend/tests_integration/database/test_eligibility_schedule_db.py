@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-"""Scheduled eligibility re-checks on real Postgres: which coverages are due, and when the stage stands down.
+"""Scheduled eligibility re-checks on real Postgres: what is due, and when the stage stands down.
 
 Runs as the clinician on a tenant session with their principal armed, so the
 client grant decides which coverages the stage can see, as in a pipeline pass.
@@ -38,38 +38,35 @@ NOW = datetime(2027, 1, 4, 15, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def tenant(engine: Engine) -> Iterator[str]:
+def as_clinician(engine: Engine) -> Iterator[Any]:
+    """A fresh practice schema, and a way to open sessions in it armed as a clinician."""
+    from app.db import _current_tenant_schema, _current_user_id, arm_current_user_id
     from app.db.provisioning import create_practice_schema
+    from sqlalchemy.orm import Session as OrmSession
 
     schema = f"practice_test_elig_sched_{uuid.uuid4().hex[:8]}"
     create_practice_schema(engine, schema)
-    yield schema
-    with engine.connect() as conn:
-        conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
-        conn.commit()
-
-
-@pytest.fixture
-def as_clinician(engine: Engine, tenant: str) -> Iterator[Any]:
-    """Open a tenant session armed as a clinician; every one opened is closed after."""
-    from app.db import _current_tenant_schema, _current_user_id, arm_current_user_id
-    from sqlalchemy.orm import Session as OrmSession
-
-    opened: list[tuple[Session, Any, Any]] = []
+    sessions: list[Session] = []
+    schema_token = _current_tenant_schema.set(schema)
 
     def open_as(user_id: str) -> Session:
-        tokens = (_current_tenant_schema.set(tenant), _current_user_id.set(user_id))
+        _current_user_id.set(user_id)
         session = OrmSession(bind=engine)
-        session.execute(text(f"SET search_path = {tenant}, platform, public"))
+        session.execute(text(f"SET search_path = {schema}, platform, public"))
         arm_current_user_id(session, user_id)
-        opened.append((session, *tokens))
+        sessions.append(session)
         return session
 
-    yield open_as
-    for session, schema_token, uid_token in reversed(opened):
-        session.close()
-        _current_user_id.reset(uid_token)
+    try:
+        yield open_as
+    finally:
+        for session in sessions:
+            session.close()
+        _current_user_id.set(None)
         _current_tenant_schema.reset(schema_token)
+        with engine.connect() as conn:
+            conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+            conn.commit()
 
 
 def _coverage(
@@ -79,6 +76,7 @@ def _coverage(
     *,
     scheduled_check_at: datetime | None = None,
     status: str = "active",
+    active: bool = True,
 ) -> str:
     from app.db.models import PatientCoverageRow, PayerRow
     from app.repositories.postgres.patient import PostgresPatientRepository
@@ -100,7 +98,7 @@ def _coverage(
         payer_id=payer.id,
         member_id="W100",
         subscriber_relationship="self",
-        active=True,
+        active=active,
         verified_at=verified_at,
         scheduled_check_at=scheduled_check_at,
         created_at=NOW,
@@ -111,20 +109,25 @@ def _coverage(
     return row.id
 
 
-class _Queue:
-    def __init__(self) -> None:
-        self.sent: list[tuple[str, str, str]] = []
-
-    def __call__(self, coverage_id: str, user_id: str, trigger: str) -> None:
-        self.sent.append((coverage_id, user_id, trigger))
+Sent = list[tuple[str, str, str]]
 
 
-def _queue(session: Session, user_id: str = _CLINICIAN, **kwargs: Any) -> _Queue:
+def _queue(
+    session: Session, user_id: str = _CLINICIAN, *, now: datetime = NOW, **kwargs: Any
+) -> Sent:
+    """Run the stage's query with a recording queue; returns what it sent."""
     from app.claims.eligibility_schedule import queue_due_checks
 
-    queue = _Queue()
-    queue_due_checks(session, user_id, now=NOW, commit=session.commit, schedule=queue, **kwargs)
-    return queue
+    sent: Sent = []
+    queue_due_checks(
+        session,
+        user_id,
+        now=now,
+        commit=session.commit,
+        schedule=lambda *job: sent.append(job),
+        **kwargs,
+    )
+    return sent
 
 
 def test_due_by_the_new_year_and_by_age_and_nothing_else(as_clinician: Any) -> None:
@@ -134,26 +137,20 @@ def test_due_by_the_new_year_and_by_age_and_nothing_else(as_clinician: Any) -> N
     _coverage(session, _CLINICIAN, NOW - timedelta(days=1))  # this year, fresh
     _coverage(session, _CLINICIAN, None)  # never answered: the save already asked
     _coverage(session, _CLINICIAN, NOW - timedelta(days=91), status="inactive")
+    _coverage(session, _CLINICIAN, NOW - timedelta(days=91), active=False)  # a replaced plan
 
-    queue = _queue(session)
-
-    assert sorted(queue.sent) == sorted(
+    assert sorted(_queue(session)) == sorted(
         [(aged, _CLINICIAN, "scheduled"), (december, _CLINICIAN, "scheduled")]
     )
 
 
 def test_thirty_days_is_not_due_in_the_middle_of_a_year(as_clinician: Any) -> None:
-    from app.claims.eligibility_schedule import queue_due_checks
-
     session = as_clinician(_CLINICIAN)
     july = datetime(2027, 7, 15, tzinfo=UTC)
     _coverage(session, _CLINICIAN, july - timedelta(days=30))
     aged = _coverage(session, _CLINICIAN, july - timedelta(days=91))
 
-    queue = _Queue()
-    queue_due_checks(session, _CLINICIAN, now=july, commit=session.commit, schedule=queue)
-
-    assert [sent[0] for sent in queue.sent] == [aged]
+    assert [job[0] for job in _queue(session, now=july)] == [aged]
 
 
 def test_queued_this_week_waits_and_last_week_goes_again(as_clinician: Any) -> None:
@@ -162,7 +159,7 @@ def test_queued_this_week_waits_and_last_week_goes_again(as_clinician: Any) -> N
     _coverage(session, _CLINICIAN, old, scheduled_check_at=NOW - timedelta(days=3))
     retry = _coverage(session, _CLINICIAN, old, scheduled_check_at=NOW - timedelta(days=8))
 
-    assert [sent[0] for sent in _queue(session).sent] == [retry]
+    assert [job[0] for job in _queue(session)] == [retry]
 
 
 def test_a_queued_check_is_stamped_and_not_queued_twice(as_clinician: Any) -> None:
@@ -171,8 +168,8 @@ def test_a_queued_check_is_stamped_and_not_queued_twice(as_clinician: Any) -> No
     session = as_clinician(_CLINICIAN)
     coverage_id = _coverage(session, _CLINICIAN, NOW - timedelta(days=100))
 
-    assert len(_queue(session).sent) == 1
-    assert _queue(session).sent == []
+    assert len(_queue(session)) == 1
+    assert _queue(session) == []
     session.expire_all()
     assert session.get(PatientCoverageRow, coverage_id).scheduled_check_at == NOW  # type: ignore[union-attr]
 
@@ -182,7 +179,7 @@ def test_oldest_answers_first_up_to_the_limit(as_clinician: Any) -> None:
     _coverage(session, _CLINICIAN, NOW - timedelta(days=100))
     oldest = _coverage(session, _CLINICIAN, NOW - timedelta(days=300))
 
-    assert [sent[0] for sent in _queue(session, limit=1).sent] == [oldest]
+    assert [job[0] for job in _queue(session, limit=1)] == [oldest]
 
 
 def test_a_client_the_clinician_only_co_treats_is_left_to_their_primary(
@@ -201,24 +198,26 @@ def test_a_client_the_clinician_only_co_treats_is_left_to_their_primary(
     )
     session.commit()
 
-    assert _queue(session).sent == []
-    assert [sent[0] for sent in _queue(colleague, _COLLEAGUE).sent] == [coverage_id]
+    assert _queue(session) == []
+    assert [job[0] for job in _queue(colleague, _COLLEAGUE)] == [coverage_id]
 
 
-def _stage(session: Session, monkeypatch: pytest.MonkeyPatch) -> tuple[int, _Queue]:
+def _stage(session: Session, monkeypatch: pytest.MonkeyPatch) -> tuple[int, Sent]:
     from app.claims import eligibility_schedule
     from app.jobs import claims_pipeline
 
-    queue = _Queue()
+    sent: Sent = []
 
     def queue_due(*args: Any, **kwargs: Any) -> int:
-        return eligibility_schedule.queue_due_checks(*args, schedule=queue, **kwargs)
+        return eligibility_schedule.queue_due_checks(
+            *args, schedule=lambda *job: sent.append(job), **kwargs
+        )
 
     monkeypatch.setattr(claims_pipeline, "queue_due_checks", queue_due)
     run: Any = SimpleNamespace(
         pipeline=SimpleNamespace(session=session, now=lambda: NOW), commit=session.commit
     )
-    return claims_pipeline._queue_eligibility(run, _CLINICIAN), queue
+    return claims_pipeline._queue_eligibility(run, _CLINICIAN), sent
 
 
 def test_the_pipeline_stage_queues_what_is_due(
@@ -227,9 +226,7 @@ def test_the_pipeline_stage_queues_what_is_due(
     session = as_clinician(_CLINICIAN)
     coverage_id = _coverage(session, _CLINICIAN, datetime(2026, 12, 20, tzinfo=UTC))
 
-    queued, queue = _stage(session, monkeypatch)
-
-    assert (queued, queue.sent) == (1, [(coverage_id, _CLINICIAN, "scheduled")])
+    assert _stage(session, monkeypatch) == (1, [(coverage_id, _CLINICIAN, "scheduled")])
 
 
 def test_the_stage_stands_down_when_automatic_checks_are_off(
@@ -248,7 +245,10 @@ def test_the_stage_stands_down_when_automatic_checks_are_off(
 def test_the_stage_stands_down_while_a_refresh_run_is_open(
     as_clinician: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.db.eligibility_refresh_models import EligibilityRefreshPassRow, EligibilityRefreshRunRow
+    from app.db.eligibility_refresh_models import (
+        EligibilityRefreshPassRow,
+        EligibilityRefreshRunRow,
+    )
 
     session = as_clinician(_CLINICIAN)
     _coverage(session, _CLINICIAN, datetime(2026, 12, 20, tzinfo=UTC))
@@ -263,7 +263,7 @@ def test_the_stage_stands_down_while_a_refresh_run_is_open(
         EligibilityRefreshPassRow(
             id=str(uuid.uuid4()),
             run_id=run_id,
-            pass_kind="primary",
+            pass_kind="primary",  # noqa: S106 — a pass kind, not a password
             service_type="30",
             ordinal=1,
             status="submitted",
