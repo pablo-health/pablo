@@ -90,6 +90,11 @@ def holds_role(session: Session, user_id: str, role: str) -> bool:
     return role in _roles and role in stored_roles(session, user_id)
 
 
+def holds_role_here(user_id: str, role: str) -> bool:
+    """:func:`holds_role`, on the request's practice."""
+    return holds_role(get_db_session(), user_id, role)
+
+
 def grant_role(session: Session, user_id: str, role: str, *, by: str, at: datetime) -> bool:
     """Give *user_id* the role. False when they already held it."""
     written = session.execute(

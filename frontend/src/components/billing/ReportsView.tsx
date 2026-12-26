@@ -10,6 +10,9 @@
  * the caller picks one, because a report that silently means "this month"
  * answers a question nobody asked.
  *
+ * A fifth, insurance balance write-offs, has its own call and shows only to a
+ * practice admin or a biller: a 403 from it hides the section.
+ *
  * Every percentage here is computed from the cents the API returns, never
  * received as one: the backend stays exact and this is the one place that
  * rounds a figure for a screen.
@@ -19,11 +22,15 @@
 
 import { useState } from "react"
 import { BarChart3 } from "lucide-react"
-import { useBillingReport } from "@/hooks/useBilling"
+import { useBalanceAdjustments, useBillingReport } from "@/hooks/useBilling"
+import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
+import { ApiError } from "@/lib/api/client"
+import { formatCivilDate, NUMERIC_DATE } from "@/lib/dates"
 import { formatCents } from "@/lib/money"
 import type {
   AgingBucketResponse,
+  BalanceAdjustmentResponse,
   BillingReportResponse,
   PayerLagResponse,
   PayerMixEntryResponse,
@@ -181,6 +188,68 @@ function ClaimLagSection({ byPayer }: { byPayer: PayerLagResponse[] }) {
   )
 }
 
+const ADJUSTMENT_REASONS: Record<string, string> = {
+  hardship: "Financial hardship",
+  failed_collection: "Collection efforts failed",
+  error: "Billing error",
+}
+
+function BalanceAdjustmentsSection({ from, to }: { from: string; to: string }) {
+  const { data, error } = useBalanceAdjustments(from, to)
+  const people = usePeopleTerm()
+  if (error instanceof ApiError && error.status === 403) return null
+  if (error) {
+    return (
+      <div className="sm:col-span-2">
+        <SectionCard title="Insurance balance write-offs">
+          <p className="text-sm text-red-500">Couldn&apos;t load the write-offs. Try again in a moment.</p>
+        </SectionCard>
+      </div>
+    )
+  }
+  if (!data) return null
+  const rows: BalanceAdjustmentResponse[] = data.adjustments
+
+  return (
+    <div className="sm:col-span-2">
+      <SectionCard title="Insurance balance write-offs">
+        {rows.length === 0 ? (
+          <EmptySection message="No balance from an insurance claim was written off in this window." />
+        ) : (
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs text-neutral-500">
+                <th className="py-1 font-normal">Date</th>
+                <th className="py-1 font-normal">{people.One}</th>
+                <th className="py-1 font-normal text-right">Amount</th>
+                <th className="py-1 font-normal">Reason</th>
+                <th className="py-1 font-normal">Note</th>
+                <th className="py-1 font-normal">Approved by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.charge_id} className="border-t border-neutral-100 align-top">
+                  <td className="py-2 text-neutral-900">{formatCivilDate(row.written_off_on, NUMERIC_DATE)}</td>
+                  <td className="py-2 text-neutral-900">{row.client_name ?? "—"}</td>
+                  <td className="py-2 text-right text-neutral-900">
+                    {formatCents(row.amount_cents, "usd")}
+                  </td>
+                  <td className="py-2 text-neutral-900">
+                    {ADJUSTMENT_REASONS[row.reason] ?? row.reason}
+                  </td>
+                  <td className="py-2 text-neutral-700">{row.note ?? "—"}</td>
+                  <td className="py-2 text-neutral-900">{row.approver_name ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </SectionCard>
+    </div>
+  )
+}
+
 export function ReportsView() {
   const today = new Date()
   const [from, setFrom] = useState(firstOfMonth(today))
@@ -245,6 +314,9 @@ export function ReportsView() {
           {showsClaims && <PayerMixSection entries={data.payer_mix.entries} />}
           <CollectionsRateSection collectionsRate={data.collections_rate} />
           {showsClaims && <ClaimLagSection byPayer={data.claim_payment_lag.by_payer} />}
+          {showsClaims && (
+            <BalanceAdjustmentsSection from={appliedRange.from} to={appliedRange.to} />
+          )}
         </div>
       )}
     </div>

@@ -63,6 +63,9 @@ class PatientCharge(BaseModel):
     kind: str = "session"
     claim_id: str | None = None
     write_off_reason: str | None = None
+    #: On a write-off: whether a claim produced part of the balance, and who approved it.
+    insured_balance: bool = False
+    approved_by: str | None = None
     note: str | None = None
     # How the money arrived — see ``app.db.models.PAYMENT_METHODS``. None on
     # the kinds that do not collect, and on a row read from before the column
@@ -159,7 +162,7 @@ class CreateWriteOffRequest(BaseModel):
     — the same set the CHECK constraint enforces — rather than encoded as a
     ``Literal`` here, so there is one list to update rather than two that can
     drift apart. ``courtesy`` and ``small_balance`` are further gated by
-    practice policy; ``hardship`` and ``error`` are not.
+    practice policy, and refused outright on a balance a claim produced.
     """
 
     amount_cents: int = Field(gt=0, le=MAX_CHARGE_CENTS)

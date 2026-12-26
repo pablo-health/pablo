@@ -23,6 +23,10 @@ the client's ledger. Three gates keep it from being an unlogged discount:
 * ``courtesy`` is refused unless the practice has opted into courtesy
   waivers on its billing profile; ``small_balance`` is refused unless the
   client's current balance is at or under the practice's own threshold.
+* A balance a claim produced (:mod:`app.payments.insured_balance`) is only
+  written off for hardship, a failed collection or a billing error, by a
+  practice admin, who is recorded as its approver. No practice setting
+  waives it.
 * The amount can never exceed the balance — a write-off reduces a debt, it
   does not manufacture a credit. The repository holds that line, under a
   per-client lock, because two write-offs that each read the balance before
@@ -51,6 +55,8 @@ from ..db.models import DEFAULT_CHARGE_CURRENCY, PAYMENT_METHODS, WRITE_OFF_REAS
 from ..models.audit import AuditAction, ResourceType
 from ..models.payments import ChargeResponse, CreateWriteOffRequest, RecordPaymentRequest
 from ..payments.balance import outcome_is_known, patient_balance, visit_is_paid
+from ..payments.insured_balance import claimed_visits, has_insured_part, open_claim_on_visit
+from ..permissions import clinician_roles
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -64,7 +70,7 @@ from ..repositories.patient_payment import WriteOffExceedsBalanceError
 from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
-from .patient_payments import _effective_rate_cents, _to_charge_response, open_claim_on_visit
+from .patient_payments import _effective_rate_cents, _to_charge_response
 
 if TYPE_CHECKING:
     from ..models import Patient, User
@@ -126,6 +132,41 @@ def _outstanding_claim_ids(ledger: list[PatientCharge]) -> list[str]:
     return sorted({charge.claim_id for charge in ledger if charge.claim_id is not None})
 
 
+#: The reasons a balance a claim produced may be written off for.
+INSURED_REASONS = frozenset({"hardship", "failed_collection", "error"})
+
+_NOTE_NEEDED = {
+    "hardship": "Add a note on how the client's financial hardship was assessed.",
+    "failed_collection": "Add a note on what was done to collect this balance.",
+}
+
+
+def _check_insured_write_off(reason: str, note: str | None, user: User) -> None:
+    """Refuse a write-off a balance a claim produced may not take.
+
+    403 for courtesy or small balance, whatever the practice's settings say,
+    and for a caller who is not a practice admin. 422 for hardship or a
+    failed collection with no note.
+    """
+    if reason not in INSURED_REASONS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Part of this balance came from an insurance claim. It can be "
+            "written off only for financial hardship, a failed collection or a "
+            "billing error.",
+        )
+    if not clinician_roles.caller_is_owner_or_admin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Part of this balance came from an insurance claim, so only a "
+            "practice admin can write it off.",
+        )
+    if reason in _NOTE_NEEDED and not note:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=_NOTE_NEEDED[reason]
+        )
+
+
 @router.post("/{patient_id}/write-offs", response_model=ChargeResponse)
 def create_write_off(
     patient_id: str,
@@ -137,14 +178,16 @@ def create_write_off(
     policy: Policy,
     coverage: CoverageRepo,
     payers: PayersRepo,
+    claims: ClaimsRepo,
     audit: AuditService = Depends(get_audit_service),
 ) -> ChargeResponse:
     """Write off part or all of a client's balance, with a stated reason.
 
     404 for a client the caller cannot see, matching every other route in
     this family. 422 for a reason outside the fixed set, or for an amount
-    that would take the write-off past what is actually owed. 403 for a
-    reason practice policy has not opted into.
+    that would take the write-off past what is actually owed, or for a
+    reason whose note is missing. 403 for a reason practice policy has not
+    opted into, and see :func:`_check_insured_write_off`.
 
     ``small_balance`` also needs the balance to be KNOWN, which it is not for
     a client whose payer settles through somebody else — see
@@ -174,6 +217,15 @@ def create_write_off(
 
     ledger = payments.list_charges(patient_id)
     balance_cents = patient_balance(ledger).balance_cents
+    visits = (charge.appointment_id for charge in ledger if charge.appointment_id is not None)
+    insured = has_insured_part(ledger, claimed_visits(claims, visits))
+    note = payload.note.strip() if payload.note else None
+    if insured:
+        _check_insured_write_off(payload.reason, note, user)
+    elif payload.reason == "failed_collection" and not note:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=_NOTE_NEEDED[payload.reason]
+        )
 
     if payload.reason == "courtesy" and not policy.allow_courtesy_writeoffs:
         raise HTTPException(
@@ -204,6 +256,8 @@ def create_write_off(
             user_id=user.id,
             reason=payload.reason,
             note=payload.note,
+            insured_balance=insured,
+            approved_by=user.id if insured else None,
         )
     except WriteOffExceedsBalanceError as exc:
         raise HTTPException(
@@ -221,6 +275,7 @@ def create_write_off(
             "reason": payload.reason,
             "amount_cents": payload.amount_cents,
             "claim_ids": _outstanding_claim_ids(ledger),
+            "insured_balance": insured,
         },
     )
     return _to_charge_response(charge)
@@ -355,7 +410,7 @@ def _check_visit_payment(
     # A part or over-payment against a visit would net it to a balance while
     # dropping it from Unbilled, so those keep the visit-less path.
     rate_cents = _effective_rate_cents(
-        patient, appointment.id, user_id, appointments, appointment_types
+        patient, appointment.id, user_id, appointments, appointment_types, claims
     )
     if payload.amount_cents != rate_cents:
         raise HTTPException(

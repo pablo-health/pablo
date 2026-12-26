@@ -589,6 +589,8 @@ const baseQueryKeys = {
     balances: () => [...baseQueryKeys.billing.all, "balances"] as const,
     report: (params: { from: string; to: string }) =>
       [...baseQueryKeys.billing.all, "report", params] as const,
+    balanceAdjustments: (params: { from: string; to: string }) =>
+      [...baseQueryKeys.billing.all, "balanceAdjustments", params] as const,
   },
 
   // Claims: the tracker and one claim's detail

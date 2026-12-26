@@ -4334,7 +4334,7 @@ CHARGE_KINDS: tuple[str, ...] = (
 #: and forbidden on every other kind: a write-off with no stated reason is the
 #: one the practice cannot explain to an auditor months later, and a reason on
 #: a copay means somebody set the wrong kind.
-WRITE_OFF_REASONS: tuple[str, ...] = ("hardship", "small_balance", "courtesy", "error")
+WRITE_OFF_REASONS = ("hardship", "small_balance", "courtesy", "error", "failed_collection")
 
 #: How the money arrived, for the kinds that collect it. ``card`` is a charge
 #: this system put through the processor; everything else is money the practice
@@ -4437,9 +4437,7 @@ class PatientChargeRow(Base):
             f"kind IN ({_sql_in_list(CHARGE_KINDS)})",
             name="ck_patient_charges_kind",
         ),
-        # A write-off states its reason; nothing else carries one. Both halves
-        # matter: an unexplained write-off is the row nobody can account for,
-        # and a reason on a copay means the kind is wrong.
+        # A write-off states its reason; nothing else carries one.
         CheckConstraint(
             "(kind = 'write_off') = (write_off_reason IS NOT NULL)",
             name="ck_patient_charges_write_off_reason_kind",
@@ -4448,12 +4446,13 @@ class PatientChargeRow(Base):
             f"write_off_reason IS NULL OR write_off_reason IN ({_sql_in_list(WRITE_OFF_REASONS)})",
             name="ck_patient_charges_write_off_reason",
         ),
-        # A payment method is a fact about money arriving, so it exists on
-        # exactly the kinds that collect and nowhere else. Both halves matter,
-        # the same way they do for write_off_reason above: a method on a
-        # contractual adjustment is a claim that somebody paid an amount
-        # nobody ever pays, and a collecting row with no method cannot say how
-        # the practice was paid — which is the whole point of the column.
+        CheckConstraint(
+            "NOT insured_balance OR (kind = 'write_off' AND approved_by IS NOT NULL)",
+            name="ck_patient_charges_insured_write_off",
+        ),
+        # A payment method exists on exactly the kinds that collect. A method on
+        # a contractual adjustment says somebody paid what nobody pays, and a
+        # collecting row with no method cannot say how the practice was paid.
         CheckConstraint(
             f"(kind IN ({_sql_in_list(COLLECTING_CHARGE_KINDS)})) = (method IS NOT NULL)",
             name="ck_patient_charges_method_kind",
@@ -4530,10 +4529,8 @@ class PatientChargeRow(Base):
         String(24), nullable=False, server_default="session", default="session"
     )
 
-    # The claim this row came out of, for the rows a remittance writes
-    # (``patient_resp``, ``contractual_adjustment``). NULL on anything the
-    # practice raised itself. ``SET NULL`` rather than ``CASCADE``: a deleted
-    # claim must never take a money record with it.
+    # The claim a remittance row came out of; NULL on what the practice raised.
+    # ``SET NULL``, not ``CASCADE``: a deleted claim never takes a money record.
     claim_id: Mapped[str | None] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("claims.id", ondelete="SET NULL"), nullable=True
     )
@@ -4541,14 +4538,17 @@ class PatientChargeRow(Base):
     # Required on ``write_off``, forbidden elsewhere — see ``WRITE_OFF_REASONS``.
     write_off_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
 
-    # Free text the practice wrote about this row. Shown back to the practice,
-    # never to a payer, and never logged: a clinician explaining a hardship
-    # write-off will write clinical context into it.
+    # A write-off of a balance a claim produced, and the practice admin who approved it.
+    insured_balance: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false"), default=False
+    )
+    approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    # Free text shown back to the practice, never to a payer and never logged:
+    # a clinician explaining a hardship write-off writes clinical context here.
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    # How the money arrived — see ``PAYMENT_METHODS``. NULL on the kinds that
-    # do not collect, which the table's constraints enforce rather than
-    # leaving to callers.
+    # How the money arrived — see ``PAYMENT_METHODS``. NULL on the kinds that do not collect.
     method: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     # How the practice can find this payment in its own records: a cheque

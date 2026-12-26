@@ -11,6 +11,12 @@
  * opted into courtesy waivers, or this balance is over the small-balance
  * threshold. Either refusal surfaces as the server's own explanation rather
  * than a guess at one, since only the server knows the practice's policy.
+ * The server also refuses both on a balance an insurance claim produced, and
+ * lets only a practice admin write such a balance off.
+ *
+ * `failed_collection` needs a note saying what was tried, checked here before
+ * the request; hardship needs one too when insurance was billed, which only
+ * the server knows.
  */
 
 "use client"
@@ -47,9 +53,16 @@ const REASON_LABELS: Record<WriteOffReason, string> = {
   small_balance: "Small balance — not worth chasing",
   courtesy: "Courtesy",
   error: "Billing error",
+  failed_collection: "Collection efforts failed",
 }
 
-const REASONS: WriteOffReason[] = ["hardship", "small_balance", "courtesy", "error"]
+const REASONS: WriteOffReason[] = [
+  "hardship",
+  "failed_collection",
+  "small_balance",
+  "courtesy",
+  "error",
+]
 
 interface WriteOffDialogProps {
   patientId: string
@@ -86,6 +99,11 @@ export function WriteOffDialog({ patientId, balanceCents, open, onOpenChange }: 
     }
     if (!reason) {
       setProblem("Choose a reason.")
+      return
+    }
+    if (reason === "failed_collection" && !note.trim()) {
+      setProblem("Add a note on what was done to collect this balance.")
+      document.getElementById("write-off-note")?.focus()
       return
     }
     setProblem(null)

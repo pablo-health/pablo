@@ -5,12 +5,13 @@
 Mirrors ``app.payments.reporting`` the way ``BalanceResponse`` mirrors
 ``app.payments.balance.BalanceSummary`` — the domain layer stays plain
 dataclasses, and this is the typed shape the route hands back. Ids and
-amounts only: no client, no payer contact detail, nothing clinical.
+amounts only, no payer contact detail and nothing clinical; the
+balance-adjustments report alone names the client.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel
 
@@ -68,3 +69,29 @@ class BillingReportResponse(BaseModel):
     payer_mix: PayerMixReportResponse
     collections_rate: CollectionsRateResponse
     claim_payment_lag: ClaimPaymentLagReportResponse
+
+
+class BalanceAdjustmentResponse(BaseModel):
+    """One write-off of a balance a claim produced.
+
+    Unlike the sections above it names the client and carries the practice's
+    note, because the report exists to show who was excused what, and why.
+    """
+
+    charge_id: str
+    written_off_at: datetime
+    #: The day it was written, in the practice's timezone, which the period is cut in.
+    written_off_on: date
+    patient_id: str
+    client_name: str | None
+    amount_cents: int
+    reason: str
+    note: str | None
+    approved_by: str
+    approver_name: str | None
+
+
+class BalanceAdjustmentsResponse(BaseModel):
+    start: date
+    end: date
+    adjustments: list[BalanceAdjustmentResponse]

@@ -120,9 +120,15 @@ export type ChargeableKind = Extract<ChargeKind, "session" | "copay">
  * Why a practice stopped trying to collect. Mirrors
  * `app.db.models.WRITE_OFF_REASONS` — the fixed set the CHECK constraint
  * enforces. `courtesy` and `small_balance` are further gated by practice
- * policy on the billing profile; `hardship` and `error` are not.
+ * policy on the billing profile, and refused on a balance an insurance claim
+ * produced; `failed_collection` always needs a note.
  */
-export type WriteOffReason = "hardship" | "small_balance" | "courtesy" | "error"
+export type WriteOffReason =
+  | "hardship"
+  | "small_balance"
+  | "courtesy"
+  | "error"
+  | "failed_collection"
 
 /**
  * How money reached the practice.

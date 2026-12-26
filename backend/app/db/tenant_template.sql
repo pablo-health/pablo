@@ -1488,14 +1488,17 @@ CREATE TABLE __TENANT_SCHEMA__.patient_charges (
     group_session_id uuid,
     processor_kind character varying(32) DEFAULT 'stripe'::character varying NOT NULL,
     refunded_cents integer DEFAULT 0 NOT NULL,
+    insured_balance boolean DEFAULT false NOT NULL,
+    approved_by character varying(128),
     CONSTRAINT ck_patient_charges_amount_positive CHECK ((amount_cents > 0)),
+    CONSTRAINT ck_patient_charges_insured_write_off CHECK (((NOT insured_balance) OR (((kind)::text = 'write_off'::text) AND (approved_by IS NOT NULL)))),
     CONSTRAINT ck_patient_charges_kind CHECK (((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying, 'patient_resp'::character varying, 'contractual_adjustment'::character varying, 'write_off'::character varying, 'credit'::character varying])::text[]))),
     CONSTRAINT ck_patient_charges_method CHECK (((method IS NULL) OR ((method)::text = ANY ((ARRAY['card'::character varying, 'cash'::character varying, 'check'::character varying, 'other'::character varying])::text[])))),
     CONSTRAINT ck_patient_charges_method_kind CHECK ((((kind)::text = ANY ((ARRAY['session'::character varying, 'copay'::character varying, 'payment'::character varying])::text[])) = (method IS NOT NULL))),
     CONSTRAINT ck_patient_charges_other_has_reference CHECK ((((method)::text IS DISTINCT FROM 'other'::text) OR (payment_reference IS NOT NULL))),
     CONSTRAINT ck_patient_charges_refunded CHECK ((refunded_cents <= amount_cents)),
     CONSTRAINT ck_patient_charges_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'succeeded'::character varying, 'failed'::character varying, 'refunded'::character varying, 'disputed'::character varying, 'dispute_lost'::character varying, 'part_refunded'::character varying])::text[]))),
-    CONSTRAINT ck_patient_charges_write_off_reason CHECK (((write_off_reason IS NULL) OR ((write_off_reason)::text = ANY ((ARRAY['hardship'::character varying, 'small_balance'::character varying, 'courtesy'::character varying, 'error'::character varying])::text[])))),
+    CONSTRAINT ck_patient_charges_write_off_reason CHECK (((write_off_reason IS NULL) OR ((write_off_reason)::text = ANY ((ARRAY['hardship'::character varying, 'small_balance'::character varying, 'courtesy'::character varying, 'error'::character varying, 'failed_collection'::character varying])::text[])))),
     CONSTRAINT ck_patient_charges_write_off_reason_kind CHECK ((((kind)::text = 'write_off'::text) = (write_off_reason IS NOT NULL)))
 );
 

@@ -12,6 +12,9 @@ two threads, two sessions, two 700c write-offs against a 1000c balance.
 Exactly one lands, the other is refused as exceeding the balance, and the
 ledger shows 700 written off and 300 still owed.
 
+The same ledger also carries a write-off of a balance a claim produced: its
+approver round-trips, and the table refuses the flag without one.
+
 Threads use their own connections because the race is between transactions;
 a shared session could not reproduce it.
 
@@ -153,3 +156,71 @@ def test_two_concurrent_write_offs_cannot_together_exceed_the_balance(
     assert written_off == [_WRITE_OFF_CENTS]
     assert sum(written_off) <= _BALANCE_CENTS
     assert patient_balance(ledger).balance_cents == _BALANCE_CENTS - _WRITE_OFF_CENTS
+
+
+def test_an_insured_write_off_keeps_its_approver_and_reason(
+    engine: Engine, tenant_schema: str, patient_owing_1000: str
+) -> None:
+    from app.repositories.postgres.patient_payment import (
+        PostgresPatientPaymentRepository,
+    )
+
+    conn = armed(engine, tenant_schema, _CLINICIAN)
+    try:
+        repo = PostgresPatientPaymentRepository(OrmSession(bind=conn))
+        repo.add_write_off(
+            patient_id=patient_owing_1000,
+            amount_cents=_WRITE_OFF_CENTS,
+            user_id=_CLINICIAN,
+            reason="failed_collection",
+            note="three statements, no answer",
+            insured_balance=True,
+            approved_by=_CLINICIAN,
+        )
+        row = next(c for c in repo.list_charges(patient_owing_1000) if c.kind == "write_off")
+    finally:
+        conn.close()
+    assert (row.write_off_reason, row.insured_balance, row.approved_by) == (
+        "failed_collection",
+        True,
+        _CLINICIAN,
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason", "approved_by"),
+    [("write_off", "hardship", None), ("patient_resp", None, _CLINICIAN)],
+)
+def test_the_insured_flag_needs_a_write_off_with_an_approver(
+    engine: Engine,
+    tenant_schema: str,
+    patient_owing_1000: str,
+    kind: str,
+    reason: str | None,
+    approved_by: str | None,
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    conn = armed(engine, tenant_schema, _CLINICIAN)
+    try:
+        with pytest.raises(IntegrityError, match="ck_patient_charges_insured_write_off"):
+            conn.execute(
+                text(
+                    "INSERT INTO patient_charges (id, patient_id, kind, write_off_reason, "
+                    " insured_balance, approved_by, amount_cents, currency, status, "
+                    " created_by_user_id, created_at) "
+                    "VALUES (:id, CAST(:pid AS uuid), :kind, :reason, true, :approver, 100, "
+                    " 'usd', 'succeeded', :user, now())"
+                ),
+                {
+                    "id": uuid.uuid4().hex,
+                    "pid": patient_owing_1000,
+                    "kind": kind,
+                    "reason": reason,
+                    "approver": approved_by,
+                    "user": _CLINICIAN,
+                },
+            )
+    finally:
+        conn.rollback()
+        conn.close()

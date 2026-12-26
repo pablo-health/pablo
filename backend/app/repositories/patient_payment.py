@@ -138,6 +138,8 @@ class PatientPaymentRepository(ABC):
         note: str | None = None,
         method: str | None = None,
         payment_reference: str | None = None,
+        insured_balance: bool = False,
+        approved_by: str | None = None,
     ) -> PatientCharge:
         """Record a ledger row that no card charge produced, and commit it.
 
@@ -152,8 +154,16 @@ class PatientPaymentRepository(ABC):
         """
 
     @abstractmethod
-    def add_write_off(
-        self, *, patient_id: str, amount_cents: int, user_id: str, reason: str, note: str | None
+    def add_write_off(  # noqa: PLR0913 — the write-off row's own shape
+        self,
+        *,
+        patient_id: str,
+        amount_cents: int,
+        user_id: str,
+        reason: str,
+        note: str | None,
+        insured_balance: bool = False,
+        approved_by: str | None = None,
     ) -> PatientCharge:
         """Write off part of the client's balance, and commit.
 
@@ -164,6 +174,9 @@ class PatientPaymentRepository(ABC):
         ledger writes for this client, reads the balance under that
         serialization, and raises :class:`WriteOffExceedsBalanceError` rather
         than write a row the balance cannot cover.
+
+        ``insured_balance`` and ``approved_by`` record the route's decision that
+        a claim produced part of the balance, and the admin who approved it.
         """
 
     @abstractmethod
