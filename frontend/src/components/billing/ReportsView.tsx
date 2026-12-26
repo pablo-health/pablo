@@ -26,6 +26,7 @@ import { useBalanceAdjustments, useBillingReport } from "@/hooks/useBilling"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { ApiError } from "@/lib/api/client"
+import { formatCivilDate, NUMERIC_DATE } from "@/lib/dates"
 import { formatCents } from "@/lib/money"
 import type {
   AgingBucketResponse,
@@ -197,6 +198,15 @@ function BalanceAdjustmentsSection({ from, to }: { from: string; to: string }) {
   const { data, error } = useBalanceAdjustments(from, to)
   const people = usePeopleTerm()
   if (error instanceof ApiError && error.status === 403) return null
+  if (error) {
+    return (
+      <div className="sm:col-span-2">
+        <SectionCard title="Insurance balance write-offs">
+          <p className="text-sm text-red-500">Couldn&apos;t load the write-offs. Try again in a moment.</p>
+        </SectionCard>
+      </div>
+    )
+  }
   if (!data) return null
   const rows: BalanceAdjustmentResponse[] = data.adjustments
 
@@ -220,7 +230,7 @@ function BalanceAdjustmentsSection({ from, to }: { from: string; to: string }) {
             <tbody>
               {rows.map((row) => (
                 <tr key={row.charge_id} className="border-t border-neutral-100 align-top">
-                  <td className="py-2 text-neutral-900">{new Date(row.written_off_at).toLocaleDateString()}</td>
+                  <td className="py-2 text-neutral-900">{formatCivilDate(row.written_off_on, NUMERIC_DATE)}</td>
                   <td className="py-2 text-neutral-900">{row.client_name ?? "—"}</td>
                   <td className="py-2 text-right text-neutral-900">
                     {formatCents(row.amount_cents, "usd")}

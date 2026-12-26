@@ -9,7 +9,7 @@ for it. A typed amount still goes through.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -88,21 +88,101 @@ class TestNoClientRateOnAClaimedVisit:
         assert response.json()["amount_cents"] == 9000
 
 
-def _row(kind: str, amount_cents: int, **fields: object) -> PatientCharge:
+def _row(kind: str, amount_cents: int, at: int = 0, **fields: object) -> PatientCharge:
+    """A ledger row; ``at`` orders rows, since credits pay the oldest bills first."""
+    fields.setdefault("id", f"{kind}-{amount_cents}")
     return PatientCharge(
-        id=f"{kind}-{amount_cents}",
         patient_id=_PATIENT_ID,
         kind=kind,
         amount_cents=amount_cents,
         currency="usd",
         status="failed" if kind == "session" else "succeeded",
         created_by_user_id="user-1",
-        created_at=datetime.now(UTC),
+        created_at=_START + timedelta(minutes=at),
         **fields,  # type: ignore[arg-type]
     )
 
 
+_START = datetime(2026, 6, 1, tzinfo=UTC)
+_V2 = "visit-2"
+
+
+def _resp_paid_by(status: str, refunded_cents: int = 0) -> list[PatientCharge]:
+    resp = _row("patient_resp", 200, claim_id="c1", settled_by_charge_id="pay")
+    paid = _row("payment", 200, 1, id="pay", method="card", refunded_cents=refunded_cents)
+    return [resp, paid.model_copy(update={"status": status})]
+
+
+def _insured_write_off(amount_cents: int, at: int) -> PatientCharge:
+    return _row(
+        "write_off",
+        amount_cents,
+        at,
+        write_off_reason="hardship",
+        insured_balance=True,
+        approved_by="admin-1",
+    )
+
+
 class TestHasInsuredPart:
+    def test_a_share_its_payment_still_holds_is_settled(self) -> None:
+        ledger = [*_resp_paid_by("succeeded"), _row("session", 300, 2)]
+        assert has_insured_part(ledger, set()) is False
+
+    @pytest.mark.parametrize(
+        ("status", "refunded_cents"),
+        [("refunded", 200), ("dispute_lost", 0), ("part_refunded", 50)],
+    )
+    def test_a_share_whose_payment_came_back_is_owed_again(
+        self, status: str, refunded_cents: int
+    ) -> None:
+        assert has_insured_part(_resp_paid_by(status, refunded_cents), set()) is True
+
+    def test_a_settler_not_in_the_ledger_settles_nothing(self) -> None:
+        resp = _row("patient_resp", 200, claim_id="c1", settled_by_charge_id="elsewhere")
+        assert has_insured_part([resp], set()) is True
+
+    def test_an_insured_write_off_clears_the_claimed_visit_not_a_later_bill(self) -> None:
+        ledger = [
+            _row("session", 100, 0, appointment_id=_APPOINTMENT_ID),
+            _insured_write_off(100, 1),
+            _row("session", 50, 2, appointment_id=_V2),
+        ]
+        assert has_insured_part(ledger, {_APPOINTMENT_ID}) is False
+
+    def test_an_insured_write_off_pays_the_insured_bill_before_an_older_self_pay_one(self) -> None:
+        ledger = [
+            _row("session", 50, 0, appointment_id=_V2),
+            _row("session", 100, 1, appointment_id=_APPOINTMENT_ID),
+            _insured_write_off(100, 2),
+        ]
+        assert has_insured_part(ledger, {_APPOINTMENT_ID}) is False
+
+    def test_a_cash_payment_with_no_visit_pays_the_oldest_bill(self) -> None:
+        ledger = [
+            _row("session", 100, 0, appointment_id=_APPOINTMENT_ID),
+            _row("payment", 100, 1, method="cash"),
+            _row("session", 50, 2, appointment_id=_V2),
+        ]
+        assert has_insured_part(ledger, {_APPOINTMENT_ID}) is False
+
+    def test_a_self_pay_write_off_does_not_pay_a_later_insured_share(self) -> None:
+        ledger = [
+            _row("session", 50, 0, appointment_id=_V2),
+            _row("write_off", 50, 1, write_off_reason="courtesy"),
+            _row("patient_resp", 200, 2, claim_id="c1"),
+        ]
+        assert has_insured_part(ledger, set()) is True
+
+    def test_an_overpaid_visit_pays_a_later_share(self) -> None:
+        ledger = [
+            _row("session", 100, 0, appointment_id=_V2),
+            _row("payment", 300, 1, appointment_id=_V2, method="cash"),
+            _row("patient_resp", 200, 2, claim_id="c1"),
+            _row("session", 100, 3, id="later"),
+        ]
+        assert has_insured_part(ledger, set()) is False
+
     def test_a_cleared_balance_has_none(self) -> None:
         ledger = [_row("patient_resp", 500), _row("write_off", 500, write_off_reason="error")]
         assert has_insured_part(ledger, set()) is False

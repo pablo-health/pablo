@@ -253,6 +253,7 @@ def get_balance_adjustments(
             BalanceAdjustmentResponse(
                 charge_id=row.id,
                 written_off_at=row.created_at,
+                written_off_on=row.created_at.astimezone(timezone).date(),
                 patient_id=row.patient_id,
                 client_name=client_names[row.patient_id],
                 amount_cents=row.amount_cents,

@@ -66,7 +66,6 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
-from ..claims.watchdog import OPEN_STATES
 from ..db.models import DEFAULT_CHARGE_CURRENCY
 from ..models.audit import AuditAction, ResourceType
 from ..models.payments import (
@@ -90,7 +89,7 @@ from ..payments.balance import (
 )
 from ..payments.charge import take_the_money
 from ..payments.copay import copay_cents
-from ..payments.insured_balance import claimed_visits
+from ..payments.insured_balance import claimed_visits, open_claim_on_visit
 from ..payments.provider import PaymentCredentials, get_payment_credential_provider
 from ..payments.registry import get_payment_processor
 from ..permissions.clinician_roles import ClinicianAction, for_client
@@ -110,7 +109,6 @@ from ._deps import client_not_found, fee_hidden, visible_patient, visit_not_foun
 
 if TYPE_CHECKING:
     from ..models import Patient, User
-    from ..models.claims import Claim
     from ..payments.processor import PaymentProcessor
     from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
@@ -246,8 +244,8 @@ def _effective_rate_cents(
     """What this client's sessions cost: their own rate, else the type's default.
 
     ``None`` when neither is set — a legitimate answer meaning "nobody has said
-    what this costs", never zero — and for a visit a live claim covers, whose
-    client share the payer sets. The precedence itself lives in one place
+    what this costs", never zero, and for a claimed visit (the payer sets that
+    share). The precedence itself lives in one place
     (:func:`resolve_rate_cents`) and is not re-derived here.
 
     Shared by the charge route and the preview so the figure a clinician is
@@ -320,24 +318,6 @@ def _claim_on_visit(payload: CreateChargeRequest, claims: ClaimRepository) -> st
         return None
     claim = claims.latest_by_appointment([payload.appointment_id]).get(payload.appointment_id)
     return claim.id if claim is not None else None
-
-
-def open_claim_on_visit(claims: ClaimRepository, appointment_id: str) -> Claim | None:
-    """The visit's newest claim while the payer may still bill the client a share of it.
-
-    A void or a paid claim is not open: a void leaves the visit self-pay, and paid is settled.
-    Nor is an original draft (frequency 1): no payer has it, and a draft cannot be voided.
-    A replacement draft (frequency 7) stays open, because its parent is with a payer.
-    """
-    claim = claims.latest_by_appointment([appointment_id]).get(appointment_id)
-    if (
-        claim is None
-        or claim.frequency_code == "8"
-        or (claim.state == "draft" and claim.frequency_code == "1")
-        or claim.state not in OPEN_STATES
-    ):
-        return None
-    return claim
 
 
 @router.post("/{patient_id}/payment-method/setup", response_model=CardSetupResponse)

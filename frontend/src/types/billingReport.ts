@@ -63,6 +63,8 @@ export interface BillingReportResponse {
 export interface BalanceAdjustmentResponse {
   charge_id: string
   written_off_at: string
+  /** The day it was written, in the practice's timezone (YYYY-MM-DD). */
+  written_off_on: string
   patient_id: string
   client_name: string | null
   amount_cents: number
