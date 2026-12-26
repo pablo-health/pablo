@@ -9,7 +9,7 @@ now opens DELETE only and an UPDATE always raises. Downgrade restores the old
 body.
 
 Revision ID: 7a7c2fa4ecc0
-Revises: d3f81a6c2e47
+Revises: deae51a943e3
 Create Date: 2026-12-24
 """
 
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 __all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
 
 revision: str = "7a7c2fa4ecc0"
-down_revision: str | Sequence[str] | None = "d3f81a6c2e47"
+down_revision: str | Sequence[str] | None = "deae51a943e3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
