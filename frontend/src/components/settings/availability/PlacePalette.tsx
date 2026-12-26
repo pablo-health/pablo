@@ -4,7 +4,7 @@
 
 import type { PracticeLocation } from "@/types/availability"
 import { cn } from "@/lib/utils"
-import { type Brush, VIDEO_COLOR, officeColor } from "./paintedWeek"
+import { type Brush, VIDEO_COLOR, officeColor } from "./paintedWeekModel"
 
 export interface BrushOption {
   key: string

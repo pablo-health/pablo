@@ -6,7 +6,7 @@ import { useEffect, useState } from "react"
 import type { PracticeLocation, WeekBand, WeekBlock } from "@/types/availability"
 import { minutesOf } from "@/lib/workingHours"
 import { cn } from "@/lib/utils"
-import { SLOT_MINUTES, isWhole, placeLook } from "./paintedWeek"
+import { SLOT_MINUTES, isWhole, placeLook } from "./paintedWeekModel"
 
 export const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const
 

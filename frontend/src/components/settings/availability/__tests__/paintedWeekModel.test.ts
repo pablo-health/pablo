@@ -13,7 +13,7 @@ import {
   placeLook,
   setOfficeVideo,
   type Brush,
-} from "../paintedWeek"
+} from "../paintedWeekModel"
 
 const W: Brush = { kind: "office", locationId: "office-w" }
 const M: Brush = { kind: "office", locationId: "office-m" }
