@@ -27,7 +27,7 @@ import {
   paint,
   setDay,
   setOfficeVideo,
-} from "./paintedWeek"
+} from "./paintedWeekModel"
 
 const WEEKDAYS = [0, 1, 2, 3, 4]
 
