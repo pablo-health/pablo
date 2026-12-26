@@ -28,6 +28,10 @@ vi.mock("@/hooks/useAppointmentTypes", () => ({
     data: { data: [{ id: "type-60", cpt: "90837" }], total: 1, migrated: false },
   }),
 }))
+vi.mock("@/hooks/useVisitCodes", () => ({
+  useVisitCodes: () => ({ data: undefined }),
+  useSetVisitCodes: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+}))
 vi.mock("@/hooks/useAppointments", () => ({
   useUpdateAppointment: () => ({ mutate: mockUpdate, ...updateState }),
 }))
