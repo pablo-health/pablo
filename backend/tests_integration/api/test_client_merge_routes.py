@@ -27,7 +27,7 @@ from tests_integration.api.conftest import acting_as
 from tests_integration.api.test_coverage import _scoped
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -220,6 +220,38 @@ def test_merge_refused_without_merge_on_both(
         _grant(engine, tenant_schema, _A, pair[1], "co_treating")
     acting["id"] = who
     assert _merge(api, *pair)[0] == status
+
+
+def _hyphen_misplaced(pid: str) -> str:
+    hexes = pid.replace("-", "")
+    return f"{hexes[:-1]}-{hexes[-1]}"
+
+
+@pytest.mark.parametrize(
+    "malform",
+    [
+        lambda _: "not-a-uuid",
+        lambda pid: f"urn:uuid:{pid}",
+        lambda pid: "{{" + pid.replace("-", "") + "}}",
+        _hyphen_misplaced,
+    ],
+    ids=["not-a-uuid", "urn", "braces", "hyphen"],
+)
+def test_an_owner_sending_a_malformed_id_gets_not_found(
+    api: TestClient,
+    acting: dict[str, str],
+    pair: tuple[str, str],
+    malform: Callable[[str], str],
+) -> None:
+    """Forms ``uuid.UUID`` accepts but the uuid cast rejects are a 404, not a 500."""
+    x, y = pair
+    bad = malform(x)
+    acting["id"] = _OWNER
+    preview = api.get(f"/api/patients/{bad}/merge-preview", params={"other": y})
+    assert preview.status_code == 404, preview.text
+    preview = api.get(f"/api/patients/{y}/merge-preview", params={"other": bad})
+    assert preview.status_code == 404, preview.text
+    assert _merge(api, bad, y)[0] == 404
 
 
 @pytest.mark.parametrize("typed", ["Clinet", "", "  "])

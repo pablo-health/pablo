@@ -32,6 +32,7 @@ from ..patients.merge import UNDO_DAYS, MergeChoices, MergeRefused, merge_client
 from ..patients.merge_preview import preview_merge
 from ..patients.merge_undo import move_stragglers, undo_merge, undo_preview
 from ..permissions.clinician_roles import ClinicianAction, for_client, roles_held
+from ..repositories.postgres.patient import _is_uuid
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
 
@@ -109,6 +110,10 @@ def _refused(exc: MergeRefused) -> APIError:
 
 def _require_merge(user: User, *patient_ids: str) -> None:
     for patient_id in patient_ids:
+        # The owner may merge without a role on the client, so the role check
+        # alone would let an id that is no client's reach the uuid casts.
+        if not _is_uuid(patient_id):
+            raise NotFoundError("Patient not found", {"patient_id": patient_id})
         for_client(user, patient_id).require(ClinicianAction.MERGE)
 
 
