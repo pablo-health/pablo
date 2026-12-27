@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * The practice owner makes a colleague a practice admin from Settings, the
+ * The practice owner makes a colleague a practice admin from Team, the
  * colleague can then change a practice setting, and turning it off takes that
  * away again.
  *
  * What only the real stack can prove: two real accounts resolve to one
- * practice, the owner's switch writes the grant into that practice's own
+ * practice, the owner's checkbox writes the grant into that practice's own
  * schema, and the colleague's next request is judged by it. The practice name
  * stands in for "a practice setting" because it is the one every clinician
  * sees, read-only unless they may change it.
@@ -60,15 +60,19 @@ test.describe("Practice admins", () => {
       expect(entry, "the colleague is a clinician of the practice").toBeDefined()
       // A retried run may find the grant from an earlier attempt.
       await owner.api.delete(`/api/practice/admins/${entry!.user_id}`)
-      const label = `${entry!.name?.trim() || entry!.email} is an admin`
+      const name = entry!.name?.trim() || entry!.email
+      const label = `${name} is an admin`
+      const change = `Change ${name}'s kind and roles`
 
       expect(await renameStatus(colleague, "Renamed By Colleague")).toBe(403)
 
       await owner.page.goto("/dashboard/settings/team")
-      const toggle = owner.page.getByRole("switch", { name: label })
-      await expect(toggle).toHaveAttribute("aria-checked", "false")
+      await owner.page.getByRole("button", { name: change }).click()
+      const toggle = owner.page.getByRole("checkbox", { name: label })
+      await expect(toggle).not.toBeChecked()
+      // The box follows the server's answer, so click and wait rather than check().
       await toggle.click()
-      await expect(toggle).toHaveAttribute("aria-checked", "true")
+      await expect(toggle).toBeChecked()
 
       const status = await colleague.get<{ is_practice_owner?: boolean; is_practice_admin?: boolean }>(
         "/api/users/me/status",
@@ -78,11 +82,9 @@ test.describe("Practice admins", () => {
 
       await owner.page.reload()
       await expect(owner.page.getByLabel("Practice name")).toHaveValue("Renamed By Colleague")
-      await owner.page.getByRole("switch", { name: label }).click()
-      await expect(owner.page.getByRole("switch", { name: label })).toHaveAttribute(
-        "aria-checked",
-        "false",
-      )
+      await owner.page.getByRole("button", { name: change }).click()
+      await owner.page.getByRole("checkbox", { name: label }).click()
+      await expect(owner.page.getByRole("checkbox", { name: label })).not.toBeChecked()
 
       expect(await renameStatus(colleague, "Renamed Again")).toBe(403)
     } finally {

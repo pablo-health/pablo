@@ -134,9 +134,10 @@ test.describe("@practice-staff a staff member never acts as a clinician", () => 
       await expect(row).toContainText("Staff")
       await expect(row.getByText("Biller", { exact: true })).toBeVisible()
 
-      // The owner grants a second role from the list.
+      // The owner grants a second role from the list. The box follows the
+      // server's answer, so click and wait rather than check().
       await row.getByRole("button", { name: /kind and roles$/ }).click()
-      await page.getByRole("checkbox", { name: /is Front desk$/ }).check()
+      await page.getByRole("checkbox", { name: /is Front desk$/ }).click()
       await expect(row.getByText("Front desk", { exact: true })).toBeVisible()
       const listed = await owner.get<{ members: Member[] }>("/api/practice/roles")
       expect(listed.members.find((m) => m.email === email)?.roles).toEqual(["biller", "front_desk"])
