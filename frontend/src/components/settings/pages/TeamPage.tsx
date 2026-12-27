@@ -4,14 +4,14 @@
 
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { ClinicianCard } from "../ClinicianCard"
-import { PracticeAdminsCard } from "../PracticeAdminsCard"
 import { PracticeNameSettings } from "../PracticeNameSettings"
+import { TeamMembersCard } from "../TeamMembersCard"
 import { SettingsCard } from "../ui"
 import { useSettingsUserStatus } from "../useSettingsPreferences"
 
 /**
- * Practice > Team: the practice name, editable by an admin. An admin also
- * invites clinicians, and the owner chooses the practice admins.
+ * Practice > Team: the practice name and its members, both changeable by the
+ * owner or an admin, who also invites clinicians and staff members.
  */
 export function TeamPage() {
   const { data: userStatus } = useSettingsUserStatus()
@@ -31,11 +31,14 @@ export function TeamPage() {
         </SettingsCard>
       )}
 
-      {userStatus?.is_practice_admin === true && (
-        <ClinicianCard isOwner={userStatus.is_practice_owner === true} />
+      {userStatus?.practice_id !== undefined && (
+        <TeamMembersCard
+          canManage={userStatus.is_practice_admin === true}
+          isOwner={userStatus.is_practice_owner === true}
+        />
       )}
 
-      {userStatus?.is_practice_owner === true && <PracticeAdminsCard />}
+      {userStatus?.is_practice_admin === true && <ClinicianCard />}
     </>
   )
 }

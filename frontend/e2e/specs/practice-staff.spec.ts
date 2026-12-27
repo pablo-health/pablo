@@ -4,7 +4,9 @@
  * @practice-staff: a staff member joins by invitation as staff, holding the
  * roles the invitation named, and never becomes a clinician: they can't be
  * made a client's primary and can't book a visit as themselves. When the owner
- * removes them, their roles, staff row and admin go with them.
+ * removes them, their roles, staff row and admin go with them. On Team, the
+ * owner invites one and sees their roles as chips; the staff member's own
+ * sidebar has no clinical items.
  *
  * What only the real stack can prove: redeem writes the kind and roles into
  * the practice's own schema, and the next requests of the owner and the staff
@@ -17,7 +19,7 @@
 
 import { ApiClient, ApiError, ensureEmulatorUser } from "../fixtures/api"
 import { expect, test } from "../fixtures/auth"
-import { freshPracticeApi } from "../fixtures/freshPractice"
+import { freshPracticeApi, signInAs, signInToFreshPractice } from "../fixtures/freshPractice"
 import { firstLink, mail } from "../fixtures/mail"
 import { givePatient } from "../fixtures/scenarios"
 
@@ -107,5 +109,48 @@ test.describe("@practice-staff a staff member never acts as a clinician", () => 
     const after = await owner.get<{ members: Member[] }>("/api/practice/roles")
     expect(after.members.map((m) => m.user_id)).not.toContain(member.user_id)
     expect((await refusal(staff.get("/api/practice/roles")))[0], "cut off").not.toBe(200)
+  })
+
+  test("the owner invites a staff biller from Team and sees the chip", async ({ browser }, testInfo) => {
+    const email = `e2e-staff-team-${Date.now()}-${testInfo.retry}@example.com`
+    const { page, context, api: owner } = await signInToFreshPractice(browser, "invites")
+    try {
+      await page.goto("/dashboard/settings/team")
+      const invite = page.getByRole("region", { name: "Invite" })
+      await invite.getByRole("radio", { name: "Staff member" }).check()
+      await expect(invite.getByText("Staff members don't see client charts.")).toBeVisible()
+      await invite.getByRole("checkbox", { name: "Biller" }).check()
+      await invite.getByRole("textbox", { name: "Email" }).fill(email)
+      await invite.getByRole("button", { name: "Invite" }).click()
+      await expect(invite.getByRole("status")).toHaveText(`Invitation sent to ${email}.`)
+
+      const token = new URL(firstLink(await mail.waitFor(email))).hash.slice(1)
+      await ensureEmulatorUser(email, PASSWORD)
+      const staff = await ApiClient.forUser(email, PASSWORD)
+      await staff.post("/api/invites/redeem", { token, confirm_mismatch: false })
+
+      await page.reload()
+      const row = page.getByRole("listitem").filter({ hasText: email })
+      await expect(row).toContainText("Staff")
+      await expect(row.getByText("Biller", { exact: true })).toBeVisible()
+
+      // The owner grants a second role from the list.
+      await row.getByRole("button", { name: /kind and roles$/ }).click()
+      await page.getByRole("checkbox", { name: /is Front desk$/ }).check()
+      await expect(row.getByText("Front desk", { exact: true })).toBeVisible()
+      const listed = await owner.get<{ members: Member[] }>("/api/practice/roles")
+      expect(listed.members.find((m) => m.email === email)?.roles).toEqual(["biller", "front_desk"])
+    } finally {
+      await context.close()
+    }
+
+    const own = await signInAs(browser, email, PASSWORD, {}, /\/dashboard\/settings/)
+    try {
+      const nav = own.page.getByRole("navigation", { name: "Main navigation" })
+      await expect(nav.getByRole("link", { name: "Settings" })).toBeVisible()
+      await expect(nav.getByRole("link")).toHaveCount(1)
+    } finally {
+      await own.context.close()
+    }
   })
 })

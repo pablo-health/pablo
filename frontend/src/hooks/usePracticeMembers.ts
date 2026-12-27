@@ -27,6 +27,6 @@ export function useRemovePracticeMember() {
     { userId: string; body: RemovePracticeMemberRequest }
   >({
     mutationFn: ({ userId, body }) => removePracticeMember(userId, body),
-    invalidateKeys: [queryKeys.practiceAdmins.all, queryKeys.practiceMembers.all, queryKeys.patients.all],
+    invalidateKeys: [queryKeys.practiceRoles.all, queryKeys.practiceMembers.all, queryKeys.patients.all],
   })
 }

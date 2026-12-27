@@ -7,6 +7,7 @@ import {
   listInvites,
   revokeInvite,
   type CreatePracticeInviteResponse,
+  type NewPracticeInvite,
   type PracticeInvitesResponse,
 } from "@/lib/api/practiceInvites"
 import { queryKeys } from "@/lib/api/queryKeys"
@@ -21,10 +22,10 @@ export function usePracticeInvites(enabled: boolean) {
   })
 }
 
-/** Invite an address into the practice. */
+/** Invite an address into the practice, as a clinician or as staff with roles. */
 export function useCreatePracticeInvite() {
-  return useAuthMutation<CreatePracticeInviteResponse, string>({
-    mutationFn: (email) => createInvite(email),
+  return useAuthMutation<CreatePracticeInviteResponse, NewPracticeInvite>({
+    mutationFn: (invite) => createInvite(invite),
     invalidateKeys: [queryKeys.practiceInvites.all],
   })
 }

@@ -19,6 +19,7 @@ import { SidebarFooter } from "./SidebarFooter"
 import type { MenuUser } from "./UserMenu"
 import { clinicianNavigation, settingsItem, type NavItem } from "./sidebarExtensions"
 import { useNavVisibility } from "./sidebarVisibility"
+import { useIsStaff } from "./useIsStaff"
 
 interface SidebarProps {
   isAdmin?: boolean
@@ -32,9 +33,12 @@ interface SidebarProps {
   user?: MenuUser
 }
 
-export function Sidebar({ isAdmin = false, hideClinicianMenus = false, user }: SidebarProps) {
+export function Sidebar({ isAdmin = false, hideClinicianMenus: hideProp = false, user }: SidebarProps) {
   const pathname = usePathname()
   const isVisible = useNavVisibility()
+  const isStaff = useIsStaff()
+  // A staff member sees no clinical items, and no item yet needs a role to show.
+  const hideClinicianMenus = hideProp || isStaff
 
   // Inside a client's chart, or in Billing, the sidebar is that area's menu, with a way back.
   const chartId = hideClinicianMenus ? null : chartPatientId(pathname)
