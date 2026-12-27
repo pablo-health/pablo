@@ -4790,6 +4790,11 @@ class PatientCoverageRow(Base):
     copay_override_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_271: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the claims pipeline last queued a scheduled check; holds a payer
+    # that never answers to one try a week (``app.claims.eligibility_schedule``).
+    scheduled_check_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
