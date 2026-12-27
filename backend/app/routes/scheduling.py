@@ -43,6 +43,7 @@ from ..calendar_providers.event_titles import (
 )
 from ..calendar_providers.oauth_state import OAuthStateError
 from ..calendar_providers.pkce_store import PkceStoreDownError, PkceStoreUnavailableError
+from ..claims.visit_coding import VisitCoding, get_visit_coding
 from ..db import get_db_session, release_db_connection
 from ..db.tenant_session import tenant_db_session
 from ..models import AuditAction, ScheduleSessionRequest, SessionResponse, User
@@ -1235,13 +1236,14 @@ def _require_reachable_ids(
 
 def _require_coding_rights(
     service: SchedulingService, appointment_id: str, user: User, updates: dict[str, object]
-) -> None:
+) -> Appointment | None:
     """403 when the edit writes a billing code the caller may not write on this visit.
 
     A visit moved to another client in the same edit is checked on both clients.
+    Returns the visit as it was, when the edit names a billing code.
     """
     if BILLING_CODE_FIELDS.isdisjoint(updates):
-        return
+        return None
     try:
         coded = service.get_appointment(appointment_id, user.id)
     except AppointmentNotFoundError as e:
@@ -1250,6 +1252,7 @@ def _require_coding_rights(
     if "patient_id" in updates:
         moved = dataclasses.replace(coded, patient_id=str(updates["patient_id"]))
         require_visit_coding(user, moved, updates)
+    return coded
 
 
 @router.patch("/api/appointments/{appointment_id}", response_model=AppointmentResponse)
@@ -1270,6 +1273,7 @@ def update_appointment(
     tz: tzinfo = Depends(get_owner_timezone),
     follow_up: MeetLinkFollowUp = Depends(get_meet_link_follow_up),
     notifier: ClientVideoLinkNotifier = Depends(get_client_video_link_notifier),
+    visit_coding: VisitCoding = Depends(get_visit_coding),
 ) -> AppointmentResponse:
     """Update an appointment."""
     _require_reachable_ids(request, appointment_id, user.id, service, patient_repo, type_repo)
@@ -1279,7 +1283,7 @@ def update_appointment(
     # records who actually made the room, which is decided after the write.
     requested_provider = payload.pop("provider", None)
     updates = {k: v for k, v in payload.items() if v is not None}
-    _require_coding_rights(service, appointment_id, user, updates)
+    coded = _require_coding_rights(service, appointment_id, user, updates)
     if request.note_inputs is not None:
         # Checked against the note type the appointment will have after this
         # update, which may be the one already on it.
@@ -1316,6 +1320,8 @@ def update_appointment(
     # Captured before any further service calls (Google sync below issues its
     # own update_appointment for linking, which resets rule_warnings).
     warnings = service.rule_warnings
+    was = None if coded is None else coded.service_code
+    stamped = visit_coding.write_hand_edit(appt.id, was, updates, utc_now())
     # Only an edit that says where the visit happens teaches the type; an
     # edit of something else is not a fresh choice of place.
     if "place_of_service" in updates:
@@ -1328,7 +1334,7 @@ def update_appointment(
         patient_id=appt.patient_id,
         changes={
             "changed_fields": sorted(
-                {*updates.keys(), *(["provider"] if requested_provider else [])}
+                {*updates.keys(), *stamped, *(["provider"] if requested_provider else [])}
             ),
             **(_override_record(service.overridden_rules) or {}),
         },

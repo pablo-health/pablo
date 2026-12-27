@@ -2765,8 +2765,8 @@ class AppointmentRow(Base):
     place_of_service: Mapped[str | None] = mapped_column(String(2))
     diagnosis_codes: Mapped[list | None] = mapped_column(JSONB)
     # What the visit bills beside service_code, and where the pair came from
-    # (booking | note | hand). Written only by signing, unlocking and the
-    # backfill (app.claims.visit_coding); no client sets them.
+    # (booking | note | hand). Written only by app.claims.visit_coding: signing,
+    # unlocking, the backfill, and the visit's clinician choosing or editing codes.
     add_on_code: Mapped[str | None] = mapped_column(String(10))
     codes_source: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default="booking", default="booking"
