@@ -17,7 +17,7 @@ changes nothing. Downgrade drops the function, the policy and the role's grants
 here; the platform revision's downgrade drops the role.
 
 Revision ID: c6e368e9e5d8
-Revises: b7e2c5a9d314
+Revises: e3a7c41b9d62
 Create Date: 2026-12-26
 """
 
@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 __all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
 
 revision: str = "c6e368e9e5d8"
-down_revision: str | Sequence[str] | None = "b7e2c5a9d314"
+down_revision: str | Sequence[str] | None = "e3a7c41b9d62"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

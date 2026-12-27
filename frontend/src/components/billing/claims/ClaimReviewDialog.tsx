@@ -23,6 +23,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useBuildClaim, useClaim, useValidateClaim } from "@/hooks/useClaims"
 import { useAppointment } from "@/hooks/useAppointments"
+import { usePatientCoverage } from "@/hooks/useCoverage"
 import { blockingFindingsFrom } from "@/lib/api/claims"
 import { formatCents } from "@/lib/money"
 import { BILLING_PROFILE_SETTINGS_PATH } from "@/components/settings/paths"
@@ -95,6 +96,25 @@ function VisitCodesFix({ appointmentId, onSaved }: { appointmentId: string; onSa
     <div className="rounded-md border border-neutral-200 p-3">
       <VisitCodesSection appointment={appointment} onSaved={onSaved} />
     </div>
+  )
+}
+
+/** When the payer last answered about the plan this claim is built on. */
+function CoverageChecked({ patientId, coverageId }: { patientId: string; coverageId: string }) {
+  const { data: coverage } = usePatientCoverage(patientId)
+  if (coverage?.id !== coverageId) return null
+  const checked = coverage.verified_at
+    ? new Date(coverage.verified_at).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })
+    : "Not yet"
+  return (
+    <>
+      <dt className="text-neutral-500">Coverage checked</dt>
+      <dd className="text-neutral-900">{checked}</dd>
+    </>
   )
 }
 
@@ -206,6 +226,7 @@ function ReviewBody({ appointmentId, claimId: existingClaimId, onClose }: Review
             <dd className="text-neutral-900">{detail.payer_name ?? "Unknown payer"}</dd>
             <dt className="text-neutral-500">Total charge</dt>
             <dd className="text-neutral-900">{formatCents(detail.total_charge_cents)}</dd>
+            <CoverageChecked patientId={detail.patient_id} coverageId={detail.coverage_id} />
           </dl>
 
           <ul className="divide-y divide-neutral-100 rounded-md border border-neutral-200 text-sm">
