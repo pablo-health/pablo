@@ -20,6 +20,7 @@ import {
   usePracticeInvites,
   useRevokePracticeInvite,
 } from "@/hooks/usePracticeInvites"
+import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { usePracticeRoles } from "@/hooks/usePracticeRoles"
 import { ApiError } from "@/lib/api/client"
 import { formatDate } from "@/lib/dates"
@@ -41,6 +42,7 @@ export function inviteErrorMessage(error: unknown): string {
 
 export function ClinicianCard() {
   const { data: members } = usePracticeRoles()
+  const people = usePeopleTerm()
   const { data: invites } = usePracticeInvites(true)
   const create = useCreatePracticeInvite()
   const revoke = useRevokePracticeInvite()
@@ -133,7 +135,7 @@ export function ClinicianCard() {
           </fieldset>
           {kind === "staff" && (
             <div className="space-y-2 text-sm">
-              <p className="text-[12.5px] text-muted-foreground">Staff members don&apos;t see client charts.</p>
+              <p className="text-[12.5px] text-muted-foreground">{`Staff members don't see ${people.one} charts.`}</p>
               <InviteStaffNote />
               {roleOptions.map((option) => (
                 <div key={option.key}>

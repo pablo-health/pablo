@@ -100,10 +100,10 @@ describe("TeamMembersCard", () => {
     const owner = await row("Olive Owner")
     expect(within(owner).getByText("Owner")).toBeInTheDocument()
     expect(within(owner).queryByText("Admin")).toBeNull()
-    expect(within(owner).getByText(/Clinician/)).toBeInTheDocument()
+    expect(within(owner).getByText("owner@example.com · Clinician")).toBeInTheDocument()
     expect(within(await row("Casey Colleague")).getByText("Admin")).toBeInTheDocument()
     const staff = await row("Sam Staff")
-    expect(within(staff).getByText(/Staff/)).toBeInTheDocument()
+    expect(within(staff).getByText("s@example.com · Staff")).toBeInTheDocument()
     expect(within(staff).getByText("Front desk")).toBeInTheDocument()
     // A role this deployment does not register shows its key.
     expect(within(staff).getByText("auditor")).toBeInTheDocument()
