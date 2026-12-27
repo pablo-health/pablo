@@ -340,7 +340,6 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "POST /api/practice/domains/{domain}/primary": _OPERATIONS,
     "GET /api/practice/members/{user_id}/clients": _OPERATIONS,
     "POST /api/practice/members/{user_id}/remove": _OPERATIONS,
-    "PATCH /api/practice/members/removed-appointments/{appointment_id}": _REMOVED,
     "POST /api/practice/members/removed-appointments/{appointment_id}/cancel": _REMOVED,
     "POST /api/practice/members/removed-appointments/{appointment_id}/reassign": _REMOVED,
     "PUT /api/practice/roles/{user_id}/kind": _OPERATIONS,

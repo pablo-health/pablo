@@ -2,14 +2,14 @@
 
 """A removed clinician's upcoming appointments, for whoever schedules for the practice.
 
-Removal leaves them where they are. They are listed here, and a person
-reassigns, reschedules or cancels each one. "Removed" is not stored: an
-upcoming appointment is listed when its clinician is no longer one of the
-practice's.
+Removal leaves them where they are. They are listed here, and a person gives
+each one to another clinician (at the same time or a new one) or cancels it.
+"Removed" is not stored: an upcoming appointment is listed when its clinician
+is no longer one of the practice's.
 
 The appointments policy lets only an appointment's own clinician change it,
 and the removed clinician holds no grant to read it by. So each write runs as
-the row's clinician, and a reassignment books the new clinician's row as them,
+the row's clinician: a reassignment books the new clinician's row as them,
 then cancels the original as superseded, the way a move does. Who acted is
 recorded on the cancellation. Nothing here writes to a calendar outside Pablo.
 """
@@ -218,11 +218,14 @@ def reassign(
     active_ids: list[str],
     actor_id: str,
     now: datetime,
+    start_at: datetime | None = None,
 ) -> tuple[Appointment, Appointment]:
-    """Book the appointment with *to_clinician_id* and cancel the removed clinician's row.
+    """Book the appointment with *to_clinician_id*, at *start_at* if given, and cancel the original.
 
-    422 unless they are an active clinician of the practice holding a grant on
-    the client; 409 when their calendar is taken then. Returns (cancelled, new).
+    The new row holds no room: the one it had was the removed clinician's. 422
+    unless *to_clinician_id* is an active clinician of the practice holding a
+    grant on the client, or *start_at* has passed; 409 when their calendar is taken then.
+    Returns (cancelled, new).
     """
     leaver = _leaver_of(session, schema, appointment_id, now)
     with acting_as(session, leaver):
@@ -235,16 +238,24 @@ def reassign(
         raise UnprocessableEntityError(
             "Choose a clinician in this practice who sees this client", code="NOT_A_RECEIVER"
         )
-    start_at, end_at = original.start_at, original.end_at
+    if start_at is not None and start_at <= now:
+        raise UnprocessableEntityError("Choose a time that hasn't passed", code="TIME_PASSED")
+    start_at = start_at or original.start_at
+    end_at = start_at + (original.end_at - original.start_at)
+    copy = replace(
+        moved_copy(original, start_at, end_at, now),
+        user_id=to_clinician_id,
+        video_link=None,
+        provider=None,
+        meeting_external_id=None,
+    )
     with acting_as(session, to_clinician_id):
         repo = PostgresAppointmentRepository(session)
         try:
             SchedulingService(repo).reject_if_taken(to_clinician_id, start_at, end_at)
         except AppointmentConflictError as e:
             raise ConflictError(str(e)) from e
-        created = repo.create(
-            replace(moved_copy(original, start_at, end_at, now), user_id=to_clinician_id)
-        )
+        created = repo.create(copy)
     with acting_as(session, leaver):
         rows = _RemovedRows(session)
         cancelled = SchedulingService(rows).cancel_appointment(
@@ -253,22 +264,6 @@ def reassign(
         cancelled.superseded_by_id = created.id
         rows.update(cancelled)
     return cancelled, created
-
-
-def reschedule(
-    session: Session, schema: str, appointment_id: str, start_at: datetime, actor_id: str
-) -> Appointment:
-    """Move the appointment to *start_at*, still the removed clinician's; returns the new row."""
-    leaver = _leaver_of(session, schema, appointment_id, datetime.now(UTC))
-    with acting_as(session, leaver):
-        try:
-            return SchedulingService(_RemovedRows(session)).reschedule_appointment(
-                appointment_id, leaver, start_at=start_at, record=ChangeRecord(by_id=actor_id)
-            )
-        except AppointmentNotFoundError as e:
-            raise NotFoundError(_NOT_FOUND) from e
-        except AppointmentConflictError as e:
-            raise ConflictError(str(e)) from e
 
 
 def cancel(session: Session, schema: str, appointment_id: str, actor_id: str) -> Appointment:

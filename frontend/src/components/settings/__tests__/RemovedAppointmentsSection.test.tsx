@@ -83,9 +83,31 @@ describe("RemovedAppointmentsSection", () => {
     )
   })
 
-  it("offers only cancel and reschedule when nobody sees the client", async () => {
+  it("reschedules to a new time with the picked clinician", async () => {
+    show(appointment())
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "Reschedule" }))
+    expect(screen.getByRole("combobox")).toHaveValue("d")
+    await user.selectOptions(screen.getByRole("combobox"), "c")
+    const time = screen.getByLabelText("New time for Xan Client")
+    await user.clear(time)
+    await user.type(time, "2027-01-04T09:30")
+    await user.click(screen.getByRole("button", { name: "Save time" }))
+    expect(mutate).toHaveBeenCalledWith(
+      {
+        kind: "reassign",
+        id: "a1",
+        clinicianId: "c",
+        startAt: new Date("2027-01-04T09:30").toISOString(),
+      },
+      expect.anything(),
+    )
+  })
+
+  it("offers only cancel when nobody sees the client", async () => {
     show(appointment({ client_name: null, primary_clinician_id: null, clinician_options: [] }))
     expect(screen.queryByRole("button", { name: "Reassign" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Reschedule" })).not.toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: "Cancel" }))
     await user.click(screen.getByRole("button", { name: "Cancel appointment" }))

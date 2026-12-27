@@ -9,13 +9,15 @@ cancelled one, then removes them, handing the client to C.
 What each test would catch: removal moving or cancelling an appointment; the
 list missing one, or showing a past, cancelled or current clinician's one;
 anyone but the owner or an admin reaching the list or acting on it; a reassign
-to a clinician who doesn't see the client or whose calendar is taken; an action
-that leaves the original live or records nobody; and a second action on the
-same appointment succeeding.
+to a clinician who doesn't see the client, is disabled or whose calendar is
+taken; an action that leaves the original live or records nobody; a second
+action on the same appointment succeeding; and a video visit keeping the room
+of the clinician who left, or the client not hearing of the new one.
 """
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import os
 import uuid
@@ -41,6 +43,9 @@ from tests_integration.api.test_remove_practice_member import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from sqlalchemy.engine import Engine
 
@@ -179,12 +184,9 @@ class TestList:
         responses = [
             api.get(_LIST),
             api.post(f"{target}/reassign", json={"clinician_id": _C}),
-            api.patch(
-                target, json={"start_at": (removed["soon"] + timedelta(hours=2)).isoformat()}
-            ),
             api.post(f"{target}/cancel"),
         ]
-        assert [r.status_code for r in responses] == [403] * 4
+        assert [r.status_code for r in responses] == [403] * 3
         assert len(_listed(api, acting, _OWNER, removed)) == 1
 
     def test_a_client_nobody_sees_lists_without_a_name_and_can_only_be_cancelled(
@@ -207,8 +209,10 @@ class TestList:
         assert entry["client_name"] is None
         assert entry["clinician_options"] == []
         target = f"{_LIST}/{removed['upcoming']}"
-        refused = api.post(f"{target}/reassign", json={"clinician_id": _C})
-        assert refused.status_code == 422, refused.text
+        later = (removed["soon"] + timedelta(days=1)).isoformat()
+        for body in ({"clinician_id": _C}, {"clinician_id": _C, "start_at": later}):
+            refused = api.post(f"{target}/reassign", json=body)
+            assert refused.status_code == 422, refused.text
         assert api.post(f"{target}/cancel").status_code == 200
 
 
@@ -242,7 +246,26 @@ class TestActions:
         again = api.post(f"{_LIST}/{original}/reassign", json={"clinician_id": _C})
         assert again.status_code == 404, again.text
 
-    def test_reassign_refuses_who_cannot_take_it_and_a_taken_calendar(
+    @pytest.mark.parametrize("who", ["no_grant", "leaver", "stranger", "disabled_with_grant"])
+    def test_reassign_refuses_who_cannot_take_it(
+        self,
+        api: TestClient,
+        acting: dict[str, str],  # noqa: F811 — the imported fixture
+        engine: Engine,
+        removed: dict[str, Any],
+        who: str,
+    ) -> None:
+        target = f"{_LIST}/{removed['upcoming']}/reassign"
+        to = {"no_grant": _D, "leaver": removed["leaver"], "stranger": str(uuid.uuid4())}.get(
+            who, _C
+        )
+        acting["id"] = _OWNER
+        with _status(engine, _C, "disabled" if who == "disabled_with_grant" else None):
+            refused = api.post(target, json={"clinician_id": to})
+        assert refused.status_code == 422, refused.text
+        assert _row(engine, removed["schema"], _C, removed["upcoming"])["status"] == "confirmed"
+
+    def test_reassign_refuses_a_taken_calendar_and_a_past_time(
         self,
         api: TestClient,
         acting: dict[str, str],  # noqa: F811 — the imported fixture
@@ -251,17 +274,16 @@ class TestActions:
     ) -> None:
         schema, target = removed["schema"], f"{_LIST}/{removed['upcoming']}/reassign"
         acting["id"] = _OWNER
-        for who in (_D, removed["leaver"], str(uuid.uuid4())):
-            refused = api.post(target, json={"clinician_id": who})
-            assert refused.status_code == 422, refused.text
         own = _chart(engine, schema, _C, "Busy")
         _book(engine, schema, _C, own, removed["soon"] + timedelta(minutes=20))
         clash = api.post(target, json={"clinician_id": _C})
         assert clash.status_code == 409, clash.text
+        past = (_NOW - timedelta(hours=1)).isoformat()
+        assert api.post(target, json={"clinician_id": _C, "start_at": past}).status_code == 422
         assert _row(engine, schema, _C, removed["upcoming"])["status"] == "confirmed"
         assert len(_listed(api, acting, _OWNER, removed)) == 1
 
-    def test_reschedule_moves_it_and_it_stays_listed(
+    def test_reschedule_gives_it_the_clinician_at_the_new_time(
         self,
         api: TestClient,
         acting: dict[str, str],  # noqa: F811 — the imported fixture
@@ -271,18 +293,21 @@ class TestActions:
         schema, original = removed["schema"], removed["upcoming"]
         later = removed["soon"] + timedelta(days=2)
         acting["id"] = _OWNER
-        moved = api.patch(f"{_LIST}/{original}", json={"start_at": later.isoformat()})
+        moved = api.post(
+            f"{_LIST}/{original}/reassign",
+            json={"clinician_id": _C, "start_at": later.isoformat()},
+        )
         assert moved.status_code == 200, moved.text
         new_id = moved.json()["appointment_id"]
         new = _row(engine, schema, _C, new_id)
-        assert (new["user_id"], new["start_at"]) == (removed["leaver"], later)
+        assert (new["user_id"], new["start_at"]) == (_C, later)
         old = _row(engine, schema, _C, original)
         assert (old["status"], old["superseded_by_id"], old["cancelled_by_id"]) == (
             "cancelled",
             new_id,
             _OWNER,
         )
-        assert [a["id"] for a in _listed(api, acting, _ADMIN, removed)] == [new_id]
+        assert _listed(api, acting, _ADMIN, removed) == []
 
     def test_cancel_records_who_and_a_second_cancel_is_404(
         self,
@@ -314,8 +339,189 @@ class TestActions:
             target = f"{_LIST}/{appointment_id}"
             for response in (
                 api.post(f"{target}/reassign", json={"clinician_id": _C}),
-                api.patch(target, json={"start_at": later}),
+                api.post(f"{target}/reassign", json={"clinician_id": _C, "start_at": later}),
                 api.post(f"{target}/cancel"),
             ):
                 assert response.status_code == 404, (appointment_id, response.text)
         assert _row(engine, schema, _C, own)["status"] == "confirmed"
+
+
+class _Vendor:
+    """A video service that makes one meeting per appointment, and records what it was asked."""
+
+    provider_id = "zoom"
+    display_name = "Zoom"
+
+    def __init__(self) -> None:
+        self.made: list[str] = []
+        self.released: list[tuple[str, str]] = []
+
+    def is_connected(self, clinician: Any) -> bool:
+        return True
+
+    def create_for_appointment(
+        self, appointment: Any, clinician: Any, _practice: Any, attendee: Any
+    ) -> Any:
+        from app.services.telehealth import MeetingLink
+
+        self.made.append(clinician.id)
+        return MeetingLink(url="https://zoom.test/j/222", provider="zoom", external_id="222")
+
+    def cancel(self, external_id: str, clinician: Any) -> bool:
+        self.released.append((external_id, clinician.id))
+        return True
+
+
+@contextlib.contextmanager
+def _status(engine: Engine, user_id: str, status: str | None) -> Iterator[None]:
+    """*user_id*'s platform status set to *status* for the block; None leaves it."""
+    if status is None:
+        yield
+        return
+    with engine.begin() as conn:
+        was = conn.execute(
+            text("SELECT status FROM platform.users WHERE id = CAST(:u AS uuid)"), {"u": user_id}
+        ).scalar_one()
+        conn.execute(
+            text("UPDATE platform.users SET status = :s WHERE id = CAST(:u AS uuid)"),
+            {"s": status, "u": user_id},
+        )
+    try:
+        yield
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE platform.users SET status = :s WHERE id = CAST(:u AS uuid)"),
+                {"s": was, "u": user_id},
+            )
+
+
+@pytest.fixture
+def video(
+    fastapi_app: FastAPI,
+    acting: dict[str, str],  # noqa: F811 — the imported fixture
+    engine: Engine,
+    removed: dict[str, Any],
+) -> Iterator[dict[str, Any]]:
+    """C prefers the fake Zoom, the client has an email, and client mail lands in a list."""
+    from app.routes.scheduling import get_meeting_registry
+    from app.services.client_video_link_notice import (
+        ClientVideoLinkNotifier,
+        PracticeFacts,
+        get_client_video_link_notifier,
+    )
+    from app.services.email_sender import InMemoryEmailSender
+    from app.services.telehealth import MeetingProviderRegistry
+
+    vendor, sent = _Vendor(), InMemoryEmailSender()
+    fastapi_app.dependency_overrides[get_meeting_registry] = lambda: MeetingProviderRegistry(
+        [vendor]
+    )
+    fastapi_app.dependency_overrides[get_client_video_link_notifier] = lambda: (
+        ClientVideoLinkNotifier(
+            sender=sent, practice_facts=lambda _id: PracticeFacts(sends_link=True, name="Removals")
+        )
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO platform.user_preferences (user_id, preferences)"
+                " VALUES (CAST(:u AS uuid), CAST(:p AS jsonb))"
+            ),
+            {"u": _C, "p": '{"default_video_platform": "zoom"}'},
+        )
+        _scoped(conn, removed["schema"], _C)
+        conn.execute(
+            text("UPDATE patients SET email = 'xan@example.test' WHERE id = CAST(:p AS uuid)"),
+            {"p": removed["client"]},
+        )
+    try:
+        yield {"vendor": vendor, "sent": sent}
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM platform.user_preferences WHERE user_id = CAST(:u AS uuid)"),
+                {"u": _C},
+            )
+
+
+def _give_room(
+    engine: Engine, removed: dict[str, Any], link: str, provider: str, handle: str | None
+) -> None:
+    with engine.begin() as conn:
+        _scoped(conn, removed["schema"], removed["leaver"])
+        conn.execute(
+            text(
+                "UPDATE appointments SET video_link = :l, provider = :p,"
+                " meeting_external_id = :h, place_of_service = '02' WHERE id = CAST(:i AS uuid)"
+            ),
+            {"l": link, "p": provider, "h": handle, "i": removed["upcoming"]},
+        )
+
+
+def _room(engine: Engine, schema: str, reader: str, appointment_id: str) -> tuple[Any, ...]:
+    with engine.begin() as conn:
+        _scoped(conn, schema, reader)
+        return tuple(
+            conn.execute(
+                text(
+                    "SELECT video_link, provider, meeting_external_id, client_link_notice"
+                    " FROM appointments WHERE id = CAST(:i AS uuid)"
+                ),
+                {"i": appointment_id},
+            ).one()
+        )
+
+
+class TestTheRoom:
+    @pytest.mark.parametrize(
+        ("link", "provider", "handle", "released"),
+        [
+            ("https://doxy.me/blair-bose", "manual", None, []),
+            ("https://zoom.us/j/111", "zoom", "111", [("111", "leaver")]),
+        ],
+        ids=["standing_link", "vendor_handle"],
+    )
+    def test_the_new_clinician_gets_their_own_room_and_the_client_hears(
+        self,
+        api: TestClient,
+        acting: dict[str, str],  # noqa: F811 — the imported fixture
+        engine: Engine,
+        removed: dict[str, Any],
+        video: dict[str, Any],
+        link: str,
+        provider: str,
+        handle: str | None,
+        released: list[tuple[str, str]],
+    ) -> None:
+        _give_room(engine, removed, link, provider, handle)
+        acting["id"] = _OWNER
+        moved = api.post(f"{_LIST}/{removed['upcoming']}/reassign", json={"clinician_id": _C})
+        assert moved.status_code == 200, moved.text
+        new_id = moved.json()["appointment_id"]
+        video_link, new_provider, new_handle, notice = _room(engine, removed["schema"], _C, new_id)
+        assert (video_link, new_provider, new_handle) == ("https://zoom.test/j/222", "zoom", "222")
+        assert video["vendor"].made == [_C]
+        leaver = removed["leaver"]
+        assert video["vendor"].released == [(h, leaver) for h, _ in released]
+        [message] = video["sent"].sent
+        assert message.to == "xan@example.test"
+        assert "https://zoom.test/j/222" in message.text
+        assert link not in message.text
+        assert notice is not None, "the send was not recorded, so a re-save would send again"
+
+    def test_an_in_person_visit_gets_no_room_and_no_message(
+        self,
+        api: TestClient,
+        acting: dict[str, str],  # noqa: F811 — the imported fixture
+        engine: Engine,
+        removed: dict[str, Any],
+        video: dict[str, Any],
+    ) -> None:
+        acting["id"] = _OWNER
+        moved = api.post(f"{_LIST}/{removed['upcoming']}/reassign", json={"clinician_id": _C})
+        assert moved.status_code == 200, moved.text
+        room = _room(engine, removed["schema"], _C, moved.json()["appointment_id"])
+        assert room == (None, None, None, None)
+        assert video["vendor"].made == []
+        assert video["sent"].sent == []

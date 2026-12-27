@@ -5,8 +5,8 @@
  *
  * Upcoming appointments booked with clinicians who have left the practice.
  * Removal leaves them on the calendar; here the owner or an admin gives each
- * one to a colleague who sees the client, moves it, or cancels it. Shown only
- * when there is something to rearrange.
+ * one to a colleague who sees the client, at the same time or a new one, or
+ * cancels it. Shown only when there is something to rearrange.
  */
 
 "use client"
@@ -72,6 +72,21 @@ function AppointmentRow({
   const act = (action: RemovedAppointmentAction) =>
     rearrange.mutate(action, { onSuccess: () => setMode(null) })
 
+  const picker = (
+    <select
+      aria-label={`Who takes ${client} on ${when}`}
+      value={clinicianId}
+      onChange={(e) => setClinicianId(e.target.value)}
+      className={SELECT}
+    >
+      {appointment.clinician_options.map((id) => (
+        <option key={id} value={id}>
+          {names.get(id) ?? id}
+        </option>
+      ))}
+    </select>
+  )
+
   return (
     <ListRow
       icon={CalendarClock}
@@ -90,13 +105,15 @@ function AppointmentRow({
       {mode === null && (
         <>
           {appointment.clinician_options.length > 0 && (
-            <Button variant="ghost" size="sm" onClick={() => setMode("reassign")}>
-              Reassign
-            </Button>
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setMode("reassign")}>
+                Reassign
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setMode("reschedule")}>
+                Reschedule
+              </Button>
+            </>
           )}
-          <Button variant="ghost" size="sm" onClick={() => setMode("reschedule")}>
-            Reschedule
-          </Button>
           <Button variant="ghost" size="sm" onClick={() => setMode("cancel")}>
             Cancel
           </Button>
@@ -104,18 +121,7 @@ function AppointmentRow({
       )}
       {mode === "reassign" && (
         <>
-          <select
-            aria-label={`Who takes ${client} on ${when}`}
-            value={clinicianId}
-            onChange={(e) => setClinicianId(e.target.value)}
-            className={SELECT}
-          >
-            {appointment.clinician_options.map((id) => (
-              <option key={id} value={id}>
-                {names.get(id) ?? id}
-              </option>
-            ))}
-          </select>
+          {picker}
           <Button
             size="sm"
             disabled={!clinicianId || rearrange.isPending}
@@ -127,6 +133,7 @@ function AppointmentRow({
       )}
       {mode === "reschedule" && (
         <>
+          {picker}
           <Input
             type="datetime-local"
             aria-label={`New time for ${client}`}
@@ -136,9 +143,14 @@ function AppointmentRow({
           />
           <Button
             size="sm"
-            disabled={!startAt || rearrange.isPending}
+            disabled={!clinicianId || !startAt || rearrange.isPending}
             onClick={() =>
-              act({ kind: "reschedule", id: appointment.id, startAt: new Date(startAt).toISOString() })
+              act({
+                kind: "reassign",
+                id: appointment.id,
+                clinicianId,
+                startAt: new Date(startAt).toISOString(),
+              })
             }
           >
             Save time

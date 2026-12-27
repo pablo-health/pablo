@@ -8,7 +8,6 @@ import {
   fetchRemovedAppointments,
   reassignRemovedAppointment,
   removePracticeMember,
-  rescheduleRemovedAppointment,
   type LeaverClientsResponse,
   type RemovedAppointmentChange,
   type RemovedAppointmentsResponse,
@@ -45,19 +44,17 @@ export function useRemovedAppointments() {
   })
 }
 
-/** Reassign, reschedule or cancel one of them. */
+/** Give one of them to a colleague, at a new time if one is picked, or cancel it. */
 export function useRearrangeRemovedAppointment() {
   return useAuthMutation<RemovedAppointmentChange, RemovedAppointmentAction>({
-    mutationFn: (action) => {
-      if (action.kind === "reassign") return reassignRemovedAppointment(action.id, action.clinicianId)
-      if (action.kind === "reschedule") return rescheduleRemovedAppointment(action.id, action.startAt)
-      return cancelRemovedAppointment(action.id)
-    },
+    mutationFn: (action) =>
+      action.kind === "reassign"
+        ? reassignRemovedAppointment(action.id, action.clinicianId, action.startAt)
+        : cancelRemovedAppointment(action.id),
     invalidateKeys: [queryKeys.practiceMembers.removedAppointments, queryKeys.appointments.all],
   })
 }
 
 export type RemovedAppointmentAction =
-  | { kind: "reassign"; id: string; clinicianId: string }
-  | { kind: "reschedule"; id: string; startAt: string }
+  | { kind: "reassign"; id: string; clinicianId: string; startAt?: string }
   | { kind: "cancel"; id: string }

@@ -8,10 +8,11 @@
  * the groups they lead alone, and who may take them over,
  * `POST /api/practice/members/{user_id}/remove` — hand them over and remove.
  * `/api/practice/members/removed-appointments` — the upcoming appointments of
- * clinicians who have left, each reassigned, rescheduled or cancelled.
+ * clinicians who have left, each given to a colleague (at a new time if one is
+ * picked) or cancelled.
  */
 
-import { get, patch, post } from "./client"
+import { get, post } from "./client"
 
 export interface LeaverClient {
   patient_id: string
@@ -95,20 +96,18 @@ export async function fetchRemovedAppointments(token?: string): Promise<RemovedA
   return get<RemovedAppointmentsResponse>(REMOVED, token)
 }
 
+/** Give it to *clinicianId*; with *startAt* it also moves to that time. */
 export async function reassignRemovedAppointment(
   appointmentId: string,
   clinicianId: string,
+  startAt?: string,
   token?: string,
 ): Promise<RemovedAppointmentChange> {
-  return post(`${REMOVED}/${appointmentId}/reassign`, { clinician_id: clinicianId }, token)
-}
-
-export async function rescheduleRemovedAppointment(
-  appointmentId: string,
-  startAt: string,
-  token?: string,
-): Promise<RemovedAppointmentChange> {
-  return patch(`${REMOVED}/${appointmentId}`, { start_at: startAt }, token)
+  return post(
+    `${REMOVED}/${appointmentId}/reassign`,
+    { clinician_id: clinicianId, ...(startAt ? { start_at: startAt } : {}) },
+    token,
+  )
 }
 
 export async function cancelRemovedAppointment(
