@@ -170,6 +170,19 @@ def test_saving_an_answered_question_again_keeps_it_the_notes(engine: Engine, sc
     assert _codes(engine, schema, visit["appointment"])["codes_source"] == "note"
 
 
+def test_saving_a_hand_pair_again_keeps_it_the_clinicians(engine: Engine, schema: str) -> None:
+    visit = _signed(engine, schema)
+    _choose(engine, schema, visit, "99213", "90836")
+    before = _codes(engine, schema, visit["appointment"])
+    assert before["codes_source"] == "hand"
+
+    _choose(engine, schema, visit, "99213", "90836")
+
+    codes = _codes(engine, schema, visit["appointment"])
+    assert codes["codes_source"] == "hand"
+    assert codes["codes_changed_at"] == before["codes_changed_at"]
+
+
 def test_a_code_the_note_did_not_give_is_the_clinicians_and_the_notes_stay(
     engine: Engine, schema: str
 ) -> None:
