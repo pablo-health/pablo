@@ -15,8 +15,8 @@ SET TRUE``, and refused if it could log in, bypass RLS or be inherited. When
 migrations run as a different user than the app connects as, the app's user
 needs ``GRANT pablo_visit_coder TO <app user> WITH INHERIT FALSE, SET TRUE``.
 
-Downgrade drops the role. Postgres refuses while any practice still has its
-function, grants or policy, so the tenant chain is rolled back first.
+Downgrade drops the role when nothing depends on it. The role is per server, so
+objects in another database can still need it; then it is left, with a notice.
 
 Revision ID: 91d86b57775e
 Revises: c8e4a17f2d93
@@ -103,5 +103,16 @@ def upgrade() -> None:
     op.execute(ENSURE_ROLE_SQL)
 
 
+DROP_ROLE_SQL = """
+        DO $$
+        BEGIN
+          DROP ROLE IF EXISTS pablo_visit_coder;
+        EXCEPTION WHEN dependent_objects_still_exist THEN
+          RAISE NOTICE 'pablo_visit_coder left: other objects still depend on it';
+        END
+        $$
+"""
+
+
 def downgrade() -> None:
-    op.execute("DROP ROLE IF EXISTS pablo_visit_coder")
+    op.execute(DROP_ROLE_SQL)

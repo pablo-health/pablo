@@ -130,3 +130,36 @@ class TestTheMigrationFailsLoudly:
                 conn.rollback()
                 conn.execute(text(f"GRANT {role} TO current_user WITH INHERIT FALSE, SET TRUE"))
                 conn.commit()
+
+
+class TestTheVisitCoderDowngrade:
+    def test_it_leaves_a_role_something_depends_on_and_drops_it_once_nothing_does(
+        self, engine: Engine
+    ) -> None:
+        """Run on a scratch role, so the shared server keeps the real one."""
+        role = f"visit_coder_{uuid.uuid4().hex[:8]}"
+        schema = f"downgrade_{uuid.uuid4().hex[:8]}"
+        sql = _platform_revision("91d86b57775e_visit_coder_role.py").DROP_ROLE_SQL
+        sql = sql.replace("pablo_visit_coder", role)
+        exists = text("SELECT count(*) FROM pg_roles WHERE rolname = :r")
+        with engine.connect() as conn:
+            try:
+                conn.execute(text(f"CREATE ROLE {role} NOLOGIN"))
+                conn.execute(text(f"CREATE SCHEMA {schema}"))
+                conn.execute(text(f"CREATE TABLE {schema}.t (id int)"))
+                conn.execute(text(f"GRANT SELECT ON {schema}.t TO {role}"))
+                conn.commit()
+
+                conn.execute(text(sql))
+                conn.commit()
+                assert conn.execute(exists, {"r": role}).scalar() == 1
+
+                conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+                conn.execute(text(sql))
+                conn.commit()
+                assert conn.execute(exists, {"r": role}).scalar() == 0
+            finally:
+                conn.rollback()
+                conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+                conn.execute(text(f"DROP ROLE IF EXISTS {role}"))
+                conn.commit()

@@ -38,14 +38,21 @@ def apply_practice_directory_access(db: Session | Connection, schema: str) -> No
     reached the revision that adds it; that revision calls this itself.
     ``schema`` must already be validated by the caller.
     """
-    _apply_visit_coder_access(db, schema)
     present = [
         (definer, owner)
         for definer in _DEFINERS
         if (owner := directory_function_owner(db, schema, definer.name)) is not None
     ]
-    if not present:
-        return
+    if present:
+        _apply_directory_definer_access(db, schema, present)
+    # After the directory part, so a schema's grants land in the template's order.
+    _apply_visit_coder_access(db, schema)
+
+
+def _apply_directory_definer_access(
+    db: Session | Connection, schema: str, present: list[tuple[_Definer, str]]
+) -> None:
+    """The directory role's grants and read policies, then each present function's owner."""
     require_directory_role(db)
 
     db.execute(text(f"GRANT USAGE ON SCHEMA {schema} TO {DIRECTORY_ROLE}"))
