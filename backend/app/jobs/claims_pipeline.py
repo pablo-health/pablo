@@ -52,8 +52,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..claims.credentials import get_clearinghouse_credential_provider
-from ..claims.eligibility_refresh import _open_run
-from ..claims.eligibility_schedule import queue_due_checks
+from ..claims.eligibility_schedule import queue_due_checks, refresh_in_progress
 from ..claims.fanout import (
     PracticeContext,
     TenantRun,
@@ -281,8 +280,8 @@ def _run_practice_locked(
 
 def _queue_eligibility(run: TenantRun, user_id: str) -> int:
     session, now = run.pipeline.session, run.pipeline.now()
-    # A refresh run is already asking about every coverage; asking again doubles the calls.
-    if not eligibility_auto_check_enabled(session) or _open_run(session, now) is not None:
+    # A refresh run in progress is already asking the payers; asking again doubles the calls.
+    if not eligibility_auto_check_enabled(session) or refresh_in_progress(session, now):
         run.commit()
         return 0
     return queue_due_checks(session, user_id, now=now, commit=run.commit)

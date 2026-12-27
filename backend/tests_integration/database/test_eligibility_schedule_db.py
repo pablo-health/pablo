@@ -77,11 +77,15 @@ def _coverage(
     scheduled_check_at: datetime | None = None,
     status: str = "active",
     active: bool = True,
+    deleted: bool = False,
 ) -> str:
     from app.db.models import PatientCoverageRow, PayerRow
     from app.repositories.postgres.patient import PostgresPatientRepository
 
-    patient_id = seed_patient(PostgresPatientRepository(session), user_id, status=status).id
+    repo = PostgresPatientRepository(session)
+    patient_id = seed_patient(repo, user_id, status=status).id
+    if deleted:
+        repo.delete(patient_id, user_id)
     payer = PayerRow(
         id=str(uuid.uuid4()),
         name="Aetna",
@@ -137,6 +141,7 @@ def test_due_by_the_new_year_and_by_age_and_nothing_else(as_clinician: Any) -> N
     _coverage(session, _CLINICIAN, NOW - timedelta(days=1))  # this year, fresh
     _coverage(session, _CLINICIAN, None)  # never answered: the save already asked
     _coverage(session, _CLINICIAN, NOW - timedelta(days=91), status="inactive")
+    _coverage(session, _CLINICIAN, NOW - timedelta(days=91), deleted=True)
     _coverage(session, _CLINICIAN, NOW - timedelta(days=91), active=False)  # a replaced plan
 
     assert sorted(_queue(session)) == sorted(
@@ -172,6 +177,32 @@ def test_a_queued_check_is_stamped_and_not_queued_twice(as_clinician: Any) -> No
     assert _queue(session) == []
     session.expire_all()
     assert session.get(PatientCoverageRow, coverage_id).scheduled_check_at == NOW  # type: ignore[union-attr]
+
+
+def test_stamps_hold_when_the_queue_fails_partway(as_clinician: Any) -> None:
+    from app.claims.eligibility_schedule import queue_due_checks
+    from app.db.models import PatientCoverageRow
+    from sqlalchemy import select
+
+    session = as_clinician(_CLINICIAN)
+    due = [_coverage(session, _CLINICIAN, NOW - timedelta(days=d)) for d in (100, 200)]
+    sent: Sent = []
+
+    def flaky(*job: str) -> None:
+        if sent:
+            raise RuntimeError("queue unavailable")
+        sent.append(job)
+
+    with pytest.raises(RuntimeError):
+        queue_due_checks(session, _CLINICIAN, now=NOW, commit=session.commit, schedule=flaky)
+    session.rollback()
+
+    fresh = as_clinician(_CLINICIAN)
+    stamps = fresh.scalars(
+        select(PatientCoverageRow.scheduled_check_at).where(PatientCoverageRow.id.in_(due))
+    ).all()
+    assert stamps == [NOW, NOW]
+    assert _queue(fresh) == []
 
 
 def test_oldest_answers_first_up_to_the_limit(as_clinician: Any) -> None:
@@ -229,6 +260,16 @@ def test_the_pipeline_stage_queues_what_is_due(
     assert _stage(session, monkeypatch) == (1, [(coverage_id, _CLINICIAN, "scheduled")])
 
 
+def test_the_stage_queues_at_most_25_a_pass(
+    as_clinician: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = as_clinician(_CLINICIAN)
+    for days in range(100, 126):
+        _coverage(session, _CLINICIAN, NOW - timedelta(days=days))
+
+    assert _stage(session, monkeypatch)[0] == 25
+
+
 def test_the_stage_stands_down_when_automatic_checks_are_off(
     as_clinician: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -242,34 +283,79 @@ def test_the_stage_stands_down_when_automatic_checks_are_off(
     assert _stage(session, monkeypatch)[0] == 0
 
 
-def test_the_stage_stands_down_while_a_refresh_run_is_open(
-    as_clinician: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _refresh_run(session: Session, user_id: str, started_at: datetime) -> str:
+    """An open refresh run with one submitted pass; returns the pass id."""
     from app.db.eligibility_refresh_models import (
         EligibilityRefreshPassRow,
         EligibilityRefreshRunRow,
     )
 
-    session = as_clinician(_CLINICIAN)
-    _coverage(session, _CLINICIAN, datetime(2026, 12, 20, tzinfo=UTC))
-    run_id = str(uuid.uuid4())
+    run_id, pass_id = str(uuid.uuid4()), str(uuid.uuid4())
     session.add(
         EligibilityRefreshRunRow(
-            id=run_id, started_by_user_id=_CLINICIAN, started_at=NOW, status="running"
+            id=run_id, started_by_user_id=user_id, started_at=started_at, status="running"
         )
     )
     session.flush()
     session.add(
         EligibilityRefreshPassRow(
-            id=str(uuid.uuid4()),
+            id=pass_id,
             run_id=run_id,
             pass_kind="primary",  # noqa: S106 — a pass kind, not a password
             service_type="30",
             ordinal=1,
             status="submitted",
-            started_at=NOW,
+            started_at=started_at,
         )
     )
     session.commit()
+    return pass_id
+
+
+def test_the_stage_stands_down_while_a_refresh_run_is_open(
+    as_clinician: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = as_clinician(_CLINICIAN)
+    _coverage(session, _CLINICIAN, datetime(2026, 12, 20, tzinfo=UTC))
+    _refresh_run(session, _CLINICIAN, NOW)
 
     assert _stage(session, monkeypatch)[0] == 0
+
+
+def test_a_colleagues_stalled_run_is_read_not_closed(
+    as_clinician: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clinician cannot see the colleague's run items, so closing the run here would fail."""
+    from app.db.eligibility_refresh_models import (
+        EligibilityRefreshCheckRow,
+        EligibilityRefreshItemRow,
+        EligibilityRefreshPassRow,
+        EligibilityRefreshRunRow,
+    )
+    from app.db.models import PatientCoverageRow
+
+    colleague = as_clinician(_COLLEAGUE)
+    theirs = _coverage(colleague, _COLLEAGUE, NOW - timedelta(days=100))
+    pass_id = _refresh_run(colleague, _COLLEAGUE, NOW - timedelta(days=2))
+    item_id = str(uuid.uuid4())
+    pass_row = colleague.get(EligibilityRefreshPassRow, pass_id)
+    assert pass_row is not None
+    colleague.add(
+        EligibilityRefreshItemRow(
+            id=item_id,
+            run_id=pass_row.run_id,
+            coverage_id=theirs,
+            patient_id=colleague.get(PatientCoverageRow, theirs).patient_id,  # type: ignore[union-attr]
+            status="pending",
+        )
+    )
+    colleague.flush()
+    colleague.add(EligibilityRefreshCheckRow(pass_id=pass_id, item_id=item_id, status="pending"))
+    colleague.commit()
+    run_id = pass_row.run_id
+    session = as_clinician(_CLINICIAN)
+    mine = _coverage(session, _CLINICIAN, datetime(2026, 12, 20, tzinfo=UTC))
+
+    assert _stage(session, monkeypatch) == (1, [(mine, _CLINICIAN, "scheduled")])
+    colleague.expire_all()
+    assert colleague.get(EligibilityRefreshRunRow, run_id).status == "running"  # type: ignore[union-attr]
