@@ -422,6 +422,7 @@ const baseQueryKeys = {
   practiceMembers: {
     all: ["practiceMembers"] as const,
     clients: (userId: string) => ["practiceMembers", "clients", userId] as const,
+    removedAppointments: ["practiceMembers", "removed-appointments"] as const,
   },
 
   // Open invitations into the practice

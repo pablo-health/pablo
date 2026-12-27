@@ -185,6 +185,14 @@ export function RemoveClinicianDialog({
           </ul>
         )}
 
+        {(data?.upcoming_appointments ?? 0) > 0 && (
+          <p className="text-sm text-muted-foreground">
+            {data?.upcoming_appointments === 1
+              ? "1 upcoming appointment stays on the calendar. You can move or cancel it after."
+              : `${data?.upcoming_appointments} upcoming appointments stay on the calendar. You can move or cancel them after.`}
+          </p>
+        )}
+
         {remove.isError && (
           <p role="alert" className="text-sm text-destructive">
             {removeErrorMessage(remove.error)}

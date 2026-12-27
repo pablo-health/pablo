@@ -3,9 +3,15 @@
 "use client"
 
 import {
+  cancelRemovedAppointment,
   fetchLeaverClients,
+  fetchRemovedAppointments,
+  reassignRemovedAppointment,
   removePracticeMember,
+  rescheduleRemovedAppointment,
   type LeaverClientsResponse,
+  type RemovedAppointmentChange,
+  type RemovedAppointmentsResponse,
   type RemovePracticeMemberRequest,
 } from "@/lib/api/practiceMembers"
 import { queryKeys } from "@/lib/api/queryKeys"
@@ -30,3 +36,28 @@ export function useRemovePracticeMember() {
     invalidateKeys: [queryKeys.practiceAdmins.all, queryKeys.practiceMembers.all, queryKeys.patients.all],
   })
 }
+
+/** Upcoming appointments of clinicians who have left the practice. */
+export function useRemovedAppointments() {
+  return useAuthQuery<RemovedAppointmentsResponse>({
+    queryKey: queryKeys.practiceMembers.removedAppointments,
+    queryFn: () => fetchRemovedAppointments(),
+  })
+}
+
+/** Reassign, reschedule or cancel one of them. */
+export function useRearrangeRemovedAppointment() {
+  return useAuthMutation<RemovedAppointmentChange, RemovedAppointmentAction>({
+    mutationFn: (action) => {
+      if (action.kind === "reassign") return reassignRemovedAppointment(action.id, action.clinicianId)
+      if (action.kind === "reschedule") return rescheduleRemovedAppointment(action.id, action.startAt)
+      return cancelRemovedAppointment(action.id)
+    },
+    invalidateKeys: [queryKeys.practiceMembers.removedAppointments, queryKeys.appointments.all],
+  })
+}
+
+export type RemovedAppointmentAction =
+  | { kind: "reassign"; id: string; clinicianId: string }
+  | { kind: "reschedule"; id: string; startAt: string }
+  | { kind: "cancel"; id: string }

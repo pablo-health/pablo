@@ -26,6 +26,7 @@ import { ApiError } from "@/lib/api/client"
 import { formatDate } from "@/lib/dates"
 import { CalendarVisibilitySection } from "./CalendarVisibilitySection"
 import { RemoveClinicianDialog } from "./RemoveClinicianDialog"
+import { RemovedAppointmentsSection } from "./RemovedAppointmentsSection"
 import { ClinicianCardExtras } from "./settingsSlots.extensions"
 import { ListRow, SettingsCard } from "./ui"
 
@@ -136,6 +137,8 @@ export function ClinicianCard({ isOwner }: { isOwner: boolean }) {
             </ul>
           </section>
         )}
+
+        <RemovedAppointmentsSection />
 
         {removing && (
           <RemoveClinicianDialog clinician={removing} onClose={() => setRemoving(null)} />

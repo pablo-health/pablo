@@ -7,9 +7,11 @@
  * `GET /api/practice/members/{user_id}/clients` — whom they are primary for,
  * the groups they lead alone, and who may take them over,
  * `POST /api/practice/members/{user_id}/remove` — hand them over and remove.
+ * `/api/practice/members/removed-appointments` — the upcoming appointments of
+ * clinicians who have left, each reassigned, rescheduled or cancelled.
  */
 
-import { get, post } from "./client"
+import { get, patch, post } from "./client"
 
 export interface LeaverClient {
   patient_id: string
@@ -32,6 +34,8 @@ export interface LeaverClientsResponse {
   clients: LeaverClient[]
   groups: LeaverGroup[]
   receivers: ClientReceiver[]
+  /** Their upcoming appointments, which stay on the calendar after removal. */
+  upcoming_appointments: number
 }
 
 export interface RemovePracticeMemberRequest {
@@ -56,4 +60,60 @@ export async function removePracticeMember(
   token?: string,
 ): Promise<{ clients_handed_over: number }> {
   return post(`/api/practice/members/${userId}/remove`, body, token)
+}
+
+/** An upcoming appointment whose clinician has left the practice. */
+export interface RemovedAppointment {
+  id: string
+  start_at: string
+  end_at: string
+  status: string
+  clinician_id: string
+  clinician_name: string
+  appointment_type: string | null
+  recurring: boolean
+  /** Null when no clinician of the practice sees the client: it can only be cancelled. */
+  client_name: string | null
+  primary_clinician_id: string | null
+  /** Who may take it over: clinicians who see the client. */
+  clinician_options: string[]
+}
+
+export interface RemovedAppointmentsResponse {
+  appointments: RemovedAppointment[]
+  clinicians: ClientReceiver[]
+}
+
+export interface RemovedAppointmentChange {
+  appointment_id: string
+  status: string
+}
+
+const REMOVED = "/api/practice/members/removed-appointments"
+
+export async function fetchRemovedAppointments(token?: string): Promise<RemovedAppointmentsResponse> {
+  return get<RemovedAppointmentsResponse>(REMOVED, token)
+}
+
+export async function reassignRemovedAppointment(
+  appointmentId: string,
+  clinicianId: string,
+  token?: string,
+): Promise<RemovedAppointmentChange> {
+  return post(`${REMOVED}/${appointmentId}/reassign`, { clinician_id: clinicianId }, token)
+}
+
+export async function rescheduleRemovedAppointment(
+  appointmentId: string,
+  startAt: string,
+  token?: string,
+): Promise<RemovedAppointmentChange> {
+  return patch(`${REMOVED}/${appointmentId}`, { start_at: startAt }, token)
+}
+
+export async function cancelRemovedAppointment(
+  appointmentId: string,
+  token?: string,
+): Promise<RemovedAppointmentChange> {
+  return post(`${REMOVED}/${appointmentId}/cancel`, {}, token)
 }
