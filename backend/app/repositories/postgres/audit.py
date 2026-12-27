@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -21,6 +20,7 @@ from ..audit import (
     review_window,
 )
 from ._grants import grant_in_force
+from .patient import _is_uuid
 
 #: The ``changes`` keys a row written under a covering grant carries. Kept in
 #: step with ``app.away.coverage`` and the ``rls_audit_coverage_read`` policy,
@@ -30,14 +30,6 @@ COVERAGE_PERIOD_KEY = "coverage_period_id"
 #: Coverage's own rows (accepted, granted, ended) record the coverage; they
 #: are not something done under it.
 _COVERAGE_ACTION_PREFIX = "coverage_"
-
-
-def _is_uuid(value: str) -> bool:
-    try:
-        uuid.UUID(value)
-    except ValueError:
-        return False
-    return True
 
 
 if TYPE_CHECKING:

@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 from app.api_errors import NotFoundError
 from app.models import User
+from app.repositories.postgres.patient import _is_uuid
 from app.routes.client_merge import _require_merge
 
 _REAL = "3f2c1a9e-8b7d-4c6e-9a5f-1d2e3c4b5a69"
@@ -36,3 +37,25 @@ def test_an_owner_with_two_client_ids_passes() -> None:
         patch("app.permissions.clinician_roles.roles_held", return_value={}),
     ):
         _require_merge(_OWNER, _REAL, "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"urn:uuid:{_REAL}",
+        "3f2c1a9e8b7d4c6e9a5f1d2e3c4b5a6-9",
+        "{{3f2c1a9e8b7d4c6e9a5f1d2e3c4b5a69}}",
+        "{" + _REAL + "}",
+        _REAL.replace("-", ""),
+        "not-a-uuid",
+        "",
+    ],
+)
+def test_only_the_canonical_form_reads_as_an_id(value: str) -> None:
+    """``uuid.UUID`` accepts each of these; Postgres's uuid cast rejects the first three."""
+    assert not _is_uuid(value)
+
+
+@pytest.mark.parametrize("value", [_REAL, _REAL.upper()])
+def test_a_canonical_id_reads_as_an_id(value: str) -> None:
+    assert _is_uuid(value)

@@ -14,7 +14,6 @@ and a second copy beside it would only drift.
 
 from __future__ import annotations
 
-import uuid
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
@@ -24,24 +23,10 @@ from ...db.models import PatientCoverageRow, PayerRow
 from ...models.coverage import PatientCoverage, Payer
 from ...utcnow import utc_now
 from ..coverage import ActiveCoverageExistsError, PatientCoverageRepository, PayerRepository
+from .patient import _is_uuid
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-
-def _is_uuid(value: str) -> bool:
-    """True iff ``value`` is a syntactically valid UUID string.
-
-    Both primary keys here are ``uuid`` columns, so handing Postgres anything
-    else raises rather than returning no rows. A path parameter that is not a
-    UUID names nothing, which is a miss — the same reading
-    ``PostgresPatientRepository`` takes.
-    """
-    try:
-        uuid.UUID(value)
-    except ValueError:
-        return False
-    return True
 
 
 _PAYER_FIELDS = (
