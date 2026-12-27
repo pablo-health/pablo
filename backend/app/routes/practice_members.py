@@ -6,6 +6,9 @@
   is primary for, the groups they lead alone, and who may take them.
 * ``POST /api/practice/members/{user_id}/remove`` — hand each client and
   group over and end the clinician's access (:mod:`app.services.clinician_removal`).
+* ``/api/practice/members/removed-appointments`` — a removed clinician's
+  upcoming appointments, each reassigned, rescheduled or cancelled by a person
+  (:mod:`app.services.removed_appointments`).
 
 For the practice owner and its admins; only the owner removes an admin, and
 nobody removes the owner. The practice is the caller's own.
@@ -14,17 +17,21 @@ nobody removes the owner. The practice is the caller's own.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 
+from ..api_errors import ForbiddenError, NotFoundError
 from ..auth.service import require_baa_acceptance
 from ..db import get_db_session
+from ..db.platform_models import PracticeRow
 from ..db.practice_members import notify_membership_change
 from ..db.staff_guards import lock_members
 from ..groups.service import GroupService
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
+from ..models.audit_via import VIA_LIST
 from ..permissions import practice_roles
 from ..repositories import (
     PracticeAdminRepository,
@@ -34,7 +41,9 @@ from ..repositories import (
 )
 from ..services import AuditService, get_audit_service
 from ..services import clinician_removal as removal
+from ..services import removed_appointments as removed
 from ..utcnow import utc_now
+from ._deps import practice_id_or_404
 from .groups import audit_access
 from .users import _get_own_practice_as_admin
 
@@ -63,6 +72,8 @@ class LeaverClientsResponse(BaseModel):
     groups: list[LeaverGroup]
     #: Clinicians who may take the clients and lead the groups, by name.
     receivers: list[Receiver]
+    #: Their upcoming appointments, which stay on the calendar for a person to rearrange.
+    upcoming_appointments: int
 
 
 class RemoveMemberRequest(BaseModel):
@@ -115,6 +126,7 @@ def list_leaver_clients(
             if g.alone
         ],
         receivers=options,
+        upcoming_appointments=removed.upcoming_count(session, leaver.user.id, utc_now()),
     )
 
 
@@ -204,3 +216,200 @@ def remove_member(
     session.commit()
     notify_membership_change(practice.id, leaver.user.id, "left")
     return RemoveMemberResponse(clients_handed_over=len(plan))
+
+
+class RemovedAppointment(BaseModel):
+    id: str
+    start_at: datetime
+    end_at: datetime
+    status: str
+    clinician_id: str
+    clinician_name: str
+    appointment_type: str | None
+    recurring: bool
+    #: ``None`` when no clinician of the practice sees the client: it can only be cancelled.
+    client_name: str | None
+    primary_clinician_id: str | None
+    #: Who may take it: the practice's clinicians who see the client.
+    clinician_options: list[str]
+
+
+class RemovedAppointmentsResponse(BaseModel):
+    appointments: list[RemovedAppointment]
+    clinicians: list[Receiver]
+
+
+class ReassignRequest(BaseModel):
+    clinician_id: uuid.UUID
+
+
+class RescheduleRequest(BaseModel):
+    start_at: AwareDatetime
+
+
+class RemovedAppointmentChange(BaseModel):
+    #: The appointment as it now stands: the new one after a reassign or reschedule.
+    appointment_id: str
+    status: str
+
+
+def _scheduling_practice(user: User) -> PracticeRow:
+    """The caller's practice, 403 unless they schedule for every clinician of it."""
+    practice = get_db_session().get(PracticeRow, practice_id_or_404(user))
+    if practice is None:
+        raise NotFoundError("Practice not found", code="NO_PRACTICE")
+    if not removed.can_schedule_for_practice(practice, user):
+        raise ForbiddenError(
+            "Only someone who schedules for the practice can do this", code="NOT_PRACTICE_ADMIN"
+        )
+    return practice
+
+
+def _name(user: User) -> str:
+    return (user.name or "").strip() or user.email
+
+
+@router.get("/removed-appointments")
+def list_removed_appointments(
+    http_request: Request,
+    user: User = Depends(require_baa_acceptance),
+    users: UserRepository = Depends(get_user_repository),
+    audit: AuditService = Depends(get_audit_service),
+) -> RemovedAppointmentsResponse:
+    """Upcoming appointments whose clinician has left the practice, soonest first."""
+    practice = _scheduling_practice(user)
+    session = get_db_session()
+    active = removal.receivers(session, practice, "", users)
+    listed = removed.list_removed(session, practice.schema_name, [u.id for u in active], utc_now())
+    audit.log_list_read(
+        AuditAction.APPOINTMENT_LISTED,
+        user,
+        http_request,
+        screen="removed_clinician_appointments",
+        via=VIA_LIST,
+        resource_type=ResourceType.APPOINTMENT,
+        records=[(a.id, a.patient_id) for a in listed],
+    )
+    leavers = {a.clinician_id: users.get(a.clinician_id) for a in listed}
+    return RemovedAppointmentsResponse(
+        appointments=[
+            RemovedAppointment(
+                id=a.id,
+                start_at=a.start_at,
+                end_at=a.end_at,
+                status=a.status,
+                clinician_id=a.clinician_id,
+                clinician_name=_name(leaver) if (leaver := leavers[a.clinician_id]) else "",
+                appointment_type=a.type_name,
+                recurring=a.recurring,
+                client_name=f"{a.client.first_name} {a.client.last_name}".strip()
+                if a.client
+                else None,
+                primary_clinician_id=a.client.primary_id if a.client else None,
+                clinician_options=a.client.holder_ids if a.client else [],
+            )
+            for a in listed
+        ],
+        clinicians=sorted(
+            (Receiver(user_id=u.id, name=_name(u)) for u in active), key=lambda r: r.name.lower()
+        ),
+    )
+
+
+@router.post("/removed-appointments/{appointment_id}/reassign")
+def reassign_removed_appointment(
+    appointment_id: uuid.UUID,
+    body: ReassignRequest,
+    http_request: Request,
+    user: User = Depends(require_baa_acceptance),
+    users: UserRepository = Depends(get_user_repository),
+    audit: AuditService = Depends(get_audit_service),
+) -> RemovedAppointmentChange:
+    """Give the appointment to another clinician who sees the client, at the same time.
+
+    404 for anything but a removed clinician's upcoming appointment here; 422 for
+    a clinician outside the practice or who doesn't see the client; 409 when
+    their calendar is taken at that time.
+    """
+    practice = _scheduling_practice(user)
+    session = get_db_session()
+    active = [u.id for u in removal.receivers(session, practice, "", users)]
+    cancelled, created = removed.reassign(
+        session,
+        practice.schema_name,
+        str(appointment_id),
+        str(body.clinician_id),
+        active,
+        user.id,
+        utc_now(),
+    )
+    audit.log_appointment_action(
+        AuditAction.APPOINTMENT_CANCELLED,
+        user,
+        http_request,
+        cancelled.id,
+        patient_id=cancelled.patient_id,
+        changes={"superseded_by": created.id, "removed_clinician_id": cancelled.user_id},
+    )
+    audit.log_appointment_action(
+        AuditAction.APPOINTMENT_CREATED,
+        user,
+        http_request,
+        created.id,
+        patient_id=created.patient_id,
+        changes={"reassigned_from": cancelled.id, "to_user_id": created.user_id},
+    )
+    session.commit()
+    return RemovedAppointmentChange(appointment_id=created.id, status=created.status)
+
+
+@router.patch("/removed-appointments/{appointment_id}")
+def reschedule_removed_appointment(
+    appointment_id: uuid.UUID,
+    body: RescheduleRequest,
+    http_request: Request,
+    user: User = Depends(require_baa_acceptance),
+    audit: AuditService = Depends(get_audit_service),
+) -> RemovedAppointmentChange:
+    """Move the appointment to another time; it stays with the clinician who left.
+
+    404 as for reassign; 409 when that time is taken.
+    """
+    practice = _scheduling_practice(user)
+    session = get_db_session()
+    created = removed.reschedule(
+        session, practice.schema_name, str(appointment_id), body.start_at, user.id
+    )
+    audit.log_appointment_action(
+        AuditAction.APPOINTMENT_UPDATED,
+        user,
+        http_request,
+        created.id,
+        patient_id=created.patient_id,
+        changes={"rescheduled_from": str(appointment_id), "changed_fields": ["start_at", "end_at"]},
+    )
+    session.commit()
+    return RemovedAppointmentChange(appointment_id=created.id, status=created.status)
+
+
+@router.post("/removed-appointments/{appointment_id}/cancel")
+def cancel_removed_appointment(
+    appointment_id: uuid.UUID,
+    http_request: Request,
+    user: User = Depends(require_baa_acceptance),
+    audit: AuditService = Depends(get_audit_service),
+) -> RemovedAppointmentChange:
+    """Cancel the appointment. 404 as for reassign."""
+    practice = _scheduling_practice(user)
+    session = get_db_session()
+    cancelled = removed.cancel(session, practice.schema_name, str(appointment_id), user.id)
+    audit.log_appointment_action(
+        AuditAction.APPOINTMENT_CANCELLED,
+        user,
+        http_request,
+        cancelled.id,
+        patient_id=cancelled.patient_id,
+        changes={"removed_clinician_id": cancelled.user_id},
+    )
+    session.commit()
+    return RemovedAppointmentChange(appointment_id=cancelled.id, status=cancelled.status)

@@ -72,6 +72,10 @@ _GROUP_NOTES = (
     "test_only_a_leader_writes_and_only_after_the_session_ends"
 )
 
+_REMOVED = Case(
+    "api/test_removed_appointments.py::TestActions::"
+    "test_anything_but_a_removed_clinicians_upcoming_appointment_is_404"
+)
 _OWN_ROWS = (
     "The handler looks the parameter up only among the caller's own rows (it passes the "
     "caller's user id), so a colleague's id finds nothing to reach."
@@ -336,6 +340,9 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "POST /api/practice/domains/{domain}/primary": _OPERATIONS,
     "GET /api/practice/members/{user_id}/clients": _OPERATIONS,
     "POST /api/practice/members/{user_id}/remove": _OPERATIONS,
+    "PATCH /api/practice/members/removed-appointments/{appointment_id}": _REMOVED,
+    "POST /api/practice/members/removed-appointments/{appointment_id}/cancel": _REMOVED,
+    "POST /api/practice/members/removed-appointments/{appointment_id}/reassign": _REMOVED,
     "PUT /api/practice/roles/{user_id}/kind": _OPERATIONS,
     "PUT /api/practice/roles/{user_id}/{role}": _OPERATIONS,
     "DELETE /api/practice/roles/{user_id}/{role}": _OPERATIONS,
