@@ -196,11 +196,12 @@ def test_a_check_queued_late_in_december_does_not_hold_the_new_years(as_clinicia
 
 def test_queued_this_week_waits_and_last_week_goes_again(as_clinician: Any) -> None:
     session = as_clinician(_CLINICIAN)
-    old = NOW - timedelta(days=120)
-    _coverage(session, _CLINICIAN, old, scheduled_check_at=NOW - timedelta(days=3))
-    retry = _coverage(session, _CLINICIAN, old, scheduled_check_at=NOW - timedelta(days=8))
+    july = datetime(2027, 7, 15, tzinfo=UTC)  # far from January: only the week decides
+    old = july - timedelta(days=120)
+    _coverage(session, _CLINICIAN, old, scheduled_check_at=july - timedelta(days=3))
+    retry = _coverage(session, _CLINICIAN, old, scheduled_check_at=july - timedelta(days=8))
 
-    assert [job[0] for job in _queue(session)] == [retry]
+    assert [job[0] for job in _queue(session, now=july)] == [retry]
 
 
 def test_a_queued_check_is_stamped_and_not_queued_twice(as_clinician: Any) -> None:
