@@ -285,7 +285,7 @@ def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def members_are_clinicians(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Nobody is staff: the mock session would read every member as one.
+    """Nobody is staff and nobody holds a role: the mock session would read every member as staff.
 
     Staff members are tested against Postgres
     (``tests_integration/api/test_practice_roles_routes.py``).
@@ -294,6 +294,7 @@ def members_are_clinicians(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(practice_roles, "is_staff", lambda _session, _user_id: False)
     monkeypatch.setattr(practice_roles, "is_staff_here", lambda _user_id: False)
+    monkeypatch.setattr(practice_roles, "holds_role_here", lambda _user_id, _role: False)
 
 
 @pytest.fixture(autouse=True)

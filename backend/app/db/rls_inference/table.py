@@ -29,24 +29,34 @@ NOTE_CHILD_TABLES: frozenset[str] = frozenset(
 #: covering link on appointments (:mod:`.covering_link`).
 GRANT_READABLE_TABLES: frozenset[str] = frozenset({"therapy_sessions", "appointments"})
 
-#: Claim tables the practice's owner and admins may read and write on any
-#: client, grant or not (:func:`practice_biller_sql`).
+#: Claim tables the practice's owner, admins and billers may read and write on
+#: any client, grant or not (:func:`practice_biller_sql`).
 PRACTICE_BILLING_TABLES: frozenset[str] = frozenset({"claims", "claim_lines", "claim_events"})
 
+_ARMED = "current_setting('app.current_user_id', true)"
 
-def practice_biller_sql(schema_name: str, table_name: str) -> str:
-    """True when the armed user is the practice's owner or an admin: ``can_bill`` in a policy.
+
+def practice_admin_sql(schema_name: str, table_name: str) -> str:
+    """True when the armed user is the practice's owner or an admin.
 
     The owner is found through the policy's own table, as the audit owner read does:
     the template rewrites a qualified regclass, not a schema name in a string.
     """
-    armed = "current_setting('app.current_user_id', true)"
     return (
         f"EXISTS (SELECT 1 FROM {schema_name}.practice_admins pa "  # noqa: S608
-        f"WHERE pa.user_id::text = {armed}) "
-        f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
+        f"WHERE pa.user_id::text = {_ARMED}) "
+        f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {_ARMED} "
         f"AND to_regclass(p.schema_name || '.{table_name}') = "
         f"'{schema_name}.{table_name}'::regclass)"
+    )
+
+
+def practice_biller_sql(schema_name: str, table_name: str) -> str:
+    """The owner, an admin, or a holder of the biller role: ``can_bill`` in a policy."""
+    return (
+        f"{practice_admin_sql(schema_name, table_name)} "  # noqa: S608
+        f"OR EXISTS (SELECT 1 FROM {schema_name}.practice_member_roles r "
+        f"WHERE r.user_id::text = {_ARMED} AND r.role = 'biller')"
     )
 
 
@@ -526,7 +536,7 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
             f"CREATE POLICY rls_group_session_access ON {qualified} USING ("  # noqa: S608
             f"EXISTS (SELECT 1 FROM {schema_name}.group_leaders gl "
             f"WHERE gl.group_id = {qualified}.group_id AND gl.user_id::text = {armed}) "
-            f"OR (({practice_biller_sql(schema_name, table_name)}) "
+            f"OR (({practice_admin_sql(schema_name, table_name)}) "
             f"AND NOT EXISTS (SELECT 1 FROM {schema_name}.practice_staff ps "
             f"WHERE ps.user_id::text = {armed})))"
         )
