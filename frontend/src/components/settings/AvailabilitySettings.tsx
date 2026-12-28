@@ -37,8 +37,8 @@ export const RULE_TYPE_LABELS: Record<RuleType, string> = {
   block_time_range: "Block a time range",
   max_per_day: "Limit appointments per day",
   max_per_week: "Limit appointments per week",
-  buffer_before: "Buffer before appointments",
-  buffer_after: "Buffer after appointments",
+  buffer_before: "Break before appointments",
+  buffer_after: "Break after appointments",
   block_date_range: "Block a date range",
   block_specific_dates: "Block specific dates",
   session_defaults: "Scheduling defaults",
@@ -209,7 +209,7 @@ export function validate(ruleType: RuleType, fields: ParamFields, dates: string[
     case "working_hours":
     case "block_time_range":
       if (!fields.start || !fields.end) return "Start and end times are required."
-      if (fields.end <= fields.start) return "End time must be after start time."
+      if (fields.end <= fields.start) return "The end time has to be after the start."
       return null
     case "block_date_range":
       if (!fields.start_date || !fields.end_date) return "Start and end dates are required."
@@ -227,7 +227,7 @@ export function validate(ruleType: RuleType, fields: ParamFields, dates: string[
     case "buffer_before":
     case "buffer_after":
       if (fields.minutes === "" || Number(fields.minutes) < 0) {
-        return "Buffer minutes cannot be negative."
+        return "A break can't be negative."
       }
       return null
     case "block_day_of_week":
@@ -238,10 +238,9 @@ export function validate(ruleType: RuleType, fields: ParamFields, dates: string[
       if (!fields.label?.trim()) return "Give it a name, like Lunch."
       const duration = Number(fields.duration_minutes)
       if (!Number.isInteger(duration) || duration < 5) return "Keep at least 5 minutes free."
-      if (!fields.window_start || !fields.window_end) return "Earliest and latest times are required."
-      if (fields.window_end <= fields.window_start) return "The latest time must be after the earliest."
+      if (!fields.window_start || !fields.window_end) return "Enter both times."
       if (minutesOf(fields.window_end) - minutesOf(fields.window_start) < duration) {
-        return "The window must be at least as long as the time kept free."
+        return "Leave enough time between the two for the break."
       }
       if (dayList(fields.days_of_week).length === 0) return "Pick at least one day."
       return null
@@ -255,7 +254,7 @@ export function errorMessage(err: unknown): string {
   return "Something went wrong. Please try again."
 }
 
-// --- Limits & buffers: sessions per day, break, session length, alignment ---
+// --- Limits & breaks: sessions per day, break, session length, start times ---
 //
 // Four rows, three rule types (max_per_day, buffer_after, session_defaults).
 // Each row saves itself immediately rather than through a shared submit —
@@ -397,9 +396,6 @@ export function LimitsAndBuffersCard() {
       <div className="flex items-center justify-between gap-5 border-t border-border px-[22px] py-3.5">
         <div className="min-w-0">
           <div className="text-sm font-semibold text-foreground">Break after each {visit.one}</div>
-          <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
-            Kept free between back-to-back appointments.
-          </div>
         </div>
         <div className="flex items-center gap-2">
           <Input
@@ -441,11 +437,11 @@ export function LimitsAndBuffersCard() {
         <div className="min-w-0">
           <div className="text-sm font-semibold text-foreground">Start times</div>
           <div className="mt-0.5 text-[12.5px] leading-relaxed text-muted-foreground">
-            Where new appointments snap to.
+            When new {visit.many} can start.
           </div>
         </div>
         <SegmentedControl
-          label="Start-time alignment"
+          label="Start times"
           value={alignment}
           onChange={(next) => {
             setAlignment(next)
@@ -453,8 +449,8 @@ export function LimitsAndBuffersCard() {
           }}
           options={[
             { value: "hour", label: "On the hour" },
-            { value: "half_hour", label: "Half hour" },
-            { value: "none", label: "Any" },
+            { value: "half_hour", label: "Every half hour" },
+            { value: "none", label: "Any time" },
           ]}
         />
       </div>
@@ -605,7 +601,7 @@ function RuleParamsFields({
     case "buffer_before":
       return (
         <div className="grid gap-2 max-w-xs">
-          <Label htmlFor="param-minutes">Buffer minutes before an appointment</Label>
+          <Label htmlFor="param-minutes">Minutes of break before each appointment</Label>
           <Input
             id="param-minutes"
             type="number"
@@ -619,7 +615,7 @@ function RuleParamsFields({
     case "buffer_after":
       return (
         <div className="grid gap-2 max-w-xs">
-          <Label htmlFor="param-minutes">Buffer minutes after an appointment</Label>
+          <Label htmlFor="param-minutes">Minutes of break after each appointment</Label>
           <Input
             id="param-minutes"
             type="number"
@@ -706,9 +702,6 @@ function RuleParamsFields({
       }
       return (
         <div className="grid gap-4">
-          <p className="text-sm text-neutral-600">
-            The time moves to wherever the day leaves room inside the window.
-          </p>
           <div className="flex flex-wrap items-end gap-4">
             <div className="grid gap-2">
               <Label htmlFor="param-label">Name</Label>
@@ -733,7 +726,7 @@ function RuleParamsFields({
               />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="param-window-start">Earliest</Label>
+              <Label htmlFor="param-window-start">Not before</Label>
               <Input
                 id="param-window-start"
                 type="time"
@@ -743,7 +736,7 @@ function RuleParamsFields({
               />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="param-window-end">Latest</Label>
+              <Label htmlFor="param-window-end">Finished by</Label>
               <Input
                 id="param-window-end"
                 type="time"

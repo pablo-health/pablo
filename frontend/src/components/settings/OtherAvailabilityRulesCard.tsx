@@ -14,7 +14,6 @@ import { Button } from "@/components/ui/button"
 import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { useAvailabilityRules, useDeleteAvailabilityRule } from "@/hooks/useAvailability"
 import { isPracticeWide, type AvailabilityRule, type RuleType } from "@/types/availability"
-import { RULE_TYPE_LABELS } from "./AvailabilitySettings"
 import { summarize } from "./availabilitySummary"
 
 /** Practice-wide rule types another card already lists and edits. */
@@ -62,12 +61,7 @@ export function OtherAvailabilityRulesCard() {
       <ul className="divide-y divide-border">
         {rules.map((rule) => (
           <li key={rule.id} className="flex items-center justify-between gap-4 py-3 first:pt-0">
-            <div>
-              <p className="text-sm font-semibold text-foreground">
-                {RULE_TYPE_LABELS[rule.rule_type]}
-              </p>
-              <p className="text-[12.5px] text-muted-foreground">{summarize(rule, visit)}</p>
-            </div>
+            <p className="text-sm text-foreground">{summarize(rule, visit)}</p>
             <Button
               size="sm"
               variant="ghost"

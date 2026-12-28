@@ -3,13 +3,15 @@
 "use client"
 
 import { useAvailabilityRules } from "@/hooks/useAvailability"
+import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { LimitsAndBuffersCard } from "../AvailabilitySettings"
 import { OtherAvailabilityRulesCard, otherRules } from "../OtherAvailabilityRulesCard"
 import { SettingsCard } from "../ui"
 import { FLEXIBLE_BREAK_TYPES, RuleListCard } from "./RuleListCard"
 
-/** Limits, buffers and flexible breaks, closed until asked for. */
+/** Limits, breaks and flexible breaks, closed until asked for. */
 export function MoreOptions() {
+  const visit = useSessionWords()
   const { data } = useAvailabilityRules()
   const hasOtherRules = otherRules(data?.data ?? []).length > 0
 
@@ -19,7 +21,7 @@ export function MoreOptions() {
         More options
       </summary>
       <div className="space-y-4 pt-2">
-        <SettingsCard title="Limits & buffers" flush>
+        <SettingsCard title="Limits & breaks" flush>
           <LimitsAndBuffersCard />
         </SettingsCard>
 
@@ -30,7 +32,7 @@ export function MoreOptions() {
         {hasOtherRules && (
           <SettingsCard
             title="More rules"
-            description="Limits and hours for one kind of appointment, and weekly limits."
+            description={`Weekly limits and breaks before ${visit.many}.`}
             flush
           >
             <OtherAvailabilityRulesCard />

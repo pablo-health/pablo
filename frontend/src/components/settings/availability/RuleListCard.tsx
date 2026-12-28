@@ -97,9 +97,14 @@ export function RuleListCard({ ruleTypes, empty, addLabel }: RuleListCardProps) 
         <ul className="divide-y divide-border">
           {listed.map((rule) => (
             <li key={rule.id} className="flex items-center justify-between gap-4 py-3 first:pt-0">
-              <p className="text-sm text-foreground">
-                {TIME_OFF_TYPES.includes(rule.rule_type) ? timeOffDates(rule) : summarize(rule, visit)}
-              </p>
+              <div>
+                <p className="text-sm text-foreground">
+                  {TIME_OFF_TYPES.includes(rule.rule_type) ? timeOffDates(rule) : summarize(rule, visit)}
+                </p>
+                {rule.enforcement === "soft" && (
+                  <p className="text-[12.5px] text-muted-foreground">Can be booked, with a warning</p>
+                )}
+              </div>
               <div className="flex shrink-0 gap-2">
                 <Button size="sm" variant="ghost" onClick={() => openForm(rule)}>
                   Edit
