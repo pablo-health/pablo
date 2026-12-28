@@ -30,21 +30,25 @@ from ..models import Patient, PatientResponse
 from ..models.export import Practitioner
 from ..notes import get_default_registry
 from ..problems.models import Problem, derived_diagnosis
+from ..settings import get_settings
 from .export_archive import (
     ArchiveFile,
     build_archive,
     build_export_document,
     export_document,
     intake_form_archive_path,
+    withheld_document,
 )
 from .export_billing import STATEMENT_PATH, SUPERBILL_PATH, BillingRecord, BillingRecordReader
 from .export_clinical import ClinicalRecord, ClinicalRecordReader
 from .export_csv import appointments_csv, clients_csv
 from .export_pdf import final_content, render_chart_pdf
+from .malware_scan import is_servable
 from .record_set import RecordSetSelector
 
 if TYPE_CHECKING:
     from ..models import Note, PatientDocument, TherapySession, Transcript
+    from ..models.export import WithheldDocument
     from ..notes import NoteTypeRegistry
     from ..repositories import NotesRepository, PatientRepository, TherapySessionRepository
     from .patient_documents_service import PatientDocumentsService
@@ -197,7 +201,7 @@ class ExportService:
                 **_billing_ids(billing),
             }
 
-        uploads = self._select_documents(patient_id, user_id, selector)
+        uploads, withheld = self._select_documents(patient_id, user_id, selector)
         documents = [export_document(upload, data) for upload, data in uploads]
         intake_forms = self._intake_forms(patient, user_id, exported_at)
         chart_pdf = render_chart_pdf(
@@ -224,6 +228,7 @@ class ExportService:
             selector,
             billing,
         )
+        document.withheld_documents = withheld
         files = [
             *(
                 ArchiveFile(entry.archive_path, "document", data)
@@ -252,19 +257,26 @@ class ExportService:
 
     def _select_documents(
         self, patient_id: str, user_id: str, selector: RecordSetSelector
-    ) -> list[tuple[PatientDocument, bytes]]:
-        """The uploaded files the selector admits, each with its stored bytes.
+    ) -> tuple[list[tuple[PatientDocument, bytes]], list[WithheldDocument]]:
+        """The uploaded files the selector admits with their bytes, and those withheld.
 
         Read through the same repository the chart's document list uses, so
-        a file the caller cannot open there is not in the copy either.
+        a file the caller cannot open there is not in the copy either. A file
+        the malware-scan rule holds back is listed without its bytes.
         """
         if self._documents is None:
-            return []
-        return [
-            (upload, self._documents.read_file(upload))
+            return [], []
+        settings = get_settings()
+        admitted = [
+            upload
             for upload in self._documents.list_for_patient(patient_id, user_id)
             if selector.includes_document(upload)
         ]
+        servable = {upload.id: is_servable(upload, settings) for upload in admitted}
+        return (
+            [(u, self._documents.read_file(u)) for u in admitted if servable[u.id] == "ok"],
+            [withheld_document(u, servable[u.id]) for u in admitted if servable[u.id] != "ok"],
+        )
 
     def _select_notes(
         self, patient_id: str, user_id: str, selector: RecordSetSelector

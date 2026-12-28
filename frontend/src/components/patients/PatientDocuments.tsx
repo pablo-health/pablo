@@ -22,6 +22,7 @@ import { queryKeys } from "@/lib/api/queryKeys"
 import type { PeopleWords } from "@/lib/peopleTerm"
 import { formatCompactFileSize } from "@/lib/utils/fileValidation"
 import { DocumentViewerSheet } from "@/components/patients/DocumentViewerSheet"
+import { ScanBadge } from "@/components/patients/ScanBadge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -370,6 +371,7 @@ export function PatientDocuments({ patientId }: PatientDocumentsProps) {
                       Extracting text…
                     </span>
                   )}
+                  <ScanBadge status={doc.scan_status} testId={`patient-document-scan-${doc.id}`} />
                   {doc.text_extraction_failed && (
                     <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-yellow-100 px-2 py-0.5 text-xs text-yellow-700">
                       <AlertCircle className="w-3 h-3" />

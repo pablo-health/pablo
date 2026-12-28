@@ -705,6 +705,103 @@ class TestIntegrityConstraints:
             conn.close()
 
 
+class TestTheScanWritesAsThePatient:
+    """The off-request scan opens its own session armed as the uploading patient.
+
+    Both of its writes, the verdict and the audit row, have to pass the
+    patient arm of the row policies; only a real database can say they do.
+    """
+
+    def test_a_flagged_upload_records_its_verdict_and_one_audit_row(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        two_patients: tuple[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.services import patient_upload_scan
+        from app.services.malware_scan import ScanVerdict
+        from app.settings import Settings
+
+        patient_a, _ = two_patients
+        conn = _as_patient(engine, tenant_schema, patient_a)
+        try:
+            document_id = _upload_as_patient(conn, patient_a)
+            conn.execute(
+                text(f"UPDATE {_DOCUMENTS} SET scan_status = 'pending' WHERE id = :id"),  # noqa: S608
+                {"id": document_id},
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        scanned: list[str] = []
+
+        class _Infected:
+            def scan(self, *, bucket: str, object_name: str, size_bytes: int) -> ScanVerdict:
+                scanned.append(object_name)
+                return ScanVerdict.INFECTED
+
+        settings = Settings(
+            database_url=_DB_URL,
+            patient_documents_gcs_bucket="bucket",
+            malware_scanner="http",
+            malware_scanner_url="http://scanner.internal/scan",
+        )
+        monkeypatch.setattr(patient_upload_scan, "get_settings", lambda: settings)
+        monkeypatch.setattr(patient_upload_scan, "file_storage_from_settings", lambda _s: None)
+        monkeypatch.setattr(
+            patient_upload_scan, "scanner_from_settings", lambda _s, _st: _Infected()
+        )
+
+        patient_upload_scan.scan_patient_upload(
+            document_id=document_id, patient_id=patient_a, practice_schema=tenant_schema
+        )
+        # A second delivery finds nothing pending and writes nothing.
+        patient_upload_scan.scan_patient_upload(
+            document_id=document_id, patient_id=patient_a, practice_schema=tenant_schema
+        )
+
+        assert scanned == [f"schema/intake_artifact/{document_id}"]
+        conn = _as_patient(engine, tenant_schema, patient_a)
+        try:
+            status = conn.execute(
+                text(f"SELECT scan_status FROM {_DOCUMENTS} WHERE id = :id"),  # noqa: S608
+                {"id": document_id},
+            ).scalar_one()
+            # The audit row is scoped to its actor, the patient.
+            conn.execute(
+                text("SELECT set_config('app.current_user_id', :p, false)"), {"p": patient_a}
+            )
+            audit = conn.execute(
+                text(
+                    "SELECT resource_id, changes, actor_type FROM audit_logs "
+                    "WHERE action = 'document_scan_blocked'"
+                )
+            ).all()
+        finally:
+            conn.close()
+        assert status == "infected"
+        assert [tuple(row) for row in audit] == [(document_id, None, "patient")]
+
+    def test_an_unknown_scan_state_is_refused(
+        self, engine: Engine, tenant_schema: str, two_patients: tuple[str, str]
+    ) -> None:
+        patient_a, _ = two_patients
+        conn = _as_patient(engine, tenant_schema, patient_a)
+        try:
+            document_id = _upload_as_patient(conn, patient_a)
+            with pytest.raises(IntegrityError) as exc:
+                conn.execute(
+                    text(f"UPDATE {_DOCUMENTS} SET scan_status = 'probably' WHERE id = :id"),  # noqa: S608
+                    {"id": document_id},
+                )
+            assert "ck_patient_documents_scan_status" in str(exc.value)
+            conn.rollback()
+        finally:
+            conn.close()
+
+
 def _shape(engine: Engine, schema: str) -> dict[str, list[str]]:
     """Columns, constraint names and kinds, and policy names for *schema*'s table.
 

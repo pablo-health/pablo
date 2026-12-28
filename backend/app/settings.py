@@ -21,6 +21,7 @@ from pydantic import Field, PositiveInt, SecretStr, field_validator, model_valid
 from pydantic_settings import SettingsConfigDict
 
 from .reserved_identities import E2E_EMAIL_PATTERN
+from .settings_malware_scan import MalwareScanSettings
 from .settings_note_drafting import NoteDraftingQueueSettings
 from .settings_practice_hold import PracticeHoldSettings
 from .settings_test_identities import TestIdentitySettings
@@ -31,7 +32,9 @@ _PROD_PROJECT_PATTERN = re.compile(r"-prod(?:uction)?\d*$")
 _DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
-class Settings(TestIdentitySettings, PracticeHoldSettings, NoteDraftingQueueSettings):
+class Settings(
+    TestIdentitySettings, PracticeHoldSettings, NoteDraftingQueueSettings, MalwareScanSettings
+):
     """
     Application configuration settings.
 

@@ -150,12 +150,10 @@ class ClinicianIntakeArtifactResponse(BaseModel):
     already uses, which is the surface that mints a short-lived URL and
     records the download.
 
-    ``scan_status`` is always ``None`` on a deployment with no scanner,
-    which is every deployment today. It is on the shape rather than
-    waiting for one because "nobody has looked at this file" and "this
-    file was found clean" are different facts, and a client that had to
-    infer the difference from a missing field would read the first as the
-    second.
+    ``scan_status`` is ``None`` on a deployment with no scanner. "Nobody has
+    looked at this file" and "this file was found clean" are different
+    facts, so the shape carries the scan state rather than leaving a client
+    to infer it from a missing field.
     """
 
     id: str

@@ -222,3 +222,38 @@ def test_an_uploaded_name_cannot_leave_the_documents_directory(
     filename: str, expected: str
 ) -> None:
     assert document_archive_path(_upload(DocumentCategory.CHART, filename=filename)) == expected
+
+
+def test_a_file_the_scan_holds_back_is_named_as_withheld_without_its_bytes(
+    service: ExportService, documents: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import export_service
+
+    uploads = documents.list_for_patient.return_value
+    uploads[2].scan_status = "infected"  # the patient's intake artifact
+    uploads[3].scan_status = "pending"  # the patient's message attachment
+    settings = Mock(patient_upload_scan_policy="require_clean")
+    monkeypatch.setattr(export_service, "get_settings", lambda: settings)
+
+    result, files = _export(service)
+    document = json.loads(files["patient.json"])
+    Draft202012Validator(json.loads(files["schema.json"])).validate(document)
+
+    assert _document_paths(files) == {
+        "documents/doc-chart__labs.pdf",
+        "documents/doc-consent__file.pdf",
+    }
+    read = [c.args[0].id for c in documents.read_file.call_args_list]
+    assert "doc-intake_artifact" not in read
+    assert "doc-message" not in read
+    assert [(w["id"], w["reason"]) for w in document["withheld_documents"]] == [
+        ("doc-intake_artifact", "scan_blocked"),
+        ("doc-message", "scan_pending"),
+    ]
+    # The audit rows name only what left.
+    assert [d.id for d in result["documents"]] == ["doc-chart", "doc-consent"]
+
+
+def test_with_nothing_held_back_the_withheld_list_is_empty(service: ExportService) -> None:
+    _, files = _export(service)
+    assert json.loads(files["patient.json"])["withheld_documents"] == []

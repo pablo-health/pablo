@@ -36,6 +36,7 @@ from ..models.export import (
     ManifestFileKind,
     PatientExportDocument,
     Practitioner,
+    WithheldDocument,
 )
 from .export_pdf import final_content
 
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from ..repositories.clinician_profile import ClinicianProfile
     from .export_billing import BillingRecord
     from .export_clinical import ClinicalRecord
+    from .malware_scan import Servable
     from .record_set import RecordSetSelector
 
 README = f"""\
@@ -107,6 +109,18 @@ def export_document(document: PatientDocument, data: bytes) -> ExportDocument:
         uploaded_at=document.finalized_at or document.created_at,
         uploaded_by="patient" if document.uploaded_by == "patient" else "clinician",
         archive_path=document_archive_path(document),
+    )
+
+
+def withheld_document(document: PatientDocument, servable: Servable) -> WithheldDocument:
+    """The ``patient.json`` entry for a file the malware-scan rule keeps out."""
+    return WithheldDocument(
+        id=document.id,
+        category=cast("ExportDocumentCategory", document.category.value),
+        filename=document.filename,
+        uploaded_at=document.finalized_at or document.created_at,
+        uploaded_by="patient" if document.uploaded_by == "patient" else "clinician",
+        reason="scan_blocked" if servable == "blocked" else "scan_pending",
     )
 
 

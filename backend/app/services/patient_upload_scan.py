@@ -1,0 +1,87 @@
+# Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
+
+"""The off-request malware scan of a file a patient uploaded.
+
+The finalize route schedules :func:`scan_patient_upload` with ``BackgroundTasks``
+when the row landed ``scan_status='pending'``. It runs after the response, so it
+takes plain ids, opens its own sessions and arms the uploading patient as the
+principal. No session is held while the scanner works.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
+
+from ..db import arm_current_patient_id, create_standalone_session, request_principal_restored
+from ..models.audit import AuditAction, ResourceType
+from ..repositories.postgres.audit import PostgresAuditRepository
+from ..repositories.postgres.patient_document import PostgresPatientDocumentRepository
+from ..settings import get_settings
+from .audit_service import AuditService
+from .file_storage import file_storage_from_settings
+from .malware_scan import SCAN_PENDING, ScanVerdict, scanner_from_settings
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from ..repositories import PatientDocumentRepository
+
+logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _patient_scope(
+    practice_schema: str, patient_id: str
+) -> Iterator[tuple[PatientDocumentRepository, AuditService]]:
+    """A repository and audit writer on a fresh session armed as the patient; commits on exit."""
+    with request_principal_restored():
+        session = create_standalone_session(practice_schema)
+        try:
+            arm_current_patient_id(session, patient_id)
+            yield (
+                PostgresPatientDocumentRepository(session),
+                AuditService(PostgresAuditRepository(session)),
+            )
+            session.commit()
+        except BaseException:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+
+def scan_patient_upload(*, document_id: str, patient_id: str, practice_schema: str) -> None:
+    """Scan one pending upload and record the verdict.
+
+    A scanner that raises counts as UNAVAILABLE. A flagged file keeps its
+    object in storage and gets one DOCUMENT_SCAN_BLOCKED audit row.
+    """
+    settings = get_settings()
+    bucket = settings.patient_documents_gcs_bucket
+    with _patient_scope(practice_schema, patient_id) as (repo, _):
+        document = repo.get_for_patient_principal(document_id, patient_id)
+    if document is None or document.scan_status != SCAN_PENDING or not bucket:
+        return
+
+    scanner = scanner_from_settings(settings, file_storage_from_settings(settings))
+    try:
+        verdict = scanner.scan(
+            bucket=bucket, object_name=document.gcs_path, size_bytes=document.size_bytes
+        )
+    except Exception:
+        # Ids only: a scanner's error text can carry the filename.
+        logger.warning("patient upload scan failed: document_id=%s", document_id)
+        verdict = ScanVerdict.UNAVAILABLE
+
+    with _patient_scope(practice_schema, patient_id) as (repo, audit):
+        recorded = repo.record_scan_verdict(document_id, patient_id, verdict.value)
+        if recorded and verdict is ScanVerdict.INFECTED:
+            audit.log_patient_principal_action(
+                action=AuditAction.DOCUMENT_SCAN_BLOCKED,
+                request=None,
+                patient_id=patient_id,
+                resource_type=ResourceType.PATIENT_DOCUMENT,
+                resource_id=document_id,
+            )
