@@ -118,7 +118,11 @@ class TestTheDefaultPlace:
         self, client: TestClient, practice_locations: InMemoryPracticeLocationRepository
     ) -> None:
         _office(practice_locations, "Old", archived=True)
-        assert _post(client, MONDAY_9_TO_5).status_code == 422
+        resp = _post(client, MONDAY_9_TO_5)
+        assert resp.status_code == 422
+        # The same word as a single closed office, and no restore step the page does not offer.
+        assert "Every office is closed. Make these video hours instead." in resp.text
+        assert "archived" not in resp.text.lower()
 
     def test_a_video_block_stays_video_with_no_office(self, client: TestClient) -> None:
         params = _block(client, {**MONDAY_9_TO_5, "place": "video"})["params"]

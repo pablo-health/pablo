@@ -72,10 +72,15 @@ export function formatCivilDate(
   options: Intl.DateTimeFormatOptions = MEDIUM_DATE,
   locale?: string
 ): string {
+  return parseCivilDate(civil)?.toLocaleDateString(locale, options) ?? civil
+}
+
+/** A "YYYY-MM-DD" calendar date as local midnight, never a UTC instant; null for anything else. */
+export function parseCivilDate(civil: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(civil)
-  if (!match) return civil
+  if (!match) return null
   const [year, month, day] = match.slice(1).map(Number)
-  return new Date(year, month - 1, day).toLocaleDateString(locale, options)
+  return new Date(year, month - 1, day)
 }
 
 /**
