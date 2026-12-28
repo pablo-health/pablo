@@ -82,6 +82,7 @@ from ..models.payments import (
     VisitBalanceResponse,
 )
 from ..payments.balance import (
+    MONEY_ARRIVED,
     BalanceSummary,
     outcome_is_known,
     patient_balance,
@@ -846,13 +847,20 @@ def _payment_already_in_flight(ledger: list[PatientCharge]) -> bool:
 
 
 def _bills_this_payment_clears(ledger: list[PatientCharge]) -> list[PatientCharge]:
-    """The rows to stamp with the payment's id, none already stamped.
+    """The rows to stamp with the payment's id.
 
-    Every ``patient_resp`` row, which nothing on the row itself ever collects,
-    and the bill of each visit still owing (:func:`visit_bills`). A stamped bill
-    reads paid while the payment holds its money, so the visit is not charged or
-    claimed again. A ``session`` row on no visit is its own payment attempt.
+    Every unstamped ``patient_resp`` row, which nothing on the row itself ever
+    collects, and the bill of each visit still owing (:func:`visit_bills`). A
+    stamped bill reads paid while the payment holds its money, so the visit is
+    not charged or claimed again. A ``session`` row on no visit is its own
+    payment attempt.
+
+    A visit bill whose stamp names a payment that has lost its money (refunded,
+    dispute lost) is stamped again, or it would read unpaid after this payment
+    too. A stamp naming a payment that still holds money is kept: ``by_visit``
+    ignores no-visit payments, so that visit can still look owing.
     """
+    held = {row.id for row in ledger if row.kind == "payment" and row.status in MONEY_ARRIVED}
     owing = {
         visit.appointment_id
         for visit in patient_balance(ledger).by_visit
@@ -862,7 +870,8 @@ def _bills_this_payment_clears(ledger: list[PatientCharge]) -> list[PatientCharg
     return [
         row
         for row in ledger
-        if row.settled_by_charge_id is None and (row.kind == "patient_resp" or row.id in paid_bills)
+        if (row.kind == "patient_resp" and row.settled_by_charge_id is None)
+        or (row.id in paid_bills and row.settled_by_charge_id not in held)
     ]
 
 
