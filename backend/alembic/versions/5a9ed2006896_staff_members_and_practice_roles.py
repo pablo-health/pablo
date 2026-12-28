@@ -159,15 +159,16 @@ def _restore_billing_policies(bind: Connection, schema: str) -> None:
         if not present:
             continue
         table = f"{schema}.{name}"
-        admin = (
-            f"EXISTS (SELECT 1 FROM {schema}.practice_admins pa WHERE pa.user_id::text = {armed}) "  # noqa: S608 — validated
-            f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
-            f"AND to_regclass(p.schema_name || '.{name}') = '{table}'::regclass)"
-        )
         bind.execute(text(f"DROP POLICY rls_practice_billing ON {table}"))
         bind.execute(
             text(
-                f"CREATE POLICY rls_practice_billing ON {table} "
-                f"USING ({admin}) WITH CHECK ({admin})"
+                f"CREATE POLICY rls_practice_billing ON {table} USING ("  # noqa: S608 — validated
+                f"EXISTS (SELECT 1 FROM {schema}.practice_admins pa WHERE pa.user_id::text = {armed}) "
+                f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
+                f"AND to_regclass(p.schema_name || '.{name}') = '{table}'::regclass)) "
+                f"WITH CHECK ("
+                f"EXISTS (SELECT 1 FROM {schema}.practice_admins pa WHERE pa.user_id::text = {armed}) "
+                f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
+                f"AND to_regclass(p.schema_name || '.{name}') = '{table}'::regclass))"
             )
         )
