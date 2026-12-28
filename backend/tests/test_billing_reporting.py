@@ -197,12 +197,14 @@ def test_a_waived_fee_beside_a_balance_payment_ages_nothing() -> None:
     rows = [
         _charge(kind="payment", amount_cents=15_000, appointment_id=None, charge_id="paid"),
         _charge(status="refunded", amount_cents=5_000, appointment_id=None, charge_id="fee"),
-        _charge(status="failed", amount_cents=8_000, appointment_id=None, charge_id="owed"),
+        _charge(
+            status="failed", amount_cents=8_000, appointment_id=None, charge_id="owed", age_days=50
+        ),
     ]
 
     report = aging_report(rows, as_of=_NOW)
 
-    assert sum(bucket.cents for bucket in report.buckets) == 8_000
+    assert [(b.label, b.cents) for b in report.buckets if b.cents] == [("31-60", 8_000)]
 
 
 def test_loose_rows_from_different_patients_do_not_share_a_bucket_group() -> None:
