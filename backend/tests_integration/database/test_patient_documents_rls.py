@@ -710,8 +710,10 @@ class _Storage:
 
     def __init__(self, objects: dict[str, bytes]) -> None:
         self.objects = objects
+        self.reads: list[str] = []
 
     def download_bytes(self, *, bucket: str, object_name: str) -> bytes:
+        self.reads.append(object_name)
         return self.objects[object_name]
 
     def upload_bytes(self, *, bucket: str, object_name: str, data: bytes, **_kw: object) -> None:
@@ -819,6 +821,8 @@ class TestTheScanWritesAsThePatient:
         )
 
         (status, gcs_path), audit = self._settled(engine, tenant_schema, patient_a, document_id)
+        # One read: the bytes scanned are the bytes copied, not a second fetch of the upload.
+        assert storage.reads == [f"schema/intake_artifact/{document_id}"]
         assert scanned == [b"%PDF-1.7 upload"]
         assert status == "infected"
         assert gcs_path.startswith(f"schema/intake_artifact/{document_id}.scanned-")
