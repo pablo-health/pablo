@@ -76,6 +76,27 @@ describe("practiceDayRanges", () => {
   })
 })
 
+describe("a two-week pattern", () => {
+  const ANCHOR = "2027-01-04"
+  const weekAMonday = rule({
+    id: "wh-a",
+    params: { day_of_week: 0, start: "09:00", end: "12:00", week: "a", week_a_start: ANCHOR },
+  })
+  const everyMonday = rule({ id: "wh-every", params: { day_of_week: 0, start: "14:00", end: "17:00" } })
+  const morning = { startMin: 9 * 60, endMin: 12 * 60 }
+  const afternoon = { startMin: 14 * 60, endMin: 17 * 60 }
+
+  it("draws a Week A block in Week A and not in Week B; an untagged block in both", () => {
+    expect(practiceDayRanges([weekAMonday, everyMonday], "2027-03-15")).toEqual([morning, afternoon])
+    expect(practiceDayRanges([weekAMonday, everyMonday], "2027-03-08")).toEqual([afternoon])
+  })
+
+  it("keeps a tagged block when no week is asked for, as before", () => {
+    expect(weekdayRanges([weekAMonday, everyMonday], 0)).toEqual([morning, afternoon])
+    expect(weekdayRanges([weekAMonday, everyMonday], 0, "b")).toEqual([afternoon])
+  })
+})
+
 describe("weekdayRanges", () => {
   it("cuts a practice-wide blocked range out of the weekday", () => {
     const lunch = rule({ id: "lunch", rule_type: "block_time_range", params: { start: "12:00", end: "13:00" } })

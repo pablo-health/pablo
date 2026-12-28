@@ -24,15 +24,17 @@ interface RuleListCardProps {
   ruleTypes: RuleType[]
   empty: string
   addLabel: string
+  /** A colleague's time off: added and removed for them; an edit is only ever the caller's own. */
+  userId?: string | null
 }
 
 /** The practice-wide rules of a few kinds, each with Edit and Remove, and a way to add one. */
-export function RuleListCard({ ruleTypes, empty, addLabel }: RuleListCardProps) {
+export function RuleListCard({ ruleTypes, empty, addLabel, userId = null }: RuleListCardProps) {
   const visit = useSessionWords()
-  const { data, isLoading, error } = useAvailabilityRules()
-  const createMutation = useCreateAvailabilityRule()
+  const { data, isLoading, error } = useAvailabilityRules(undefined, userId)
+  const createMutation = useCreateAvailabilityRule(undefined, userId)
   const updateMutation = useUpdateAvailabilityRule()
-  const deleteMutation = useDeleteAvailabilityRule()
+  const deleteMutation = useDeleteAvailabilityRule(undefined, userId)
 
   const [formOpen, setFormOpen] = useState(false)
   const [editingRule, setEditingRule] = useState<AvailabilityRule | null>(null)
@@ -106,9 +108,11 @@ export function RuleListCard({ ruleTypes, empty, addLabel }: RuleListCardProps) 
                 )}
               </div>
               <div className="flex shrink-0 gap-2">
-                <Button size="sm" variant="ghost" onClick={() => openForm(rule)}>
-                  Edit
-                </Button>
+                {!userId && (
+                  <Button size="sm" variant="ghost" onClick={() => openForm(rule)}>
+                    Edit
+                  </Button>
+                )}
                 <Button size="sm" variant="ghost" className="text-red-600" onClick={() => handleDelete(rule)}>
                   Remove
                 </Button>

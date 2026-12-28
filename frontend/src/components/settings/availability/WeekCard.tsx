@@ -3,11 +3,13 @@
 "use client"
 
 import { useState } from "react"
-import type { AvailabilityRule, WeekBand, WeekBlock } from "@/types/availability"
+import type { AvailabilityRule, WeekBand, WeekBlock, WeekRepeats as Repeats } from "@/types/availability"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ApiError } from "@/lib/api/client"
+import { todayCivilDate } from "@/lib/dates"
+import { mondayOf, type WeekLetter } from "@/lib/weekLetter"
 import { minutesOf } from "@/lib/workingHours"
 import { usePracticeLocations, useAvailabilityWeek, useSaveAvailabilityWeek } from "@/hooks/useAvailabilityWeek"
 import { usePreferences, useUpdatePreferences } from "@/hooks/usePreferences"
@@ -18,6 +20,7 @@ import { SegmentedControl } from "../ui"
 import { DayHoursEditor } from "./DayHoursEditor"
 import { DAY_NAMES, PaintedWeek } from "./PaintedWeek"
 import { PlacePalette, brushOptions } from "./PlacePalette"
+import { WeekRepeats } from "./WeekRepeats"
 import {
   axisOf,
   clockOf,
@@ -27,6 +30,8 @@ import {
   paint,
   setDay,
   setOfficeVideo,
+  toEveryWeek,
+  toTwoWeeks,
 } from "./paintedWeekModel"
 
 const WEEKDAYS = [0, 1, 2, 3, 4]
@@ -49,20 +54,28 @@ function bandRule(band: WeekBand): AvailabilityRule {
   }
 }
 
+interface Draft {
+  repeats: Repeats
+  weekAStart: string | null
+  blocks: WeekBlock[]
+}
+
 /**
- * "Your week": paint hours with a place, then save the whole week at once.
- * Nothing reaches the calendar or a client until "Save week".
+ * A clinician's week (a colleague's when `userId` is set): paint hours with a
+ * place, then save the whole week at once. Nothing reaches the calendar or a
+ * client until "Save week".
  */
-export function WeekCard() {
+export function WeekCard({ userId = null }: { userId?: string | null }) {
   const visit = useSessionWords()
   const officeVideoQuestion = `Take video ${visit.many} during office hours?`
-  const { data: week, isLoading, error } = useAvailabilityWeek()
+  const { data: week, isLoading, error } = useAvailabilityWeek(userId)
   const { data: officeList } = usePracticeLocations()
-  const save = useSaveAvailabilityWeek()
+  const save = useSaveAvailabilityWeek(userId)
   const { data: preferences } = usePreferences()
   const updatePreferences = useUpdatePreferences()
 
-  const [draft, setDraft] = useState<WeekBlock[] | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [tab, setTab] = useState<WeekLetter>("a")
   const [brushKey, setBrushKey] = useState<string | null>(null)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
 
@@ -70,30 +83,42 @@ export function WeekCard() {
   if (error || !week) {
     return (
       <p role="alert" className="text-sm text-red-600">
-        Your week didn&apos;t load. Refresh the page to try again.
+        {userId ? "This week" : "Your week"} didn&apos;t load. Refresh the page to try again.
       </p>
     )
   }
 
-  const { repeats, week_a_start: weekAStart } = week
+  const saved: Draft = { repeats: week.repeats, weekAStart: week.week_a_start, blocks: week.blocks }
+  const { repeats, weekAStart, blocks } = draft ?? saved
   const offices = officeList?.data ?? []
   const chooseOffice = officeList?.choose_office ?? false
   const options = brushOptions(offices, chooseOffice)
   const brush = (options.find((o) => o.key === brushKey) ?? options[0]).brush
   // Hours added by the day editor while Erase is chosen go in the first place.
   const placeBrush = brush.kind === "erase" ? options[0].brush : brush
-  // Week A and Week B come with the two-week pattern; until then a two-week
-  // week is shown and painted as its Week A, and Week B is saved as it was.
-  const shown = repeats === "two_weeks" ? "a" : null
-  const blocks = draft ?? week.blocks
+  const shown = repeats === "two_weeks" ? tab : null
   const visible = blocks.filter((b) => (b.week ?? null) === shown)
-  const dirty = draft !== null && isDirty(week.blocks, draft)
+  const dirty =
+    draft !== null &&
+    (repeats !== saved.repeats || weekAStart !== saved.weekAStart || isDirty(saved.blocks, blocks))
   const hasOffice = visible.some((b) => b.place === "office")
   const videoFromOffice = officeVideo(visible)
   const editable = week.can_edit
 
   function change(next: WeekBlock[]) {
-    setDraft(next)
+    setDraft({ repeats, weekAStart, blocks: next })
+    setMessage(null)
+  }
+
+  function changeRepeats(next: Repeats) {
+    if (next === repeats) return
+    if (next === "two_weeks") {
+      setDraft({ repeats: next, weekAStart: weekAStart ?? mondayOf(todayCivilDate()), blocks: toTwoWeeks(blocks) })
+      setTab("a")
+    } else {
+      if (!window.confirm("Keep Week A and remove Week B?")) return
+      setDraft({ repeats: next, weekAStart: null, blocks: toEveryWeek(blocks) })
+    }
     setMessage(null)
   }
 
@@ -115,6 +140,10 @@ export function WeekCard() {
   }
 
   function handleSave() {
+    if (repeats === "two_weeks" && !weekAStart) {
+      setMessage({ text: "Week A starts: pick a date.", error: true })
+      return
+    }
     const broken = brokenBlock(blocks)
     if (broken) {
       const problem = broken.problem === "missing" ? "enter a start and an end time." : "the end time has to be after the start."
@@ -139,6 +168,19 @@ export function WeekCard() {
 
   return (
     <div className="space-y-4">
+      <WeekRepeats
+        repeats={repeats}
+        weekAStart={weekAStart}
+        shown={tab}
+        editable={editable}
+        onRepeats={changeRepeats}
+        onWeekAStart={(date) => {
+          setDraft({ repeats, weekAStart: date, blocks })
+          setMessage(null)
+        }}
+        onShow={setTab}
+      />
+
       {editable && (
         <PlacePalette options={options} selected={brushKey ?? options[0].key} onSelect={setBrushKey} />
       )}
@@ -221,7 +263,9 @@ export function WeekCard() {
         </div>
       )}
 
-      {preferences && (
+      {userId ? (
+        <p className="text-sm text-muted-foreground">{`Times are in ${week.timezone.replace(/_/g, " ")}.`}</p>
+      ) : preferences && (
         <div className="flex flex-wrap items-center gap-3">
           <Label htmlFor="week-timezone">Time zone</Label>
           <TimezoneSelect

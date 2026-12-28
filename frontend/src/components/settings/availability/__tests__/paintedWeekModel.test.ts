@@ -12,6 +12,8 @@ import {
   paint,
   placeLook,
   setOfficeVideo,
+  toEveryWeek,
+  toTwoWeeks,
   type Brush,
 } from "../paintedWeekModel"
 
@@ -158,5 +160,30 @@ describe("VIDEO_COLOR", () => {
   // The old cyan sat 28 from the first office's teal and read as the same colour.
   it.each(OFFICE_COLORS)("is far from office colour %s", (office) => {
     expect(labDistance(VIDEO_COLOR, office)).toBeGreaterThanOrEqual(40)
+  })
+})
+
+describe("the two-week pattern", () => {
+  const every = office("office-w", "09:00", "12:00")
+
+  it("turning it on copies every week's hours into Week A and Week B", () => {
+    expect(toTwoWeeks([every])).toEqual([
+      { ...every, week: "a" },
+      { ...every, week: "b" },
+    ])
+  })
+
+  it("turning it off keeps Week A as every week and drops Week B", () => {
+    const weekB = { ...office("office-m", "13:00", "17:00", 1), week: "b" as const }
+    const out = toEveryWeek([{ ...every, week: "a" }, weekB])
+    expect(out).toEqual([{ ...every, week: null }])
+    expect(isDirty([every], out)).toBe(false)
+  })
+
+  it("leaves Week B alone when Week A is painted", () => {
+    const weeks = toTwoWeeks([every])
+    const out = paint(weeks, [0], h(13), h(15), M, "a", true)
+    expect(out.filter((b) => b.week === "b")).toEqual([{ ...every, week: "b" }])
+    expect(spans(out.filter((b) => b.week === "a"))).toEqual(["0 09:00-12:00 office-w", "0 13:00-15:00 office-m"])
   })
 })

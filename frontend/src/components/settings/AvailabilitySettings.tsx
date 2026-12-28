@@ -6,13 +6,7 @@ import { useState } from "react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   useAvailabilityRules,
   useCreateAvailabilityRule,
@@ -21,29 +15,29 @@ import {
 } from "@/hooks/useAvailability"
 import { useSessionWords } from "@/hooks/usePeopleTerm"
 import { ApiError } from "@/lib/api/client"
+import type { SessionWords } from "@/lib/peopleTerm"
 import { minutesOf } from "@/lib/workingHours"
 import { RULE_TYPES, ENFORCEMENT_LEVELS, isPracticeWide } from "@/types/availability"
-import type {
-  AvailabilityRule,
-  EnforcementLevel,
-  RuleType,
-} from "@/types/availability"
+import type { AvailabilityRule, EnforcementLevel, RuleType } from "@/types/availability"
 import { DAY_OPTIONS, WEEKDAYS, oneDay } from "./availabilitySummary"
 import { SegmentedControl } from "./ui"
 
-export const RULE_TYPE_LABELS: Record<RuleType, string> = {
+const RULE_TYPE_LABELS: Record<RuleType, string> = {
   working_hours: "Working hours",
   block_day_of_week: "Block a day of the week",
   block_time_range: "Block a time range",
-  max_per_day: "Limit appointments per day",
-  max_per_week: "Limit appointments per week",
-  buffer_before: "Break before appointments",
-  buffer_after: "Break after appointments",
+  max_per_day: "Limit {sessions} per day",
+  max_per_week: "Limit {sessions} per week",
+  buffer_before: "Break before {sessions}",
+  buffer_after: "Break after {sessions}",
   block_date_range: "Block a date range",
   block_specific_dates: "Block specific dates",
   session_defaults: "Scheduling defaults",
   floating_block: "Keep time free inside a window",
 }
+
+/** A rule type's name in the practice's word for a visit. */
+export const ruleTypeLabel = (rt: RuleType, visit: SessionWords) => RULE_TYPE_LABELS[rt].replace("{sessions}", visit.many)
 
 // Time off asks what kind of time away it is, not which rule type.
 const TIME_OFF_CHOICES: Partial<Record<RuleType, string>> = {
@@ -788,6 +782,7 @@ export function RuleForm({
   isSaving,
   submitError,
 }: RuleFormProps) {
+  const visit = useSessionWords()
   const [ruleType, setRuleType] = useState<RuleType>(initialRule?.rule_type ?? ruleTypes[0])
   const [enforcement, setEnforcement] = useState<EnforcementLevel>(initialRule?.enforcement ?? "hard")
   const initialState = initialRule
@@ -848,7 +843,7 @@ export function RuleForm({
           <SelectContent>
             {ruleTypes.map((rt) => (
               <SelectItem key={rt} value={rt}>
-                {(timeOff && TIME_OFF_CHOICES[rt]) || RULE_TYPE_LABELS[rt]}
+                {(timeOff && TIME_OFF_CHOICES[rt]) || ruleTypeLabel(rt, visit)}
               </SelectItem>
             ))}
           </SelectContent>
