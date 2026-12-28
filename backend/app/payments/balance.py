@@ -250,6 +250,16 @@ def refund_forgiven(charges: Iterable[PatientCharge]) -> dict[str | None, int]:
     }
 
 
+def visit_billed_cents(charges: Iterable[PatientCharge]) -> dict[str, int]:
+    """What each visit's bill charges the client, less what a refund forgave."""
+    rows = list(charges)
+    forgiven = refund_forgiven(rows)
+    return {
+        visit: bill.amount_cents - forgiven.get(visit, 0)
+        for (_, visit), bill in visit_bills(rows).items()
+    }
+
+
 def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:
     """Summarise a client's ledger rows.
 
