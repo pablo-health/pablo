@@ -2,7 +2,7 @@
 
 """Which claims a caller reaches: through their grants, or as someone who may bill.
 
-The practice's owner and admins (``billing_access.can_bill``) reach every
+Whoever may bill for the practice (``billing_access.can_bill``) reaches every
 claim the ``rls_practice_billing`` policy shows them, whether or not they hold
 a grant on the client; everyone else reaches a claim through the client.
 :data:`LastSeenLookup` is when the practice last saw a client, for the

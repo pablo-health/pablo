@@ -102,6 +102,7 @@ def downgrade() -> None:
     bind = op.get_bind()
     schema = _schema(bind)
     _restore_group_session_policy(bind, schema)
+    _restore_billing_policies(bind, schema)
     for statement in drop_guard_statements(schema):
         bind.execute(text(statement))
     bind.execute(text(f"DROP TRIGGER IF EXISTS practice_staff_guard ON {schema}.practice_staff"))
@@ -138,3 +139,36 @@ def _restore_group_session_policy(bind: Connection, schema: str) -> None:
             f"AND to_regclass(p.schema_name || '.group_sessions') = '{table}'::regclass))"
         )
     )
+
+
+def _restore_billing_policies(bind: Connection, schema: str) -> None:
+    """Put back the claim tables' billing policy as the owner-and-admin arm it was.
+
+    The reconcile pass later added the biller role, read from
+    ``practice_member_roles``. Written out, as the group-session policy is.
+    """
+    armed = "current_setting('app.current_user_id', true)"
+    for name in ("claims", "claim_lines", "claim_events"):
+        present = bind.execute(
+            text(
+                "SELECT 1 FROM pg_policies WHERE schemaname = :s"
+                " AND tablename = :t AND policyname = 'rls_practice_billing'"
+            ),
+            {"s": schema, "t": name},
+        ).scalar()
+        if not present:
+            continue
+        table = f"{schema}.{name}"
+        bind.execute(text(f"DROP POLICY rls_practice_billing ON {table}"))
+        bind.execute(
+            text(
+                f"CREATE POLICY rls_practice_billing ON {table} USING ("  # noqa: S608 — validated
+                f"EXISTS (SELECT 1 FROM {schema}.practice_admins pa WHERE pa.user_id::text = {armed}) "
+                f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
+                f"AND to_regclass(p.schema_name || '.{name}') = '{table}'::regclass)) "
+                f"WITH CHECK ("
+                f"EXISTS (SELECT 1 FROM {schema}.practice_admins pa WHERE pa.user_id::text = {armed}) "
+                f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {armed} "
+                f"AND to_regclass(p.schema_name || '.{name}') = '{table}'::regclass))"
+            )
+        )

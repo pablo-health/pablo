@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+import pytest
 from app.billing_access import can_bill, read_claim_source
 from app.db.platform_models import PracticeRow
 from app.models import User
@@ -45,6 +46,21 @@ def test_the_owner_and_a_practice_admin_may_bill_and_a_clinician_may_not(
     assert can_bill(PRACTICE, OWNER)
     assert can_bill(PRACTICE, ADMIN)
     assert not can_bill(PRACTICE, CLINICIAN)
+
+
+@pytest.mark.parametrize(("role", "may"), [("biller", True), ("front_desk", False)])
+def test_a_member_holding_the_biller_role_may_bill(
+    monkeypatch: pytest.MonkeyPatch, role: str, *, may: bool
+) -> None:
+    from app.permissions import practice_roles
+
+    monkeypatch.setattr(
+        practice_roles,
+        "holds_role_here",
+        lambda user_id, held: (user_id, held) == (CLINICIAN.id, role),
+    )
+
+    assert can_bill(PRACTICE, CLINICIAN) is may
 
 
 def test_a_blank_owner_email_lets_only_the_recorded_owner_bill() -> None:
