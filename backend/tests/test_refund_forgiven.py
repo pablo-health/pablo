@@ -238,3 +238,14 @@ class TestARefundBesideAPaymentOnNoVisit:
 
         assert _balance(client) == 0
         _assert_charge_balance_refuses(payments, client)
+
+    def test_where_the_cap_binds_the_oldest_bill_is_forgiven_first(self) -> None:
+        """Two refunded visits, one paid by a balance payment: the older visit's refund forgives."""
+        older = _refunded(_row("older", "session", 15_000, appointment_id="visit-a"), 15_000)
+        newer = _refunded(_row("newer", "session", 15_000, 1, appointment_id="visit-b"), 15_000)
+        paid = _row("balance", "payment", 15_000, 2, appointment_id=None)
+
+        summary = patient_balance([newer, paid, older])
+
+        owed = {line.appointment_id: line.owed_cents for line in summary.by_visit}
+        assert (summary.balance_cents, owed["visit-a"], owed["visit-b"]) == (0, 0, 15_000)
