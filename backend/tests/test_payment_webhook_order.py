@@ -89,8 +89,10 @@ def test_a_refund_during_an_inquiry_ends_refunded(paid: dict[str, Any]) -> None:
     row = _row(paid["conn"].current_status)
     assert patient_balance([row]).collected_cents == 0
     assert collections_rate_report([row]).collected_cents == 0
+    # A refund is never owed again.
+    assert patient_balance([row]).balance_cents == 0
     owed = aging_report([row], as_of=datetime(2026, 12, 9, tzinfo=UTC))
-    assert sum(bucket.cents for bucket in owed.buckets) == _AMOUNT
+    assert sum(bucket.cents for bucket in owed.buckets) == 0
 
 
 def test_a_loss_delivered_before_the_open_stays_lost(paid: dict[str, Any]) -> None:
