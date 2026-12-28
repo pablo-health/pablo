@@ -34,6 +34,7 @@ from tests_integration.api.test_cross_clinician_export_routes import (
     _close_session,
     _open_session,
 )
+from tests_integration.api.test_practice_roles_routes import _as
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -225,11 +226,6 @@ _HOURS = iter(range(10_000))
 def _next_hour() -> int:
     """Each seeded visit an hour before the last: C's calendar refuses an overlap."""
     return next(_HOURS)
-
-
-def _as(api: TestClient, acting: dict[str, str], who: str) -> TestClient:
-    acting["id"] = who
-    return api
 
 
 def _listed(api: TestClient) -> set[str]:
