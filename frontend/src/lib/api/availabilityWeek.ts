@@ -11,21 +11,20 @@ import type {
   SaveWeekRequest,
   WeekClinicianList,
 } from "@/types/availability"
+import { forColleague } from "./availability"
 import { get, put } from "./client"
 
-function weekPath(userId?: string | null): string {
-  return userId ? `/api/availability/week?user_id=${encodeURIComponent(userId)}` : "/api/availability/week"
-}
+const WEEK_PATH = "/api/availability/week"
 
 export async function getAvailabilityWeek(userId?: string | null): Promise<AvailabilityWeek> {
-  return get<AvailabilityWeek>(weekPath(userId))
+  return get<AvailabilityWeek>(forColleague(WEEK_PATH, userId))
 }
 
 export async function saveAvailabilityWeek(
   data: SaveWeekRequest,
   userId?: string | null
 ): Promise<AvailabilityWeek> {
-  return put<AvailabilityWeek>(weekPath(userId), data)
+  return put<AvailabilityWeek>(forColleague(WEEK_PATH, userId), data)
 }
 
 /** Whose week an owner or admin may open: themselves first, then by name. */

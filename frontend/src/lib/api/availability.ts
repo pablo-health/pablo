@@ -22,7 +22,7 @@ import type {
 import { del, get, patch, post, put } from "./client"
 
 /** `?user_id=` for a colleague: an owner or admin sees and changes only their time off. */
-function forColleague(path: string, userId?: string | null): string {
+export function forColleague(path: string, userId?: string | null): string {
   return userId ? `${path}?user_id=${encodeURIComponent(userId)}` : path
 }
 
