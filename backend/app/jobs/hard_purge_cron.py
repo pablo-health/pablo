@@ -78,6 +78,7 @@ from ..models.audit import (
     AuditAction,
     ResourceType,
 )
+from ..services.malware_scan import upload_object_name
 from .hard_purge_retention_stub import (
     ComplianceRetentionStubPayload,
     get_compliance_retention_stub_writer,
@@ -454,6 +455,9 @@ def _document_objects_for_patient(conn: Any, schema: str, patient_id: str) -> li
         stripped = str(raw).strip() if raw is not None else ""
         if stripped:
             objects.append(stripped)
+            # A scanned upload's row names its copy; the upload URL could still write the original.
+            if (uploaded := upload_object_name(stripped)) != stripped:
+                objects.append(uploaded)
     return objects
 
 

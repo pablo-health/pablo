@@ -319,6 +319,16 @@ def test_document_objects_for_patient_collects_gcs_paths() -> None:
     assert objects == ["docs/pt-1/intake.pdf", "docs/pt-1/labs.pdf"]
 
 
+def test_document_objects_for_patient_include_the_upload_behind_a_scanned_copy() -> None:
+    from app.services.malware_scan import scanned_copy_name
+
+    copy = scanned_copy_name("t/intake_artifact/d1", "ab")
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchall.return_value = [(copy,)]
+    objects = hard_purge_cron._document_objects_for_patient(mock_conn, "practice", "pt-1")
+    assert objects == [copy, "t/intake_artifact/d1"]
+
+
 def test_delete_document_blobs_noop_when_empty() -> None:
     with patch("app.jobs.hard_purge_cron._resolve_documents_storage") as resolver:
         hard_purge_cron._delete_document_blobs([])

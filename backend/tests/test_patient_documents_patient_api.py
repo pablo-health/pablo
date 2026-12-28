@@ -109,6 +109,11 @@ class _FakeBlob:
         self.last_signed_kwargs = kwargs
         return f"https://fake.googleusercontent.example/{self.name}?sig=xyz"
 
+    def delete(self) -> None:
+        if self.size is None:
+            raise NotFound("blob not found")
+        self.size, self._data = None, b""
+
 
 class _FakeBucket:
     def __init__(self, name: str) -> None:
@@ -125,6 +130,12 @@ class _FakeStorageClient:
 
     def bucket(self, name: str) -> _FakeBucket:
         return self._buckets.setdefault(name, _FakeBucket(name))
+
+    def list_blobs(self, bucket: str, *, prefix: str, versions: bool) -> list[_FakeBlob]:
+        return [b for n, b in self.bucket(bucket)._blobs.items() if n.startswith(prefix)]
+
+    def live_names(self) -> list[str]:
+        return sorted(n for n, b in self.bucket(_BUCKET)._blobs.items() if b.size is not None)
 
 
 class _TwoPatientResolver:
@@ -880,16 +891,17 @@ class TestNoDeleteExists:
 
 
 class _FakeScanner:
-    """Answers a fixed verdict and notes the row's scan state when it is asked."""
+    """Answers a fixed verdict and notes the rows' scan state and the bytes it is asked about."""
 
     def __init__(self, verdict: ScanVerdict, repo: InMemoryPatientDocumentRepository) -> None:
         self.verdict = verdict
         self.repo = repo
         self.status_when_scanned: list[str | None] = []
+        self.scanned: list[bytes] = []
 
-    def scan(self, *, bucket: str, object_name: str, size_bytes: int) -> ScanVerdict:
-        document = next(d for d in self.repo._by_id.values() if d.gcs_path == object_name)
-        self.status_when_scanned.append(document.scan_status)
+    def scan(self, data: bytes) -> ScanVerdict:
+        self.status_when_scanned.extend(d.scan_status for d in self.repo._by_id.values())
+        self.scanned.append(data)
         return self.verdict
 
 
@@ -898,6 +910,7 @@ def scanning(
     documents_settings: Settings,
     doc_repo: InMemoryPatientDocumentRepository,
     audit_repo: InMemoryAuditRepository,
+    fake_gcs: _FakeStorageClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> _FakeScanner:
     """A deployment with a scanner: the background task runs on the in-memory stores."""
@@ -911,7 +924,12 @@ def scanning(
 
     monkeypatch.setattr(patient_upload_scan, "_patient_scope", _scope)
     monkeypatch.setattr(patient_upload_scan, "get_settings", lambda: documents_settings)
-    monkeypatch.setattr(patient_upload_scan, "scanner_from_settings", lambda _s, _st: scanner)
+    monkeypatch.setattr(patient_upload_scan, "scanner_from_settings", lambda _s: scanner)
+    monkeypatch.setattr(
+        patient_upload_scan,
+        "file_storage_from_settings",
+        lambda _s: GcsFileStorage(client_factory=lambda: fake_gcs),
+    )
     return scanner
 
 
@@ -958,7 +976,7 @@ class TestMalwareScan:
         scanning: _FakeScanner,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        def _boom(**_kw: Any) -> ScanVerdict:
+        def _boom(_data: bytes) -> ScanVerdict:
             raise RuntimeError("storage hiccup")
 
         monkeypatch.setattr(scanning, "scan", _boom)
@@ -987,6 +1005,73 @@ class TestMalwareScan:
         assert [(e.resource_id, e.changes) for e in blocked] == [(document_id, None)]
         assert scanning.status_when_scanned == ["pending"]
         assert "insurance-card" not in caplog.text
+
+    def test_bytes_put_after_a_clean_verdict_are_not_what_the_clinician_gets(
+        self,
+        portal: TestClient,
+        fake_gcs: _FakeStorageClient,
+        doc_repo: InMemoryPatientDocumentRepository,
+        documents_service: PatientDocumentsService,
+        documents_settings: Settings,
+        scanning: _FakeScanner,
+    ) -> None:
+        documents_settings.patient_upload_scan_policy = "require_clean"
+        document_id = str(_init(portal).json()["document_id"])
+        uploaded = doc_repo._by_id[document_id].gcs_path
+        _put_blob(fake_gcs, doc_repo, document_id)
+        response = portal.post(f"{DOCUMENTS}/{document_id}/finalize", headers=_auth(_TOKEN_A))
+        assert response.status_code == 200, response.text
+        copy = doc_repo._by_id[document_id].gcs_path
+        assert copy != uploaded
+        assert fake_gcs.live_names() == [copy]
+
+        # The upload URL outlives the scan, so the patient can still write to it.
+        fake_gcs.bucket(_BUCKET).blob(uploaded).upload_from_string(
+            b"%PDF-1.7 bytes no scanner saw", content_type="application/pdf"
+        )
+        served = documents_service.signed_download_url(document_id, _CLINICIAN)
+        assert served is not None
+        document, url = served
+        assert document.scan_status == "clean"
+        assert url == f"https://fake.googleusercontent.example/{copy}?sig=xyz"
+        assert documents_service.read_file(document) == _PDF
+        assert scanning.scanned == [_PDF]
+
+    def test_two_scans_of_one_upload_record_one_verdict_and_one_audit_row(
+        self,
+        portal: TestClient,
+        fake_gcs: _FakeStorageClient,
+        doc_repo: InMemoryPatientDocumentRepository,
+        audit_repo: InMemoryAuditRepository,
+        scanning: _FakeScanner,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        scheduled: list[dict[str, str]] = []
+        monkeypatch.setattr(
+            patient_documents, "scan_patient_upload", lambda **kw: scheduled.append(kw)
+        )
+        document_id = _upload(portal, fake_gcs, doc_repo)
+        [job] = scheduled
+        scanning.verdict = ScanVerdict.INFECTED
+        answer = scanning.scan
+        entered: list[bytes] = []
+
+        def _second_scan_lands_first(data: bytes) -> ScanVerdict:
+            if not entered:
+                entered.append(data)
+                patient_upload_scan.scan_patient_upload(**job)
+            return answer(data)
+
+        monkeypatch.setattr(scanning, "scan", _second_scan_lands_first)
+        patient_upload_scan.scan_patient_upload(**job)
+
+        document = doc_repo._by_id[document_id]
+        assert scanning.status_when_scanned == ["pending", "infected"]
+        assert document.scan_status == "infected"
+        # The later recorder lost: its copy is gone and the row names the winner's.
+        assert fake_gcs.live_names() == [document.gcs_path]
+        blocked = _entries(audit_repo, AuditAction.DOCUMENT_SCAN_BLOCKED)
+        assert [e.resource_id for e in blocked] == [document_id]
 
     def test_a_flagged_file_is_403_to_the_patient(
         self,

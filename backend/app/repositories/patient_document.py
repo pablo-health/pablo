@@ -219,9 +219,12 @@ class PatientDocumentRepository(ABC):
         """
 
     @abstractmethod
-    def record_scan_verdict(self, document_id: str, patient_id: str, verdict: str) -> bool:
+    def record_scan_verdict(
+        self, document_id: str, patient_id: str, verdict: str, *, gcs_path: str | None
+    ) -> bool:
         """Replace ``pending`` with the scanner's verdict on the patient's own upload.
 
+        ``gcs_path``, when given, points the row at the copy that was scanned.
         Returns whether a pending row was updated, so a second delivery of
         the same scan writes nothing.
         """
@@ -376,11 +379,15 @@ class InMemoryPatientDocumentRepository(PatientDocumentRepository):
         doc.deleted_at = deleted_at
         return True
 
-    def record_scan_verdict(self, document_id: str, patient_id: str, verdict: str) -> bool:
+    def record_scan_verdict(
+        self, document_id: str, patient_id: str, verdict: str, *, gcs_path: str | None
+    ) -> bool:
         doc = self._by_id.get(document_id)
         if doc is None or doc.uploaded_by_patient_id != patient_id or doc.scan_status != "pending":
             return False
         doc.scan_status = verdict
+        if gcs_path is not None:
+            doc.gcs_path = gcs_path
         return True
 
     def _patient_can_read(self, doc: PatientDocument, patient_id: str) -> bool:

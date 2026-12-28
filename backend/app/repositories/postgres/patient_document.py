@@ -22,7 +22,7 @@ caught by the other.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 from sqlalchemy import String, Uuid, bindparam, or_, select, text, update
 
@@ -49,7 +49,6 @@ _HAS_PATIENT_ACCESS_SQL = text("SELECT has_patient_access(:pid, :uid)").bindpara
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from sqlalchemy.engine import CursorResult
     from sqlalchemy.orm import Session
 
 
@@ -330,20 +329,22 @@ class PostgresPatientDocumentRepository(PatientDocumentRepository):
         self._session.flush()
         return True
 
-    def record_scan_verdict(self, document_id: str, patient_id: str, verdict: str) -> bool:
-        result = cast(
-            "CursorResult[Any]",
-            self._session.execute(
-                update(PatientDocumentRow)
-                .where(
-                    PatientDocumentRow.id == document_id,
-                    PatientDocumentRow.uploaded_by_patient_id == patient_id,
-                    PatientDocumentRow.scan_status == "pending",
-                )
-                .values(scan_status=verdict)
-            ),
+    def record_scan_verdict(
+        self, document_id: str, patient_id: str, verdict: str, *, gcs_path: str | None
+    ) -> bool:
+        values: dict[str, str] = {"scan_status": verdict}
+        if gcs_path is not None:
+            values["gcs_path"] = gcs_path
+        result = self._session.execute(
+            update(PatientDocumentRow)
+            .where(
+                PatientDocumentRow.id == document_id,
+                PatientDocumentRow.uploaded_by_patient_id == patient_id,
+                PatientDocumentRow.scan_status == "pending",
+            )
+            .values(**values)
         )
-        return bool(result.rowcount)
+        return bool(result.rowcount)  # type: ignore[attr-defined]  # an UPDATE's Result has one
 
 
 def _row_to_document(row: PatientDocumentRow) -> PatientDocument:
