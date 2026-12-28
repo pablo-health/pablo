@@ -55,6 +55,7 @@ from ..claims.superbill import current_claims
 from ..money import cents_to_dollars
 from .balance import (
     SESSION_KIND,
+    bill_forgiven,
     is_owed,
     patient_balance,
     refund_forgiven,
@@ -260,7 +261,9 @@ def _billed_by_visit(
             continue
         previous = billed.get(charge.appointment_id, _Billed())
         billed[charge.appointment_id] = _Billed(
-            charged_cents=previous.charged_cents + charge.amount_cents - forgiven.get(charge.id, 0),
+            charged_cents=previous.charged_cents
+            + charge.amount_cents
+            - bill_forgiven(charge, forgiven),
             insurance_paid_cents=previous.insurance_paid_cents,
             service_date=previous.service_date,
         )

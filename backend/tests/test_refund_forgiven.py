@@ -173,17 +173,6 @@ class TestAFullRefund:
         assert _balance(client) == 0
         _assert_charge_balance_refuses(payments, client)
 
-    def test_a_waived_fee_beside_a_balance_payment_leaves_nothing_owed(self) -> None:
-        """charge-balance's payment sits on no visit, like the fee; it must not eat the refund."""
-        declined = _row("visit", "session", 15_000, status="failed")
-        paid_later = _row("balance", "payment", 15_000, 1, appointment_id=None)
-        for refund in (5_000, 1_000):
-            fee = _row("fee", "session", 5_000, 2, appointment_id=None)
-            payments, client = _setup(declined, paid_later, _refunded(fee, refund))
-
-            assert _balance(client) == 0
-            _assert_charge_balance_refuses(payments, client)
-
 
 class TestAPartRefund:
     def test_ten_back_of_a_hundred_fifty_leaves_nothing_owed(self) -> None:
@@ -213,11 +202,20 @@ def _refund_newest(payments: _FakePayments, kind: str) -> None:
 
 
 class TestARefundBesideAPaymentOnNoVisit:
-    """The cap sees the whole client: a payment on no visit can pay a visit's bill."""
+    """Which bill a payment on no visit paid is unknown, so no refund forgives for that client."""
 
-    def test_a_refunded_duplicate_after_a_balance_payment_leaves_nothing_owed(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_waived_fee_beside_a_balance_payment_stays_owed(self) -> None:
+        """Today's rule, kept until there is one for which bill such a payment paid."""
+        declined = _row("visit", "session", 15_000, status="failed")
+        paid_later = _row("balance", "payment", 15_000, 1, appointment_id=None)
+        for refund in (5_000, 1_000):
+            fee = _row("fee", "session", 5_000, 2, appointment_id=None)
+            _payments, client = _setup(declined, paid_later, _refunded(fee, refund))
+
+            assert _balance(client) == refund
+
+    def _four_steps(self, monkeypatch: pytest.MonkeyPatch) -> tuple[_FakePayments, TestClient]:
+        """Declined, paid by charge-balance, charged again, the duplicate refunded."""
         payments, client = _setup(_row("declined", "session", 15_000, status="failed"))
         assert _balance(client) == 15_000
         _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
@@ -229,7 +227,29 @@ class TestARefundBesideAPaymentOnNoVisit:
         assert _balance(client) == -15_000
 
         _refund_newest(payments, "session")
+        return payments, client
+
+    def test_a_refunded_duplicate_after_a_balance_payment_leaves_nothing_owed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _payments, client = self._four_steps(monkeypatch)
+
         assert _balance(client) == 0
+
+    def test_a_later_declined_visit_stays_owed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        payments, client = self._four_steps(monkeypatch)
+        payments.charges.append(
+            _row("visit-b", "session", 10_000, 9, status="failed", appointment_id="visit-b")
+        )
+
+        assert _balance(client) == 10_000
+
+    def test_a_write_off_on_no_visit_is_a_payment_too(self) -> None:
+        declined = _row("declined", "session", 15_000, status="failed")
+        written_off = _row("written-off", "write_off", 15_000, 1, appointment_id=None)
+        retry = _refunded(_row("retry", "session", 15_000, 2), 15_000)
+
+        assert patient_balance([declined, written_off, retry]).balance_cents == 0
 
     def test_a_refunded_fee_that_returns_a_prepayment_leaves_nothing_owed(self) -> None:
         prepaid = _row("prepaid", "payment", 5_000, appointment_id=None)
@@ -239,13 +259,21 @@ class TestARefundBesideAPaymentOnNoVisit:
         assert _balance(client) == 0
         _assert_charge_balance_refuses(payments, client)
 
-    def test_where_the_cap_binds_the_oldest_bill_is_forgiven_first(self) -> None:
-        """Two refunded visits, one paid by a balance payment: the older visit's refund forgives."""
-        older = _refunded(_row("older", "session", 15_000, appointment_id="visit-a"), 15_000)
-        newer = _refunded(_row("newer", "session", 15_000, 1, appointment_id="visit-b"), 15_000)
-        paid = _row("balance", "payment", 15_000, 2, appointment_id=None)
 
-        summary = patient_balance([newer, paid, older])
+class TestARefundBesideAnotherVisitsDebt:
+    """A duplicate's refund returns money; it does not forgive another visit's bill."""
 
-        owed = {line.appointment_id: line.owed_cents for line in summary.by_visit}
-        assert (summary.balance_cents, owed["visit-a"], owed["visit-b"]) == (0, 0, 15_000)
+    def _ledger(self, refund: int) -> list[PatientCharge]:
+        first = _row("first", "session", 15_000)
+        second = _refunded(_row("second", "session", 15_000, 1), refund)
+        other = _row("other", "session", 10_000, 2, status="failed", appointment_id="visit-b")
+        return [first, second, other]
+
+    def test_a_refunded_duplicate_leaves_the_other_visit_owed(self) -> None:
+        _payments, client = _setup(*self._ledger(15_000))
+
+        assert _balance(client) == 10_000
+
+    def test_a_part_refunded_overpayment_offsets_the_other_visit(self) -> None:
+        """$100 owed on the other visit, less the $50 the client still overpaid."""
+        assert patient_balance(self._ledger(10_000)).balance_cents == 5_000

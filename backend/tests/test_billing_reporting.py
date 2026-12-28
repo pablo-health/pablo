@@ -193,13 +193,10 @@ def test_a_part_refund_ages_nothing(appointment_id: str | None) -> None:
     assert sum(bucket.cents for bucket in report.buckets) == 0
 
 
-def test_a_waived_fee_beside_a_balance_payment_ages_nothing() -> None:
-    """A payment on no visit shares the fee's group; it must not keep the waived fee owed.
-
-    The payment pays the declined fee, which aging cannot see, so that fee still ages.
-    """
+def test_a_waived_fee_beside_a_balance_payment_still_ages() -> None:
+    """Which bill a payment on no visit paid is unknown, so the refund forgives nothing."""
     rows = [
-        _charge(kind="payment", amount_cents=8_000, appointment_id=None, charge_id="paid"),
+        _charge(kind="payment", amount_cents=15_000, appointment_id=None, charge_id="paid"),
         _charge(status="refunded", amount_cents=5_000, appointment_id=None, charge_id="fee"),
         _charge(
             status="failed", amount_cents=8_000, appointment_id=None, charge_id="owed", age_days=50
@@ -208,7 +205,10 @@ def test_a_waived_fee_beside_a_balance_payment_ages_nothing() -> None:
 
     report = aging_report(rows, as_of=_NOW)
 
-    assert [(b.label, b.cents) for b in report.buckets if b.cents] == [("31-60", 8_000)]
+    assert [(b.label, b.cents) for b in report.buckets if b.cents] == [
+        ("0-30", 5_000),
+        ("31-60", 8_000),
+    ]
 
 
 def test_loose_rows_from_different_patients_do_not_share_a_bucket_group() -> None:
@@ -248,47 +248,56 @@ def _reference_total_owed(charges: list[PatientCharge], as_of: datetime) -> int:
     groups: dict[tuple[str, str | None], list[PatientCharge]] = defaultdict(list)
     for charge in charges:
         groups[(charge.patient_id, charge.appointment_id)].append(charge)
-    owed_in = {key: _reference_owed(rows, key[1]) for key, rows in groups.items()}
-
-    # A client's refunds forgive no more than the client would otherwise owe, oldest bill first.
-    left: dict[str, int] = defaultdict(int)
-    for (patient, visit), rows in groups.items():
-        held = sum(
-            r.amount_cents
-            for r in rows
-            if r.kind in ("session", "payment") and r.status in ("succeeded", "disputed")
+    # A client with money, a write-off or a credit on no visit: no refund forgives.
+    unsure = {
+        r.patient_id
+        for r in charges
+        if r.appointment_id is None
+        and (
+            r.kind in ("write_off", "credit")
+            or (r.kind == "payment" and r.status in ("succeeded", "disputed") and r.amount_cents)
         )
-        pool = sum(r.amount_cents for r in rows if r.kind in ("write_off", "credit"))
-        left[patient] += sum(r.amount_cents for r in owed_in[(patient, visit)]) - held - pool
-    refunded = sorted(
-        (
-            r
-            for owed in owed_in.values()
-            for r in owed
-            if r.kind == "session" and r.status == "refunded"
-        ),
-        key=lambda r: (r.created_at, r.id),
-    )
-    forgiven: dict[str, int] = {}
-    for bill in refunded:
-        forgiven[bill.id] = min(bill.amount_cents, max(left[bill.patient_id], 0))
-        left[bill.patient_id] -= forgiven[bill.id]
+    }
 
     total = 0
     for (patient, visit), rows in groups.items():
-        owed = owed_in[(patient, visit)]
         sessions = [r for r in rows if r.kind == "session"]
+        newest = max(sessions, key=lambda r: (r.created_at, r.id)) if sessions else None
+        owed = sorted(
+            (
+                r
+                for r in rows
+                if r.kind == "patient_resp"
+                or (r.kind == "session" and (visit is None or r is newest))
+            ),
+            key=lambda r: r.created_at,
+        )
         arrived = any(r.status in ("succeeded", "disputed") for r in sessions)
         remaining = []
         for row in owed:
             if row.kind == "session":
                 paid = arrived if visit is not None else row.status in ("succeeded", "disputed")
-                unpaid = 0 if paid else row.amount_cents
-                remaining.append(unpaid - min(unpaid, forgiven.get(row.id, 0)))
+                remaining.append(0 if paid else row.amount_cents)
             else:
                 remaining.append(0 if row.settled_by_charge_id is not None else row.amount_cents)
 
         pool = sum(r.amount_cents for r in rows if r.kind in ("write_off", "credit"))
+        # A refund on a bill is never owed again, as far as the group would still owe.
+        held = sum(
+            r.amount_cents
+            for r in rows
+            if r.kind in ("session", "payment") and r.status in ("succeeded", "disputed")
+        )
+        before = sum(r.amount_cents for r in owed) - held - pool
+        refunds = sum(
+            r.amount_cents for r in owed if r.kind == "session" and r.status == "refunded"
+        )
+        forgiven = 0 if patient in unsure else min(refunds, max(before, 0))
+        for i, row in enumerate(owed):
+            if row.kind == "session":
+                applied = min(remaining[i], forgiven)
+                remaining[i] -= applied
+                forgiven -= applied
         for i in range(len(remaining)):
             if pool <= 0:
                 break
@@ -298,19 +307,6 @@ def _reference_total_owed(charges: list[PatientCharge], as_of: datetime) -> int:
 
         total += sum(remaining)
     return total
-
-
-def _reference_owed(rows: list[PatientCharge], visit: str | None) -> list[PatientCharge]:
-    sessions = [r for r in rows if r.kind == "session"]
-    newest = max(sessions, key=lambda r: (r.created_at, r.id)) if sessions else None
-    return sorted(
-        (
-            r
-            for r in rows
-            if r.kind == "patient_resp" or (r.kind == "session" and (visit is None or r is newest))
-        ),
-        key=lambda r: r.created_at,
-    )
 
 
 def test_aging_buckets_sum_to_the_practices_total_owed() -> None:
@@ -354,8 +350,9 @@ def _outstanding_rows_for_test(rows: list[PatientCharge]) -> list[tuple[int, dat
         groups[(charge.patient_id, charge.appointment_id)].append(charge)
 
     out: list[tuple[int, datetime]] = []
-    for group_rows in groups.values():
-        out.extend(_outstanding_owed_rows(group_rows, refund_forgiven(rows)))
+    for (patient, _), group_rows in groups.items():
+        forgiven = refund_forgiven(r for r in rows if r.patient_id == patient)
+        out.extend(_outstanding_owed_rows(group_rows, forgiven))
     return out
 
 
