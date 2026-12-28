@@ -425,6 +425,11 @@ class User:
         return self.is_platform_admin
 
     @property
+    def shown_name(self) -> str:
+        """Their name, or their email when the name is blank."""
+        return (self.name or "").strip() or self.email
+
+    @property
     def formal_name(self) -> str:
         """Return name with title if available."""
         if self.title:

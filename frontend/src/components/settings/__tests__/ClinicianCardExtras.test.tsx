@@ -16,6 +16,7 @@ vi.mock("@/hooks/usePracticeAdmins", () => ({
 }))
 
 vi.mock("../CalendarVisibilitySection", () => ({ CalendarVisibilitySection: () => null }))
+vi.mock("../RemovedAppointmentsSection", () => ({ RemovedAppointmentsSection: () => null }))
 
 vi.mock("@/hooks/usePracticeInvites", () => {
   const mutation = { mutate: vi.fn(), reset: vi.fn(), isPending: false, error: null }
