@@ -76,6 +76,10 @@ _REMOVED = Case(
     "api/test_removed_appointments.py::TestActions::"
     "test_anything_but_a_removed_clinicians_upcoming_appointment_is_404"
 )
+_IMPORT_RUNS = (
+    "api/test_import_run_visibility.py::"
+    "test_a_clinician_who_is_not_owner_or_admin_cannot_reach_a_run"
+)
 _OWN_ROWS = (
     "The handler looks the parameter up only among the caller's own rows (it passes the "
     "caller's user id), so a colleague's id finds nothing to reach."
@@ -185,11 +189,11 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "POST /api/message-threads/{thread_id}/read": Case(_THREADS),
     "POST /api/message-threads/{thread_id}/reopen": Case(_THREADS),
     "POST /api/message-threads/{thread_id}/replies": Case(_THREADS),
-    "GET /api/migration/runs/{run_id}": _OPERATIONS,
-    "POST /api/migration/runs/{run_id}/apply": _OPERATIONS,
-    "DELETE /api/migration/runs/{run_id}/archive": _OPERATIONS,
-    "GET /api/migration/runs/{run_id}/files": _OPERATIONS,
-    "POST /api/migration/runs/{run_id}/undo": _OPERATIONS,
+    "GET /api/migration/runs/{run_id}": Case(_IMPORT_RUNS),
+    "POST /api/migration/runs/{run_id}/apply": Case(_IMPORT_RUNS),
+    "DELETE /api/migration/runs/{run_id}/archive": Case(_IMPORT_RUNS),
+    "GET /api/migration/runs/{run_id}/files": Case(_IMPORT_RUNS),
+    "POST /api/migration/runs/{run_id}/undo": Case(_IMPORT_RUNS),
     "GET /api/note-types/{key}": Exempt(_NOTE_TYPES),
     "GET /api/notes/{note_id}": Case(_NOTES),
     "PATCH /api/notes/{note_id}": Case(_NOTES),
