@@ -137,7 +137,12 @@ def visit(engine: Engine, tenant_schema: str, x: str) -> str:  # noqa: F811
 
 
 def _seed_charge(
-    engine: Engine, schema: str, patient: str, visit: str, status: str, kind: str = "session"
+    engine: Engine,
+    schema: str,
+    patient: str,
+    visit: str | None,
+    status: str,
+    kind: str = "session",
 ) -> None:
     with engine.begin() as conn:
         _scoped(conn, schema, _A)
@@ -145,7 +150,7 @@ def _seed_charge(
             text(
                 "INSERT INTO patient_charges (id, patient_id, appointment_id, kind, amount_cents, "
                 "currency, status, method, created_by_user_id, created_at) VALUES (:id, "
-                "CAST(:p AS uuid), CAST(:v AS uuid), :k, :a, 'usd', :s, 'card', :u, now())"
+                "CAST(:p AS uuid), CAST(:v AS uuid), :k, :a, 'usd', :s, :m, :u, now())"
             ),
             {
                 "id": uuid.uuid4().hex,
@@ -154,6 +159,7 @@ def _seed_charge(
                 "v": visit,
                 "a": _RATE_CENTS,
                 "s": status,
+                "m": None if kind == "patient_resp" else "card",
                 "u": _A,
             },
         )
@@ -356,6 +362,118 @@ class TestChargeRoute:
         assert typed.status_code == 422, typed.text
         assert processor.creates == 0
         assert _session_statuses(engine, tenant_schema, visit) == []
+
+
+def _paid_kinds(engine: Engine, schema: str, visit: str) -> set[str]:
+    """What the Unbilled queue and the claim guards read for the visit."""
+    from app.repositories.postgres.patient_payment import PostgresPatientPaymentRepository
+    from sqlalchemy.orm import Session
+
+    with engine.connect() as conn:
+        _scoped(conn, schema, _A)
+        kinds = PostgresPatientPaymentRepository(Session(bind=conn)).paid_charge_kinds([visit])
+    return kinds.get(visit, set())
+
+
+class TestBalancePaysADeclinedVisit:
+    @pytest.mark.parametrize(
+        ("status", "refunded_cents", "paid"),
+        [
+            ("part_refunded", 5000, True),
+            ("disputed", 0, True),
+            ("refunded", _RATE_CENTS, False),
+            ("dispute_lost", 0, False),
+        ],
+    )
+    def test_the_visit_is_paid_while_the_payment_holds_its_money(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+        status: str,
+        refunded_cents: int,
+        paid: bool,
+    ) -> None:
+        processor.succeed = False
+        assert _charge(api, x, visit).json()["status"] == "failed"
+        processor.succeed = True
+        payment = api.post(f"/api/patients/{x}/charge-balance")
+        assert payment.status_code == 200, payment.text
+        assert payment.json()["status"] == "succeeded"
+
+        again = _charge(api, x, visit)
+        assert again.status_code == 409, again.text
+        assert again.json()["detail"] == "This visit has already been paid."
+        assert _paid_kinds(engine, tenant_schema, visit) == {"session"}
+
+        _set_payment(engine, tenant_schema, payment.json()["id"], status, refunded_cents)
+
+        assert _paid_kinds(engine, tenant_schema, visit) == ({"session"} if paid else set())
+        assert _charge(api, x, visit).status_code == (409 if paid else 200)
+        assert processor.creates == (2 if paid else 3)
+
+    @pytest.mark.parametrize(
+        ("status", "refunded_cents"), [("refunded", _RATE_CENTS), ("dispute_lost", 0)]
+    )
+    def test_a_second_balance_payment_pays_the_visit_the_first_lost(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+        status: str,
+        refunded_cents: int,
+    ) -> None:
+        processor.succeed = False
+        assert _charge(api, x, visit).json()["status"] == "failed"
+        processor.succeed = True
+        first = api.post(f"/api/patients/{x}/charge-balance").json()["id"]
+        _set_payment(engine, tenant_schema, first, status, refunded_cents)
+        assert _paid_kinds(engine, tenant_schema, visit) == set()
+
+        second = api.post(f"/api/patients/{x}/charge-balance")
+        assert second.status_code == 200, second.text
+        assert second.json()["status"] == "succeeded"
+
+        assert _paid_kinds(engine, tenant_schema, visit) == {"session"}
+        again = _charge(api, x, visit)
+        assert again.status_code == 409, again.text
+        assert processor.creates == 3
+
+    def test_a_later_balance_payment_leaves_a_held_stamp_alone(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        processor.succeed = False
+        assert _charge(api, x, visit).json()["status"] == "failed"
+        processor.succeed = True
+        assert api.post(f"/api/patients/{x}/charge-balance").json()["status"] == "succeeded"
+        _seed_charge(engine, tenant_schema, x, None, "pending", kind="patient_resp")
+        later = api.post(f"/api/patients/{x}/charge-balance")
+        assert later.status_code == 200, later.text
+
+        _set_payment(engine, tenant_schema, later.json()["id"], "refunded", _RATE_CENTS)
+        assert _paid_kinds(engine, tenant_schema, visit) == {"session"}
+        assert _charge(api, x, visit).status_code == 409
+
+
+def _set_payment(engine: Engine, schema: str, payment: str, status: str, refunded: int) -> None:
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        conn.execute(
+            text("UPDATE patient_charges SET status = :s, refunded_cents = :r WHERE id = :id"),
+            {"s": status, "r": refunded, "id": payment},
+        )
 
 
 class TestIndex:

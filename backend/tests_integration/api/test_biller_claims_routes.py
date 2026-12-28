@@ -270,6 +270,57 @@ class TestClaims:
             response = client.request(method, path)
             assert response.status_code == 404, (path, response.text)
 
+    @pytest.mark.parametrize("who", [_C, _STAFF_BILLER], ids=["clinician", "staff_biller"])
+    def test_a_declined_visit_the_balance_paid_is_not_claimed_until_refunded(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        billed: _Billed,
+        engine: Engine,
+        practice: tuple[str, str],
+        who: str,
+    ) -> None:
+        """The balance payment carries no visit; the stamp on the declined bill is the link."""
+        payment = uuid.uuid4().hex
+        insert = (
+            "INSERT INTO patient_charges (id, patient_id, appointment_id, kind, amount_cents,"
+            " currency, status, method, created_by_user_id, created_at, settled_by_charge_id)"
+            " VALUES (:id, CAST(:p AS uuid), CAST(:v AS uuid), :k, :a, 'usd', :s, 'card', :u,"
+            " now(), :by)"
+        )
+        with engine.begin() as conn:
+            _scoped(conn, practice[1], _C)
+            row = {"p": billed.client, "a": _RATE_CENTS, "u": _C}
+            conn.execute(
+                text(insert),
+                {**row, "id": payment, "v": None, "k": "payment", "s": "succeeded", "by": None},
+            )
+            conn.execute(
+                text(insert),
+                {
+                    **row,
+                    "id": uuid.uuid4().hex,
+                    "v": billed.visit,
+                    "k": "session",
+                    "s": "failed",
+                    "by": payment,
+                },
+            )
+        client = _as(api, acting, who)
+
+        refused = client.post(f"/api/claims/from-session/{billed.visit}")
+        with engine.begin() as conn:
+            _scoped(conn, practice[1], _C)
+            conn.execute(
+                text("UPDATE patient_charges SET status = 'refunded' WHERE id = :id"),
+                {"id": payment},
+            )
+        built = client.post(f"/api/claims/from-session/{billed.visit}")
+
+        assert refused.status_code == 409, refused.text
+        assert "already paid this visit" in refused.json()["detail"]
+        assert built.status_code == 201, built.text
+
     def test_a_revoked_biller_is_refused_on_the_next_request(
         self,
         api: TestClient,
