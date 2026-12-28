@@ -88,7 +88,7 @@ describe("CalendarChangeItem in read-only mode", () => {
     ["a held removal", "missing_in_google", "Cancel here too", () => scheduling.resolveHeldGoogleRemovals],
   ] as const
 
-  it.each(SETTLES)("settles no %s", async (_name, status, label, write) => {
+  it.each(SETTLES)("settles nothing for %s", async (_name, status, label, write) => {
     readOnlyMode.readOnly = true
     renderWithProviders(<CalendarChangeItem item={change(status)} onClose={() => undefined} />)
 

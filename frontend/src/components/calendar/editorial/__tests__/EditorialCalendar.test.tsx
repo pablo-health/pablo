@@ -461,7 +461,7 @@ describe("EditorialCalendar calendar-sync changes in read-only mode", () => {
     ["a held bulk removal", () => (HELD.count = 3), "Cancel here too", () => resolveHeldMutate],
   ] as const
 
-  it.each(SETTLES)("settles no %s", (_name, arrange, label, write) => {
+  it.each(SETTLES)("settles nothing for %s", (_name, arrange, label, write) => {
     readOnlyMode.readOnly = true
     arrange()
     render(<EditorialCalendar {...defaults()} />, { wrapper: wrap() })
