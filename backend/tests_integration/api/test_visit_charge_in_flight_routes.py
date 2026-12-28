@@ -358,6 +358,63 @@ class TestChargeRoute:
         assert _session_statuses(engine, tenant_schema, visit) == []
 
 
+def _paid_kinds(engine: Engine, schema: str, visit: str) -> set[str]:
+    """What the Unbilled queue and the claim guards read for the visit."""
+    from app.repositories.postgres.patient_payment import PostgresPatientPaymentRepository
+    from sqlalchemy.orm import Session
+
+    with engine.connect() as conn:
+        _scoped(conn, schema, _A)
+        kinds = PostgresPatientPaymentRepository(Session(bind=conn)).paid_charge_kinds([visit])
+    return kinds.get(visit, set())
+
+
+class TestBalancePaysADeclinedVisit:
+    @pytest.mark.parametrize(
+        ("status", "refunded_cents", "paid"),
+        [
+            ("part_refunded", 5000, True),
+            ("disputed", 0, True),
+            ("refunded", _RATE_CENTS, False),
+            ("dispute_lost", 0, False),
+        ],
+    )
+    def test_the_visit_is_paid_while_the_payment_holds_its_money(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+        status: str,
+        refunded_cents: int,
+        paid: bool,
+    ) -> None:
+        processor.succeed = False
+        assert _charge(api, x, visit).json()["status"] == "failed"
+        processor.succeed = True
+        payment = api.post(f"/api/patients/{x}/charge-balance")
+        assert payment.status_code == 200, payment.text
+        assert payment.json()["status"] == "succeeded"
+
+        again = _charge(api, x, visit)
+        assert again.status_code == 409, again.text
+        assert again.json()["detail"] == "This visit has already been paid."
+        assert _paid_kinds(engine, tenant_schema, visit) == {"session"}
+
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            conn.execute(
+                text("UPDATE patient_charges SET status = :s, refunded_cents = :r WHERE id = :id"),
+                {"s": status, "r": refunded_cents, "id": payment.json()["id"]},
+            )
+
+        assert _paid_kinds(engine, tenant_schema, visit) == ({"session"} if paid else set())
+        assert _charge(api, x, visit).status_code == (409 if paid else 200)
+        assert processor.creates == (2 if paid else 3)
+
+
 class TestIndex:
     @pytest.mark.parametrize(
         ("first", "second"), [("session", "session"), ("copay", "copay"), ("session", "copay")]
