@@ -21,17 +21,24 @@ import type {
 } from "@/types/availability"
 import { del, get, patch, post, put } from "./client"
 
+/** `?user_id=` for a colleague: an owner or admin sees and changes only their time off. */
+function forColleague(path: string, userId?: string | null): string {
+  return userId ? `${path}?user_id=${encodeURIComponent(userId)}` : path
+}
+
 export async function listAvailabilityRules(
-  token?: string
+  token?: string,
+  userId?: string | null
 ): Promise<AvailabilityRuleListResponse> {
-  return get<AvailabilityRuleListResponse>("/api/availability/rules", token)
+  return get<AvailabilityRuleListResponse>(forColleague("/api/availability/rules", userId), token)
 }
 
 export async function createAvailabilityRule(
   data: CreateAvailabilityRuleRequest,
-  token?: string
+  token?: string,
+  userId?: string | null
 ): Promise<AvailabilityRule> {
-  return post<AvailabilityRule>("/api/availability/rules", data, token)
+  return post<AvailabilityRule>(forColleague("/api/availability/rules", userId), data, token)
 }
 
 export async function updateAvailabilityRule(
@@ -44,9 +51,10 @@ export async function updateAvailabilityRule(
 
 export async function deleteAvailabilityRule(
   ruleId: string,
-  token?: string
+  token?: string,
+  userId?: string | null
 ): Promise<void> {
-  return del<void>(`/api/availability/rules/${ruleId}`, token)
+  return del<void>(forColleague(`/api/availability/rules/${ruleId}`, userId), token)
 }
 
 export async function getFreeSlots(

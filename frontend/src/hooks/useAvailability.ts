@@ -24,17 +24,18 @@ import {
 import { queryKeys } from "@/lib/api/queryKeys"
 import { useAuthQuery, useAuthMutation } from "./useAuthQuery"
 
-export function useAvailabilityRules(token?: string) {
+/** The caller's rules, or only a colleague's time off when `userId` is set. */
+export function useAvailabilityRules(token?: string, userId: string | null = null) {
   return useAuthQuery({
-    queryKey: queryKeys.availability.rules(),
-    queryFn: () => listAvailabilityRules(token),
+    queryKey: queryKeys.availability.rules(userId),
+    queryFn: () => listAvailabilityRules(token, userId),
     staleTime: 60 * 1000,
   })
 }
 
-export function useCreateAvailabilityRule(token?: string) {
+export function useCreateAvailabilityRule(token?: string, userId: string | null = null) {
   return useAuthMutation<AvailabilityRule, CreateAvailabilityRuleRequest>({
-    mutationFn: (data) => createAvailabilityRule(data, token),
+    mutationFn: (data) => createAvailabilityRule(data, token, userId),
     invalidateKeys: [queryKeys.availability.all],
   })
 }
@@ -49,9 +50,9 @@ export function useUpdateAvailabilityRule(token?: string) {
   })
 }
 
-export function useDeleteAvailabilityRule(token?: string) {
+export function useDeleteAvailabilityRule(token?: string, userId: string | null = null) {
   return useAuthMutation<void, string>({
-    mutationFn: (ruleId) => deleteAvailabilityRule(ruleId, token),
+    mutationFn: (ruleId) => deleteAvailabilityRule(ruleId, token, userId),
     invalidateKeys: [queryKeys.availability.all],
   })
 }

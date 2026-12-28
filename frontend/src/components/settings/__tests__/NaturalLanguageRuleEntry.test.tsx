@@ -29,6 +29,15 @@ vi.mock("@/hooks/useAvailability", () => ({
   useParseAvailabilityRules: () => ({ mutateAsync: mutateParse, isPending: parseState.pending }),
 }))
 
+let peopleTerm: "clients" | "patients" = "clients"
+vi.mock("@/hooks/usePeopleTerm", async (importOriginal) => {
+  const { sessionWords } = await import("@/lib/peopleTerm")
+  return {
+    ...(await importOriginal<typeof import("@/hooks/usePeopleTerm")>()),
+    useSessionWords: () => sessionWords(peopleTerm),
+  }
+})
+
 function blockFridayProposal() {
   return {
     rule_type: "block_day_of_week" as const,
@@ -50,6 +59,7 @@ async function submitText(text: string) {
 describe("NaturalLanguageRuleEntry", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    peopleTerm = "clients"
     parseResponse = {
       proposals: [],
       could_not_parse: null,
@@ -72,6 +82,23 @@ describe("NaturalLanguageRuleEntry", () => {
     expect(screen.getByText("Block a day of the week")).toBeInTheDocument()
     expect(screen.getByText("Friday blocked")).toBeInTheDocument()
     expect(mutateCreate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["clients", "Limit sessions per day"],
+    ["patients", "Limit appointments per day"],
+  ] as const)("names a limit's kind in the practice's word (%s)", async (term, label) => {
+    peopleTerm = term
+    parseResponse = {
+      ...parseResponse,
+      proposals: [
+        { rule_type: "max_per_day", enforcement: "hard", params: { max: 4 }, human_summary: "At most four a day." },
+      ],
+    }
+
+    await submitText("At most four a day")
+
+    expect(screen.getByText(label)).toBeInTheDocument()
   })
 
   it("fires the create hook exactly once with the proposal verbatim on Create", async () => {

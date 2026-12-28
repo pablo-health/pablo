@@ -12,11 +12,21 @@ const mutateDelete = vi.fn()
 
 let rulesData: AvailabilityRule[] = []
 
+const hookUser = vi.fn()
 vi.mock("@/hooks/useAvailability", () => ({
-  useAvailabilityRules: () => ({ data: { data: rulesData, total: rulesData.length }, isLoading: false, error: null }),
-  useCreateAvailabilityRule: () => ({ mutate: mutateCreate, isPending: false }),
+  useAvailabilityRules: (_token?: string, userId?: string | null) => {
+    hookUser("list", userId)
+    return { data: { data: rulesData, total: rulesData.length }, isLoading: false, error: null }
+  },
+  useCreateAvailabilityRule: (_token?: string, userId?: string | null) => {
+    hookUser("create", userId)
+    return { mutate: mutateCreate, isPending: false }
+  },
   useUpdateAvailabilityRule: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteAvailabilityRule: () => ({ mutate: mutateDelete, isPending: false }),
+  useDeleteAvailabilityRule: (_token?: string, userId?: string | null) => {
+    hookUser("delete", userId)
+    return { mutate: mutateDelete, isPending: false }
+  },
 }))
 
 function makeRule(overrides: Partial<AvailabilityRule> = {}): AvailabilityRule {
@@ -54,6 +64,25 @@ describe("RuleListCard", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     rulesData = []
+  })
+
+  it("lists, adds and removes a colleague's time off for them, with no Edit", () => {
+    rulesData = [makeRule()]
+    renderCard(
+      <RuleListCard ruleTypes={TIME_OFF_TYPES} empty="No time off yet." addLabel="Add time off" userId="ana" />
+    )
+
+    for (const hook of ["list", "create", "delete"]) expect(hookUser).toHaveBeenCalledWith(hook, "ana")
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
+  })
+
+  it("keeps Edit on the caller's own time off", () => {
+    rulesData = [makeRule()]
+    renderCard(timeOff)
+
+    for (const hook of ["list", "create", "delete"]) expect(hookUser).toHaveBeenCalledWith(hook, null)
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument()
   })
 
   it("lists only its own kinds, practice-wide", () => {

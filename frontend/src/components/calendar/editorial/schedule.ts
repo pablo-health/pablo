@@ -15,7 +15,8 @@
  *
  * What counts as the schedule, mirroring the engine's own reading of the
  * rules (backend/app/scheduling_engine/services/availability.py):
- * - practice-wide `working_hours` for the weekday are the working time;
+ * - practice-wide `working_hours` for the weekday are the working time, a
+ *   block tagged Week A or Week B only in that week of its two-week pattern;
  * - a whole-day block (`matchWholeDayBlockRule`) empties the day;
  * - practice-wide `block_time_range` rules cut their range out of every day.
  * Rules scoped to one appointment type only narrow what that type is offered
@@ -29,6 +30,7 @@
 import { addDays, endOfWeek, isSameDay, startOfDay } from "date-fns"
 import type { AvailabilityRule } from "@/types/availability"
 import { browserTimeZone, clockToMinutes } from "@/lib/dates"
+import { weekLetter, type WeekLetter } from "@/lib/weekLetter"
 import { format } from "./dateUtils"
 import { jsWeekdayToRuleDay, matchWholeDayBlockRule } from "./unavailability"
 
@@ -65,9 +67,10 @@ function subtract(ranges: MinuteRange[], cut: MinuteRange): MinuteRange[] {
 
 /**
  * The working time on one weekday of the practice's week (Monday=0), in
- * minutes since midnight. Blocks tied to a date are left to `practiceDayRanges`.
+ * minutes since midnight. Given `week`, a block tagged for the other week is
+ * left out. Blocks tied to a date are left to `practiceDayRanges`.
  */
-export function weekdayRanges(rules: AvailabilityRule[], ruleDay: number): MinuteRange[] {
+export function weekdayRanges(rules: AvailabilityRule[], ruleDay: number, week?: WeekLetter): MinuteRange[] {
   const dayBlocked = rules.some(
     (rule) => rule.rule_type === "block_day_of_week" && Number(rule.params.day_of_week) === ruleDay,
   )
@@ -76,6 +79,7 @@ export function weekdayRanges(rules: AvailabilityRule[], ruleDay: number): Minut
   for (const rule of rules) {
     if (rule.rule_type !== "working_hours" || !isPracticeWide(rule)) continue
     if (Number(rule.params.day_of_week) !== ruleDay) continue
+    if (week && rule.params.week && rule.params.week !== week) continue
     const startMin = clockToMinutes(rule.params.start)
     const endMin = clockToMinutes(rule.params.end)
     if (startMin === null || endMin === null || endMin <= startMin) continue
@@ -98,7 +102,10 @@ export function weekdayRanges(rules: AvailabilityRule[], ruleDay: number): Minut
 export function practiceDayRanges(rules: AvailabilityRule[], dateStr: string): MinuteRange[] {
   const date = localDate(dateStr)
   if (matchWholeDayBlockRule(rules, date)) return []
-  return weekdayRanges(rules, jsWeekdayToRuleDay(date.getDay()))
+  // One anchor for the whole pattern, as the server's fold reads it.
+  const anchor = rules.find((rule) => rule.rule_type === "working_hours" && rule.params.week_a_start)
+  const week = anchor ? weekLetter(dateStr, String(anchor.params.week_a_start)) : undefined
+  return weekdayRanges(rules, jsWeekdayToRuleDay(date.getDay()), week)
 }
 
 /** The zone's offset from UTC at an instant, in ms (positive east of UTC). */
