@@ -26,12 +26,12 @@ The rules, once, here:
   where the practice holds the funds, less what was refunded. ``refunded``,
   ``failed`` and ``dispute_lost`` collected nothing; ``disputed`` is money held
   but at risk and counts as collected until it resolves.
-* **A refund is never owed again.** Money handed back on the ``session`` row
-  that bills a visit lowers that bill by the same amount (:func:`refund_forgiven`),
-  but only as far as the visit still owes: refunding a duplicate charge or an
-  overpayment returns a credit and forgives nothing. Collecting it again is a
-  new charge the clinician makes, and that charge is the visit's bill. A
-  ``session`` charge on no visit is its own bill, so its refund forgives in full.
+* **A refund is never owed again.** Money handed back on a ``session`` row
+  that is a bill lowers that bill by the same amount (:func:`refund_forgiven`),
+  but only as far as the client as a whole still owes: refunding a duplicate
+  charge or an overpayment returns a credit and forgives nothing, wherever the
+  payment it duplicated sits. Collecting it again is a new charge the
+  clinician makes, and that charge is the visit's bill.
 * ``payment`` exists so money can be collected against a bill somebody else
   raised. A ``session`` charge cannot: it is itself a bill, so settling a
   ``patient_resp`` with one would re-bill the amount it was paying off.
@@ -159,33 +159,20 @@ class _Bucket:
     written_off: int = 0
     adjusted: int = 0
     credited: int = 0
-    refunded: int = 0
-    loose_refunded: int = 0
-
-    @property
-    def forgiven(self) -> int:
-        """The part of the refunds the bill would otherwise owe again."""
-        before = self.owed - self.collected - self.written_off - self.credited
-        return min(self.refunded, max(before, 0)) + self.loose_refunded
 
 
 def _buckets(rows: list[PatientCharge]) -> dict[str | None, _Bucket]:
     """Each visit's sums, keyed by appointment id; ``None`` holds the rows on no visit."""
     bills = visit_bills(rows)
+    forgiven = refund_forgiven(rows)
     per_visit: dict[str | None, _Bucket] = defaultdict(_Bucket)
     for charge in rows:
         bucket = per_visit[charge.appointment_id]
         amount = charge.amount_cents
-        owed = is_owed(charge, bills)
-        if owed:
-            bucket.owed += amount
+        if is_owed(charge, bills):
+            bucket.owed += amount - forgiven.get(charge.id, 0)
         bucket.collected += collected_cents(charge)
-        if charge.kind == SESSION_KIND and charge.appointment_id is None:
-            bucket.loose_refunded += refunded_cents(charge)
-        elif charge.kind == SESSION_KIND:
-            # Only the bill's own refund: a charge made after it is the clinician billing again.
-            bucket.refunded += refunded_cents(charge) if owed else 0
-        elif charge.kind == "write_off":
+        if charge.kind == "write_off":
             bucket.written_off += amount
         elif charge.kind == "contractual_adjustment":
             bucket.adjusted += amount
@@ -241,28 +228,33 @@ def refunded_cents(charge: PatientCharge) -> int:
     return charge.refunded_cents
 
 
-def refund_forgiven(charges: Iterable[PatientCharge]) -> dict[str | None, int]:
-    """Per visit, how much of its bill the refunds on that bill forgave.
+def refund_forgiven(charges: Iterable[PatientCharge]) -> dict[str, int]:
+    """Per bill id, how much of that bill the refund on its own row forgave.
 
-    Never more than the visit would otherwise owe, so a refund that returns a
-    duplicate charge or an overpayment leaves the bill whole. ``None`` sums the
-    charges on no visit, each forgiven its own refund (:func:`bill_forgiven`).
+    A client's refunds together forgive no more than the client would otherwise
+    owe, so returning a duplicate charge or an overpayment leaves the bills whole.
+    Where that cap binds, the oldest bills are forgiven first.
     """
-    return {
-        visit: forgiven
-        for visit, bucket in _buckets(list(charges)).items()
-        if (forgiven := bucket.forgiven) > 0
-    }
+    rows = list(charges)
+    bills = visit_bills(rows)
+    unforgiven: dict[str, int] = defaultdict(int)
+    refunded: list[PatientCharge] = []
+    for charge in rows:
+        owed = is_owed(charge, bills)
+        reduced = charge.amount_cents if charge.kind in ("write_off", "credit") else 0
+        unforgiven[charge.patient_id] += (
+            (charge.amount_cents if owed else 0) - collected_cents(charge) - reduced
+        )
+        if owed and charge.kind == SESSION_KIND and refunded_cents(charge) > 0:
+            refunded.append(charge)
 
-
-def bill_forgiven(bill: PatientCharge, forgiven: dict[str | None, int]) -> int:
-    """What refunds forgave of one owed ``session`` row, from :func:`refund_forgiven`.
-
-    A charge on no visit is its own bill that nothing replaces, so its whole refund.
-    """
-    if bill.appointment_id is None:
-        return refunded_cents(bill)
-    return forgiven.get(bill.appointment_id, 0)
+    left = {patient: max(cents, 0) for patient, cents in unforgiven.items()}
+    forgiven: dict[str, int] = {}
+    for bill in sorted(refunded, key=lambda row: (row.created_at, row.id)):
+        if (take := min(refunded_cents(bill), left[bill.patient_id])) > 0:
+            forgiven[bill.id] = take
+            left[bill.patient_id] -= take
+    return forgiven
 
 
 def visit_billed_cents(charges: Iterable[PatientCharge]) -> dict[str, int]:
@@ -270,7 +262,7 @@ def visit_billed_cents(charges: Iterable[PatientCharge]) -> dict[str, int]:
     rows = list(charges)
     forgiven = refund_forgiven(rows)
     return {
-        visit: bill.amount_cents - forgiven.get(visit, 0)
+        visit: bill.amount_cents - forgiven.get(bill.id, 0)
         for (_, visit), bill in visit_bills(rows).items()
     }
 
@@ -285,7 +277,7 @@ def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:
     per_visit = _buckets(list(charges))
     totals = _Bucket()
     for bucket in per_visit.values():
-        totals.owed += bucket.owed - bucket.forgiven
+        totals.owed += bucket.owed
         totals.collected += bucket.collected
         totals.written_off += bucket.written_off
         totals.adjusted += bucket.adjusted
@@ -299,7 +291,7 @@ def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:
     by_visit = [
         VisitBalance(
             appointment_id=key,
-            owed_cents=per_visit[key].owed - per_visit[key].forgiven,
+            owed_cents=per_visit[key].owed,
             collected_cents=per_visit[key].collected,
             written_off_cents=per_visit[key].written_off,
             adjusted_cents=per_visit[key].adjusted,
@@ -312,7 +304,7 @@ def patient_balance(charges: Iterable[PatientCharge]) -> BalanceSummary:
         by_visit.append(
             VisitBalance(
                 appointment_id=None,
-                owed_cents=loose.owed - loose.forgiven,
+                owed_cents=loose.owed,
                 collected_cents=loose.collected,
                 written_off_cents=loose.written_off,
                 adjusted_cents=loose.adjusted,

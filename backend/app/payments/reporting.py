@@ -50,7 +50,6 @@ from typing import TYPE_CHECKING
 from .balance import (
     MONEY_ARRIVED,
     SESSION_KIND,
-    bill_forgiven,
     is_owed,
     patient_balance,
     refund_forgiven,
@@ -136,13 +135,16 @@ class ClaimPaymentLagReport:
 
 def aging_report(charges: Iterable[PatientCharge], *, as_of: datetime) -> AgingReport:
     """Bucket what is still owed by how long it has been owed, as of ``as_of``."""
+    rows_in = list(charges)
+    # Over all of a client's rows: a refund's cap sees payments on other visits.
+    forgiven = refund_forgiven(rows_in)
     groups: dict[tuple[str, str | None], list[PatientCharge]] = defaultdict(list)
-    for charge in charges:
+    for charge in rows_in:
         groups[(charge.patient_id, charge.appointment_id)].append(charge)
 
     totals = {label: AgingBucket(label=label) for label in AGING_BUCKET_LABELS}
     for rows in groups.values():
-        for cents, created_at in _outstanding_owed_rows(rows):
+        for cents, created_at in _outstanding_owed_rows(rows, forgiven):
             if cents <= 0:
                 continue
             label = _bucket_label((as_of - created_at).days)
@@ -154,7 +156,9 @@ def aging_report(charges: Iterable[PatientCharge], *, as_of: datetime) -> AgingR
     return AgingReport(buckets=tuple(totals[label] for label in AGING_BUCKET_LABELS))
 
 
-def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetime]]:
+def _outstanding_owed_rows(
+    rows: list[PatientCharge], forgiven: dict[str, int]
+) -> list[tuple[int, datetime]]:
     """One group's owed rows, each with what is still outstanding on it.
 
     A visit's one session bill (:func:`app.payments.balance.visit_bills`) is
@@ -185,7 +189,6 @@ def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetim
 
     owed = sorted((row for row in rows if is_owed(row, bills)), key=owed_since)
     arrived = [row for row in rows if row.kind == SESSION_KIND and row.status in MONEY_ARRIVED]
-    forgiven = refund_forgiven(rows)
     remaining: dict[str, int] = {}
     for row in owed:
         if row.kind == SESSION_KIND:
@@ -193,7 +196,7 @@ def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetim
             refunded = sum(r.refunded_cents for r in paid)
             unpaid = min(row.amount_cents, refunded) if paid else row.amount_cents
             # A refund is never owed again.
-            remaining[row.id] = unpaid - min(unpaid, bill_forgiven(row, forgiven))
+            remaining[row.id] = unpaid - min(unpaid, forgiven.get(row.id, 0))
         else:  # patient_resp
             remaining[row.id] = 0 if row.settled_by_charge_id is not None else row.amount_cents
 

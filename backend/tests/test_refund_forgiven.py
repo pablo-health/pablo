@@ -203,3 +203,38 @@ class TestAPartRefund:
         second = _refunded(_row("second", "session", 15_000, 1), 10_000)
 
         assert patient_balance([first, second]).balance_cents == -5_000
+
+
+def _refund_newest(payments: _FakePayments, kind: str) -> None:
+    """What the refund webhook writes: the newest ``kind`` row, refunded in full."""
+    index = max(i for i, row in enumerate(payments.charges) if row.kind == kind)
+    row = payments.charges[index]
+    payments.charges[index] = _refunded(row, row.amount_cents)
+
+
+class TestARefundBesideAPaymentOnNoVisit:
+    """The cap sees the whole client: a payment on no visit can pay a visit's bill."""
+
+    def test_a_refunded_duplicate_after_a_balance_payment_leaves_nothing_owed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments, client = _setup(_row("declined", "session", 15_000, status="failed"))
+        assert _balance(client) == 15_000
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        assert client.post(f"{_CHART}/charge-balance").status_code == 200
+        assert _balance(client) == 0
+        retry = client.post(f"{_CHART}/charges", json={"appointment_id": _APPOINTMENT_ID})
+        assert retry.status_code == 200, retry.text
+        assert _balance(client) == -15_000
+
+        _refund_newest(payments, "session")
+        assert _balance(client) == 0
+
+    def test_a_refunded_fee_that_returns_a_prepayment_leaves_nothing_owed(self) -> None:
+        prepaid = _row("prepaid", "payment", 5_000, appointment_id=None)
+        fee = _row("fee", "session", 5_000, 1, appointment_id=None)
+        payments, client = _setup(prepaid, _refunded(fee, 5_000))
+
+        assert _balance(client) == 0
+        _assert_charge_balance_refuses(payments, client)
