@@ -158,13 +158,50 @@ def test_thirty_days_is_not_due_in_the_middle_of_a_year(as_clinician: Any) -> No
     assert [job[0] for job in _queue(session, now=july)] == [aged]
 
 
+def test_an_answer_from_new_years_eve_in_the_americas_is_still_last_years(
+    as_clinician: Any,
+) -> None:
+    session = as_clinician(_CLINICIAN)
+    eve = datetime(2027, 1, 1, 4, 0, tzinfo=UTC)  # Dec 31, 11 pm Eastern
+    covered = _coverage(session, _CLINICIAN, eve)
+
+    assert _queue(session, now=datetime(2027, 1, 1, 6, 0, tzinfo=UTC)) == []
+    assert [job[0] for job in _queue(session, now=datetime(2027, 1, 1, 13, 0, tzinfo=UTC))] == [
+        covered
+    ]
+
+
+def test_an_answer_after_noon_utc_on_new_years_day_is_this_years(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
+    _coverage(session, _CLINICIAN, datetime(2027, 1, 1, 13, 0, tzinfo=UTC))
+
+    assert _queue(session, now=datetime(2027, 1, 1, 23, 0, tzinfo=UTC)) == []
+
+
+def test_a_check_queued_late_in_december_does_not_hold_the_new_years(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
+    stamp = datetime(2026, 12, 30, tzinfo=UTC)
+    held = _coverage(session, _CLINICIAN, stamp, scheduled_check_at=stamp)
+    _coverage(  # queued after the year began: the week still holds
+        session,
+        _CLINICIAN,
+        datetime(2026, 12, 30, tzinfo=UTC),
+        scheduled_check_at=datetime(2027, 1, 1, 12, 30, tzinfo=UTC),
+    )
+
+    assert [job[0] for job in _queue(session, now=datetime(2027, 1, 1, 13, 0, tzinfo=UTC))] == [
+        held
+    ]
+
+
 def test_queued_this_week_waits_and_last_week_goes_again(as_clinician: Any) -> None:
     session = as_clinician(_CLINICIAN)
-    old = NOW - timedelta(days=120)
-    _coverage(session, _CLINICIAN, old, scheduled_check_at=NOW - timedelta(days=3))
-    retry = _coverage(session, _CLINICIAN, old, scheduled_check_at=NOW - timedelta(days=8))
+    july = datetime(2027, 7, 15, tzinfo=UTC)  # far from January: only the week decides
+    old = july - timedelta(days=120)
+    _coverage(session, _CLINICIAN, old, scheduled_check_at=july - timedelta(days=3))
+    retry = _coverage(session, _CLINICIAN, old, scheduled_check_at=july - timedelta(days=8))
 
-    assert [job[0] for job in _queue(session)] == [retry]
+    assert [job[0] for job in _queue(session, now=july)] == [retry]
 
 
 def test_a_queued_check_is_stamped_and_not_queued_twice(as_clinician: Any) -> None:
