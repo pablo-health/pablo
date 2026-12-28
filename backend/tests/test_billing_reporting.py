@@ -192,6 +192,19 @@ def test_a_part_refund_ages_nothing(appointment_id: str | None) -> None:
     assert sum(bucket.cents for bucket in report.buckets) == 0
 
 
+def test_a_waived_fee_beside_a_balance_payment_ages_nothing() -> None:
+    """A payment on no visit shares the fee's group; it must not keep the waived fee owed."""
+    rows = [
+        _charge(kind="payment", amount_cents=15_000, appointment_id=None, charge_id="paid"),
+        _charge(status="refunded", amount_cents=5_000, appointment_id=None, charge_id="fee"),
+        _charge(status="failed", amount_cents=8_000, appointment_id=None, charge_id="owed"),
+    ]
+
+    report = aging_report(rows, as_of=_NOW)
+
+    assert sum(bucket.cents for bucket in report.buckets) == 8_000
+
+
 def test_loose_rows_from_different_patients_do_not_share_a_bucket_group() -> None:
     """A grouping bug here would let one client's write-off erase another
     client's balance because both rows carry no appointment id."""

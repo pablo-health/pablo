@@ -173,6 +173,17 @@ class TestAFullRefund:
         assert _balance(client) == 0
         _assert_charge_balance_refuses(payments, client)
 
+    def test_a_waived_fee_beside_a_balance_payment_leaves_nothing_owed(self) -> None:
+        """charge-balance's payment sits on no visit, like the fee; it must not eat the refund."""
+        declined = _row("visit", "session", 15_000, status="failed")
+        paid_later = _row("balance", "payment", 15_000, 1, appointment_id=None)
+        for refund in (5_000, 1_000):
+            fee = _row("fee", "session", 5_000, 2, appointment_id=None)
+            payments, client = _setup(declined, paid_later, _refunded(fee, refund))
+
+            assert _balance(client) == 0
+            _assert_charge_balance_refuses(payments, client)
+
 
 class TestAPartRefund:
     def test_ten_back_of_a_hundred_fifty_leaves_nothing_owed(self) -> None:

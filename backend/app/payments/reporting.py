@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING
 from .balance import (
     MONEY_ARRIVED,
     SESSION_KIND,
+    bill_forgiven,
     is_owed,
     patient_balance,
     refund_forgiven,
@@ -184,17 +185,15 @@ def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetim
 
     owed = sorted((row for row in rows if is_owed(row, bills)), key=owed_since)
     arrived = [row for row in rows if row.kind == SESSION_KIND and row.status in MONEY_ARRIVED]
-    forgiven = sum(refund_forgiven(rows).values())
+    forgiven = refund_forgiven(rows)
     remaining: dict[str, int] = {}
     for row in owed:
         if row.kind == SESSION_KIND:
             paid = arrived if row.appointment_id is not None else [r for r in arrived if r is row]
             refunded = sum(r.refunded_cents for r in paid)
             unpaid = min(row.amount_cents, refunded) if paid else row.amount_cents
-            # A refund is never owed again; on loose rows the forgiveness is shared, oldest first.
-            taken = min(unpaid, forgiven)
-            forgiven -= taken
-            remaining[row.id] = unpaid - taken
+            # A refund is never owed again.
+            remaining[row.id] = unpaid - min(unpaid, bill_forgiven(row, forgiven))
         else:  # patient_resp
             remaining[row.id] = 0 if row.settled_by_charge_id is not None else row.amount_cents
 

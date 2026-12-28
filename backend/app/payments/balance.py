@@ -30,7 +30,8 @@ The rules, once, here:
   that bills a visit lowers that bill by the same amount (:func:`refund_forgiven`),
   but only as far as the visit still owes: refunding a duplicate charge or an
   overpayment returns a credit and forgives nothing. Collecting it again is a
-  new charge the clinician makes, and that charge is the visit's bill.
+  new charge the clinician makes, and that charge is the visit's bill. A
+  ``session`` charge on no visit is its own bill, so its refund forgives in full.
 * ``payment`` exists so money can be collected against a bill somebody else
   raised. A ``session`` charge cannot: it is itself a bill, so settling a
   ``patient_resp`` with one would re-bill the amount it was paying off.
@@ -159,12 +160,13 @@ class _Bucket:
     adjusted: int = 0
     credited: int = 0
     refunded: int = 0
+    loose_refunded: int = 0
 
     @property
     def forgiven(self) -> int:
         """The part of the refunds the bill would otherwise owe again."""
         before = self.owed - self.collected - self.written_off - self.credited
-        return min(self.refunded, max(before, 0))
+        return min(self.refunded, max(before, 0)) + self.loose_refunded
 
 
 def _buckets(rows: list[PatientCharge]) -> dict[str | None, _Bucket]:
@@ -178,7 +180,9 @@ def _buckets(rows: list[PatientCharge]) -> dict[str | None, _Bucket]:
         if owed:
             bucket.owed += amount
         bucket.collected += collected_cents(charge)
-        if charge.kind == SESSION_KIND:
+        if charge.kind == SESSION_KIND and charge.appointment_id is None:
+            bucket.loose_refunded += refunded_cents(charge)
+        elif charge.kind == SESSION_KIND:
             # Only the bill's own refund: a charge made after it is the clinician billing again.
             bucket.refunded += refunded_cents(charge) if owed else 0
         elif charge.kind == "write_off":
@@ -241,13 +245,24 @@ def refund_forgiven(charges: Iterable[PatientCharge]) -> dict[str | None, int]:
     """Per visit, how much of its bill the refunds on that bill forgave.
 
     Never more than the visit would otherwise owe, so a refund that returns a
-    duplicate charge or an overpayment leaves the bill whole.
+    duplicate charge or an overpayment leaves the bill whole. ``None`` sums the
+    charges on no visit, each forgiven its own refund (:func:`bill_forgiven`).
     """
     return {
         visit: forgiven
         for visit, bucket in _buckets(list(charges)).items()
         if (forgiven := bucket.forgiven) > 0
     }
+
+
+def bill_forgiven(bill: PatientCharge, forgiven: dict[str | None, int]) -> int:
+    """What refunds forgave of one owed ``session`` row, from :func:`refund_forgiven`.
+
+    A charge on no visit is its own bill that nothing replaces, so its whole refund.
+    """
+    if bill.appointment_id is None:
+        return refunded_cents(bill)
+    return forgiven.get(bill.appointment_id, 0)
 
 
 def visit_billed_cents(charges: Iterable[PatientCharge]) -> dict[str, int]:
