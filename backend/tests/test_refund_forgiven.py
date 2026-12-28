@@ -215,7 +215,10 @@ class TestARefundBesideAPaymentOnNoVisit:
             assert _balance(client) == refund
 
     def _four_steps(self, monkeypatch: pytest.MonkeyPatch) -> tuple[_FakePayments, TestClient]:
-        """Declined, paid by charge-balance, charged again, the duplicate refunded."""
+        """Declined, paid by charge-balance, charged again, the duplicate refunded.
+
+        The route now refuses the second charge, so it is seeded: an older ledger can hold one.
+        """
         payments, client = _setup(_row("declined", "session", 15_000, status="failed"))
         assert _balance(client) == 15_000
         _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
@@ -223,7 +226,8 @@ class TestARefundBesideAPaymentOnNoVisit:
         assert client.post(f"{_CHART}/charge-balance").status_code == 200
         assert _balance(client) == 0
         retry = client.post(f"{_CHART}/charges", json={"appointment_id": _APPOINTMENT_ID})
-        assert retry.status_code == 200, retry.text
+        assert retry.status_code == 409, retry.text
+        payments.charges.append(_row("duplicate", "session", 15_000, 2))
         assert _balance(client) == -15_000
 
         _refund_newest(payments, "session")
