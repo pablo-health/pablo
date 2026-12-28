@@ -26,6 +26,11 @@ vi.mock("@/lib/api/scheduling", async (importOriginal) => ({
   cancelAppointment: (id: string) => api.cancelAppointment(id),
 }))
 
+const readOnlyMode = { readOnly: false }
+vi.mock("@/lib/access/readOnlyMode", () => ({
+  useReadOnlyMode: () => readOnlyMode,
+}))
+
 const JANE = {
   appointment_id: "a1",
   patient_id: "p1",
@@ -41,6 +46,7 @@ describe("AutoBookedNotice", () => {
     vi.clearAllMocks()
     api.cancelAppointment.mockResolvedValue({})
     api.acknowledgeAutoBooked.mockResolvedValue({ acknowledged: 2 })
+    readOnlyMode.readOnly = false
   })
 
   it("shows nothing when nothing was booked automatically", async () => {
@@ -103,5 +109,45 @@ describe("AutoBookedNotice", () => {
     expect(screen.queryByTestId("auto-booked-row")).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "Show" }))
     expect(screen.getByTestId("auto-booked-row")).toBeInTheDocument()
+  })
+})
+
+describe("AutoBookedNotice in read-only mode", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.listAutoBooked.mockResolvedValue({ sessions: [JANE] })
+    api.cancelAppointment.mockResolvedValue({})
+    api.acknowledgeAutoBooked.mockResolvedValue({ acknowledged: 1 })
+    readOnlyMode.readOnly = false
+  })
+
+  const PRESSES = [
+    ["OK", "OK", () => api.acknowledgeAutoBooked],
+    ["Undo", /^Undo Jane Smith/, () => api.cancelAppointment],
+  ] as const
+
+  it.each(PRESSES)("sends nothing for %s", async (_name, label, write) => {
+    readOnlyMode.readOnly = true
+    renderWithProviders(<AutoBookedNotice />)
+
+    const button = await screen.findByRole("button", { name: label })
+    expect(button).toBeDisabled()
+    await userEvent.click(button)
+    expect(write()).not.toHaveBeenCalled()
+  })
+
+  it.each(PRESSES)("still sends one write for %s when writable", async (_name, label, write) => {
+    renderWithProviders(<AutoBookedNotice />)
+
+    await userEvent.click(await screen.findByRole("button", { name: label }))
+    await waitFor(() => expect(write()).toHaveBeenCalledTimes(1))
+  })
+
+  it("still hides and shows the list", async () => {
+    readOnlyMode.readOnly = true
+    renderWithProviders(<AutoBookedNotice />)
+
+    await userEvent.click(await screen.findByRole("button", { name: "Hide" }))
+    expect(screen.queryByTestId("auto-booked-row")).not.toBeInTheDocument()
   })
 })

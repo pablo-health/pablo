@@ -9,6 +9,7 @@ import {
   useSetFloatingBlockException,
 } from "@/hooks/useFloatingBlocks"
 import { useToast } from "@/components/ui/Toast"
+import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import type { FloatingBlock } from "@/types/availability"
 import type { FloatingBlockActions } from "./FloatingBlockBand"
 import { addDays, format, visibleRange, type EditorialView } from "./dateUtils"
@@ -35,26 +36,34 @@ export function useFloatingBlockBands(
   const { mutate: setException, isPending: setting } = useSetFloatingBlockException()
   const { mutate: clearException, isPending: clearing } = useClearFloatingBlockException()
   const { showToast } = useToast()
+  const { readOnly } = useReadOnlyMode()
 
   const pending = setting || clearing
   const actions = useMemo<FloatingBlockActions>(() => {
     const onError = () => showToast("Couldn't change that. Please try again.", "error")
+    // The API refuses these writes in read-only mode; the band snaps back.
     return {
       pending,
-      onSkip: (block) =>
+      onSkip: (block) => {
+        if (readOnly) return
         setException(
           { ruleId: block.rule_id, date: block.date, exception: { skip: true } },
           { onError },
-        ),
-      onMoveTo: (block, start) =>
+        )
+      },
+      onMoveTo: (block, start) => {
+        if (readOnly) return
         setException(
           { ruleId: block.rule_id, date: block.date, exception: { start } },
           { onError },
-        ),
-      onPutBack: (block) =>
-        clearException({ ruleId: block.rule_id, date: block.date }, { onError }),
+        )
+      },
+      onPutBack: (block) => {
+        if (readOnly) return
+        clearException({ ruleId: block.rule_id, date: block.date }, { onError })
+      },
     }
-  }, [pending, setException, clearException, showToast])
+  }, [readOnly, pending, setException, clearException, showToast])
 
   return { blocks, actions }
 }

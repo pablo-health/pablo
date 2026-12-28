@@ -45,6 +45,11 @@ vi.mock("@/lib/config", () => ({
   useConfig: () => ({ dataMode: "api" }),
 }))
 
+const readOnlyMode = { readOnly: false }
+vi.mock("@/lib/access/readOnlyMode", () => ({
+  useReadOnlyMode: () => readOnlyMode,
+}))
+
 function wrap() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -128,6 +133,7 @@ beforeEach(() => {
   askedFor.mockReset()
   setMutate.mockReset()
   clearMutate.mockReset()
+  readOnlyMode.readOnly = false
 })
 
 describe("EditorialCalendar floating blocks", () => {
@@ -169,5 +175,51 @@ describe("EditorialCalendar floating blocks", () => {
     render(<EditorialCalendar {...defaults()} />, { wrapper: wrap() })
     fireEvent.click(screen.getByRole("tab", { name: /month/i }))
     expect(askedFor).toHaveBeenLastCalledWith([], true)
+  })
+})
+
+describe("EditorialCalendar floating blocks in read-only mode", () => {
+  function skip() {
+    fireEvent.click(screen.getByRole("button", { name: "Skip this day" }))
+  }
+
+  function moveToOne() {
+    fireEvent.change(screen.getByLabelText("Move to"), { target: { value: "13:00" } })
+    fireEvent.click(screen.getByRole("button", { name: "Move" }))
+  }
+
+  function putBack() {
+    fireEvent.click(screen.getByRole("button", { name: "Put back" }))
+  }
+
+  const GESTURES = [
+    ["skip", skip],
+    ["move", moveToOne],
+    ["put back", putBack],
+  ] as const
+
+  function openPinnedLunch() {
+    RULES.push(LUNCH_RULE)
+    BLOCKS.push({ ...lunchOn(notToday()), state: "pinned" })
+    render(<EditorialCalendar {...defaults()} />, { wrapper: wrap() })
+    fireEvent.click(screen.getByTestId("floating-block"))
+  }
+
+  it.each(GESTURES)("sends no write for %s", (_name, gesture) => {
+    readOnlyMode.readOnly = true
+    openPinnedLunch()
+
+    gesture()
+
+    expect(setMutate).not.toHaveBeenCalled()
+    expect(clearMutate).not.toHaveBeenCalled()
+  })
+
+  it.each(GESTURES)("still sends one write for %s when writable", (_name, gesture) => {
+    openPinnedLunch()
+
+    gesture()
+
+    expect(setMutate.mock.calls.length + clearMutate.mock.calls.length).toBe(1)
   })
 })
