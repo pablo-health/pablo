@@ -163,19 +163,21 @@ export function EditorialCalendar({
 
   const handleResolveGoogleChange = useCallback(
     (appointment: AppointmentResponse, resolution: GoogleChangeResolution) => {
+      if (readOnly) return
       resolveGoogleChange.mutate(
         { appointmentId: appointment.id, resolution },
         { onSuccess: () => setPeek(null), onError: handleUpdateError },
       )
     },
-    [resolveGoogleChange, handleUpdateError],
+    [readOnly, resolveGoogleChange, handleUpdateError],
   )
 
   const handleResolveHeld = useCallback(
     (resolution: GoogleChangeResolution) => {
+      if (readOnly) return
       resolveHeldGoogleRemovals.mutate(resolution, { onError: handleUpdateError })
     },
-    [resolveHeldGoogleRemovals, handleUpdateError],
+    [readOnly, resolveHeldGoogleRemovals, handleUpdateError],
   )
 
   // Events from the clinician's own calendar still waiting for a client.

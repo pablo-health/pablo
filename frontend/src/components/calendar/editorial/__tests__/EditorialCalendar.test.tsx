@@ -42,6 +42,15 @@ vi.mock("@/lib/access/readOnlyMode", () => ({
   useReadOnlyMode: () => readOnlyMode,
 }))
 
+const HELD = { count: 0 }
+const resolveOneMutate = vi.fn()
+const resolveHeldMutate = vi.fn()
+vi.mock("@/hooks/useGoogleCalendarChanges", () => ({
+  useHeldGoogleRemovals: () => ({ data: HELD }),
+  useResolveGoogleChange: () => ({ mutate: resolveOneMutate, isPending: false }),
+  useResolveHeldGoogleRemovals: () => ({ mutate: resolveHeldMutate, isPending: false }),
+}))
+
 function wrap() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const Wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -67,6 +76,9 @@ beforeEach(() => {
   RULES.length = 0
   updateMutate.mockReset()
   readOnlyMode.readOnly = false
+  HELD.count = 0
+  resolveOneMutate.mockReset()
+  resolveHeldMutate.mockReset()
 })
 
 describe("EditorialCalendar", () => {
@@ -421,6 +433,51 @@ describe("EditorialCalendar in read-only mode", () => {
     gesture()
 
     expect(updateMutate).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("EditorialCalendar calendar-sync changes in read-only mode", () => {
+  function removedInGoogleTomorrow() {
+    const start = new Date()
+    start.setDate(start.getDate() + 1)
+    start.setHours(10, 0, 0, 0)
+    APPOINTMENTS.push({
+      id: "a1",
+      patient_id: "p1",
+      title: "Jane Doe — Individual",
+      start_at: start.toISOString(),
+      end_at: new Date(start.getTime() + 50 * 60_000).toISOString(),
+      duration_minutes: 50,
+      status: "cancelled",
+      session_type: "individual",
+      video_link: null,
+      notes: null,
+      google_sync_status: "removed_in_google",
+    } as AppointmentResponse)
+  }
+
+  const SETTLES = [
+    ["a removed session", () => removedInGoogleTomorrow(), "Undo", () => resolveOneMutate],
+    ["a held bulk removal", () => (HELD.count = 3), "Cancel here too", () => resolveHeldMutate],
+  ] as const
+
+  it.each(SETTLES)("settles no %s", (_name, arrange, label, write) => {
+    readOnlyMode.readOnly = true
+    arrange()
+    render(<EditorialCalendar {...defaults()} />, { wrapper: wrap() })
+
+    fireEvent.click(screen.getByRole("button", { name: label }))
+
+    expect(write()).not.toHaveBeenCalled()
+  })
+
+  it.each(SETTLES)("still settles %s once when writable", (_name, arrange, label, write) => {
+    arrange()
+    render(<EditorialCalendar {...defaults()} />, { wrapper: wrap() })
+
+    fireEvent.click(screen.getByRole("button", { name: label }))
+
+    expect(write()).toHaveBeenCalledTimes(1)
   })
 })
 
