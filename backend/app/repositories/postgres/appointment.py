@@ -150,6 +150,8 @@ class PostgresAppointmentRepository(AppointmentRepository):
         self._session = session
 
     def get(self, appointment_id: str, user_id: str) -> Appointment | None:
+        if not _is_uuid(appointment_id):
+            return None
         row = self._session.execute(
             select(AppointmentRow)
             .join(

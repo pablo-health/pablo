@@ -28,6 +28,7 @@ from ...models.claims import (
 )
 from ...utcnow import utc_now
 from ..claims import ClaimRepository
+from .patient import _is_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator
@@ -255,6 +256,8 @@ class PostgresClaimRepository(ClaimRepository):
         )
 
     def latest_by_appointment(self, appointment_ids: list[str]) -> dict[str, Claim]:
+        # A malformed id names no visit; left in, Postgres's uuid cast fails the whole read.
+        appointment_ids = [visit for visit in appointment_ids if _is_uuid(visit)]
         if not appointment_ids:
             return {}
         pairs = self._session.execute(
