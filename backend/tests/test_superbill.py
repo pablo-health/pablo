@@ -462,6 +462,27 @@ class TestVisitWithoutAClaim:
         )
         assert (superbill.lines[0].charge_cents, superbill.lines[0].paid_cents) == (15000, 15000)
 
+    def test_fee_is_less_what_a_refund_forgave(self) -> None:
+        superbill = _build(
+            claims=[],
+            charges=[
+                _charge(appointment_id=_UNCLAIMED_ID, status="part_refunded", refunded_cents=1000)
+            ],
+            appointments=[_unclaimed()],
+            rate_for=lambda _a: 15000,
+        )
+        assert (superbill.lines[0].charge_cents, superbill.lines[0].paid_cents) == (14000, 14000)
+
+    def test_a_visit_refunded_in_full_is_left_out(self) -> None:
+        """Nothing was charged for it, so there is nothing to claim back, and no fee to set."""
+        findings = _refusal(
+            claims=[],
+            charges=[_charge(appointment_id=_UNCLAIMED_ID, status="refunded")],
+            appointments=[_unclaimed()],
+            rate_for=lambda _a: 15000,
+        )
+        assert [f.code for f in findings] == ["no_visits"]
+
     def test_fee_falls_back_to_the_rate_before_the_visit_is_charged(self) -> None:
         superbill = _build(
             claims=[], charges=[], appointments=[_unclaimed()], rate_for=lambda _a: 15000

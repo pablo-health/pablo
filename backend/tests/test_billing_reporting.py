@@ -183,13 +183,13 @@ def test_a_retried_visit_ages_from_its_first_attempt() -> None:
 
 
 @pytest.mark.parametrize("appointment_id", [_VISIT, None])
-def test_a_part_refund_ages_only_the_refunded_part(appointment_id: str | None) -> None:
-    """The visit stays paid; the $30 handed back is what the client owes again."""
+def test_a_part_refund_ages_nothing(appointment_id: str | None) -> None:
+    """The visit stays paid, and the $30 handed back is never owed again."""
     row = _charge(status="part_refunded", amount_cents=15_000, appointment_id=appointment_id)
 
     report = aging_report([row.model_copy(update={"refunded_cents": 3_000})], as_of=_NOW)
 
-    assert sum(bucket.cents for bucket in report.buckets) == 3_000
+    assert sum(bucket.cents for bucket in report.buckets) == 0
 
 
 def test_loose_rows_from_different_patients_do_not_share_a_bucket_group() -> None:
@@ -253,6 +253,22 @@ def _reference_total_owed(charges: list[PatientCharge], as_of: datetime) -> int:
                 remaining.append(0 if row.settled_by_charge_id is not None else row.amount_cents)
 
         pool = sum(r.amount_cents for r in rows if r.kind in ("write_off", "credit"))
+        # A refund on a bill is never owed again, as far as the group would still owe.
+        held = sum(
+            r.amount_cents
+            for r in rows
+            if r.kind in ("session", "payment") and r.status in ("succeeded", "disputed")
+        )
+        before = sum(r.amount_cents for r in owed) - held - pool
+        refunds = sum(
+            r.amount_cents for r in owed if r.kind == "session" and r.status == "refunded"
+        )
+        forgiven = min(refunds, max(before, 0))
+        for i, row in enumerate(owed):
+            if row.kind == "session":
+                applied = min(remaining[i], forgiven)
+                remaining[i] -= applied
+                forgiven -= applied
         for i in range(len(remaining)):
             if pool <= 0:
                 break

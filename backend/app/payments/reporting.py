@@ -47,7 +47,14 @@ from dataclasses import dataclass, field
 from statistics import median
 from typing import TYPE_CHECKING
 
-from .balance import MONEY_ARRIVED, SESSION_KIND, is_owed, patient_balance, visit_bills
+from .balance import (
+    MONEY_ARRIVED,
+    SESSION_KIND,
+    is_owed,
+    patient_balance,
+    refund_forgiven,
+    visit_bills,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -177,13 +184,17 @@ def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetim
 
     owed = sorted((row for row in rows if is_owed(row, bills)), key=owed_since)
     arrived = [row for row in rows if row.kind == SESSION_KIND and row.status in MONEY_ARRIVED]
+    forgiven = sum(refund_forgiven(rows).values())
     remaining: dict[str, int] = {}
     for row in owed:
         if row.kind == SESSION_KIND:
             paid = arrived if row.appointment_id is not None else [r for r in arrived if r is row]
-            # A part refund leaves the visit paid, but the refunded part is owed again.
             refunded = sum(r.refunded_cents for r in paid)
-            remaining[row.id] = min(row.amount_cents, refunded) if paid else row.amount_cents
+            unpaid = min(row.amount_cents, refunded) if paid else row.amount_cents
+            # A refund is never owed again; on loose rows the forgiveness is shared, oldest first.
+            taken = min(unpaid, forgiven)
+            forgiven -= taken
+            remaining[row.id] = unpaid - taken
         else:  # patient_resp
             remaining[row.id] = 0 if row.settled_by_charge_id is not None else row.amount_cents
 

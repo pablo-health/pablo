@@ -73,7 +73,7 @@ from reportlab.lib.units import inch
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..money import cents_to_dollars
-from ..payments.balance import visit_bills
+from ..payments.balance import refund_forgiven, visit_bills
 from .scrub import Finding
 from .service_codes import describe_service_code
 from .validation import missing_fields
@@ -419,7 +419,12 @@ def _visit_services(  # noqa: PLR0913 — the period, the clock and the records 
     charged at.
     """
     # The visit's bill, as the statement reads it, so the two documents agree.
-    billed = {visit: bill.amount_cents for (_, visit), bill in visit_bills(charges).items()}
+    # Less what a refund forgave: the client was never charged that part.
+    forgiven = refund_forgiven(charges)
+    billed = {
+        visit: bill.amount_cents - forgiven.get(visit, 0)
+        for (_, visit), bill in visit_bills(charges).items()
+    }
     services: list[_Service] = []
     for appointment in appointments:
         if appointment.status in _NOT_A_VISIT or appointment.start_at > now:
@@ -428,6 +433,8 @@ def _visit_services(  # noqa: PLR0913 — the period, the clock and the records 
         if not start <= service_date <= end or appointment.id in covered:
             continue
         fee = billed.get(appointment.id)
+        if fee == 0:
+            continue  # a refund forgave the whole visit, so nothing was charged for it
         if fee is None:
             fee = rate_for(appointment) or 0
         services.append(
