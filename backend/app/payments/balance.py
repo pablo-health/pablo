@@ -209,7 +209,7 @@ def pays_on_no_visit(charge: PatientCharge) -> bool:
 
 
 def visit_is_paid(payments: PatientPaymentRepository, appointment_id: str) -> bool:
-    """A session charge holds money for the visit, part refunded or disputed included."""
+    """A session charge, or a payment stamped on its bill, holds money for the visit."""
     kinds = payments.paid_charge_kinds([appointment_id]).get(appointment_id, set())
     return bool(kinds & SETTLING_CHARGE_KINDS)
 

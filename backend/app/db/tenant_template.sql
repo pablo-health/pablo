@@ -164,7 +164,12 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) R
                EXISTS (
                    SELECT 1 FROM __TENANT_SCHEMA__.patient_charges ch
                    WHERE ch.appointment_id = a.id AND ch.kind = 'session'
-                     AND ch.status IN ('succeeded', 'part_refunded', 'disputed')
+                     AND (ch.status IN ('succeeded', 'part_refunded', 'disputed')
+                          OR EXISTS (
+                              SELECT 1 FROM __TENANT_SCHEMA__.patient_charges pay
+                              WHERE pay.id = ch.settled_by_charge_id
+                                AND pay.status IN ('succeeded', 'part_refunded', 'disputed')
+                          ))
                ),
                a.add_on_code, a.codes_source, a.note_em_code, a.note_add_on_code,
                a.billing_question, a.billing_question_codes, a.codes_reopened,
@@ -6495,7 +6500,7 @@ GRANT SELECT (id, user_id, default_fee_cents) ON __TENANT_SCHEMA__.appointment_t
 
 GRANT SELECT (user_id, npi_number, taxonomy_code) ON __TENANT_SCHEMA__.clinician_profiles TO pablo_practice_directory;
 
-GRANT SELECT (appointment_id, kind, status, claim_id, amount_cents, refunded_cents, created_at) ON __TENANT_SCHEMA__.patient_charges TO pablo_practice_directory;
+GRANT SELECT (id, appointment_id, kind, status, settled_by_charge_id, claim_id, amount_cents, refunded_cents, created_at) ON __TENANT_SCHEMA__.patient_charges TO pablo_practice_directory;
 
 GRANT SELECT (session_id, note_type, finalized_at, deleted_at) ON __TENANT_SCHEMA__.notes TO pablo_practice_directory;
 
