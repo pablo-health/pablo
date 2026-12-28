@@ -65,6 +65,10 @@ function weekdayToday(): number {
 test.describe("@practice-biller a staff biller works claims, never the chart", () => {
   test("a staff biller files and corrects a claim for the owner's visit, and opens none of the chart", async ({}, testInfo) => {
     const owner = await freshPracticeApi("invites")
+    // The visit is recorded for a client with no signed form on file.
+    await owner.put("/api/users/me/practice/ai-notes-consent", {
+      accept_verbal_ai_notes_consent: true,
+    })
     await givePracticeReadyToBill(owner)
     const client = await giveInsurablePatient(owner)
     await giveCoverage(owner, client.id)
