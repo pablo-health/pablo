@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from app.auth.service import require_cloud_tasks_invoker
 from app.claims.eligibility import EligibilityNotPossibleError
-from app.claims.eligibility_schedule import window_start, year_start
+from app.claims.eligibility_schedule import _doubtful, window_start, year_start
 from app.repositories import (
     get_patient_coverage_repository,
     get_patient_repository,
@@ -78,6 +78,28 @@ def test_year_start(now: datetime, expected: datetime) -> None:
 )
 def test_window_start(visit: datetime, zone: ZoneInfo, expected: datetime) -> None:
     assert window_start(visit, zone) == expected
+
+
+def _answer(status_code: str, plan_begin: str | None = None) -> dict[str, Any]:
+    dates = {"planDateInformation": {"planBegin": plan_begin}} if plan_begin else {}
+    return {"planStatus": [{"statusCode": status_code, "serviceTypeCodes": ["30"]}], **dates}
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (_answer("6"), True),
+        (_answer("1", "20261231"), True),
+        (_answer("1", "20270101"), False),
+        (_answer("1"), False),  # a missing plan date is never compared
+        (_answer("9"), False),  # unknown is not inactive
+        (None, False),
+    ],
+)
+def test_a_new_year_answer_is_doubtful_when_inactive_or_on_last_years_plan(
+    answer: dict[str, Any] | None, expected: bool
+) -> None:
+    assert _doubtful(answer, 2027) is expected
 
 
 @pytest.fixture
