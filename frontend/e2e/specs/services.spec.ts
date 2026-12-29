@@ -43,11 +43,11 @@ function nextMondayAndTuesday(): { monday: string; tuesday: string } {
 }
 
 async function intake(api: ApiClient): Promise<Service> {
-  // Listing seeds the default services (Session, Consultation, Intake).
+  // Listing seeds Intake only into an empty list, and other specs add services to this clinician.
   const { data } = await api.get<{ data: Service[] }>("/api/appointment-types")
   const found = data.find((t) => t.name === "Intake")
-  if (!found) throw new Error("the default Intake service was not seeded")
-  return found
+  if (found) return found
+  return api.post<Service>("/api/appointment-types", { name: "Intake", duration_minutes: 60, audience: "new" })
 }
 
 async function slotCount(api: ApiClient, date: string, serviceId: string): Promise<number> {
