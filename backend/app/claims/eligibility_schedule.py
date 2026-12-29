@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, time, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 
 from ..away.service import clinician_zone
 from ..db.eligibility_refresh_models import (
@@ -25,11 +25,12 @@ from ..db.eligibility_refresh_models import (
     EligibilityRefreshRunRow,
 )
 from ..db.models import AppointmentRow, PatientClinicianRow, PatientCoverageRow, PatientRow
+from ..models.eligibility_wire import EligibilityResponse
 from ..models.enums import ClinicianRole
 from ..repositories.postgres._grants import grant_in_force
 from ..scheduling_engine.models.appointment import AppointmentStatus
 from ..scheduling_engine.services.business_days import is_business_day, local_date
-from .eligibility import schedule_eligibility_check
+from .eligibility import outcome_from_271, schedule_eligibility_check
 from .eligibility_refresh import STALL_AFTER
 
 if TYPE_CHECKING:
@@ -48,6 +49,10 @@ WINDOW_BUSINESS_DAYS = 3
 # Three business days back never span more than ten calendar days, holidays included.
 CANDIDATE_HORIZON = timedelta(days=10)
 RETRY_AFTER = timedelta(days=7)
+# Payers load new-year plans late, so a visit on Jan 1-10 whose answer is
+# inactive or still last year's plan gets one more check that morning.
+MORNING_CHECK_LAST_DAY = 10
+MORNING_CHECK_HOUR = 6
 DEFAULT_LIMIT = 25
 # Noon UTC on Jan 1 is Jan 1 in every US time zone (02:00 in Hawaii), so a payer
 # answering for its own today has moved to the new plan year by then.
@@ -79,6 +84,39 @@ def _stale(verified_at: datetime | None, visit_at: datetime, now: datetime) -> b
     )
 
 
+def _morning_check(
+    visit_at: datetime,
+    verified_at: datetime | None,
+    stamped_at: datetime | None,
+    now: datetime,
+    zone: tzinfo,
+) -> bool:
+    """Whether a Jan 1-10 visit's morning check may go, before reading the answer itself.
+
+    From 06:00 local on the visit's day, when the answer is from the visit's
+    plan year but older than that morning, and no check was queued since.
+    """
+    day = local_date(visit_at, zone)
+    if day.month != 1 or day.day > MORNING_CHECK_LAST_DAY:
+        return False
+    morning = datetime.combine(day, time(MORNING_CHECK_HOUR), tzinfo=zone)
+    return (
+        morning <= now
+        and verified_at is not None
+        and year_start(visit_at) <= verified_at < morning
+        and (stamped_at is None or stamped_at < morning)
+    )
+
+
+def _doubtful(last_271: dict[str, Any] | None, plan_year: int) -> bool:
+    """The payer said inactive, or reports a plan begun before ``plan_year``."""
+    if last_271 is None:
+        return False
+    outcome = outcome_from_271(EligibilityResponse.model_validate(last_271))
+    begun = outcome.plan_begin
+    return outcome.status == "inactive" or (begun is not None and begun < f"{plan_year}-01-01")
+
+
 def _confirmed_after(now: datetime) -> list[ColumnElement[bool]]:
     return [
         AppointmentRow.status == AppointmentStatus.CONFIRMED.value,
@@ -100,7 +138,8 @@ def queue_due_checks(  # noqa: PLR0913 — the session, whose clients, the clock
     Due: active coverage of an active client who is not self-pay, whose soonest
     confirmed visit's :func:`window_start` has come, answered never, before
     the visit's plan year or over 60 days ago, and not queued in the last 7
-    days (since the year's start). Soonest visit first.
+    days (since the year's start). Also due, once: a Jan 1-10 visit's
+    morning check (:func:`_morning_check`, :func:`_doubtful`). Soonest visit first.
     """
     visit = (
         select(
@@ -112,7 +151,12 @@ def queue_due_checks(  # noqa: PLR0913 — the session, whose clients, the clock
         .subquery()
     )
     candidates = session.execute(
-        select(PatientCoverageRow.id, PatientCoverageRow.verified_at, visit.c.start_at)
+        select(
+            PatientCoverageRow.id,
+            PatientCoverageRow.verified_at,
+            PatientCoverageRow.scheduled_check_at,
+            visit.c.start_at,
+        )
         .join(PatientRow, PatientRow.id == PatientCoverageRow.patient_id)
         .join(PatientClinicianRow, PatientClinicianRow.patient_id == PatientRow.id)
         .join(visit, visit.c.patient_id == PatientRow.id)
@@ -124,18 +168,34 @@ def queue_due_checks(  # noqa: PLR0913 — the session, whose clients, the clock
             PatientRow.deleted_at.is_(None),
             PatientRow.pays_without_insurance.is_not(True),
             PatientCoverageRow.active.is_(True),
-            or_(
-                PatientCoverageRow.scheduled_check_at.is_(None),
-                PatientCoverageRow.scheduled_check_at < max(year_start(now), now - RETRY_AFTER),
-            ),
         )
         .order_by(visit.c.start_at, PatientCoverageRow.id)
     ).all()
     zone = clinician_zone(session, user_id) if candidates else UTC
-    due = [
+    held_since = max(year_start(now), now - RETRY_AFTER)
+    before = {
         coverage_id
-        for coverage_id, verified_at, visit_at in candidates
-        if now >= window_start(visit_at, zone) and _stale(verified_at, visit_at, now)
+        for coverage_id, verified_at, stamped_at, visit_at in candidates
+        if (stamped_at is None or stamped_at < held_since)
+        and now >= window_start(visit_at, zone)
+        and _stale(verified_at, visit_at, now)
+    }
+    morning = {
+        coverage_id: local_date(visit_at, zone).year
+        for coverage_id, verified_at, stamped_at, visit_at in candidates
+        if coverage_id not in before
+        and _morning_check(visit_at, verified_at, stamped_at, now, zone)
+    }
+    answers: dict[str, dict[str, Any] | None] = {}
+    if morning:
+        query = select(PatientCoverageRow.id, PatientCoverageRow.last_271)
+        answers = dict(
+            session.execute(query.where(PatientCoverageRow.id.in_(morning))).tuples().all()
+        )
+    due = [
+        row[0]
+        for row in candidates
+        if row[0] in before or (row[0] in morning and _doubtful(answers[row[0]], morning[row[0]]))
     ][:limit]
     if not due:
         return 0

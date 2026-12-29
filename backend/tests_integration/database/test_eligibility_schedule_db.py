@@ -106,6 +106,7 @@ def _coverage(
     active: bool = True,
     deleted: bool = False,
     pays_without_insurance: bool | None = None,
+    last_271: dict[str, Any] | None = None,
 ) -> str:
     from app.db.models import PatientCoverageRow, PayerRow
     from app.repositories.postgres.patient import PostgresPatientRepository
@@ -134,6 +135,7 @@ def _coverage(
         subscriber_relationship="self",
         active=active,
         verified_at=verified_at,
+        last_271=last_271,
         scheduled_check_at=scheduled_check_at,
         created_at=NOW,
         updated_at=NOW,
@@ -412,6 +414,105 @@ def test_the_job_asks_whether_a_visit_is_still_booked(
 
     assert has_upcoming_visit(session, coverage_id, NOW) is expected
     assert has_upcoming_visit(session, coverage_id, VISIT + timedelta(hours=1)) is False
+
+
+def _answer(status_code: str, plan_begin: str | None = None) -> dict[str, Any]:
+    """A stored 271: ``1`` active, ``6`` inactive; ``plan_begin`` as the payer sends it."""
+    dates = {"planDateInformation": {"planBegin": plan_begin}} if plan_begin else {}
+    return {"planStatus": [{"statusCode": status_code, "serviceTypeCodes": ["30"]}], **dates}
+
+
+# Monday 2027-01-04 10:00 New York; that morning's 06:00 is 11:00 UTC.
+JAN_4_VISIT = datetime(2027, 1, 4, 15, 0, tzinfo=UTC)
+JAN_4_MORNING = datetime(2027, 1, 4, 11, 0, tzinfo=UTC)
+NEW_YEAR_ANSWER = datetime(2027, 1, 1, 13, 0, tzinfo=UTC)
+
+
+def _morning_coverage(session: Session, answer: dict[str, Any], **kwargs: Any) -> str:
+    fields: dict[str, Any] = {"visit": JAN_4_VISIT, "last_271": answer}
+    return _coverage(
+        session, _CLINICIAN, kwargs.pop("verified_at", NEW_YEAR_ANSWER), **fields | kwargs
+    )
+
+
+def test_an_inactive_new_year_answer_is_checked_once_that_morning(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
+    due = _morning_coverage(session, _answer("6"))
+
+    assert _queue(session, now=JAN_4_MORNING - timedelta(minutes=1)) == []
+    assert _ids(_queue(session, now=JAN_4_MORNING)) == [due]
+    assert _queue(session, now=JAN_4_MORNING + timedelta(hours=1)) == []
+
+
+def test_an_active_answer_still_on_last_years_plan_is_checked_that_morning(
+    as_clinician: Any,
+) -> None:
+    session = as_clinician(_CLINICIAN)
+    due = _morning_coverage(session, _answer("1", "20260101"))
+    _morning_coverage(session, _answer("1", "20270101"))
+    _morning_coverage(session, _answer("1"))  # no plan date: nothing to compare
+
+    assert _ids(_queue(session, now=JAN_4_MORNING)) == [due]
+
+
+def test_an_answer_landed_that_morning_stands(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
+    _morning_coverage(session, _answer("6"), verified_at=JAN_4_MORNING + timedelta(minutes=30))
+
+    assert _queue(session, now=JAN_4_MORNING + timedelta(minutes=35)) == []
+
+
+def _ten_am(month: int, day: int) -> datetime:
+    return datetime(2027, month, day, 15, 0, tzinfo=UTC)
+
+
+def test_the_morning_check_runs_through_january_10_only(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
+    jan_10 = _morning_coverage(session, _answer("6"), visit=_ten_am(1, 10))
+    _morning_coverage(session, _answer("6"), visit=_ten_am(1, 11))
+    # An early-month visit outside January, after an inactive answer that month.
+    _morning_coverage(
+        session,
+        _answer("6"),
+        visit=_ten_am(2, 4),
+        verified_at=datetime(2027, 1, 20, 15, 0, tzinfo=UTC),
+    )
+
+    assert _ids(_queue(session, now=_ten_am(1, 10) - timedelta(hours=4))) == [jan_10]
+    assert _queue(session, now=_ten_am(1, 11) - timedelta(hours=4)) == []
+    assert _queue(session, now=_ten_am(2, 4) - timedelta(hours=4)) == []
+
+
+def test_last_years_answer_with_its_january_check_held_gets_no_morning_one(
+    as_clinician: Any,
+) -> None:
+    session = as_clinician(_CLINICIAN)
+    _morning_coverage(
+        session,
+        _answer("6"),
+        verified_at=datetime(2026, 12, 20, 15, 0, tzinfo=UTC),
+        scheduled_check_at=datetime(2027, 1, 2, 15, 0, tzinfo=UTC),
+    )
+
+    assert _queue(session, now=JAN_4_MORNING) == []
+
+
+def test_no_morning_check_once_the_visit_began(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
+    _morning_coverage(session, _answer("6"))
+
+    assert _queue(session, now=JAN_4_VISIT + timedelta(minutes=30)) == []
+
+
+def test_the_week_held_after_a_january_check_does_not_hold_the_morning_one(
+    as_clinician: Any,
+) -> None:
+    session = as_clinician(_CLINICIAN)
+    due = _morning_coverage(
+        session, _answer("6"), scheduled_check_at=datetime(2027, 1, 1, 12, 30, tzinfo=UTC)
+    )
+
+    assert _ids(_queue(session, now=JAN_4_MORNING)) == [due]
 
 
 def _stage(session: Session, monkeypatch: pytest.MonkeyPatch) -> tuple[int, Sent]:
