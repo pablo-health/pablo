@@ -113,6 +113,7 @@ from ..claims.eligibility import (
     run_eligibility,
     summary_for_coverage,
 )
+from ..claims.eligibility_schedule import has_upcoming_visit
 from ..claims.enrollment import (
     ONE_CLICK,
     BillingProfileIncompleteError,
@@ -1142,7 +1143,7 @@ class CheckEligibilityJob(BaseModel):
 
 
 @jobs_router.post("/check-eligibility", status_code=status.HTTP_200_OK)
-def check_eligibility_job(
+def check_eligibility_job(  # noqa: PLR0911 — one answer per way a job is accounted for
     payload: CheckEligibilityJob,
     http_request: Request,
     coverage: CoverageRepo,
@@ -1152,19 +1153,14 @@ def check_eligibility_job(
     _invoker: None = Depends(require_cloud_tasks_invoker),
     audit: AuditService = Depends(get_audit_service),
 ) -> dict[str, str]:
-    """Worker: the check queued by a coverage save or an intake submission.
+    """Worker: the check queued by a coverage save, an intake or the claims pipeline.
 
-    Invoked only by Cloud Tasks (service-account OIDC, enforced by
-    ``require_cloud_tasks_invoker``). Scopes the request session to the
-    job's tenant first — the invoker's token carries no tenant — then runs
-    the same check the re-verify button does, audited under the owning
-    clinician with the system as the actor.
-
-    Answers ``200`` once the job is accounted for: a stored answer, a
-    non-retryable outcome (unknown tenant, vanished coverage, a practice
-    that cannot ask yet) or a vendor refusal. A transient failure (the
-    clearinghouse unreachable or rate-limiting) answers ``503`` so the queue
-    retries with backoff; queue config bounds the attempts.
+    Invoked only by Cloud Tasks. Scopes the session to the job's tenant (the
+    token carries none), then runs the re-verify button's check, audited as the
+    owning clinician with the system as actor. A scheduled check whose client
+    has no visit left is dropped unsent. Answers ``200`` once the job is
+    accounted for, ``503`` on a transient clearinghouse failure so the queue
+    retries with backoff.
     """
     tenant = resolve_tenant_for_user(payload.user_id)
     if tenant is None:
@@ -1177,6 +1173,10 @@ def check_eligibility_job(
     session = get_db_session()
     set_tenant_schema(session, schema)
     arm_current_user_id(session, payload.user_id)
+    if payload.trigger == "scheduled" and not has_upcoming_visit(
+        session, payload.coverage_id, utc_now()
+    ):
+        return {"status": "no_visit"}
 
     user = user_repo.get(payload.user_id)
     if user is None:
