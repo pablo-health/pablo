@@ -127,7 +127,7 @@ def test_a_scheduled_check_whose_visit_was_cancelled_is_dropped_unsent(
     assert job["asked"] == []
 
 
-@pytest.mark.parametrize("trigger", ["save", "manual"])
-def test_a_save_or_manual_check_runs_without_a_visit(job: dict[str, Any], trigger: str) -> None:
+@pytest.mark.parametrize("trigger", ["intake", "save", "manual", "refresh"])
+def test_only_a_scheduled_check_needs_a_visit(job: dict[str, Any], trigger: str) -> None:
     assert _post(job, trigger) == {"status": "skipped"}
     assert job["asked"] == ["cov-1"]

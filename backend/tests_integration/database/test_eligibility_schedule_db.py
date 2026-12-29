@@ -176,6 +176,7 @@ def test_due_when_a_visits_window_opens_and_the_answer_is_over_60_days_old(
     session = as_clinician(_CLINICIAN)
     due = _coverage(session, _CLINICIAN, WINDOW_OPENS - timedelta(days=61))
     _coverage(session, _CLINICIAN, WINDOW_OPENS - timedelta(days=59))
+    _coverage(session, _CLINICIAN, WINDOW_OPENS - timedelta(days=60))  # not over 60
 
     assert _queue(session, now=WINDOW_OPENS - timedelta(minutes=1)) == []
     assert _queue(session, now=WINDOW_OPENS) == [(due, _CLINICIAN, "scheduled")]
@@ -203,6 +204,26 @@ def test_the_window_opens_at_midnight_in_the_clinicians_zone(as_clinician: Any) 
             {"u": pacific},
         )
         session.commit()
+
+
+def test_an_evening_visit_takes_its_date_in_the_clinicians_zone(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
+    # Monday 20:30 in New York is Tuesday in UTC; the window still opens Wednesday.
+    due = _coverage(session, _CLINICIAN, visit=datetime(2027, 3, 16, 0, 30, tzinfo=UTC))
+
+    assert _ids(_queue(session, now=WINDOW_OPENS)) == [due]
+
+
+def test_a_recurring_client_is_checked_before_their_soonest_visit(as_clinician: Any) -> None:
+    from app.db.models import PatientCoverageRow
+
+    session = as_clinician(_CLINICIAN)
+    due = _coverage(session, _CLINICIAN)
+    patient_id = session.get(PatientCoverageRow, due).patient_id  # type: ignore[union-attr]
+    for days in (4, 7, 14):
+        _visit(session, _CLINICIAN, patient_id, VISIT + timedelta(days=days), "confirmed")
+
+    assert _ids(_queue(session)) == [due]
 
 
 def test_a_visit_booked_inside_the_window_is_due_on_the_next_pass(as_clinician: Any) -> None:
@@ -350,6 +371,14 @@ def test_soonest_visit_first_up_to_the_limit(as_clinician: Any) -> None:
     soonest = _coverage(session, _CLINICIAN, visit=NOW + timedelta(hours=3))
 
     assert _ids(_queue(session, limit=1)) == [soonest]
+
+
+def test_the_limit_counts_only_due_checks(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
+    _coverage(session, _CLINICIAN, NOW - timedelta(days=1), visit=NOW + timedelta(hours=3))
+    stale = _coverage(session, _CLINICIAN)
+
+    assert _ids(_queue(session, limit=1)) == [stale]
 
 
 def test_a_client_the_clinician_only_co_treats_is_left_to_their_primary(
