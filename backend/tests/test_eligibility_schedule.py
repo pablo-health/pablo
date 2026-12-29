@@ -80,26 +80,24 @@ def test_window_start(visit: datetime, zone: ZoneInfo, expected: datetime) -> No
     assert window_start(visit, zone) == expected
 
 
-def _answer(status_code: str, plan_begin: str | None = None) -> dict[str, Any]:
-    dates = {"planDateInformation": {"planBegin": plan_begin}} if plan_begin else {}
-    return {"planStatus": [{"statusCode": status_code, "serviceTypeCodes": ["30"]}], **dates}
-
-
 @pytest.mark.parametrize(
-    ("answer", "expected"),
+    ("status_code", "plan_begin", "expected"),
     [
-        (_answer("6"), True),
-        (_answer("1", "20261231"), True),
-        (_answer("1", "20270101"), False),
-        (_answer("1"), False),  # a missing plan date is never compared
-        (_answer("9"), False),  # unknown is not inactive
-        (None, False),
+        ("6", None, True),
+        ("1", "20261231", True),
+        ("1", "20270101", False),
+        ("1", None, False),  # a missing plan date is never compared
+        ("9", None, False),  # unknown is not inactive
     ],
 )
 def test_a_new_year_answer_is_doubtful_when_inactive_or_on_last_years_plan(
-    answer: dict[str, Any] | None, expected: bool
+    status_code: str, plan_begin: str | None, expected: bool
 ) -> None:
+    dates = {"planDateInformation": {"planBegin": plan_begin}} if plan_begin else {}
+    answer = {"planStatus": [{"statusCode": status_code, "serviceTypeCodes": ["30"]}], **dates}
+
     assert _doubtful(answer, 2027) is expected
+    assert _doubtful(None, 2027) is False
 
 
 @pytest.fixture
