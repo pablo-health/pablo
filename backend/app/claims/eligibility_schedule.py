@@ -146,7 +146,7 @@ def queue_due_checks(  # noqa: PLR0913 — the session, whose clients, the clock
             AppointmentRow.patient_id.label("patient_id"),
             func.min(AppointmentRow.start_at).label("start_at"),
         )
-        .where(*_confirmed_after(now))
+        .where(*_confirmed_after(now), AppointmentRow.start_at <= now + CANDIDATE_HORIZON)
         .group_by(AppointmentRow.patient_id)
         .subquery()
     )
@@ -168,7 +168,6 @@ def queue_due_checks(  # noqa: PLR0913 — the session, whose clients, the clock
             PatientRow.deleted_at.is_(None),
             PatientRow.pays_without_insurance.is_not(True),
             PatientCoverageRow.active.is_(True),
-            visit.c.start_at <= now + CANDIDATE_HORIZON,
         )
         .order_by(visit.c.start_at, PatientCoverageRow.id)
     ).all()
