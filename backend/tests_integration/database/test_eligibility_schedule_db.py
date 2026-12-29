@@ -433,12 +433,45 @@ def test_an_answer_landed_that_morning_stands(as_clinician: Any) -> None:
     assert _queue(session, now=JAN_4_MORNING + timedelta(minutes=35)) == []
 
 
-def test_no_morning_check_after_january_10_or_once_the_visit_began(as_clinician: Any) -> None:
+def _ten_am(month: int, day: int) -> datetime:
+    return datetime(2027, month, day, 15, 0, tzinfo=UTC)
+
+
+def test_the_morning_check_runs_through_january_10_only(as_clinician: Any) -> None:
     session = as_clinician(_CLINICIAN)
-    _morning_coverage(session, _answer("6"), visit=datetime(2027, 1, 15, 15, 0, tzinfo=UTC))
+    jan_10 = _morning_coverage(session, _answer("6"), visit=_ten_am(1, 10))
+    _morning_coverage(session, _answer("6"), visit=_ten_am(1, 11))
+    # An early-month visit outside January, after an inactive answer that month.
+    _morning_coverage(
+        session,
+        _answer("6"),
+        visit=_ten_am(2, 4),
+        verified_at=datetime(2027, 1, 20, 15, 0, tzinfo=UTC),
+    )
+
+    assert _ids(_queue(session, now=_ten_am(1, 10) - timedelta(hours=4))) == [jan_10]
+    assert _queue(session, now=_ten_am(1, 11) - timedelta(hours=4)) == []
+    assert _queue(session, now=_ten_am(2, 4) - timedelta(hours=4)) == []
+
+
+def test_last_years_answer_with_its_january_check_held_gets_no_morning_one(
+    as_clinician: Any,
+) -> None:
+    session = as_clinician(_CLINICIAN)
+    _morning_coverage(
+        session,
+        _answer("6"),
+        verified_at=datetime(2026, 12, 20, 15, 0, tzinfo=UTC),
+        scheduled_check_at=datetime(2027, 1, 2, 15, 0, tzinfo=UTC),
+    )
+
+    assert _queue(session, now=JAN_4_MORNING) == []
+
+
+def test_no_morning_check_once_the_visit_began(as_clinician: Any) -> None:
+    session = as_clinician(_CLINICIAN)
     _morning_coverage(session, _answer("6"))
 
-    assert _queue(session, now=datetime(2027, 1, 15, 11, 0, tzinfo=UTC)) == []
     assert _queue(session, now=JAN_4_VISIT + timedelta(minutes=30)) == []
 
 
