@@ -35,6 +35,7 @@ from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401
     tenant_schema,
     x,
 )
+from tests_integration.api.test_practice_overview_routes import _claim
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -360,6 +361,68 @@ class TestChargeRoute:
         assert amount.json()["amount_cents"] == preview
         assert amount.json()["rate_hidden"] is (preview is None)
         assert typed.status_code == 422, typed.text
+        assert processor.creates == 0
+        assert _session_statuses(engine, tenant_schema, visit) == []
+
+
+class TestAVisitIdInAnotherCase:
+    """Postgres reads a uuid back lowercase, so an uppercase id would miss every dict it keys."""
+
+    def test_a_paid_visit_is_not_charged_again(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        _seed_charge(engine, tenant_schema, x, visit, "succeeded")
+
+        upper = _charge(api, x, visit.upper())
+        lower = _charge(api, x, visit)
+
+        assert upper.status_code == 404, upper.text
+        assert lower.status_code == 409, lower.text
+        assert processor.creates == 0
+        assert _session_statuses(engine, tenant_schema, visit) == ["succeeded"]
+
+    def test_a_visit_with_an_open_claim_is_not_charged_in_full(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        from tests.claims_fixtures import billing_snapshot, subscriber_snapshot
+
+        with engine.begin() as conn:
+            claim = _claim(conn, tenant_schema, _A, x, visit, "submitted")
+            conn.execute(
+                text(
+                    "UPDATE claims SET billing_snapshot = CAST(:b AS jsonb), "
+                    "subscriber_snapshot = CAST(:s AS jsonb) WHERE id = CAST(:k AS uuid)"
+                ),
+                {
+                    "b": billing_snapshot(user_id=_A).model_dump_json(),
+                    "s": subscriber_snapshot().model_dump_json(),
+                    "k": claim,
+                },
+            )
+
+        def full_rate(appointment_id: str) -> Any:
+            # With no amount the rate lookup refuses a claimed visit on its own (422).
+            body = {"appointment_id": appointment_id, "amount_cents": _RATE_CENTS}
+            return api.post(f"/api/patients/{x}/charges", json=body)
+
+        upper = full_rate(visit.upper())
+        lower = full_rate(visit)
+
+        assert upper.status_code == 404, upper.text
+        assert lower.status_code == 409, lower.text
+        assert "insurance claim open" in lower.json()["detail"]
         assert processor.creates == 0
         assert _session_statuses(engine, tenant_schema, visit) == []
 
