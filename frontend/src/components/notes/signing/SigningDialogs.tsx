@@ -37,6 +37,7 @@ import { useUserTimeZone } from "@/hooks/usePreferences"
 import { formatSignedAt, signedByLine } from "@/lib/utils/signatureBlock"
 import type { Note, NoteSignerFields } from "@/types/notes"
 import { UpdateChart, useChartUpdates } from "../chartUpdates/UpdateChart"
+import { useNow } from "@/hooks/useNow"
 
 const errorText = (err: unknown) =>
   err instanceof Error ? err.message : "That didn't work. Try again."
@@ -56,6 +57,7 @@ export function SignatureFields({
   onCredentialsChange: (value: string) => void
 }) {
   const timeZone = useUserTimeZone()
+  const now = useNow()
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
@@ -82,7 +84,7 @@ export function SignatureFields({
       >
         <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Preview</p>
         <p>{signedByLine(name.trim() || "…", credentials)}</p>
-        <p className="text-neutral-600">{formatSignedAt(new Date().toISOString(), timeZone)}</p>
+        <p className="text-neutral-600">{formatSignedAt(now.toISOString(), timeZone)}</p>
       </div>
     </div>
   )

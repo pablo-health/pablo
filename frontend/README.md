@@ -106,5 +106,5 @@ and `docs/SELF_HOSTING_HIPAA_GUIDE.md` in the repository root.
 - `npm run dev` - Start development server
 - `npm run build` - Build for production
 - `npm start` - Start production server
-- `npm run lint` - Run ESLint
+- `npm run lint` - Run Oxlint (config in `.oxlintrc.json`, house rules in `lint/`)
 - `npm test` - Run Vitest
