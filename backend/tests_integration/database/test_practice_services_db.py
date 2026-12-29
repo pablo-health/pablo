@@ -13,13 +13,14 @@ Run: ``make test-integration``.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
-from app.api_errors import register_exception_handlers
+from app.api_errors import NotFoundError, register_exception_handlers
 from app.auth.service import (
     TenantContext,
     get_current_user,
@@ -27,8 +28,11 @@ from app.auth.service import (
     require_active_subscription,
 )
 from app.db import arm_current_user_id, request_principal_restored, set_tenant_schema
+from app.repositories.postgres.appointment_type import PostgresAppointmentTypeRepository
 from app.repositories.postgres.availability_rule import PostgresAvailabilityRuleRepository
 from app.routes import practice_services, scheduling
+from app.routes._appointment_type import apply_appointment_type
+from app.routes.appointment_types import list_appointment_types
 from app.scheduling_engine.models.availability import AvailabilityRule, RuleType
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -195,6 +199,27 @@ def _scoped_rules_of(user_id: str) -> list[tuple[str, str]]:
     return sorted((str(r), str(t)) for r, t in rows)
 
 
+@contextlib.contextmanager
+def _colleague_reads() -> Iterator[PostgresAppointmentTypeRepository]:
+    """The colleague's own request session, as their Services page and bookings read it."""
+    with request_principal_restored():
+        session = Session(_ENGINE[0])
+        set_tenant_schema(session, _SCHEMA)
+        arm_current_user_id(session, _COLLEAGUE)
+        try:
+            yield PostgresAppointmentTypeRepository(session)
+            session.commit()
+        finally:
+            session.close()
+
+
+def _colleague_lists() -> list[str]:
+    """The names the colleague's own GET /api/appointment-types returns."""
+    ctx = TenantContext(user_id=_COLLEAGUE, practice_id=_PRACTICE_ID, practice_schema=_SCHEMA)
+    with _colleague_reads() as repo:
+        return sorted(t.name for t in list_appointment_types(ctx=ctx, type_repo=repo).data)
+
+
 def _the_owner_again(session: Session) -> None:
     assert (
         session.execute(text("SELECT current_setting('app.current_user_id', true)")).scalar()
@@ -228,6 +253,13 @@ def test_taking_the_colleague_off_and_on_again(
         _ENGINE[0], _COLLEAGUE, "SELECT session_type, appointment_type_id FROM appointments"
     )
     assert (label, type_id) == ("Intake", None)
+    # The colleague's own reads: the list does not seed Intake back, and booking it is 404.
+    assert _colleague_lists() == ["Couples"]
+    with _colleague_reads() as repo, pytest.raises(NotFoundError):
+        apply_appointment_type(
+            {"appointment_type_id": intake[_COLLEAGUE]}, user_id=_COLLEAGUE, type_repo=repo
+        )
+    assert _types_of(_COLLEAGUE) == [(_COLLEAGUE, "Couples", 15000)]
 
     on = client.put(_WHO, json={"user_ids": [_OWNER, _COLLEAGUE]})
     assert on.status_code == 200, on.text
@@ -298,3 +330,15 @@ def test_one_fee_and_one_week_are_written_to_both_copies(
     monday_and_wednesday = [(0, "09:00", "12:00"), (2, "09:00", "12:00")]
     assert _hours_of(_OWNER, intake[_OWNER]) == monday_and_wednesday
     assert _hours_of(_COLLEAGUE, intake[_COLLEAGUE]) == monday_and_wednesday
+
+
+def test_a_deleted_service_stays_deleted_after_the_colleague_reads(
+    intake: dict[str, str], owner_request: tuple[TestClient, Session]
+) -> None:
+    client, session = owner_request
+    deleted = client.delete(f"{_SERVICES}?name=Intake&minutes=60&upcoming=keep")
+    assert deleted.status_code == 204, deleted.text
+    session.commit()
+
+    assert _colleague_lists() == ["Couples"]
+    assert _types_of(_COLLEAGUE) == [(_COLLEAGUE, "Couples", 15000)]

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from ..api_errors import ConflictError, NotFoundError, UnprocessableEntityError
 from ..scheduling_engine.models.appointment_type import AppointmentType
 from ..scheduling_engine.models.availability import AvailabilityRule
-from ..scheduling_engine.services.service_identity import ServiceKey, service_key
+from ..scheduling_engine.services.service_identity import ServiceKey, service_key, service_name
 from ..scheduling_engine.services.service_when import ServiceWhen, plan_when, read_when
 
 if TYPE_CHECKING:
@@ -180,6 +180,7 @@ class PracticeServices:
         self._add_copies(added, fields, source.when)
 
     def set_when(self, service: Service, when: ServiceWhen) -> None:
+        self._lock_weeks(c.type.user_id for c in service.copies)
         for copy in service.copies:
             self._write_when(copy.type.user_id, copy.type.id, when)
 
@@ -208,8 +209,7 @@ class PracticeServices:
     def _check_name_free(self, user_id: str, name: str, keep_id: str | None) -> None:
         with self.acting(user_id):
             names = [t.name for t in self.types.list_by_user(user_id) if t.id != keep_id]
-        wanted = name.strip().casefold()
-        if any(n.strip().casefold() == wanted for n in names):
+        if any(service_name(n) == service_name(name) for n in names):
             raise ConflictError(NAME_TAKEN, {"user_id": user_id}, code="SERVICE_NAME_TAKEN")
 
     def _add_copies(
@@ -217,6 +217,8 @@ class PracticeServices:
     ) -> None:
         for user_id in user_ids:
             self._check_name_free(user_id, fields["name"], None)
+        if when is not None:
+            self._lock_weeks(user_ids)
         for user_id in user_ids:
             new = AppointmentType(
                 id=str(uuid.uuid4()),
@@ -229,6 +231,12 @@ class PracticeServices:
                 self.types.create(new)
             if when is not None:
                 self._write_when(user_id, new.id, when)
+
+    def _lock_weeks(self, user_ids: Iterable[str]) -> None:
+        """Lock the clinicians' weeks in one order, so two saves never wait on each other."""
+        for user_id in sorted(set(user_ids)):
+            with self.acting(user_id):
+                self.rules.lock_week(user_id)
 
     def _write_when(self, user_id: str, type_id: str, when: ServiceWhen) -> None:
         with self.acting(user_id):

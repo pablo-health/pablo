@@ -12,6 +12,11 @@ from __future__ import annotations
 type ServiceKey = tuple[str, int]
 
 
+def service_name(name: str) -> str:
+    """The name as services compare it: trimmed and case-folded."""
+    return name.strip().casefold()
+
+
 def service_key(name: str, duration_minutes: int) -> ServiceKey:
-    """The name trimmed and case-folded, and the length: two lengths are two services."""
-    return (name.strip().casefold(), duration_minutes)
+    """The compared name and the length: two lengths are two services."""
+    return (service_name(name), duration_minutes)

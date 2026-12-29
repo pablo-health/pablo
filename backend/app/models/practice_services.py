@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..scheduling_engine.models.appointment_type import (
     WhereOffered,  # noqa: TC001 — pydantic resolves it at runtime
@@ -56,9 +56,20 @@ class CreatePracticeServiceRequest(CreateAppointmentTypeRequest):
     user_ids: list[str] = Field(min_length=1)
 
 
+#: The fields a copy may hold empty; sending null for any other is refused.
+_CLEARABLE = frozenset({"default_fee_cents", "cpt", "min_notice_hours"})
+
+
 class UpdatePracticeServiceRequest(UpdateAppointmentTypeRequest):
     #: Required to give every copy one fee or code when the copies' fees or codes differ.
     confirm: bool = False
+
+    @model_validator(mode="after")
+    def _no_null_for_a_required_field(self) -> Self:
+        nulled = sorted(f for f in self.model_fields_set - _CLEARABLE if getattr(self, f) is None)
+        if nulled:
+            raise ValueError(f"{', '.join(nulled)} cannot be null")
+        return self
 
 
 class SetServiceCliniciansRequest(BaseModel):

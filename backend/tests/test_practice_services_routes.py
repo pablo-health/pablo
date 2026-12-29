@@ -302,12 +302,54 @@ def test_taking_off_a_clinician_with_upcoming_appointments_asks_first(
     assert _code(asked) == "UPCOMING_APPOINTMENTS"
     assert asked.json()["error"]["details"]["count"] == 3
     assert (" intake ", 60) in _mine(types, COLLEAGUE)
-    assert client.delete(INTAKE).status_code == 409
+    refused = client.delete(INTAKE)
+    assert refused.status_code == 409, refused.text
 
     kept = client.put(off, json={"user_ids": [OWNER], "upcoming": "keep"})
     assert kept.status_code == 200, kept.text
     assert kept.json()["offered_by"] == [OWNER]
     assert _mine(types, COLLEAGUE) == [("Intake long", 90)]
 
-    assert client.delete(INTAKE).status_code == 204
+    deleted = client.delete(INTAKE)
+    assert deleted.status_code == 204, deleted.text
     assert _mine(types, OWNER) == []
+
+
+@pytest.mark.usefixtures("as_admin")
+@pytest.mark.parametrize("field", ["name", "duration_minutes", "audience", "horizon"])
+def test_null_for_a_field_every_copy_needs_is_422(
+    client: TestClient, types: InMemoryAppointmentTypeRepository, field: str
+) -> None:
+    resp = client.patch(INTAKE, json={field: None})
+    assert resp.status_code == 422, resp.text
+    assert _mine(types, OWNER) == [("Intake", 60)]
+
+
+@pytest.mark.usefixtures("as_admin")
+def test_null_clears_the_fee_and_the_code_for_every_copy(
+    client: TestClient, types: InMemoryAppointmentTypeRepository
+) -> None:
+    resp = client.patch(INTAKE, json={"default_fee_cents": None, "cpt": None})
+    assert resp.status_code == 200, resp.text
+    assert {t.default_fee_cents for t in types.list_by_user(OWNER)} == {None}
+
+
+@pytest.mark.usefixtures("as_admin")
+def test_a_week_save_locks_every_clinician_in_one_order_before_writing(
+    client: TestClient,
+    types: InMemoryAppointmentTypeRepository,
+    rules: InMemoryAvailabilityRuleRepository,  # noqa: F811 — the imported fixture
+) -> None:
+    """Copies are oldest first (the owner's); both weeks are locked by user id before a write."""
+    calls: list[str] = []
+    create = rules.create
+    with (
+        patch.object(rules, "lock_week", side_effect=lambda u: calls.append(f"lock {u}")),
+        patch.object(rules, "create", side_effect=lambda r: calls.append("write") or create(r)),
+    ):
+        saved = client.put(
+            f"{SERVICES}/when?name=Intake&minutes=60",
+            json={"days": _week(d1=_times(("09:00", "12:00")))},
+        )
+    assert saved.status_code == 200, saved.text
+    assert calls[:2] == [f"lock {u}" for u in sorted([OWNER, COLLEAGUE])]
