@@ -434,6 +434,9 @@ jobs:
     # decode on every allowlisted format. Python 3.12 on x86_64 matches the
     # image and the lock's compile target.
     runs-on: ubuntu-latest
+    env:
+      # The Systran/faster-whisper-tiny commit the probe loads and caches.
+      WHISPER_MODEL_REVISION: d90ca5fe260221311c53c58e660288d3deb8d356
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -464,8 +467,20 @@ jobs:
           /tmp/transcription-venv/bin/pip install --no-cache-dir --require-hashes \
             --only-binary :all: -r services/transcription/requirements.txt
 
+      # The Hub rate-limits the hosted runners' shared IPs, and a 429 once
+      # failed every format at once. Keep the pinned model in the Actions
+      # cache; on a hit the probe runs offline and never calls the Hub.
+      - id: whisper-cache
+        if: steps.scope.outputs.relevant == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/huggingface/hub/models--Systran--faster-whisper-tiny
+          key: faster-whisper-tiny-${{ env.WHISPER_MODEL_REVISION }}
+
       - name: Decode probe
         if: steps.scope.outputs.relevant == 'true'
+        env:
+          HF_HUB_OFFLINE: ${{ steps.whisper-cache.outputs.cache-hit == 'true' && '1' || '0' }}
         run: /tmp/transcription-venv/bin/python scripts/transcription_decode_probe.py
 
   frontend:
