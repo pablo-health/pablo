@@ -52,7 +52,7 @@ register_builtin_note_types(get_default_registry())
 _UNDER_TEST = "f68be61ba242"
 _PARENT = "5ee4889a9239"
 _RECODING = "c6e368e9e5d8"
-_RECODING_PARENT = "e3a7c41b9d62"
+_RECODING_PARENT = "9c4e1b7d2a58"
 _MODERATE = {"mdm_problems": "moderate", "mdm_data": "limited", "mdm_risk": "moderate"}
 _THERAPY = {"psychotherapy": {"modality_interventions": "CBT for worry."}}
 _DAYS = itertools.count()
