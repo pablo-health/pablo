@@ -108,14 +108,9 @@ def _directory(conn: Connection) -> dict[str, list[str]]:
     return {str(r.id): sorted(str(u) for u in r.clinician_ids) for r in rows}
 
 
-def _platform_revision() -> ModuleType:
-    path = (
-        Path(__file__).resolve().parents[3]
-        / "alembic_platform"
-        / "versions"
-        / "d4a7e2c91b06_practice_directory_role.py"
-    )
-    spec = importlib.util.spec_from_file_location("practice_directory_role_revision", path)
+def _platform_revision(file: str = "d4a7e2c91b06_practice_directory_role.py") -> ModuleType:
+    path = Path(__file__).resolve().parents[3] / "alembic_platform" / "versions" / file
+    spec = importlib.util.spec_from_file_location(f"role_revision_{file[:12]}", path)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
