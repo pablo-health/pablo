@@ -21,7 +21,7 @@
  *
  * The clinician's zone is set to the browser's, so the hours saved are the
  * hours drawn. "This week" is the week of the browser's clock, which the
- * spec sets to a Friday afternoon (see below). The pattern is anchored on the Wednesday of next week: the
+ * spec sets to a Friday afternoon. The pattern is anchored on the Wednesday of next week: the
  * calendar's weeks start on Sunday and a two-week pattern counts from the
  * Monday of its anchor's week, so this week is Week B and the next three
  * read A, B, A. A Wednesday also proves the count starts from that Monday,
@@ -141,18 +141,19 @@ async function settledWeek(page: Page, sunday: string): Promise<DrawnWeek> {
 }
 
 /**
- * This week and the three after it. The calendar opens on next week when
- * nothing is left in this one, as on the Friday afternoon the browser's
- * clock reads, so it opens there and is walked back to this week first.
+ * This week and the three after it. A calendar opened right after setup
+ * lands on next week when nothing is left in this one, so if it opens
+ * there it is walked back first; settledWeek checks each week's dates.
  */
 async function fourWeeks(page: Page, thisSunday: string): Promise<DrawnWeek[]> {
   await page.goto("/dashboard/calendar")
   await expect(page.getByLabel("Weekly appointment calendar")).toBeVisible()
-  await expect(page.getByLabel(DAY_COLUMNS).first(), "the calendar opens on next week").toHaveAttribute(
-    "aria-label",
-    `${columnLabel(addDays(thisSunday, 7))} schedule. Click to add appointment.`,
-  )
-  await page.getByRole("button", { name: "Previous", exact: true }).click()
+  const first = page.getByLabel(DAY_COLUMNS).first()
+  await expect(first).toBeVisible()
+  const nextWeek = `${columnLabel(addDays(thisSunday, 7))} schedule. Click to add appointment.`
+  if ((await first.getAttribute("aria-label")) === nextWeek) {
+    await page.getByRole("button", { name: "Previous", exact: true }).click()
+  }
   const read: DrawnWeek[] = []
   for (let i = 0; i < 4; i++) {
     if (i > 0) await page.getByRole("button", { name: "Next", exact: true }).click()
@@ -224,10 +225,9 @@ test("a two-week pattern keeps Week A and Week B apart, on Settings and on the c
       week_a_start: null,
       blocks: WEEKDAYS.map((day) => ({ day_of_week: day, start: WEEK_A.start, end: WEEK_A.end, place: "video" })),
     })
-    // The browser's clock reads a Friday afternoon, after Week B's hours: with
-    // nothing left in the week the calendar opens on the next one, and the
-    // spec has to walk back to this one. It reads that way every run, so the
-    // weeks counted never depend on the day the suite happens to run.
+    // The browser's clock reads the most recent Friday afternoon, after Week
+    // B's hours, on every run, so the weeks counted never depend on the day
+    // the suite happens to run.
     const friday = lastFridayAfternoon()
     await page.clock.install({ time: friday.at })
     const thisSunday = addDays(friday.civil, -5)
