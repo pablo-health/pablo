@@ -260,9 +260,7 @@ class PostgresNotesRepository(NotesRepository):
 
     # --- signed versions and addenda ---
 
-    def list_signatures(
-        self, note: Note, user_id: str, kind: str = "sign"
-    ) -> list[NoteSignature]:
+    def list_signatures(self, note: Note, user_id: str, kind: str = "sign") -> list[NoteSignature]:
         if not self._has_access(note.patient_id, user_id):
             return []
         rows = self._session.scalars(

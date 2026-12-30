@@ -131,9 +131,7 @@ class NotesRepository(ABC):
     # the note. Reads return ``[]`` without access; writes raise.
 
     @abstractmethod
-    def list_signatures(
-        self, note: Note, user_id: str, kind: str = "sign"
-    ) -> list[NoteSignature]:
+    def list_signatures(self, note: Note, user_id: str, kind: str = "sign") -> list[NoteSignature]:
         """Every signed version of the note (or co-signature, by *kind*), oldest first."""
 
     @abstractmethod
