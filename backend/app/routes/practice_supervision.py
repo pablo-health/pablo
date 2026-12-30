@@ -34,6 +34,7 @@ from ..db.platform_models import PracticeRow  # noqa: TC001 — annotation used 
 from ..db.supervision_models import NoteCosignRow, SupervisionPairingRow
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
+from ..models.audit_via import VIA_LIST
 from ..models.note import Note  # noqa: TC001 — annotation used at runtime
 from ..models.notes import CreateNoteAddendumRequest, NoteSignatureResponse, NoteSignerFields
 from ..permissions.clinician_roles import ClinicianAction, for_client
@@ -230,7 +231,7 @@ def cosign_queue(
         user,
         http_request,
         screen="cosign_queue",
-        via="supervision",
+        via=VIA_LIST,
         resource_type=ResourceType.SESSION,
         records=[(q.note_id, q.patient_id) for q in queued],
     )
