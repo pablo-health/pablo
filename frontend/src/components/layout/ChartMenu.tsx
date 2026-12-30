@@ -22,6 +22,7 @@ import { usePatientCharges } from "@/hooks/usePayments"
 import { formatDate } from "@/lib/dates"
 import type { PatientResponse } from "@/types/patients"
 import { SectionMenu } from "./SectionMenu"
+import { useNow } from "@/hooks/useNow"
 
 /** Whole years from a `YYYY-MM-DD` birth date to `today`, read as calendar dates. */
 export function ageOn(dateOfBirth: string, today: Date): number | null {
@@ -71,7 +72,8 @@ export function ChartMenu({ patientId }: { patientId: string }) {
   const chartHref = `/dashboard/patients/${patientId}`
   // The chart's note pages belong to Notes.
   const open = pathname === chartHref ? chartSectionFor(searchParams.get("tab")) : "notes"
-  const facts = patient ? factsLine(patient, new Date()) : null
+  const now = useNow()
+  const facts = patient ? factsLine(patient, now) : null
 
   const groups = CHART_SECTION_GROUPS.map((group) => ({
     name: group.name,

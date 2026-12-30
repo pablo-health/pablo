@@ -46,7 +46,7 @@ CI surface (see `.github/workflows/ci.yml`):
 | Symptom | Likely cause | Action |
 |---------|-------------|--------|
 | `tsc --noEmit` fails | Real TS error. | **Fix locally.** No `as any` / `@ts-expect-error` without a one-line reason (guardrail #7). |
-| `npm run lint` fails | ESLint regression. | **Fix locally.** |
+| `npm run lint` fails | Oxlint regression. | **Fix locally.** |
 | `vitest` flake | Timing / DOM-cleanup. | **Retry once.** Flag if reproducible. |
 | `npm audit --audit-level=high` fails | Vulnerable npm dep. | **Fix locally** with `npm update <pkg>` or pinned upgrade. **Escalate** if breaking change. |
 | `npm ci` network error | Registry flake. | **Retry.** |

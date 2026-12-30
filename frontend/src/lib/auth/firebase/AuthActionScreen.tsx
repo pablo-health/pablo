@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore, Suspense } from "react"
+import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import {
   applyActionCode,
@@ -249,12 +250,12 @@ function AuthActionContent() {
           <AuthFeedback variant="error" padding="4">
             {message}
           </AuthFeedback>
-          <a
+          <Link
             href="/login"
             className="auth-primary block text-center"
           >
             Back to Sign In
-          </a>
+          </Link>
         </div>
       )}
 

@@ -10,6 +10,7 @@ import {
 } from "@/types/scheduling"
 import { usePeopleTerm, useSessionWords } from "@/hooks/usePeopleTerm"
 import { NoticeButton, type ResolveGoogleChange } from "./GoogleChangeNotice"
+import { useNow } from "@/hooks/useNow"
 
 interface GoogleChangesBannerProps {
   /** Every appointment in view, cancelled ones included. */
@@ -46,8 +47,10 @@ export function GoogleChangesBanner({
   outsideFromGoogle = true,
   onReviewOutside,
   pending = false,
-  now = new Date(),
+  now: fixedNow,
 }: GoogleChangesBannerProps) {
+  const tick = useNow()
+  const now = fixedNow ?? tick
   const people = usePeopleTerm()
   const visit = useSessionWords()
   const removed = appointments.filter(

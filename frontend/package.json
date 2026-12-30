@@ -7,7 +7,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint .",
+    "lint": "oxlint",
     "test": "vitest",
     "test:ui": "vitest --ui",
     "test:coverage": "vitest --coverage",
@@ -49,13 +49,13 @@
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.7.3",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@babel/core": "^8.1.9",
-    "@eslint/eslintrc": "^3.3.7",
+    "@next/eslint-plugin-next": "16.5.3",
     "@playwright/test": "^1.66.1",
     "@stryker-mutator/core": "^10.2.0",
     "@stryker-mutator/vitest-runner": "^10.2.0",
@@ -67,12 +67,11 @@
     "@vitejs/plugin-react": "^6.3.1",
     "ajv": "^8.20.0",
     "babel-plugin-react-compiler": "^1.0.0",
-    "eslint": "^9.39.5",
-    "eslint-config-next": "^16.5.3",
     "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
     "jsdom": "^31.3.0",
     "jszip": "^3.10.2",
+    "oxlint": "1.100.0",
     "postcss": "^8.5.23",
     "postcss-load-config": "^6.0.1",
     "tailwindcss": "^4.1.18",
@@ -94,9 +93,6 @@
     "brace-expansion@1": "^1.1.21",
     "typed-rest-client": {
       "qs": "^6.16.1"
-    },
-    "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.1"
     },
     "@stryker-mutator/core": {
       "minimatch": "^11.0.1"

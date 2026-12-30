@@ -251,9 +251,8 @@ function BalanceAdjustmentsSection({ from, to }: { from: string; to: string }) {
 }
 
 export function ReportsView() {
-  const today = new Date()
-  const [from, setFrom] = useState(firstOfMonth(today))
-  const [to, setTo] = useState(isoDate(today))
+  const [from, setFrom] = useState(() => firstOfMonth(new Date()))
+  const [to, setTo] = useState(() => isoDate(new Date()))
   const [appliedRange, setAppliedRange] = useState({ from, to })
 
   const { data, isLoading, error } = useBillingReport(appliedRange.from, appliedRange.to)

@@ -34,6 +34,7 @@ import {
   ledBy,
 } from "./appointmentsCopy"
 import { formatWhen } from "./formatting"
+import { useNow } from "@/hooks/useNow"
 
 export const groupsKey = (token: string) => ["patient-appointments", "groups", token] as const
 
@@ -57,7 +58,8 @@ export function PortalGroups({
   now,
 }: PortalGroupsProps) {
   const queryClient = useQueryClient()
-  const clock = now ?? new Date()
+  const tick = useNow()
+  const clock = now ?? tick
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const groups = useQuery({ queryKey: groupsKey(token), queryFn: () => getPatientGroups(token) })

@@ -23,6 +23,7 @@ import type { ComplianceTemplate } from "@/types/compliance"
 import type { Task, TaskCategory } from "@/types/tasks"
 import { type CategorySelection, CategoryFilter } from "./CategoryFilter"
 import { TaskComposer } from "./TaskComposer"
+import { useNow } from "@/hooks/useNow"
 
 type Selection = HorizonId | "urgent" | "all"
 
@@ -308,7 +309,8 @@ const REMINDER_MONTHS = [
 
 function EmptyState({ onStart }: { onStart: () => void }) {
   // Pablo holds up a desk calendar showing the current month.
-  const month = useMemo(() => REMINDER_MONTHS[new Date().getMonth()], [])
+  const now = useNow()
+  const month = REMINDER_MONTHS[now.getMonth()]
   const { readOnly } = useReadOnlyMode()
   return (
     <div className="flex flex-col items-center text-center py-6">
