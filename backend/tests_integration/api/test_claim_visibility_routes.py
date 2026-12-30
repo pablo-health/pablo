@@ -42,6 +42,7 @@ from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401
     tenant_schema,
     x,
 )
+from tests_integration.api.test_practice_roles_routes import _as
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -193,11 +194,6 @@ def seeded(engine: Engine, tenant_schema: str, team: str) -> _Seeded:  # noqa: F
         covering=_visit_and_claim(engine, tenant_schema, _OUTSIDER, team),
         supervising=_visit_and_claim(engine, tenant_schema, _C, team),
     )
-
-
-def _as(api: TestClient, acting: dict[str, str], who: str) -> TestClient:
-    acting["id"] = who
-    return api
 
 
 def _listed(api: TestClient, path: str) -> set[str]:
