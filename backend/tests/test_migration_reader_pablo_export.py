@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pablo_export" / "practice.zip"
-ADA, GRACE = "60db3b8d-d825-495f-818b-961d6869bd90", "6861f260-79e7-4db8-9366-fa7c64d5f054"
+ADA, GRACE = "44b8d6a9-6a43-480a-af52-f201b09daa59", "2e22a4db-12e1-42a1-ae25-eeaf7f091b43"
 
 
 def _members(data: bytes) -> dict[str, bytes]:
@@ -139,7 +139,7 @@ def test_counts_match_what_the_archive_says_it_holds(
     assert len(archive.documents) == documents == 4
     assert archive.intake_forms == 1
     assert [d.icd10_code for d in archive.diagnoses] == ["F41.1"]
-    assert archive.schema_version == "1.4"
+    assert archive.schema_version == "1.5"
     assert archive.has_audit_log is True
     assert dict(archive.not_landed) == {"charges": 1}
 
@@ -247,9 +247,9 @@ def test_a_newer_export_is_refused_before_anything_is_read(
     tmp_path: Path, outer: dict[str, bytes]
 ) -> None:
     def newer(manifest: dict) -> None:
-        manifest["schema_version"] = "1.5"
+        manifest["schema_version"] = "1.6"
 
-    with pytest.raises(PabloExportError, match=r"written in version 1\.5, newer than"):
+    with pytest.raises(PabloExportError, match=r"written in version 1\.6, newer than"):
         read_pablo_export(_write(tmp_path, _with_manifest(outer, newer)))
 
 
@@ -370,10 +370,10 @@ def test_a_chart_written_in_a_newer_version_is_refused(
     tmp_path: Path, outer: dict[str, bytes]
 ) -> None:
     def newer(document: dict) -> None:
-        document["schema_version"] = "1.5"
+        document["schema_version"] = "1.6"
 
     edited = _with_chart(outer, ADA, _patient_json(newer))
-    with pytest.raises(PabloExportError, match=r"written in version 1\.5, newer than"):
+    with pytest.raises(PabloExportError, match=r"written in version 1\.6, newer than"):
         read_pablo_export(_write(tmp_path, edited))
 
 
