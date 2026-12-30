@@ -28,8 +28,8 @@ Run it from an environment holding exactly the lock:
 Exits non-zero, naming the failing formats, if any format fails. The model is
 loaded once, before any format: if it cannot be downloaded, the probe says so,
 names the HTTP status and exits non-zero without blaming the formats. CI sets
-``WHISPER_MODEL_REVISION`` to pin the model and caches it; a download answered
-429 or 5xx is retried, honouring ``Retry-After``.
+``WHISPER_MODEL_REVISION`` to pin the model and caches it; with a pinned
+revision the Hub client retries a 429 or 5xx itself, honouring ``Retry-After``.
 """
 
 from __future__ import annotations
@@ -37,10 +37,8 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
-import time
 import traceback
 from fractions import Fraction
-from http import HTTPStatus
 from pathlib import Path
 
 import numpy as np
@@ -55,7 +53,6 @@ from faster_whisper.utils import download_model  # noqa: E402
 from worker import TranscriptionWorker  # noqa: E402
 
 MODEL_SIZE = "tiny"
-DOWNLOAD_ATTEMPTS = 4
 SAMPLE_RATE = 16000
 SECONDS = 3
 
@@ -105,44 +102,41 @@ def _write_clip(path: Path, container_format: str, codec: str) -> None:
 
 
 def _http_status(exc: BaseException) -> int | None:
-    response = getattr(exc, "response", None)
-    return getattr(response, "status_code", None)
+    """The HTTP status behind ``exc``, read through its cause chain.
 
-
-def _retry_after(exc: BaseException, attempt: int) -> float:
-    response = getattr(exc, "response", None)
-    header: str = getattr(response, "headers", {}).get("Retry-After", "")
-    try:
-        return min(float(header), 120.0)
-    except ValueError:
-        return 10.0 * 2.0**attempt
+    ``snapshot_download`` wraps a failed request: a 429 arrives as
+    ``LocalEntryNotFoundError`` with the ``HfHubHTTPError`` as its ``__cause__``.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        status = getattr(getattr(current, "response", None), "status_code", None)
+        if isinstance(status, int):
+            return status
+        current = current.__cause__ or current.__context__
+    return None
 
 
 def _fetch_model() -> str | None:
-    """Download (or, offline, find in the cache) the model; None after saying why not."""
+    """Download (or, offline, find in the cache) the model; None after saying why not.
+
+    No retry here: with a pinned revision ``huggingface_hub`` already retries a
+    429 or 5xx itself, honouring ``Retry-After``.
+    """
     revision = os.environ.get("WHISPER_MODEL_REVISION") or None
-    for attempt in range(DOWNLOAD_ATTEMPTS):
-        try:
-            path: str = download_model(MODEL_SIZE, revision=revision)
-        except Exception as exc:
-            status = _http_status(exc)
-            retryable = status is not None and (
-                status == HTTPStatus.TOO_MANY_REQUESTS or status >= HTTPStatus.INTERNAL_SERVER_ERROR
-            )
-            if retryable and attempt + 1 < DOWNLOAD_ATTEMPTS:
-                wait = _retry_after(exc, attempt)
-                print(f"model download got HTTP {status}; retrying in {wait:.0f}s")
-                time.sleep(wait)
-                continue
-            traceback.print_exc()
-            reason = f"HTTP {status}" if status is not None else type(exc).__name__
-            print(f"Decode probe could not run: model download failed ({reason}).")
-            return None
-        offline = os.environ.get("HF_HUB_OFFLINE") == "1"
-        source = "cache, offline" if offline else "Hugging Face Hub"
-        print(f"model {MODEL_SIZE} revision {revision or 'main'} from {source}: {path}")
-        return path
-    return None
+    try:
+        path: str = download_model(MODEL_SIZE, revision=revision)
+    except Exception as exc:
+        traceback.print_exc()
+        status = _http_status(exc)
+        reason = f"HTTP {status}" if status is not None else type(exc).__name__
+        print(f"Decode probe could not run: model download failed ({reason}).")
+        return None
+    offline = os.environ.get("HF_HUB_OFFLINE") == "1"
+    source = "cache, offline" if offline else "Hugging Face Hub"
+    print(f"model {MODEL_SIZE} revision {revision or 'main'} from {source}: {path}")
+    return path
 
 
 def main() -> int:
