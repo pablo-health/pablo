@@ -30,6 +30,7 @@ import {
   gridHours,
   minutesSinceMidnight,
 } from "./dateUtils"
+import { useNow } from "@/hooks/useNow"
 
 const NO_OUTSIDE_SESSIONS: OutsideSession[] = []
 function ignoreOutside() {}
@@ -93,6 +94,7 @@ export function EditorialDayView({
   groups,
 }: EditorialDayViewProps) {
   const visit = useSessionWords()
+  const now = useNow()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const today = isToday(anchor)
   const hours = useMemo(() => gridHours(dayStart, dayEnd), [dayStart, dayEnd])
@@ -176,7 +178,7 @@ export function EditorialDayView({
           >
             <ScheduleLayer
               working={working}
-              pastUntil={pastUntilMinute(anchor, new Date())}
+              pastUntil={pastUntilMinute(anchor, now)}
               dayStartHour={dayStart}
               dayEndHour={dayEnd}
               rowHeightPx={rowHeightPx}
@@ -265,7 +267,7 @@ function DayNowLine({
   dayEnd: number
   rowHeightPx: number
 }) {
-  const now = new Date()
+  const now = useNow()
   const nowMin = now.getHours() * 60 + now.getMinutes()
   if (nowMin < dayStart * 60 || nowMin > dayEnd * 60) return null
   const top = ((nowMin - dayStart * 60) / 60) * rowHeightPx

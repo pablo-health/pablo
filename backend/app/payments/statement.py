@@ -53,7 +53,14 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 from ..claims.superbill import current_claims
 from ..money import cents_to_dollars
-from .balance import SESSION_KIND, is_owed, patient_balance, visit_bills
+from .balance import (
+    SESSION_KIND,
+    bill_forgiven,
+    is_owed,
+    patient_balance,
+    refund_forgiven,
+    visit_bills,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -246,6 +253,7 @@ def _billed_by_visit(
     # charge shut out the next. A visit's replaced attempts are not its bill.
     claim_covered = set(billed)
     bills = visit_bills(charges)
+    forgiven = refund_forgiven(charges)
     for charge in charges:
         if charge.kind != SESSION_KIND or charge.appointment_id in claim_covered:
             continue
@@ -253,7 +261,9 @@ def _billed_by_visit(
             continue
         previous = billed.get(charge.appointment_id, _Billed())
         billed[charge.appointment_id] = _Billed(
-            charged_cents=previous.charged_cents + charge.amount_cents,
+            charged_cents=previous.charged_cents
+            + charge.amount_cents
+            - bill_forgiven(charge, forgiven),
             insurance_paid_cents=previous.insurance_paid_cents,
             service_date=previous.service_date,
         )

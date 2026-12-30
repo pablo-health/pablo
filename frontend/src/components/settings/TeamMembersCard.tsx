@@ -6,7 +6,9 @@
  * Everyone in the practice with their kind and a chip for Owner, Admin and each
  * role. The owner and admins change a member's kind and roles here; only the
  * owner makes admins and removes members. Everyone else reads the list. The
- * server decides every change; this only hides what it would refuse.
+ * server decides every change; this only hides what it would refuse. A removed
+ * clinician's upcoming appointments are listed under the members, where the
+ * removal happened, for the owner and admins.
  */
 
 "use client"
@@ -20,6 +22,7 @@ import { usePracticeRoles, useSetMemberKind, useSetMemberRole } from "@/hooks/us
 import { ApiError } from "@/lib/api/client"
 import type { MemberKind, PracticeMember, PracticeRoleOption } from "@/lib/api/practiceRoles"
 import { RemoveClinicianDialog } from "./RemoveClinicianDialog"
+import { RemovedAppointmentsSection } from "./RemovedAppointmentsSection"
 import { ListRow, SettingsCard } from "./ui"
 
 const KIND_LABEL: Record<MemberKind, string> = { clinician: "Clinician", staff: "Staff" }
@@ -103,6 +106,7 @@ export function TeamMembersCard({ canManage, isOwner }: { canManage: boolean; is
           )
         })}
       </ul>
+      {canManage && <RemovedAppointmentsSection />}
       {removing && <RemoveClinicianDialog clinician={removing} onClose={() => setRemoving(null)} />}
     </SettingsCard>
   )

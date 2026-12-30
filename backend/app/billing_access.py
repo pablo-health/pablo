@@ -2,8 +2,8 @@
 
 """Who may bill for the practice, and the one read that lets them.
 
-:func:`can_bill` is the only test of the billing capability: a later billing
-role adds itself there, so a caller never checks "is owner" itself.
+:func:`can_bill` is the only test of the billing capability, so a caller never
+checks "is owner" itself; ``practice_biller_sql`` is its form in a row policy.
 :func:`read_claim_source` is the claim fields of any session in the practice,
 read past the row policies through ``practice_claim_source``
 (``app.db.practice_directory``); it refuses anyone :func:`can_bill` refuses.
@@ -22,6 +22,7 @@ from sqlalchemy import text
 from .credentialing.participation import DEFAULT_STATUS
 from .db.practice_directory import CLAIM_SOURCE_FUNCTION, ENROLLMENT_FUNCTION
 from .db.practice_owner import is_owner_or_admin
+from .permissions import practice_roles
 
 if TYPE_CHECKING:
     from datetime import date, datetime
@@ -36,9 +37,9 @@ if TYPE_CHECKING:
 def can_bill(practice: PracticeRow, user: User) -> bool:
     """Whether ``user`` may build, correct or void a claim for any session in ``practice``.
 
-    Today: the practice owner or a practice admin.
+    The practice owner, a practice admin, or a member holding the biller role.
     """
-    return is_owner_or_admin(practice, user)
+    return is_owner_or_admin(practice, user) or practice_roles.holds_role_here(user.id, "biller")
 
 
 @dataclass(frozen=True)

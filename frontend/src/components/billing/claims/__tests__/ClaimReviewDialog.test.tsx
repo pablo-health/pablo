@@ -36,6 +36,11 @@ vi.mock("../../VisitCodesEditor", () => ({
   ),
 }))
 
+const mockUsePatientCoverage = vi.fn()
+vi.mock("@/hooks/useCoverage", () => ({
+  usePatientCoverage: (...args: unknown[]) => mockUsePatientCoverage(...args),
+}))
+
 const NO_SERVICE_CODE = {
   severity: "blocking",
   code: "missing_field",
@@ -52,6 +57,7 @@ describe("ClaimReviewDialog", () => {
       isLoading: false,
     }))
     mockUseAppointment.mockReturnValue({ data: { id: "appt-1" } })
+    mockUsePatientCoverage.mockReturnValue({ data: undefined })
   })
 
   function renderOpen(props: Partial<React.ComponentProps<typeof ClaimReviewDialog>> = {}) {
@@ -278,5 +284,30 @@ describe("ClaimReviewDialog", () => {
       await screen.findByText("The client has no active coverage on file."),
     ).toBeInTheDocument()
     expect(screen.getByTestId("review-and-file")).toBeDisabled()
+  })
+
+  it("says when the payer last answered about the plan the claim is built on", async () => {
+    mockUsePatientCoverage.mockReturnValue({
+      data: { id: "cov-1", verified_at: "2027-01-04T15:00:00Z" },
+    })
+    renderOpen()
+    expect(await screen.findByText("Coverage checked")).toBeInTheDocument()
+    expect(screen.getByText("Jan 4, 2027")).toBeInTheDocument()
+    expect(mockUsePatientCoverage).toHaveBeenCalledWith("patient-1")
+  })
+
+  it("says a plan never checked is not checked yet", async () => {
+    mockUsePatientCoverage.mockReturnValue({ data: { id: "cov-1", verified_at: null } })
+    renderOpen()
+    expect(await screen.findByText("Not yet")).toBeInTheDocument()
+  })
+
+  it("leaves the line off when the plan on file is not the one the claim used", async () => {
+    mockUsePatientCoverage.mockReturnValue({
+      data: { id: "cov-2", verified_at: "2027-01-04T15:00:00Z" },
+    })
+    renderOpen()
+    expect(await screen.findByText("Claim 88659891")).toBeInTheDocument()
+    expect(screen.queryByText("Coverage checked")).not.toBeInTheDocument()
   })
 })

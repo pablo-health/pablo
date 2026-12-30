@@ -25,6 +25,7 @@ import { CalendarReviewStep } from "./CalendarReviewStep"
 import { VideoDefaultLine, useMeetIsDefault } from "./VideoDefaultLine"
 import { newClientName, newClientNameFields, type NewClientName } from "./NewClientNameFields"
 import { seenElsewhere } from "./WhichClientsList"
+import { initialReview } from "./reviewSeed"
 import {
   recallAndClearFollowWanted,
   recallAndClearImportPending,
@@ -251,48 +252,33 @@ export function CalendarSetupWizard({
   // Show the connected calendar's own choice rather than the default, so
   // step 2 reflects what was actually granted.
   const grantedWriteTarget = status?.connected ? status.write_target : null
-  useEffect(() => {
-    if (!grantedWriteTarget) return
-    setSelection((current) => ({ ...current, write_target: grantedWriteTarget }))
-  }, [grantedWriteTarget])
+  const [seenWriteTarget, setSeenWriteTarget] = useState<typeof grantedWriteTarget>(null)
+  if (grantedWriteTarget !== seenWriteTarget) {
+    setSeenWriteTarget(grantedWriteTarget)
+    if (grantedWriteTarget) {
+      setSelection((current) => ({ ...current, write_target: grantedWriteTarget }))
+    }
+  }
 
   // Likewise whether busy times were granted, so step 2 only offers to ask
   // Google again when the therapist has actually changed it.
   const grantedBusy = status?.connected && typeof status.busy === "boolean" ? status.busy : null
-  useEffect(() => {
-    if (grantedBusy === null) return
-    setSelection((current) => ({ ...current, busy: grantedBusy }))
-  }, [grantedBusy])
+  const [seenBusy, setSeenBusy] = useState<boolean | null>(null)
+  if (grantedBusy !== seenBusy) {
+    setSeenBusy(grantedBusy)
+    if (grantedBusy !== null) setSelection((current) => ({ ...current, busy: grantedBusy }))
+  }
 
   // Show what the connection is actually set to, not the default.
   const storedTitling = status?.connected ? status.event_titling : null
-  useEffect(() => {
-    if (!storedTitling) return
-    setSelection((current) => ({ ...current, event_titling: storedTitling }))
-    setAttested(storedTitling === "full")
-  }, [storedTitling])
-
-  // Once a proposal comes in, seed the review step's checkboxes from what
-  // the API preselected — never all-checked, never all-unchecked.
-  useEffect(() => {
-    if (!proposal) return
-    setChecked(
-      Object.fromEntries(proposal.series.map((series) => [series.candidate_key, series.preselected]))
-    )
-    // A certain match is that client, and a name-only match starts on the
-    // chart it named; anything less starts as a new client until the
-    // therapist picks one of the possible names.
-    setClientFor(
-      Object.fromEntries(
-        proposal.series.map((series) => [
-          series.candidate_key,
-          series.match.patient?.patient_id ?? series.match.suggested_patient_id ?? null,
-        ])
-      )
-    )
-    setNotClient({})
-    setNames({})
-  }, [proposal])
+  const [seenTitling, setSeenTitling] = useState<typeof storedTitling>(null)
+  if (storedTitling !== seenTitling) {
+    setSeenTitling(storedTitling)
+    if (storedTitling) {
+      setSelection((current) => ({ ...current, event_titling: storedTitling }))
+      setAttested(storedTitling === "full")
+    }
+  }
 
   // Which calendars can be followed, once events can be read at all.
   const readGranted = Boolean(status?.connected && status.import_granted)
@@ -382,6 +368,11 @@ export function CalendarSetupWizard({
         return
       }
       setProposal(result)
+      const review = initialReview(result)
+      setChecked(review.checked)
+      setClientFor(review.clientFor)
+      setNotClient({})
+      setNames({})
     } catch (err) {
       setScanError(message(err, "Could not read your calendar. Try again in a moment."))
     } finally {
@@ -414,6 +405,9 @@ export function CalendarSetupWizard({
     // to the setting, rather than into an import nobody asked for.
     const followWanted = recallAndClearFollowWanted()
     if (importPending && followWanted) {
+      // Marks the wizard busy as the single-use code goes out; the exchange
+      // itself is the external work this effect exists for.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setConnecting(true)
       // Either failure is reported here, where the code is scrubbed, rather
       // than lost on a page that never saw the round trip — and each says

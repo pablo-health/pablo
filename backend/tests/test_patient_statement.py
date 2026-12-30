@@ -132,6 +132,30 @@ class TestLines:
         assert visit.paid_cents == 15_000
         assert visit.owed_cents == 0
 
+    def test_a_part_refund_lowers_the_charge_and_is_not_owed(self) -> None:
+        statement = _build(charges=[_charge(status="part_refunded", refunded_cents=1_000)])
+
+        visit = statement.lines[0]
+        assert (visit.charged_cents, visit.paid_cents, visit.owed_cents) == (14_000, 14_000, 0)
+
+    def test_a_waived_fee_lowers_only_its_own_charge(self) -> None:
+        """Two fees on no visit share a line; each refund comes off its own fee once."""
+        statement = _build(
+            charges=[
+                _charge(
+                    id="waived",
+                    appointment_id=None,
+                    amount_cents=5_000,
+                    status="refunded",
+                    refunded_cents=5_000,
+                ),
+                _charge(id="paid", appointment_id=None, amount_cents=8_000),
+            ]
+        )
+
+        other = statement.lines[-1]
+        assert (other.charged_cents, other.paid_cents, other.owed_cents) == (8_000, 8_000, 0)
+
     def test_an_unpaid_self_pay_visit_is_owed_in_full(self) -> None:
         statement = _build(charges=[_charge(status="pending")])
 

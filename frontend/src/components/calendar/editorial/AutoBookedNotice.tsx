@@ -10,6 +10,7 @@ import {
   useAcknowledgeAutoBooked,
   useUndoAutoBooked,
 } from "@/hooks/useOutsideSessions"
+import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { NoticeButton } from "./GoogleChangeNotice"
 
 /**
@@ -29,6 +30,7 @@ export function AutoBookedNotice() {
   const { data } = useAutoBooked()
   const undo = useUndoAutoBooked()
   const acknowledge = useAcknowledgeAutoBooked()
+  const { readOnly } = useReadOnlyMode()
   const [open, setOpen] = useState(true)
   const sessions = data?.sessions ?? []
   if (sessions.length === 0) return null
@@ -63,7 +65,7 @@ export function AutoBookedNotice() {
           {open ? "Hide" : "Show"}
         </NoticeButton>
         <NoticeButton
-          disabled={pending}
+          disabled={pending || readOnly}
           onClick={() => acknowledge.mutate(sessions.map((s) => s.appointment_id))}
         >
           OK
@@ -87,7 +89,7 @@ export function AutoBookedNotice() {
                 </span>
                 <button
                   type="button"
-                  disabled={pending}
+                  disabled={pending || readOnly}
                   onClick={() => undo.mutate(session.appointment_id)}
                   aria-label={`Undo ${session.client_name}, ${format(new Date(session.start_at), "EEE MMM d, h:mm a")}`}
                   className="rounded-full px-3 py-1 text-[12.5px] font-bold disabled:opacity-50"

@@ -3,12 +3,14 @@
 """Who may read and write a client's claims without a grant on the client.
 
 ``claims``, ``claim_lines`` and ``claim_events`` follow the client's grants,
-and ``rls_practice_billing`` adds the practice's owner and admins
+and ``rls_practice_billing`` adds the practice's owner, admins and billers
 (``practice_biller_sql``, the SQL form of ``billing_access.can_bill``). Built
 with the real ``create_practice_schema`` under the NOBYPASSRLS ``pablo`` role.
 
-The cast: the CLINICIAN who treats the client, the OWNER and an ADMIN who do
-not, and a COLLEAGUE who neither treats the client nor may bill.
+The cast: the CLINICIAN who treats the client; the OWNER, an ADMIN, a STAFF
+BILLER and a CLINICIAN BILLER (a clinician holding the biller role), none of
+whom do; a COLLEAGUE who neither treats the client nor may bill; and a FRONT
+DESK staff member, whose role is not billing.
 """
 
 from __future__ import annotations
@@ -43,8 +45,16 @@ pytestmark = pytest.mark.skipif(
 )
 
 _CLINICIAN, _OWNER, _ADMIN, _COLLEAGUE = (str(uuid.uuid4()) for _ in range(4))
+_STAFF_BILLER, _CLINICIAN_BILLER, _FRONT_DESK = (str(uuid.uuid4()) for _ in range(3))
 _TABLES = ("claims", "claim_lines", "claim_events")
-_BILLERS = pytest.mark.parametrize("biller", [_OWNER, _ADMIN], ids=["owner", "admin"])
+_BILLERS = pytest.mark.parametrize(
+    "biller",
+    [_OWNER, _ADMIN, _STAFF_BILLER, _CLINICIAN_BILLER],
+    ids=["owner", "admin", "staff_biller", "clinician_biller"],
+)
+_NOT_BILLERS = pytest.mark.parametrize(
+    "reader", [_COLLEAGUE, _FRONT_DESK], ids=["colleague", "front_desk"]
+)
 
 
 class _Practice:
@@ -104,6 +114,25 @@ def practice(engine: Engine) -> Iterator[_Practice]:
             ),
             {"a": _ADMIN, "o": _OWNER},
         )
+        for staff in (_STAFF_BILLER, _FRONT_DESK):
+            conn.execute(
+                text(
+                    "INSERT INTO practice_staff (user_id, made_by, made_at) VALUES (:s, :o, now())"
+                ),
+                {"s": staff, "o": _OWNER},
+            )
+        for member, role in (
+            (_STAFF_BILLER, "biller"),
+            (_CLINICIAN_BILLER, "biller"),
+            (_FRONT_DESK, "front_desk"),
+        ):
+            conn.execute(
+                text(
+                    "INSERT INTO practice_member_roles (user_id, role, granted_by, granted_at)"
+                    " VALUES (:m, :r, :o, now())"
+                ),
+                {"m": member, "r": role, "o": _OWNER},
+            )
         conn.execute(
             text(
                 "INSERT INTO payers (id, name, payer_id, created_at, updated_at)"
@@ -176,16 +205,17 @@ def test_a_biller_with_no_grant_writes_and_reads_back_a_claim(
     assert all(seen[table] >= 1 for table in _TABLES), seen
 
 
-def test_a_colleague_who_may_not_bill_reads_none_and_writes_none(
-    engine: Engine, practice: _Practice
+@_NOT_BILLERS
+def test_a_member_who_may_not_bill_reads_none_and_writes_none(
+    engine: Engine, practice: _Practice, reader: str
 ) -> None:
     from app.repositories.postgres.claims import PostgresClaimRepository
 
     # Control: the treating clinician reads the rows the billers wrote.
     assert all(n >= 1 for n in _counts(engine, practice, _CLINICIAN).values())
-    assert _counts(engine, practice, _COLLEAGUE) == dict.fromkeys(_TABLES, 0)
+    assert _counts(engine, practice, reader) == dict.fromkeys(_TABLES, 0)
 
-    with _session(engine, practice, _COLLEAGUE) as session:
+    with _session(engine, practice, reader) as session:
         with pytest.raises(DBAPIError, match="row-level security"):
             PostgresClaimRepository(session).create(
                 _claim(practice.client, practice.coverage, practice.payer)
@@ -204,8 +234,24 @@ def test_the_client_as_a_portal_principal_reads_none(engine: Engine, practice: _
 
 @pytest.mark.parametrize(
     ("user_id", "expected"),
-    [(_OWNER, True), (_ADMIN, True), (_CLINICIAN, False), (_COLLEAGUE, False)],
-    ids=["owner", "admin", "clinician", "colleague"],
+    [
+        (_OWNER, True),
+        (_ADMIN, True),
+        (_STAFF_BILLER, True),
+        (_CLINICIAN_BILLER, True),
+        (_CLINICIAN, False),
+        (_COLLEAGUE, False),
+        (_FRONT_DESK, False),
+    ],
+    ids=[
+        "owner",
+        "admin",
+        "staff_biller",
+        "clinician_biller",
+        "clinician",
+        "colleague",
+        "front_desk",
+    ],
 )
 def test_the_sql_biller_test_and_can_bill_agree(
     engine: Engine, practice: _Practice, user_id: str, expected: bool
@@ -224,9 +270,12 @@ def test_the_sql_biller_test_and_can_bill_agree(
         user = User(
             id=user_id, email=f"{user_id}@example.com", name="Someone", created_at=datetime.now(UTC)
         )
-        with patch(
-            "app.repositories.get_practice_admin_repository",
-            return_value=PostgresPracticeAdminRepository(session),
+        with (
+            patch(
+                "app.repositories.get_practice_admin_repository",
+                return_value=PostgresPracticeAdminRepository(session),
+            ),
+            patch("app.permissions.practice_roles.get_db_session", return_value=session),
         ):
             in_python = can_bill(row, user)
     assert (in_sql, in_python) == (expected, expected)
@@ -236,7 +285,9 @@ _DIRECTORY_ROLE = "pablo_practice_directory"
 
 
 @pytest.mark.parametrize(
-    "reader", [_OWNER, _ADMIN, _COLLEAGUE], ids=["owner", "admin", "colleague"]
+    "reader",
+    [_OWNER, _ADMIN, _STAFF_BILLER, _COLLEAGUE],
+    ids=["owner", "admin", "staff_biller", "colleague"],
 )
 def test_the_directory_role_evaluates_the_billing_policy(
     engine: Engine, practice: _Practice, reader: str
@@ -271,13 +322,35 @@ def test_the_directory_role_reads_only_what_the_billing_policy_needs(
             text(
                 "SELECT table_schema = 'platform', table_name, column_name"
                 " FROM information_schema.column_privileges"
-                " WHERE grantee = :role AND table_name IN ('practice_admins', 'practices')"
+                " WHERE grantee = :role"
+                " AND table_name IN ('practice_admins', 'practice_member_roles', 'practices')"
                 " AND table_schema IN (:schema, 'platform')"
             ),
             {"role": _DIRECTORY_ROLE, "schema": practice.schema},
         ).all()
     assert sorted(tuple(row) for row in granted) == [
         (False, "practice_admins", "user_id"),
+        (False, "practice_member_roles", "role"),
+        (False, "practice_member_roles", "user_id"),
         (True, "practices", "owner_user_id"),
         (True, "practices", "schema_name"),
     ]
+
+
+def test_a_biller_whose_role_is_revoked_reads_none_on_the_next_query(
+    engine: Engine, practice: _Practice
+) -> None:
+    member = str(uuid.uuid4())
+
+    def _run(sql: str) -> None:
+        with engine.begin() as conn:
+            _as(conn, practice.schema, _OWNER)
+            conn.execute(text(sql), {"m": member, "o": _OWNER})
+
+    _run(
+        "INSERT INTO practice_member_roles (user_id, role, granted_by, granted_at)"
+        " VALUES (:m, 'biller', :o, now())"
+    )
+    assert all(n >= 1 for n in _counts(engine, practice, member).values())
+    _run("DELETE FROM practice_member_roles WHERE user_id = CAST(:m AS uuid) AND granted_by = :o")
+    assert _counts(engine, practice, member) == dict.fromkeys(_TABLES, 0)

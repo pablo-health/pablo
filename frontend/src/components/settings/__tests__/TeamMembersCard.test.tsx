@@ -11,6 +11,7 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 import { ApiError } from "@/lib/api/client"
+import type { RemovedAppointmentsResponse } from "@/lib/api/practiceMembers"
 import type { PracticeMember, PracticeMembersResponse } from "@/lib/api/practiceRoles"
 import { TeamMembersCard } from "../TeamMembersCard"
 
@@ -43,6 +44,28 @@ const ROLES = [
 
 let state: PracticeMembersResponse
 
+const REMOVED_PATH = "/api/practice/members/removed-appointments"
+// What Casey's removal leaves on the calendar.
+const LEFT_BEHIND: RemovedAppointmentsResponse = {
+  appointments: [
+    {
+      id: "a1",
+      start_at: "2026-12-30T15:00:00Z",
+      end_at: "2026-12-30T15:50:00Z",
+      status: "confirmed",
+      clinician_id: "c",
+      clinician_name: "Casey Colleague",
+      appointment_type: "Intake",
+      recurring: false,
+      client_name: "Xan Client",
+      primary_clinician_id: "owner",
+      clinician_options: ["owner"],
+    },
+  ],
+  clinicians: [{ user_id: "owner", name: "Olive Owner" }],
+}
+let removed: RemovedAppointmentsResponse
+
 const LEAVER_CLIENTS = {
   clients: [{ patient_id: "p1", first_name: "Xan", last_name: "Client" }],
   groups: [],
@@ -51,6 +74,7 @@ const LEAVER_CLIENTS = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  removed = { appointments: [], clinicians: [] }
   state = {
     members: [
       member({ user_id: "owner", name: "Olive Owner", is_owner: true, is_admin: true }),
@@ -62,6 +86,7 @@ beforeEach(() => {
   api.get.mockImplementation(async (path: string) => {
     if (path === "/api/practice/roles") return state
     if (path === "/api/practice/members/c/clients") return LEAVER_CLIENTS
+    if (path === REMOVED_PATH) return removed
     throw new Error(`unexpected GET ${path}`)
   })
   api.put.mockImplementation(async (path: string) => {
@@ -76,7 +101,10 @@ beforeEach(() => {
     return state
   })
   api.post.mockImplementation(async (path: string) => {
-    if (path === "/api/practice/members/c/remove") return { clients_handed_over: 1 }
+    if (path === "/api/practice/members/c/remove") {
+      removed = LEFT_BEHIND
+      return { clients_handed_over: 1 }
+    }
     throw new Error(`unexpected POST ${path}`)
   })
 })
@@ -185,6 +213,40 @@ describe("TeamMembersCard", () => {
       undefined,
     )
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("lists the removed clinician's upcoming appointments under the members", async () => {
+    renderCard("owner")
+    expect(await screen.findByText("Sam Staff")).toBeInTheDocument()
+    expect(screen.queryByRole("region", { name: "Appointments to rearrange" })).toBeNull()
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Remove Casey Colleague from the practice" }),
+    )
+    const dialog = await screen.findByRole("dialog")
+    await userEvent.selectOptions(await within(dialog).findByLabelText(/Hand their/), "owner")
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Casey Colleague" }))
+
+    const left = await screen.findByRole("region", { name: "Appointments to rearrange" })
+    expect(within(left).getByText("Xan Client")).toBeInTheDocument()
+    expect(within(left).getByRole("button", { name: "Reassign" })).toBeInTheDocument()
+  })
+
+  it("shows an admin the appointments to rearrange", async () => {
+    removed = LEFT_BEHIND
+    renderCard("admin")
+
+    const left = await screen.findByRole("region", { name: "Appointments to rearrange" })
+    expect(within(left).getByText("Xan Client")).toBeInTheDocument()
+  })
+
+  it("does not ask for the appointments to rearrange for a member who cannot change them", async () => {
+    removed = LEFT_BEHIND
+    renderCard("clinician")
+
+    expect(await screen.findByText("Sam Staff")).toBeInTheDocument()
+    expect(screen.queryByRole("region", { name: "Appointments to rearrange" })).toBeNull()
+    expect(api.get).not.toHaveBeenCalledWith(REMOVED_PATH, undefined)
   })
 
   it("says why an admin may not remove another admin", async () => {

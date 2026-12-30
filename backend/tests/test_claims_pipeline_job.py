@@ -70,7 +70,14 @@ def practices(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     monkeypatch.setattr(job, "for_each_clinician", for_each_clinician)
     monkeypatch.setattr(job, "_account_for", lambda _practice: ACCOUNT)
     monkeypatch.setattr(job, "_practice_pass_lock", lambda _schema: nullcontext(True))
-    yield {"harnesses": harnesses, "visited": visited, "failing": failing}
+    queued: list[tuple[str, str]] = []
+
+    def queue_eligibility(run: TenantRun, user_id: str) -> int:
+        queued.append((run.pipeline.principal_user_id, user_id))
+        return 1
+
+    monkeypatch.setattr(job, "_queue_eligibility", queue_eligibility)
+    yield {"harnesses": harnesses, "visited": visited, "failing": failing, "queued": queued}
     restore_listeners()
 
 
@@ -111,6 +118,21 @@ def test_a_single_stage_can_be_run(practices: dict[str, Any]) -> None:
     assert "submit_submitted" not in totals
     assert totals["watchdog_checked"] >= 1
     assert a.client.submissions == []
+
+
+def test_the_eligibility_stage_runs_for_each_clinician_and_is_counted(
+    practices: dict[str, Any],
+) -> None:
+    totals = job.run_pipeline()
+
+    assert practices["queued"] == [(USER_ID, USER_ID), ("u2", "u2")] * 2
+    assert totals["eligibility_queued"] == 4
+
+
+def test_a_single_other_stage_queues_no_eligibility_checks(practices: dict[str, Any]) -> None:
+    totals = job.run_pipeline(("watchdog",))
+
+    assert (practices["queued"], totals["eligibility_queued"]) == ([], 0)
 
 
 def test_the_cli_maps_its_flags(practices: dict[str, Any]) -> None:

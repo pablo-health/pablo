@@ -11,6 +11,7 @@ import type { Group } from "@/types/groups"
 import type { SessionWords } from "@/lib/peopleTerm"
 import { kindLabel, nextMeeting, weeklyTime } from "./groupCopy"
 import { useSessionWords } from "@/hooks/usePeopleTerm"
+import { useNow } from "@/hooks/useNow"
 
 function nextLine(group: Group, now: Date, visit: SessionWords): string {
   if (group.status === "ended") return "Ended"
@@ -29,7 +30,7 @@ function nextLine(group: Group, now: Date, visit: SessionWords): string {
 export function GroupList() {
   const { data, isLoading, error } = useGroups()
   const visit = useSessionWords()
-  const now = new Date()
+  const now = useNow()
 
   return (
     <div className="space-y-6">

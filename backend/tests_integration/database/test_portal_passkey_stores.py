@@ -419,6 +419,9 @@ def test_a_session_from_before_minted_via_still_refreshes(
     from app.portal.delivery import FakeSmsGateway
     from app.portal.service import PortalAuthConfig, PortalAuthService
 
+    # Read here, not at import: verify_session_token checks exp against the real clock,
+    # and this test can run more than the token's hour after collection.
+    now = int(time.time())
     key = "integration-signing-key-not-a-real-secret"
     jti = uuid.uuid4().hex
     with _scoped(engine, tenant_schema) as session:
@@ -429,26 +432,26 @@ def test_a_session_from_before_minted_via_still_refreshes(
                 "chain_started_at) VALUES (:jti, CAST(:pid AS uuid), to_timestamp(:now), "
                 "to_timestamp(:now + 3600), to_timestamp(:now - 500))"
             ),
-            {"jti": jti, "pid": _PATIENT_A, "now": T0},
+            {"jti": jti, "pid": _PATIENT_A, "now": now},
         )
         sessions = db_store.DbPortalSessionStore(session)
         svc = PortalAuthService(
             config=PortalAuthConfig(signing_key=key),
             sms=FakeSmsGateway(),
-            now=lambda: T0,
+            now=lambda: now,
             sessions=sessions,
         )
         token = tokens.mint_session_token(
             signing_key=key,
             claims=tokens.SessionClaims(jti=jti, patient_id=_PATIENT_A, tenant=tenant_schema),
-            lifetime=tokens.TokenLifetime(issued_at=T0, ttl_seconds=3600),
+            lifetime=tokens.TokenLifetime(issued_at=now, ttl_seconds=3600),
         )
 
         rotated = svc.refresh(token=token)
 
         record = sessions.get(rotated.jti)
         assert record is not None
-        assert (record.minted_via, record.chain_started_at) == (None, T0 - 500)
+        assert (record.minted_via, record.chain_started_at) == (None, now - 500)
         session.rollback()
 
 

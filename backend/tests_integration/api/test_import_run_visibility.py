@@ -261,8 +261,7 @@ def test_a_clinician_who_is_not_owner_or_admin_cannot_reach_a_run(
     assert nobody.status_code == 404
     for name, resp in _run_requests(client, run).items():
         assert resp.status_code == 404, (name, resp.text)
-        if name != "file":
-            assert resp.json() == nobody.json(), name
+        assert resp.json() == nobody.json(), name
     assert _row(engine, schema, run["id"]) == before
 
     # Olive, meanwhile, has it all.

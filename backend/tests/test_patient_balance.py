@@ -88,22 +88,21 @@ def test_a_failed_session_charge_is_still_owed() -> None:
     assert summary.collected_cents == 0
 
 
-def test_a_refunded_charge_collected_nothing() -> None:
+def test_a_refunded_charge_collected_nothing_and_is_not_owed_again() -> None:
     summary = patient_balance([_charge(kind="session", status="refunded")])
 
-    assert summary.collected_cents == 0
-    assert summary.owed_cents == 10_000
+    assert (summary.owed_cents, summary.collected_cents, summary.balance_cents) == (0, 0, 0)
 
 
-def test_a_part_refund_keeps_the_rest_collected() -> None:
-    """$30 back on a $150 visit: $120 collected, and the $30 is owed again."""
+def test_a_part_refund_is_never_owed_again() -> None:
+    """$30 back on a $150 visit: $120 collected, and the bill drops to $120."""
     charge = _charge(status="part_refunded", amount_cents=15_000)
     summary = patient_balance([charge.model_copy(update={"refunded_cents": 3_000})])
 
     assert (summary.owed_cents, summary.collected_cents, summary.balance_cents) == (
-        15_000,
         12_000,
-        3_000,
+        12_000,
+        0,
     )
 
 

@@ -3,6 +3,7 @@
 "use client"
 
 import { browserTimeZone } from "@/lib/dates"
+import { useNow } from "@/hooks/useNow"
 
 /** "Eastern Time", "Coordinated Universal Time": a zone as a reader names it. */
 export function zoneName(timeZone: string, at: Date = new Date()): string {
@@ -34,7 +35,9 @@ function sameClock(a: string, b: string, at: Date): boolean {
  * working hours land at unfamiliar clock times, so the calendar names its
  * zone instead of leaving the reader to wonder. Nothing shows when they agree.
  */
-export function GridZoneNote({ timeZone, now = new Date() }: { timeZone?: string; now?: Date }) {
+export function GridZoneNote({ timeZone, now: fixedNow }: { timeZone?: string; now?: Date }) {
+  const tick = useNow()
+  const now = fixedNow ?? tick
   const device = browserTimeZone()
   if (!timeZone || sameClock(timeZone, device, now)) return null
   return (

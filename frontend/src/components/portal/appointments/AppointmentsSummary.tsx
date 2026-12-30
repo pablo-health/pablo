@@ -26,6 +26,7 @@ import {
 import { isOver } from "./AppointmentsList"
 import { formatWhen } from "./formatting"
 import { keys } from "./PortalAppointments"
+import { useNow } from "@/hooks/useNow"
 
 export function appointmentsSummaryLine(
   appointments: PatientAppointment[],
@@ -48,6 +49,7 @@ export function AppointmentsSummary({
   /** Fixed "now" for tests; defaults to the real clock. */
   now?: Date
 }) {
+  const tick = useNow()
   const appointments = useQuery({
     queryKey: keys.appointments(sessionToken),
     queryFn: () => getPatientAppointments(sessionToken),
@@ -63,7 +65,7 @@ export function AppointmentsSummary({
       {appointmentsSummaryLine(
         appointments.data.data,
         options.data.data.practice_timezone,
-        now ?? new Date(),
+        now ?? tick,
       )}
     </>
   )

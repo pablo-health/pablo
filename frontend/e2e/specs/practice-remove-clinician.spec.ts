@@ -3,12 +3,15 @@
 /**
  * @practice-remove-clinician: the practice owner removes a colleague from
  * Settings > Team, handing the colleague's client to the owner. The owner then
- * opens that client, and the colleague's next request is refused.
+ * opens that client, and the colleague's next request is refused. The
+ * colleague's upcoming appointment stays, is listed for the owner, and the
+ * owner reassigns it to themselves.
  *
  * What only the real stack can prove: the hand-over writes the grants into the
  * practice's own schema and cuts the colleague's sign-in, and the next request
  * of each is judged by that. Refusals, admins, the membership hook and the
- * audit rows are in tests_integration/api/test_remove_practice_member.py.
+ * audit rows are in tests_integration/api/test_remove_practice_member.py, and
+ * the rearranging in tests_integration/api/test_removed_appointments.py.
  *
  * The colleague joins by invitation, as a real colleague does, in the
  * "invites" practice; each run invites and removes its own.
@@ -22,6 +25,8 @@ import { givePatient } from "../fixtures/scenarios"
 
 const PASSWORD = "E2e-remove-clinician-password-long-enough"
 const OWNER_NAME = "Remy Owner"
+
+type Appointment = { id: string; patient_id: string; status: string }
 
 async function status(api: ApiClient, path: string): Promise<number> {
   return api.get(path).then(
@@ -52,6 +57,17 @@ test("@practice-remove-clinician the owner removes a colleague and opens their c
     await colleague.patch("/api/users/me", { name: COLLEAGUE_NAME })
     const client = await givePatient(colleague, { first_name: "Handed", last_name: "Over" })
     expect(await status(owner.api, `/api/patients/${client.id}`), "before").toBe(404)
+    // A day out, at an hour of its own, so the owner's calendar is free then.
+    const startAt = new Date(Date.now() + (24 + Math.floor(Math.random() * 500)) * 60 * 60 * 1000)
+    startAt.setUTCMinutes(0, 0, 0)
+    await colleague.post<Appointment>("/api/appointments", {
+      patient_id: client.id,
+      title: "Session",
+      start_at: startAt.toISOString(),
+      end_at: new Date(startAt.getTime() + 50 * 60 * 1000).toISOString(),
+      duration_minutes: 50,
+      session_type: "individual",
+    })
 
     const page = owner.page
     await page.goto("/dashboard/settings/team")
@@ -60,6 +76,7 @@ test("@practice-remove-clinician the owner removes a colleague and opens their c
       .click()
     const dialog = page.getByRole("dialog")
     await expect(dialog.getByText("Handed Over")).toBeVisible()
+    await expect(dialog.getByText("1 upcoming appointment stays on the calendar.", { exact: false })).toBeVisible()
     await dialog.getByLabel(/^Hand their /).selectOption({ label: OWNER_NAME })
     await dialog.getByRole("button", { name: `Remove ${COLLEAGUE_NAME}` }).click()
     await expect(dialog).toBeHidden()
@@ -71,6 +88,23 @@ test("@practice-remove-clinician the owner removes a colleague and opens their c
       200,
     )
     expect(await status(colleague, "/api/patients"), "the colleague is cut off").not.toBe(200)
+
+    const toRearrange = page.getByRole("region", { name: "Appointments to rearrange" })
+    await expect(toRearrange.getByText("Handed Over")).toBeVisible()
+    await expect(toRearrange.getByText(`with ${COLLEAGUE_NAME}`, { exact: false })).toBeVisible()
+    await toRearrange.getByRole("button", { name: "Reassign" }).click()
+    await expect(toRearrange.getByRole("combobox")).toHaveValue(
+      (await owner.api.get<{ id: string }>("/api/users/me")).id,
+    )
+    await toRearrange.getByRole("button", { name: "Reassign" }).click()
+    await expect(toRearrange).toBeHidden()
+
+    const range = `start=${encodeURIComponent(new Date(startAt.getTime() - 60_000).toISOString())}&end=${encodeURIComponent(new Date(startAt.getTime() + 60 * 60 * 1000).toISOString())}`
+    const mine = await owner.api.get<{ data: Appointment[] }>(`/api/appointments?${range}`)
+    expect(
+      mine.data.filter((a) => a.patient_id === client.id && a.status === "confirmed"),
+      "the owner holds the appointment now",
+    ).toHaveLength(1)
   } finally {
     await owner.context.close()
   }

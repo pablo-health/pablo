@@ -8,6 +8,7 @@ import { inboxKeys } from "@/hooks/inboxKeys"
 import { useAuthMutation } from "@/hooks/useAuthQuery"
 import { withDashboard } from "@/hooks/dashboardFreshness"
 import { queryKeys } from "@/lib/api/queryKeys"
+import { useReadOnlyMode } from "@/lib/access/readOnlyMode"
 import { resolveGoogleChange, resolveHeldGoogleRemovals } from "@/lib/api/scheduling"
 import { GOOGLE_SYNC_STATUS, type GoogleChangeResolution } from "@/types/scheduling"
 import { NoticeButton } from "@/components/calendar/editorial/GoogleChangeNotice"
@@ -37,7 +38,9 @@ export function CalendarChangeItem({ item }: InboxItemRendererProps) {
     mutationFn: (resolution) => resolveHeldGoogleRemovals(resolution),
     invalidateKeys: INVALIDATE,
   })
-  const pending = resolveOne.isPending || resolveHeld.isPending
+  const { readOnly } = useReadOnlyMode()
+  // Read-only mode leaves the change listed and its buttons off.
+  const locked = readOnly || resolveOne.isPending || resolveHeld.isPending
 
   return (
     <ItemPanel item={item}>
@@ -49,30 +52,30 @@ export function CalendarChangeItem({ item }: InboxItemRendererProps) {
       <div className="flex flex-wrap gap-2 text-neutral-800" data-testid="inbox-calendar-actions">
         {status === GOOGLE_SYNC_STATUS.externalChange && (
           <>
-            <NoticeButton disabled={pending} onClick={() => resolveOne.mutate("keep_pablo")}>
+            <NoticeButton disabled={locked} onClick={() => resolveOne.mutate("keep_pablo")}>
               Keep this time
             </NoticeButton>
-            <NoticeButton disabled={pending} onClick={() => resolveOne.mutate("accept_google")}>
+            <NoticeButton disabled={locked} onClick={() => resolveOne.mutate("accept_google")}>
               Use Google&apos;s time
             </NoticeButton>
           </>
         )}
         {status === GOOGLE_SYNC_STATUS.removedInGoogle && (
           <>
-            <NoticeButton disabled={pending} onClick={() => resolveOne.mutate("keep_pablo")}>
+            <NoticeButton disabled={locked} onClick={() => resolveOne.mutate("keep_pablo")}>
               Undo
             </NoticeButton>
-            <NoticeButton disabled={pending} onClick={() => resolveOne.mutate("accept_google")}>
+            <NoticeButton disabled={locked} onClick={() => resolveOne.mutate("accept_google")}>
               Keep it cancelled
             </NoticeButton>
           </>
         )}
         {status === GOOGLE_SYNC_STATUS.missingInGoogle && (
           <>
-            <NoticeButton disabled={pending} onClick={() => resolveHeld.mutate("keep_pablo")}>
+            <NoticeButton disabled={locked} onClick={() => resolveHeld.mutate("keep_pablo")}>
               Put back in Google Calendar
             </NoticeButton>
-            <NoticeButton disabled={pending} onClick={() => resolveHeld.mutate("accept_google")}>
+            <NoticeButton disabled={locked} onClick={() => resolveHeld.mutate("accept_google")}>
               Cancel here too
             </NoticeButton>
           </>

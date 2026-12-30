@@ -14,7 +14,6 @@ hidden sessions recorded by anyone else.
 
 from __future__ import annotations
 
-import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
@@ -27,6 +26,7 @@ from ...notes.builtin import NEVER_SIGNED_NOTE_TYPES
 from ...utcnow import utc_now
 from ..session import TherapySessionRepository, _compute_day_boundaries
 from ._grants import live_grant
+from .patient import _is_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -35,19 +35,6 @@ if TYPE_CHECKING:
     from sqlalchemy import ColumnElement
     from sqlalchemy.engine import CursorResult
     from sqlalchemy.orm import Session
-
-
-def _is_uuid(value: str) -> bool:
-    """True iff ``value`` is a syntactically valid UUID string.
-
-    A path segment that is not one means "no such session"; without the
-    guard the uuid column comparison raises a DataError (a 500).
-    """
-    try:
-        uuid.UUID(value)
-    except ValueError:
-        return False
-    return True
 
 
 _HAS_PATIENT_ACCESS_SQL = text("SELECT has_patient_access(:pid, :uid)").bindparams(

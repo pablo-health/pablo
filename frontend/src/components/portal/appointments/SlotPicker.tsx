@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button"
 import { getPatientSlots, type PatientSlot } from "@/lib/api/patientAppointments"
 import { NO_SLOTS, SLOTS_FAILED } from "./appointmentsCopy"
 import { addDays, daysBetween, formatDayHeading, formatTime, practiceDate } from "./formatting"
+import { useNow } from "@/hooks/useNow"
 
 type Phase = "loading" | "ready" | "error"
 
@@ -59,7 +60,8 @@ export function SlotPicker({
   onPick,
   onBookingClosed,
 }: SlotPickerProps) {
-  const firstDay = practiceDate(now ?? new Date(), timeZone)
+  const tick = useNow()
+  const firstDay = practiceDate(now ?? tick, timeZone)
   const [day, setDay] = useState(firstDay)
   const [phase, setPhase] = useState<Phase>("loading")
   const [slots, setSlots] = useState<PatientSlot[]>([])

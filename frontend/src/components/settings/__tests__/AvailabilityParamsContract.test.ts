@@ -94,6 +94,14 @@ describe("availability rule params contract", () => {
     expect(validate("block_time_range", { start: "12:00", end: "13:00" }, [])).toBeNull()
   })
 
+  it("refuses a flexible break whose window ends before it starts, as the API does", () => {
+    const lunch = { label: "Lunch", duration_minutes: "30", days_of_week: "0,1,2,3,4" }
+    expect(validate("floating_block", { ...lunch, window_start: "11:00", window_end: "13:00" }, [])).toBeNull()
+    expect(validate("floating_block", { ...lunch, window_start: "13:00", window_end: "11:00" }, [])).toBe(
+      "Leave enough time between the two for the break."
+    )
+  })
+
   it("refuses an empty date list, as the API's minimum length does", () => {
     expect(validate("block_specific_dates", {}, [])).not.toBeNull()
     expect(validate("block_specific_dates", {}, SAMPLE_DATES)).toBeNull()

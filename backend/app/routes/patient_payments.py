@@ -82,9 +82,11 @@ from ..models.payments import (
     VisitBalanceResponse,
 )
 from ..payments.balance import (
+    MONEY_ARRIVED,
     BalanceSummary,
     outcome_is_known,
     patient_balance,
+    visit_bills,
     visit_is_paid,
 )
 from ..payments.charge import take_the_money
@@ -681,10 +683,9 @@ def charge_balance(
     settling a ``patient_resp`` with one would re-bill the very amount it was
     paying off and leave the balance where it started.
 
-    On success the bills it paid off are stamped with this charge's id. That
-    is provenance for the statement — which payment cleared which visit — and
-    not an input to the balance, which nets the payment against the bills on
-    its own.
+    On success the bills it paid off are stamped with this charge's id: which
+    payment cleared which visit. The balance nets the payment on its own and
+    ignores the stamp; whether a visit is paid reads it.
 
     409 when nothing is owed, and 409 while a payment for this client is
     already in flight. Both are needed to stop a double-click charging the
@@ -848,15 +849,29 @@ def _payment_already_in_flight(ledger: list[PatientCharge]) -> bool:
 def _bills_this_payment_clears(ledger: list[PatientCharge]) -> list[PatientCharge]:
     """The rows to stamp with the payment's id.
 
-    ``patient_resp`` rows only, and only ones not already stamped. Those are
-    the bills a payment exists to clear: a payer said the client owes this
-    much, and nothing on the row itself ever collects it.
+    Every unstamped ``patient_resp`` row, which nothing on the row itself ever
+    collects, and the bill of each visit still owing (:func:`visit_bills`). A
+    stamped bill reads paid while the payment holds its money, so the visit is
+    not charged or claimed again. A ``session`` row on no visit is its own
+    payment attempt.
 
-    A ``session`` row is not stamped: it is its own payment attempt, and a
-    declined one is retried as a fresh session charge on the same visit bill.
+    A visit bill whose stamp names a payment that has lost its money (refunded,
+    dispute lost) is stamped again, or it would read unpaid after this payment
+    too. A stamp naming a payment that still holds money is kept: ``by_visit``
+    ignores no-visit payments, so that visit can still look owing.
     """
+    held = {row.id for row in ledger if row.kind == "payment" and row.status in MONEY_ARRIVED}
+    owing = {
+        visit.appointment_id
+        for visit in patient_balance(ledger).by_visit
+        if visit.balance_cents > 0
+    }
+    paid_bills = {bill.id for (_, visit), bill in visit_bills(ledger).items() if visit in owing}
     return [
-        row for row in ledger if row.kind == "patient_resp" and row.settled_by_charge_id is None
+        row
+        for row in ledger
+        if (row.kind == "patient_resp" and row.settled_by_charge_id is None)
+        or (row.id in paid_bills and row.settled_by_charge_id not in held)
     ]
 
 

@@ -90,10 +90,12 @@ describe("OtherAvailabilityRulesCard", () => {
     const user = userEvent.setup()
     render(<OtherAvailabilityRulesCard />)
 
-    expect(screen.getByText("Max 20 appointments per week")).toBeInTheDocument()
+    expect(screen.getByText("Max 20 sessions per week")).toBeInTheDocument()
+    // The summary says it all; the rule type's name above it only repeated it.
+    expect(screen.queryByText("Limit appointments per week")).toBeNull()
     // The general daily cap belongs to the limits card, the intake's rules to Intake.
-    expect(screen.queryByText(/Max 6 appointments per day/)).toBeNull()
-    expect(screen.queryByText(/Max 2 appointments per week/)).toBeNull()
+    expect(screen.queryByText(/Max 6 sessions per day/)).toBeNull()
+    expect(screen.queryByText(/Max 2 sessions per week/)).toBeNull()
 
     await user.click(screen.getByRole("button", { name: "Remove" }))
     expect(mutateDelete.mock.calls[0][0]).toBe("weekly")

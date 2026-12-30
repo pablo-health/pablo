@@ -12,11 +12,21 @@ const mutateDelete = vi.fn()
 
 let rulesData: AvailabilityRule[] = []
 
+const hookUser = vi.fn()
 vi.mock("@/hooks/useAvailability", () => ({
-  useAvailabilityRules: () => ({ data: { data: rulesData, total: rulesData.length }, isLoading: false, error: null }),
-  useCreateAvailabilityRule: () => ({ mutate: mutateCreate, isPending: false }),
+  useAvailabilityRules: (_token?: string, userId?: string | null) => {
+    hookUser("list", userId)
+    return { data: { data: rulesData, total: rulesData.length }, isLoading: false, error: null }
+  },
+  useCreateAvailabilityRule: (_token?: string, userId?: string | null) => {
+    hookUser("create", userId)
+    return { mutate: mutateCreate, isPending: false }
+  },
   useUpdateAvailabilityRule: () => ({ mutate: vi.fn(), isPending: false }),
-  useDeleteAvailabilityRule: () => ({ mutate: mutateDelete, isPending: false }),
+  useDeleteAvailabilityRule: (_token?: string, userId?: string | null) => {
+    hookUser("delete", userId)
+    return { mutate: mutateDelete, isPending: false }
+  },
 }))
 
 function makeRule(overrides: Partial<AvailabilityRule> = {}): AvailabilityRule {
@@ -54,6 +64,25 @@ describe("RuleListCard", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     rulesData = []
+  })
+
+  it("lists, adds and removes a colleague's time off for them, with no Edit", () => {
+    rulesData = [makeRule()]
+    renderCard(
+      <RuleListCard ruleTypes={TIME_OFF_TYPES} empty="No time off yet." addLabel="Add time off" userId="ana" />
+    )
+
+    for (const hook of ["list", "create", "delete"]) expect(hookUser).toHaveBeenCalledWith(hook, "ana")
+    expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
+  })
+
+  it("keeps Edit on the caller's own time off", () => {
+    rulesData = [makeRule()]
+    renderCard(timeOff)
+
+    for (const hook of ["list", "create", "delete"]) expect(hookUser).toHaveBeenCalledWith(hook, null)
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument()
   })
 
   it("lists only its own kinds, practice-wide", () => {
@@ -117,12 +146,14 @@ describe("RuleListCard", () => {
     renderCard(breaks)
 
     await user.click(screen.getByRole("button", { name: "Add a flexible break" }))
-    const latest = screen.getByLabelText("Latest") as HTMLInputElement
-    await user.clear(latest)
-    await user.type(latest, "12:00")
+    expect(screen.getByLabelText("Not before")).toHaveValue("11:30")
+    expect(screen.queryByText(/The time moves/)).toBeNull()
+    const finishedBy = screen.getByLabelText("Finished by") as HTMLInputElement
+    await user.clear(finishedBy)
+    await user.type(finishedBy, "12:00")
     await user.click(screen.getByRole("button", { name: "Add a flexible break" }))
 
-    expect(screen.getByText(/at least as long as the time kept free/)).toBeInTheDocument()
+    expect(screen.getByText("Leave enough time between the two for the break.")).toBeInTheDocument()
     expect(mutateCreate).not.toHaveBeenCalled()
   })
 
@@ -131,6 +162,18 @@ describe("RuleListCard", () => {
     renderCard(breaks)
 
     expect(screen.getByText(/Lunch: 60 min free between .*weekdays/)).toBeInTheDocument()
+  })
+
+  it("marks the time off that can still be booked, with a warning", () => {
+    rulesData = [
+      makeRule({ id: "hard" }),
+      makeRule({ id: "soft", enforcement: "soft", params: { start_date: "2027-02-01", end_date: "2027-02-03" } }),
+    ]
+    renderCard(timeOff)
+
+    const notes = screen.getAllByText("Can be booked, with a warning")
+    expect(notes).toHaveLength(1)
+    expect(notes[0].closest("li")).toHaveTextContent("Feb 1 – 3, 2027")
   })
 
   it("confirms before removing", async () => {

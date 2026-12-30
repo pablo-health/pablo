@@ -4,6 +4,7 @@
 
 import { useSyncExternalStore } from "react"
 import { useUserTimeZone } from "@/hooks/usePreferences"
+import { useNow } from "@/hooks/useNow"
 
 interface DashboardGreetingProps {
   name?: string | null
@@ -36,7 +37,8 @@ function useIsClient(): boolean {
 export function DashboardGreeting({ name }: DashboardGreetingProps) {
   const timeZone = useUserTimeZone()
   const isClient = useIsClient()
-  const now = isClient ? new Date() : null
+  const clock = useNow()
+  const now = isClient ? clock : null
   const firstName = name?.split(" ")[0]
 
   return (

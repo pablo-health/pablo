@@ -35,6 +35,7 @@ from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401
     tenant_schema,
     x,
 )
+from tests_integration.api.test_practice_overview_routes import _claim
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -137,7 +138,12 @@ def visit(engine: Engine, tenant_schema: str, x: str) -> str:  # noqa: F811
 
 
 def _seed_charge(
-    engine: Engine, schema: str, patient: str, visit: str, status: str, kind: str = "session"
+    engine: Engine,
+    schema: str,
+    patient: str,
+    visit: str | None,
+    status: str,
+    kind: str = "session",
 ) -> None:
     with engine.begin() as conn:
         _scoped(conn, schema, _A)
@@ -145,7 +151,7 @@ def _seed_charge(
             text(
                 "INSERT INTO patient_charges (id, patient_id, appointment_id, kind, amount_cents, "
                 "currency, status, method, created_by_user_id, created_at) VALUES (:id, "
-                "CAST(:p AS uuid), CAST(:v AS uuid), :k, :a, 'usd', :s, 'card', :u, now())"
+                "CAST(:p AS uuid), CAST(:v AS uuid), :k, :a, 'usd', :s, :m, :u, now())"
             ),
             {
                 "id": uuid.uuid4().hex,
@@ -154,6 +160,7 @@ def _seed_charge(
                 "v": visit,
                 "a": _RATE_CENTS,
                 "s": status,
+                "m": None if kind == "patient_resp" else "card",
                 "u": _A,
             },
         )
@@ -356,6 +363,180 @@ class TestChargeRoute:
         assert typed.status_code == 422, typed.text
         assert processor.creates == 0
         assert _session_statuses(engine, tenant_schema, visit) == []
+
+
+class TestAVisitIdInAnotherCase:
+    """Postgres reads a uuid back lowercase, so an uppercase id would miss every dict it keys."""
+
+    def test_a_paid_visit_is_not_charged_again(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        _seed_charge(engine, tenant_schema, x, visit, "succeeded")
+
+        upper = _charge(api, x, visit.upper())
+        lower = _charge(api, x, visit)
+
+        assert upper.status_code == 404, upper.text
+        assert lower.status_code == 409, lower.text
+        assert processor.creates == 0
+        assert _session_statuses(engine, tenant_schema, visit) == ["succeeded"]
+
+    def test_a_visit_with_an_open_claim_is_not_charged_in_full(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        from tests.claims_fixtures import billing_snapshot, subscriber_snapshot
+
+        with engine.begin() as conn:
+            claim = _claim(conn, tenant_schema, _A, x, visit, "submitted")
+            conn.execute(
+                text(
+                    "UPDATE claims SET billing_snapshot = CAST(:b AS jsonb), "
+                    "subscriber_snapshot = CAST(:s AS jsonb) WHERE id = CAST(:k AS uuid)"
+                ),
+                {
+                    "b": billing_snapshot(user_id=_A).model_dump_json(),
+                    "s": subscriber_snapshot().model_dump_json(),
+                    "k": claim,
+                },
+            )
+
+        def full_rate(appointment_id: str) -> Any:
+            # With no amount the rate lookup refuses a claimed visit on its own (422).
+            body = {"appointment_id": appointment_id, "amount_cents": _RATE_CENTS}
+            return api.post(f"/api/patients/{x}/charges", json=body)
+
+        upper = full_rate(visit.upper())
+        lower = full_rate(visit)
+
+        assert upper.status_code == 404, upper.text
+        assert lower.status_code == 409, lower.text
+        assert "insurance claim open" in lower.json()["detail"]
+        assert processor.creates == 0
+        assert _session_statuses(engine, tenant_schema, visit) == []
+
+
+def _paid_kinds(engine: Engine, schema: str, visit: str) -> set[str]:
+    """What the Unbilled queue and the claim guards read for the visit."""
+    from app.repositories.postgres.patient_payment import PostgresPatientPaymentRepository
+    from sqlalchemy.orm import Session
+
+    with engine.connect() as conn:
+        _scoped(conn, schema, _A)
+        kinds = PostgresPatientPaymentRepository(Session(bind=conn)).paid_charge_kinds([visit])
+    return kinds.get(visit, set())
+
+
+class TestBalancePaysADeclinedVisit:
+    @pytest.mark.parametrize(
+        ("status", "refunded_cents", "paid"),
+        [
+            ("part_refunded", 5000, True),
+            ("disputed", 0, True),
+            ("refunded", _RATE_CENTS, False),
+            ("dispute_lost", 0, False),
+        ],
+    )
+    def test_the_visit_is_paid_while_the_payment_holds_its_money(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+        status: str,
+        refunded_cents: int,
+        paid: bool,
+    ) -> None:
+        processor.succeed = False
+        assert _charge(api, x, visit).json()["status"] == "failed"
+        processor.succeed = True
+        payment = api.post(f"/api/patients/{x}/charge-balance")
+        assert payment.status_code == 200, payment.text
+        assert payment.json()["status"] == "succeeded"
+
+        again = _charge(api, x, visit)
+        assert again.status_code == 409, again.text
+        assert again.json()["detail"] == "This visit has already been paid."
+        assert _paid_kinds(engine, tenant_schema, visit) == {"session"}
+
+        _set_payment(engine, tenant_schema, payment.json()["id"], status, refunded_cents)
+
+        assert _paid_kinds(engine, tenant_schema, visit) == ({"session"} if paid else set())
+        assert _charge(api, x, visit).status_code == (409 if paid else 200)
+        assert processor.creates == (2 if paid else 3)
+
+    @pytest.mark.parametrize(
+        ("status", "refunded_cents"), [("refunded", _RATE_CENTS), ("dispute_lost", 0)]
+    )
+    def test_a_second_balance_payment_pays_the_visit_the_first_lost(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+        status: str,
+        refunded_cents: int,
+    ) -> None:
+        processor.succeed = False
+        assert _charge(api, x, visit).json()["status"] == "failed"
+        processor.succeed = True
+        first = api.post(f"/api/patients/{x}/charge-balance").json()["id"]
+        _set_payment(engine, tenant_schema, first, status, refunded_cents)
+        assert _paid_kinds(engine, tenant_schema, visit) == set()
+
+        second = api.post(f"/api/patients/{x}/charge-balance")
+        assert second.status_code == 200, second.text
+        assert second.json()["status"] == "succeeded"
+
+        assert _paid_kinds(engine, tenant_schema, visit) == {"session"}
+        again = _charge(api, x, visit)
+        assert again.status_code == 409, again.text
+        assert processor.creates == 3
+
+    def test_a_later_balance_payment_leaves_a_held_stamp_alone(
+        self,
+        api: TestClient,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        x: str,  # noqa: F811
+        visit: str,
+        processor: _Processor,
+    ) -> None:
+        processor.succeed = False
+        assert _charge(api, x, visit).json()["status"] == "failed"
+        processor.succeed = True
+        assert api.post(f"/api/patients/{x}/charge-balance").json()["status"] == "succeeded"
+        _seed_charge(engine, tenant_schema, x, None, "pending", kind="patient_resp")
+        later = api.post(f"/api/patients/{x}/charge-balance")
+        assert later.status_code == 200, later.text
+
+        _set_payment(engine, tenant_schema, later.json()["id"], "refunded", _RATE_CENTS)
+        assert _paid_kinds(engine, tenant_schema, visit) == {"session"}
+        assert _charge(api, x, visit).status_code == 409
+
+
+def _set_payment(engine: Engine, schema: str, payment: str, status: str, refunded: int) -> None:
+    with engine.begin() as conn:
+        _scoped(conn, schema, _A)
+        conn.execute(
+            text("UPDATE patient_charges SET status = :s, refunded_cents = :r WHERE id = :id"),
+            {"s": status, "r": refunded, "id": payment},
+        )
 
 
 class TestIndex:

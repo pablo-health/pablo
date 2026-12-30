@@ -187,6 +187,17 @@ FRESH_WEEK = SeededPractice(
     name="Fresh Practice Week",
     emptied=("availability_rules", "practice_locations"),
 )
+# Two clinicians for the spec about an owner editing a colleague's week. Its
+# own, because the colleague must be neither owner nor admin, and a save
+# replaces the colleague's hours.
+FRESH_WHOSE_WEEK = SeededPractice(
+    id="e2e-fresh-whose-week",
+    schema="practice_e2e_fresh_whose_week",
+    email="e2e-fresh-whose-week@example.com",
+    name="Fresh Practice Whose Week",
+    emptied=("availability_rules", "practice_admins"),
+    colleagues=("e2e-fresh-whose-week-colleague@example.com",),
+)
 # Its own practice for the spec about starting a recording against a client's
 # answer about AI-assisted notes. That answer only counts while the practice
 # asks its clients, and the spec about the setting turns it off in the shared
@@ -386,6 +397,7 @@ SEEDED = (
     FRESH_RESERVED,
     FRESH_HOURS,
     FRESH_WEEK,
+    FRESH_WHOSE_WEEK,
     FRESH_CONSENT,
     FRESH_RETENTION,
     FRESH_AWAY,

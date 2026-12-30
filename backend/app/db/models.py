@@ -2765,8 +2765,8 @@ class AppointmentRow(Base):
     place_of_service: Mapped[str | None] = mapped_column(String(2))
     diagnosis_codes: Mapped[list | None] = mapped_column(JSONB)
     # What the visit bills beside service_code, and where the pair came from
-    # (booking | note | hand). Written only by signing, unlocking and the
-    # backfill (app.claims.visit_coding); no client sets them.
+    # (booking | note | hand). Written only by app.claims.visit_coding: signing,
+    # unlocking, the backfill, and the visit's clinician choosing or editing codes.
     add_on_code: Mapped[str | None] = mapped_column(String(10))
     codes_source: Mapped[str] = mapped_column(
         String(10), nullable=False, server_default="booking", default="booking"
@@ -4790,6 +4790,11 @@ class PatientCoverageRow(Base):
     copay_override_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_271: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the claims pipeline last queued a scheduled check; holds a payer
+    # that never answers to one try a week (``app.claims.eligibility_schedule``).
+    scheduled_check_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

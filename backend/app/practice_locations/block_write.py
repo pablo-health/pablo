@@ -27,7 +27,7 @@ SERVICE_WINDOW_HAS_NO_PLACE = (
 )
 UNKNOWN_OFFICE = "That office does not exist."
 ARCHIVED_OFFICE = "That office is closed. Choose another place."
-NO_ACTIVE_OFFICE = "Every office is archived. Restore one, or make these video hours."
+NO_ACTIVE_OFFICE = "Every office is closed. Make these video hours instead."
 WEEK_OUT_OF_STEP = (
     "This two-week pattern starts on a different week from your other alternating hours."
 )

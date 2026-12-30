@@ -67,12 +67,18 @@ PATIENT_FACING_COLUMNS = (
 
 
 def _is_uuid(value: str) -> bool:
-    """True iff ``value`` is a syntactically valid UUID string."""
+    """True iff ``value`` is a UUID in the canonical lowercase 8-4-4-4-12 hex form.
+
+    ``uuid.UUID`` alone is too lenient: it strips ``urn:uuid:``, braces and
+    misplaced hyphens, none of which Postgres's ``uuid`` input accepts, so
+    such an id passed a looser check and still raised at the cast (a 500).
+    Uppercase casts but reads back lowercase, missing a dict keyed by the
+    caller's string. Pablo writes no other form, so anything else is a miss.
+    """
     try:
-        uuid.UUID(value)
+        return str(uuid.UUID(value)) == value
     except ValueError:
         return False
-    return True
 
 
 class PostgresPatientRepository(PatientRepository):
