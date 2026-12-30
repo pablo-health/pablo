@@ -43,10 +43,6 @@ from pathlib import Path
 
 import numpy as np
 
-# TEMPORARY (proof 3, reverted): the cached model is incomplete until the
-# cache-path patch lands, so download it.
-os.environ["HF_HUB_OFFLINE"] = "0"
-
 WORKER_DIR = Path(__file__).resolve().parent.parent / "services" / "transcription"
 sys.path.insert(0, str(WORKER_DIR))
 
@@ -55,18 +51,6 @@ from config import TranscriptionSettings  # noqa: E402
 from faster_whisper import decode_audio  # noqa: E402
 from faster_whisper.utils import download_model  # noqa: E402
 from worker import TranscriptionWorker  # noqa: E402
-
-# TEMPORARY (proof 3, reverted): reject metadata_errors as PyAV 19 did.
-_real_open = av.open
-
-
-def _pyav19_open(*args, **kwargs):  # type: ignore[no-untyped-def]
-    if "metadata_errors" in kwargs:
-        raise TypeError("open() got an unexpected keyword argument 'metadata_errors'")
-    return _real_open(*args, **kwargs)
-
-
-av.open = _pyav19_open
 
 MODEL_SIZE = "tiny"
 SAMPLE_RATE = 16000
