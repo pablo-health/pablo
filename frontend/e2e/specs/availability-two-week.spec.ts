@@ -20,7 +20,8 @@
  * mixes the two, or draws both at once, fails.
  *
  * The clinician's zone is set to the browser's, so the hours saved are the
- * hours drawn. The pattern is anchored on the Wednesday of next week: the
+ * hours drawn. "This week" is the week of the browser's clock, which the
+ * spec sets to a Friday afternoon (see below). The pattern is anchored on the Wednesday of next week: the
  * calendar's weeks start on Sunday and a two-week pattern counts from the
  * Monday of its anchor's week, so this week is Week B and the next three
  * read A, B, A. A Wednesday also proves the count starts from that Monday,
@@ -58,12 +59,27 @@ function addDays(civil: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
 }
 
-/** Today in the browser's zone, as "YYYY-MM-DD", and its weekday (Sunday 0). */
-function browserToday(): { civil: string; weekday: number } {
-  const now = new Date()
-  const civil = new Intl.DateTimeFormat("en-CA", { timeZone: BROWSER_TIME_ZONE }).format(now)
-  const [y, m, d] = civil.split("-").map(Number)
-  return { civil, weekday: new Date(Date.UTC(y, m - 1, d)).getUTCDay() }
+/**
+ * 3 PM on the most recent Friday in the browser's zone that is already
+ * behind us, and its date. In the past, so the sign-in token issued a moment
+ * ago still reads as current under the browser's clock.
+ */
+function lastFridayAfternoon(): { at: Date; civil: string } {
+  const now = Date.now()
+  const inZone = (at: Date, options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: BROWSER_TIME_ZONE, ...options }).format(at)
+  for (let back = 0; back < 8; back++) {
+    const day = new Date(now - back * DAY_MS)
+    if (inZone(day, { weekday: "long" }) !== "Friday") continue
+    const civil = new Intl.DateTimeFormat("en-CA", { timeZone: BROWSER_TIME_ZONE }).format(day)
+    const [y, m, d] = civil.split("-").map(Number)
+    // 20:00 UTC is 3 PM in New York in standard time; the zone corrects it.
+    const guess = new Date(Date.UTC(y, m - 1, d, 20))
+    const hour = Number(inZone(guess, { hour: "numeric", hourCycle: "h23" }))
+    const at = new Date(guess.getTime() + (15 - hour) * 60 * 60 * 1000)
+    if (at.getTime() < now) return { at, civil }
+  }
+  throw new Error("no Friday afternoon in the last week")
 }
 
 /** A "YYYY-MM-DD" date as the calendar labels its column: "Sunday Jan 3". */
@@ -126,17 +142,17 @@ async function settledWeek(page: Page, sunday: string): Promise<DrawnWeek> {
 
 /**
  * This week and the three after it. The calendar opens on next week when
- * nothing is left in this one (a Friday evening, say), so it is walked back
- * to this week first.
+ * nothing is left in this one, as on the Friday afternoon the browser's
+ * clock reads, so it opens there and is walked back to this week first.
  */
 async function fourWeeks(page: Page, thisSunday: string): Promise<DrawnWeek[]> {
   await page.goto("/dashboard/calendar")
   await expect(page.getByLabel("Weekly appointment calendar")).toBeVisible()
-  await expect(page.getByLabel(DAY_COLUMNS).first()).toBeVisible()
-  const thisWeek = `${columnLabel(thisSunday)} schedule. Click to add appointment.`
-  if ((await page.getByLabel(DAY_COLUMNS).first().getAttribute("aria-label")) !== thisWeek) {
-    await page.getByRole("button", { name: "Previous", exact: true }).click()
-  }
+  await expect(page.getByLabel(DAY_COLUMNS).first(), "the calendar opens on next week").toHaveAttribute(
+    "aria-label",
+    `${columnLabel(addDays(thisSunday, 7))} schedule. Click to add appointment.`,
+  )
+  await page.getByRole("button", { name: "Previous", exact: true }).click()
   const read: DrawnWeek[] = []
   for (let i = 0; i < 4; i++) {
     if (i > 0) await page.getByRole("button", { name: "Next", exact: true }).click()
@@ -208,8 +224,13 @@ test("a two-week pattern keeps Week A and Week B apart, on Settings and on the c
       week_a_start: null,
       blocks: WEEKDAYS.map((day) => ({ day_of_week: day, start: WEEK_A.start, end: WEEK_A.end, place: "video" })),
     })
-    const today = browserToday()
-    const thisSunday = addDays(today.civil, -today.weekday)
+    // The browser's clock reads a Friday afternoon, after Week B's hours: with
+    // nothing left in the week the calendar opens on the next one, and the
+    // spec has to walk back to this one. It reads that way every run, so the
+    // weeks counted never depend on the day the suite happens to run.
+    const friday = lastFridayAfternoon()
+    await page.clock.install({ time: friday.at })
+    const thisSunday = addDays(friday.civil, -5)
     const anchor = addDays(thisSunday, 10) // next week's Wednesday
 
     // ── Turn the pattern on. Without a start date it says so and sends nothing ──
