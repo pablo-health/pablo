@@ -221,37 +221,30 @@ describe("Billing itself", () => {
   })
 })
 
-describe("Client balances and Reports, which show amounts only for the member's own clients", () => {
+describe("Client balances and Reports, which show a biller every client", () => {
   const STAFF_BILLER = { member_kind: "staff", practice_roles: ["biller"] }
   const OWN_AMOUNTS: [string, ComponentType, string][] = [
     ["/balances", BalancesPage, "balances-view"],
     ["/reports", ReportsPage, "reports-view"],
   ]
 
-  it.each(OWN_AMOUNTS)("%s sends a staff biller to Claims", (_path, Page) => {
-    me.data = STAFF_BILLER
-
-    expect(() => render(<Page />)).toThrow("NEXT_REDIRECT /dashboard/billing/claims")
-  })
-
-  it.each(OWN_AMOUNTS)("%s sends a staff biller to Settings when the practice files no claims", (_path, Page) => {
+  it.each(OWN_AMOUNTS)("%s stays for a staff biller, whether or not the practice files claims", (_path, Page, panel) => {
     me.data = STAFF_BILLER
     filesClaims.value = false
+    render(<Page />)
+
+    expect(screen.getByTestId(panel)).toBeInTheDocument()
+    expect(nav.redirect).not.toHaveBeenCalled()
+  })
+
+  it.each(OWN_AMOUNTS)("%s sends a staff member without the biller role to Settings", (_path, Page) => {
+    me.data = { member_kind: "staff", practice_roles: ["front_desk"] }
 
     expect(() => render(<Page />)).toThrow("NEXT_REDIRECT /dashboard/settings")
   })
 
   it.each(OWN_AMOUNTS)("%s shows nothing until it is known who is asking", (_path, Page) => {
     me.data = undefined
-
-    const { container } = render(<Page />)
-    expect(container).toBeEmptyDOMElement()
-    expect(nav.redirect).not.toHaveBeenCalled()
-  })
-
-  it.each(OWN_AMOUNTS)("%s shows a staff biller nothing while the claims answer loads", (_path, Page) => {
-    me.data = STAFF_BILLER
-    filesClaims.value = undefined
 
     const { container } = render(<Page />)
     expect(container).toBeEmptyDOMElement()

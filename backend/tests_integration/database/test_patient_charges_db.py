@@ -20,10 +20,10 @@ one-word difference that silently deletes revenue if it is wrong.
 
 **Isolation.** ``GET /api/patients/{id}/charges`` and
 ``GET /api/patients/{id}/balance`` are asked, over real HTTP, for a client the
-caller holds no grant on — in both directions, so nothing passes by being
-keyed to one clinician by luck. The answer must be 404 and never 403: a 403
-confirms the id exists. Non-vacuous throughout — every "B gets nothing" is
-preceded by "A gets it", so an empty ledger cannot pass for isolation.
+caller holds no grant on. The answer must be 404 and never 403: a 403
+confirms the id exists. A, who owns the practice, may bill B's client.
+Non-vacuous throughout — every "B gets nothing" is preceded by "A gets it",
+so an empty ledger cannot pass for isolation.
 
 **Agreement.** The balance the route returns must equal
 :func:`app.payments.balance.patient_balance` over the same rows, for a ledger
@@ -1307,7 +1307,7 @@ def _summary_as_body(summary: Any, *, outcome_known: bool = False) -> dict[str, 
 
 @pytest.mark.usefixtures("seeded_ledger")
 class TestCrossClinicianIsolation:
-    """Neither clinician can reach the other's client, in either direction."""
+    """B cannot reach A's client; A, who owns the practice, bills B's."""
 
     def test_a_reads_their_own_ledger_and_balance(self, client: TestClient, patient_a: str) -> None:
         """Control. Every 404 below is only meaningful beside these 200s."""
@@ -1336,12 +1336,12 @@ class TestCrossClinicianIsolation:
         )
 
     @pytest.mark.parametrize("route", ["charges", "balance"])
-    def test_a_cannot_reach_bs_ledger(self, client: TestClient, patient_b: str, route: str) -> None:
-        """The symmetric case, so nothing above passed by being keyed to A."""
+    def test_a_reaches_bs_ledger_as_the_owner_who_bills(
+        self, client: TestClient, patient_b: str, route: str
+    ) -> None:
+        """A owns the practice, so may bill any client (``billing_access.can_bill``)."""
         response = client.get(f"/api/patients/{patient_b}/{route}", headers=_as(_CLINICIAN_A))
-        assert response.status_code == 404, (
-            f"clinician A read clinician B's client through /{route}: {response.text}"
-        )
+        assert response.status_code == 200, response.text
 
     @pytest.mark.parametrize("route", ["charges", "balance"])
     def test_refusal_is_404_and_never_403(

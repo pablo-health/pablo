@@ -9,6 +9,8 @@ read past the row policies through ``practice_claim_source``
 (``app.db.practice_directory``); it refuses anyone :func:`can_bill` refuses.
 :func:`read_enrollment_status` is the same for where the visit's clinician
 stands with the claim's payer, and also answers that clinician.
+:func:`read_billing_client` is one client's name and own rate, the only read of
+the client the money routes make; it also answers a clinician holding a grant.
 """
 
 from __future__ import annotations
@@ -20,7 +22,11 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 
 from .credentialing.participation import DEFAULT_STATUS
-from .db.practice_directory import CLAIM_SOURCE_FUNCTION, ENROLLMENT_FUNCTION
+from .db.practice_directory import (
+    BILLING_CLIENT_FUNCTION,
+    CLAIM_SOURCE_FUNCTION,
+    ENROLLMENT_FUNCTION,
+)
 from .db.practice_owner import is_owner_or_admin
 from .permissions import practice_roles
 
@@ -141,6 +147,45 @@ def read_claim_source(
         for f in fields(ClaimSource)
     }
     return ClaimSource(**values)
+
+
+@dataclass(frozen=True)
+class BillingClient:
+    """One live client as their bills name them: what ``practice_billing_client`` returns."""
+
+    id: str
+    first_name: str
+    last_name: str
+    rate_cents: int | None
+
+
+def read_billing_client(
+    db: Session, practice: PracticeRow | None, user: User, patient_id: str
+) -> BillingClient | None:
+    """``patient_id``'s name and rate, for someone who may bill or holds a live grant on them.
+
+    ``None`` for anyone else, and for an unknown, deleted or non-canonical id,
+    so a refusal and a miss look the same.
+    """
+    try:
+        if str(uuid.UUID(patient_id)) != patient_id:
+            return None
+    except ValueError:
+        return None
+    bills = practice is not None and can_bill(practice, user)
+    if not bills and not db.scalar(
+        text("SELECT has_patient_access(CAST(:pid AS uuid), :uid)"),
+        {"pid": patient_id, "uid": user.id},
+    ):
+        return None
+    # nosemgrep: avoid-sqlalchemy-text -- a constant function name; values are bound
+    statement = text(
+        f"SELECT id, first_name, last_name, rate_cents FROM {BILLING_CLIENT_FUNCTION}(:id)"  # noqa: S608 — a constant
+    )
+    row = db.execute(statement, {"id": uuid.UUID(patient_id)}).first()
+    if row is None:
+        return None
+    return BillingClient(str(row.id), row.first_name, row.last_name, row.rate_cents)
 
 
 def read_enrollment_status(

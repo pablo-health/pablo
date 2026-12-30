@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import text
 
 from .practice_directory_definitions import (
+    _BILLING_CLIENT,
     _CALENDAR,
     _CLAIM_SOURCE,
     _CODE_VISIT,
@@ -100,6 +101,11 @@ def create_enrollment_function(db: Session | Connection, schema: str) -> None:
     _create(db, schema, _ENROLLMENT)
 
 
+def create_billing_client_function(db: Session | Connection, schema: str) -> None:
+    """Create this schema's billing read of one client; the same rules as the directory's."""
+    _create(db, schema, _BILLING_CLIENT)
+
+
 def create_practice_overview_functions(db: Session | Connection, schema: str) -> None:
     """Create this schema's practice calendar and clinician summary; the same rules."""
     _create(db, schema, _CALENDAR)
@@ -145,6 +151,11 @@ def drop_claim_source_function(db: Session | Connection, schema: str) -> None:
 def drop_enrollment_function(db: Session | Connection, schema: str) -> None:
     """Drop this schema's enrollment lookup, as its owner when that is the role."""
     _drop(db, schema, _ENROLLMENT)
+
+
+def drop_billing_client_function(db: Session | Connection, schema: str) -> None:
+    """Drop this schema's billing read of one client, as its owner."""
+    _drop(db, schema, _BILLING_CLIENT)
 
 
 def drop_practice_overview_functions(db: Session | Connection, schema: str) -> None:

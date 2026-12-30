@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from fastapi import UploadFile
 
+    from ..billing_access import BillingClient
     from ..models import Note, User
     from ..models.patient import Patient
     from ..repositories.note import NotesRepository
@@ -118,7 +119,10 @@ def visit_on_client(
 
 
 def fee_hidden(
-    patient: Patient, appointment_id: str | None, user_id: str, appointments: AppointmentRepository
+    patient: BillingClient,
+    appointment_id: str | None,
+    user_id: str,
+    appointments: AppointmentRepository,
 ) -> bool:
     """Whether the visit's rate falls to a type default ``user_id`` cannot read.
 

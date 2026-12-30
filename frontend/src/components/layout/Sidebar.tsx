@@ -39,10 +39,10 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus: hideProp = false,
   const isVisible = useNavVisibility()
   const isStaff = useIsStaff()
   // A staff member sees no clinical items. A biller has Billing, opening on
-  // Claims, when the practice files claims here: claims are all a biller works.
+  // Claims, or on balances when the practice files no claims here.
   const isBiller = useIsStaffBiller()
   const showsClaims = useShowsClaimsWork()
-  const staffBills = isBiller && showsClaims === true && !hideProp
+  const staffBills = isBiller && showsClaims !== undefined && !hideProp
   const hideClinicianMenus = hideProp || isStaff
 
   // Inside a client's chart, or in Billing, the sidebar is that area's menu, with a way back.
@@ -52,7 +52,7 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus: hideProp = false,
   const staffItems = staffBills
     ? clinicianNavigation
         .filter((item) => item.href === BILLING_HREF)
-        .map((item) => ({ ...item, href: billingSectionHref("claims") }))
+        .map((item) => ({ ...item, href: billingSectionHref(showsClaims ? "claims" : "balances") }))
     : []
   const items = (
     hideClinicianMenus ? [...staffItems, settingsItem] : [...clinicianNavigation, settingsItem]

@@ -162,6 +162,13 @@ def tenant_schema(engine: Engine) -> Iterator[str]:
         conn.commit()
 
     with _seeded_practice(engine, _TENANT_EMAIL) as schema:
+        # Both clinicians sign in with the practice's email; neither is its
+        # owner, who may bill any client and so reach a statement.
+        with engine.begin() as conn:
+            conn.execute(
+                text("UPDATE platform.practices SET owner_email = '' WHERE schema_name = :s"),
+                {"s": schema},
+            )
         yield schema
     with engine.connect() as conn:
         conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))

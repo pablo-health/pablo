@@ -56,10 +56,9 @@ practice owner or an admin the owner named, and 403 ``NOT_PRACTICE_ADMIN``
 for any other clinician. Reading the list, and refreshing where open
 requests stand, stay open to every clinician in the practice.
 
-The client must be one the caller can see. That is decided by reading them
-through the request's tenant-scoped repository, exactly as the payments
-routes do, and the answer for a client who is absent or ungranted is **404,
-never 403** — a 403 would confirm the id exists.
+The client must be one the caller may bill or holds a grant on, read through
+the billing read as the payments routes do (``claim_access.billed_client``);
+anyone else gets **404, never 403**, as a 403 would confirm the id exists.
 
 What is logged: the audit rows carry the coverage row id and the payer row
 id. The member id, the subscriber's name and date of birth never reach a log
@@ -174,6 +173,7 @@ from ..services.coverage_intake import new_payer
 from ..services.session_generation_worker import resolve_tenant_for_user
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
+from .claim_access import BillingClients, billed_client
 from .users import require_practice_admin
 
 if TYPE_CHECKING:
@@ -910,7 +910,7 @@ def get_coverage(
     user: CurrentUser,
     coverage: CoverageRepo,
     payers: PayersRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     audit: AuditService = Depends(get_audit_service),
 ) -> CoverageResponse:
     """The client's active primary coverage.
@@ -919,7 +919,7 @@ def get_coverage(
     plan on file" is answered by an absent resource rather than an empty
     object every caller would have to special-case.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     active = _require_active_coverage(coverage, patient_id)
     payer = _require_payer(payers, active.payer_id)
 
@@ -946,7 +946,7 @@ def create_coverage(
     user: CurrentUser,
     coverage: CoverageRepo,
     payers: PayersRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     enroll: EnrollmentTrigger,
     auto_check: AutoCheck,
     audit: AuditService = Depends(get_audit_service),
@@ -962,7 +962,7 @@ def create_coverage(
     enrollments on file gets them requested on the way through, so the
     practice is enrolled by the time a claim is ready.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     if coverage.get_active(patient_id) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1015,7 +1015,7 @@ def update_coverage(
     user: CurrentUser,
     coverage: CoverageRepo,
     payers: PayersRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     enroll: EnrollmentTrigger,
     auto_check: AutoCheck,
     audit: AuditService = Depends(get_audit_service),
@@ -1031,7 +1031,7 @@ def update_coverage(
     collects, not who the payer is, so editing it keeps the stored answer:
     the very figure the override falls back to.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     active = _require_active_coverage(coverage, patient_id)
 
     sent = payload.model_dump(exclude_unset=True)
@@ -1239,11 +1239,11 @@ def deactivate_coverage(
     request: Request,
     user: CurrentUser,
     coverage: CoverageRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     audit: AuditService = Depends(get_audit_service),
 ) -> Response:
     """Take the active coverage off file. The row stays, inactive."""
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     active = _require_active_coverage(coverage, patient_id)
 
     deactivated = coverage.update(active.model_copy(update={"active": False}))
