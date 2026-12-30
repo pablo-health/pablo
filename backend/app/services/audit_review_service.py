@@ -29,6 +29,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from ..repositories.audit import review_window
+from .internal_actor_scope import out_of_scope_alerts
 
 if TYPE_CHECKING:
     import re
@@ -185,6 +186,7 @@ class AuditReviewService:
         window_hours: int = 24,
         baseline_days: int = 90,
         internal_actor_user_ids: set[str] | None = None,
+        out_of_scope_actor_ids: set[str] | None = None,
         authorized_user_ids: set[str] | None = None,
         review_mode: str = "daily",
         internal_actor_email_pattern: re.Pattern[str] | None = None,
@@ -213,7 +215,8 @@ class AuditReviewService:
         actors (scheduled internal scans, test/E2E identities). Matching
         entries and aggregates carry ``is_internal_actor=True`` so the
         review model attributes their machine-paced access rather than
-        alarming on it for being automated.
+        alarming on it for being automated. ``out_of_scope_actor_ids`` are
+        registered elsewhere only: never internal here, and alerted on if seen.
 
         ``authorized_user_ids`` is the set of user_ids that legitimately
         belong to this tenant (its members per the platform roster, plus
@@ -236,7 +239,7 @@ class AuditReviewService:
         The window runs from ``since`` up to ``until``; without them it is the
         ``window_hours`` before now.
         """
-        internal_actors = internal_actor_user_ids or set()
+        internal_actors = set(internal_actor_user_ids or ())
         start, end = review_window(window_hours, since, until)
         hours = round((end - start) / timedelta(hours=1), 1)
         entries = self._audit.metadata_for_review(
@@ -249,9 +252,9 @@ class AuditReviewService:
         unique_user_ids = {e["user_id"] for e in entries}
         unique_patient_ids = {e["patient_id"] for e in entries if e.get("patient_id")}
 
-        internal_actors = internal_actors | self._ids_matching_email(
-            unique_user_ids, internal_actor_email_pattern
-        )
+        out_of_scope = out_of_scope_actor_ids or set()
+        internal_actors |= self._ids_matching_email(unique_user_ids, internal_actor_email_pattern)
+        internal_actors -= out_of_scope
 
         user_surnames = self._user_surnames(unique_user_ids)
         patient_last_names = self._patient_last_names(unique_user_ids, unique_patient_ids)
@@ -279,6 +282,7 @@ class AuditReviewService:
             entries=entries, window=(start, end), baseline_days=baseline_days
         )
         aggregates.extend(self._foreign_actor_alerts(entries, authorized_user_ids, internal_actors))
+        aggregates.extend(out_of_scope_alerts(entries, out_of_scope))
         for aggregate in aggregates:
             aggregate["is_internal_actor"] = aggregate["user_id"] in internal_actors
 
@@ -356,10 +360,7 @@ class AuditReviewService:
             people[uid] = {"name": getattr(user, "name", None), "email": email}
             out[uid] = {
                 "role": _role(
-                    uid,
-                    user=user,
-                    internal_actors=internal_actors,
-                    member_ids=member_ids,
+                    uid, user=user, internal_actors=internal_actors, member_ids=member_ids
                 ),
                 "is_practice_owner": bool(
                     email and owner_email and email.casefold() == owner_email.casefold()

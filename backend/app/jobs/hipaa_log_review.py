@@ -23,13 +23,13 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import sys
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from ..logging_config import configure_job_logging, log_tenant_scope
 from ..reliability import LLM_JOB, RetryPolicy
+from ..services.internal_actor_scope import actors_for
 from ..services.vertex_client import DEFAULT_VERTEX_TIMEOUT_SECONDS
 from .log_review_practice import practice_labels, practice_record, practice_roster, report_header
 from .log_review_windows import (
@@ -38,6 +38,8 @@ from .log_review_windows import (
     practice_schemas_for_review,
     window_for,
 )
+from .review_severity import hold_at_medium
+from .review_severity import parse_severity as _parse_severity
 
 logger = logging.getLogger("hipaa_log_review")
 
@@ -132,6 +134,9 @@ The payload has two parts:
      that does not employ them. This is the deterministic cross-tenant
      breach signal and is computed in code; when present, treat it as
      HIGH unless an aggregate is also flagged ``is_internal_actor``.
+   - ``internal_actor_out_of_scope``: a registered automated actor acting
+     in a practice it is not registered for. At least MEDIUM: a test
+     identity in a real practice is how a leaked credential would show.
 
 When ``summary.single_clinician_practice`` is true, the practice has one
 clinician, who created every chart: ``is_same_last_name`` and
@@ -451,6 +456,7 @@ def _review_tenant(
     # Severity comes from the body alone: the header carries names, which a
     # user chooses and could shape like a severity line.
     severity = _parse_severity(report)
+    report, severity = hold_at_medium(report, severity, payload["user_aggregates"])
     report = report_header(payload) + report
     report += window.uncovered_note()
 
@@ -565,6 +571,7 @@ def _load_review_payload(
     from ..settings import get_settings  # noqa: PLC0415
 
     settings = get_settings()
+    internal, out_of_scope = actors_for(settings.internal_actor_user_ids_raw, practice_schema)
     session = create_standalone_session(practice_schema=practice_schema)
     try:
         roster = practice_roster(session, practice_schema)
@@ -579,7 +586,8 @@ def _load_review_payload(
         payload = service.compute_payload(
             since=window.start,
             until=window.end,
-            internal_actor_user_ids=settings.internal_actor_user_ids,
+            internal_actor_user_ids=internal,
+            out_of_scope_actor_ids=out_of_scope,
             authorized_user_ids=roster.members | roster.admins if roster else None,
             review_mode=review_mode,
             internal_actor_email_pattern=settings.reserved_e2e_email_pattern,
@@ -654,55 +662,6 @@ def _ask_model(
         msg = "Model returned an empty report — failing this review rather than recording NONE"
         raise RuntimeError(msg)
     return report
-
-
-# The structured line the SYSTEM_PROMPT asks the model to end with.
-# Tolerates markdown bold/blockquote decoration around the line.
-_OVERALL_SEVERITY_RE = re.compile(
-    r"(?im)^[ \t>*_-]*(?:\*\*)?\s*overall severity(?:\*\*)?\s*[:=]"
-    r"\s*(?:\*\*)?\s*(HIGH|MEDIUM|LOW|NONE)\b"
-)
-
-# Body of the "## Anomalies" section: everything up to the next heading.
-_ANOMALIES_SECTION_RE = re.compile(r"(?ims)^#{1,6}[ \t]*anomalies\b[^\n]*$(.*?)(?=^#{1,6}[ \t]|\Z)")
-
-
-def _parse_severity(report: str) -> str:
-    """Extract the overall severity from the markdown report.
-
-    Primary contract: the prompt-mandated ``Overall severity: <TOKEN>``
-    line (last occurrence wins). Fallback for non-compliant reports:
-    per-anomaly severity markers inside the ``## Anomalies`` section
-    only. A bare substring match is wrong here — prose like "no
-    HIGH-severity findings were identified" must not page anyone.
-    """
-    line_matches: list[str] = _OVERALL_SEVERITY_RE.findall(report)
-    if line_matches:
-        return line_matches[-1].upper()
-
-    section = _ANOMALIES_SECTION_RE.search(report)
-    scope = section.group(1) if section else report
-    for token in ("HIGH", "MEDIUM", "LOW"):
-        if _has_severity_marker(scope, token):
-            return token
-    return "NONE"
-
-
-def _has_severity_marker(text: str, token: str) -> bool:
-    """True when ``token`` appears as a severity *marker*, not prose.
-
-    Accepted shapes: ``severity: HIGH`` (any spacing/bold), ``[HIGH]``,
-    ``**HIGH**``, or a list/numbered item starting with the token
-    (``1. HIGH — …``). Negated prose ("No HIGH-severity findings")
-    matches none of these.
-    """
-    patterns = (
-        rf"(?i)severity\s*(?:\*\*)?\s*[:\-—]?\s*(?:\*\*)?\s*{token}\b",
-        rf"(?i)\[\s*{token}\s*\]",
-        rf"(?i)\*\*\s*{token}\s*\*\*",
-        rf"(?im)^\s*(?:\d+[.)]|[-*•])\s*\**\s*{token}\b",
-    )
-    return any(re.search(p, text) for p in patterns)
 
 
 def _write_report(

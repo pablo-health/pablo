@@ -177,17 +177,12 @@ class Settings(TestIdentitySettings, PracticeHoldSettings, NoteDraftingQueueSett
             "(scheduled internal scans, test/E2E identities). The audit-log "
             "review annotates entries from these users so its anomaly model "
             "attributes their machine-paced traffic rather than treating it "
-            "as a snooping signal. Empty (default): every actor is judged on "
-            "behaviour alone. Configure per-deployment."
+            "as a snooping signal. Write <id>@<practice schema> to register "
+            "an actor in that practice only; seen in any other practice it "
+            "raises an alert instead. Empty (default): every actor is judged "
+            "on behaviour alone. Configure per-deployment."
         ),
     )
-
-    @property
-    def internal_actor_user_ids(self) -> set[str]:
-        """Parse comma-separated INTERNAL_ACTOR_USER_IDS into a set."""
-        if not self.internal_actor_user_ids_raw:
-            return set()
-        return {u.strip() for u in self.internal_actor_user_ids_raw.split(",") if u.strip()}
 
     # Trusted Proxy Settings
     trusted_proxy_ips: str = Field(
