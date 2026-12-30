@@ -130,14 +130,18 @@ def sync_supervisor_grants(
     replaceable = or_(
         PatientClinicianRow.role == ClinicianRole.SUPERVISOR.value, not_(grant_in_force())
     )
-    granted: list[str] = []
+    # A client two pairings share takes the widest window; one write per window.
+    by_window: dict[tuple[datetime, datetime | None], list[str]] = {}
     for patient_id, spans in windows.items():
         starts = min(s for s, _ in spans)
         ends = None if any(e is None for _, e in spans) else max(e for _, e in spans if e)
+        by_window.setdefault((starts, ends), []).append(patient_id)
+    granted: list[str] = []
+    for (starts, ends), patient_ids in by_window.items():
         granted += grant(
             session,
             supervisor_id,
-            [patient_id],
+            patient_ids,
             ClinicianRole.SUPERVISOR,
             by,
             now,
@@ -183,9 +187,9 @@ def create_pairing(  # noqa: PLR0913 — the row's fields
         raise BadRequestError("A clinician can't supervise themselves", code="SAME_CLINICIAN")
     if ends_on is not None and ends_on < starts_on:
         raise BadRequestError("The pairing ends before it starts", code="ENDS_BEFORE_START")
-    if ends_on is not None and ends_on < _today(tz, now):
-        raise BadRequestError("The pairing has already ended", code="ENDS_IN_PAST")
     today = _today(tz, now)
+    if ends_on is not None and ends_on < today:
+        raise BadRequestError("The pairing has already ended", code="ENDS_IN_PAST")
     for other in session.scalars(
         select(SupervisionPairingRow).where(
             SupervisionPairingRow.supervisee_user_id == supervisee_id
