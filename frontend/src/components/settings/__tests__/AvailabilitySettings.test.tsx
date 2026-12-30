@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
@@ -126,6 +126,32 @@ describe("LimitsAndBuffersCard", () => {
   })
 })
 
+describe("LimitsAndBuffersCard words", () => {
+  beforeEach(() => {
+    rulesData = []
+  })
+
+  it("offers start times as a clinician would say them", () => {
+    renderWithClient(<LimitsAndBuffersCard />)
+
+    const group = screen.getByRole("radiogroup", { name: "Start times" })
+    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual([
+      "On the hour",
+      "Every half hour",
+      "Any time",
+    ])
+    expect(screen.getByText("When new sessions can start.")).toBeInTheDocument()
+    expect(screen.queryByText(/snap/)).toBeNull()
+  })
+
+  it("lets the break's name speak for itself", () => {
+    renderWithClient(<LimitsAndBuffersCard />)
+
+    expect(screen.getByText("Break after each session")).toBeInTheDocument()
+    expect(screen.queryByText(/back-to-back/)).toBeNull()
+  })
+})
+
 describe("schedulingDefaultsFromRules", () => {
   it("maps a session_defaults + buffer_after rule to fields", () => {
     const rules: AvailabilityRule[] = [
@@ -201,7 +227,7 @@ describe("RuleForm", () => {
     await user.type(endInput, "13:00")
     await user.click(screen.getByRole("button", { name: "Add rule" }))
 
-    expect(await screen.findByText("End time must be after start time.")).toBeInTheDocument()
+    expect(await screen.findByText("The end time has to be after the start.")).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })

@@ -47,6 +47,7 @@ def test_an_owner_with_two_client_ids_passes() -> None:
         "{{3f2c1a9e8b7d4c6e9a5f1d2e3c4b5a69}}",
         "{" + _REAL + "}",
         _REAL.replace("-", ""),
+        _REAL.upper(),
         "not-a-uuid",
         "",
     ],
@@ -56,6 +57,5 @@ def test_only_the_canonical_form_reads_as_an_id(value: str) -> None:
     assert not _is_uuid(value)
 
 
-@pytest.mark.parametrize("value", [_REAL, _REAL.upper()])
-def test_a_canonical_id_reads_as_an_id(value: str) -> None:
-    assert _is_uuid(value)
+def test_a_canonical_id_reads_as_an_id() -> None:
+    assert _is_uuid(_REAL)

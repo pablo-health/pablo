@@ -88,6 +88,10 @@ os.environ.setdefault("ENABLE_DPOP_VALIDATION", "true")
 # which is only a test of anything if the real front door is registered.
 os.environ.setdefault("ENABLE_PATIENT_PORTAL", "true")
 
+# Mount the chat routes, for the same reason: the chat modules set this at their
+# own import, too late whenever a module sorted before them builds the settings.
+os.environ.setdefault("ENABLE_PATIENT_CHAT", "true")
+
 
 class _PgState:
     container = None  # type: ignore[var-annotated]

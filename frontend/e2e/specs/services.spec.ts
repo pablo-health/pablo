@@ -158,7 +158,7 @@ test.describe("Services", () => {
     await page.goto("/dashboard/settings/availability")
     await expect(page.getByTestId("day-line-2")).toContainText("Wednesday:")
     await expect(page.getByTestId("day-line-2")).not.toContainText("7:00 PM")
-    await expect(page.getByText("Max 2 appointments per week")).toHaveCount(0)
+    await expect(page.getByText(/Max 2 (sessions|appointments) per week/)).toHaveCount(0)
 
     await openIntake(page)
     const when = page.getByTestId("service-when")
@@ -173,7 +173,7 @@ test.describe("Services", () => {
     const limits = page.getByTestId("service-own-limits")
     await expect(limits.getByText("Your limits for this service")).toBeVisible()
     await expect(limits.getByRole("listitem")).toHaveCount(1)
-    await limits.getByRole("listitem").filter({ hasText: "Max 2 appointments per week" })
+    await limits.getByRole("listitem").filter({ hasText: /Max 2 (sessions|appointments) per week/ })
       .getByRole("button", { name: "Remove" }).click()
     await expect(limits).toHaveCount(0)
 

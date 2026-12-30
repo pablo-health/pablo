@@ -42,6 +42,8 @@ pytestmark = pytest.mark.skipif(
 _LEADER, _COLLEAGUE, _ADMIN, _OWNER, _STRANGER, _OTHER_LEADER, _STAFF_ADMIN = (
     str(uuid.uuid4()) for _ in range(7)
 )
+#: Billers read every claim, and no group's shared summary.
+_STAFF_BILLER, _CLINICIAN_BILLER = (str(uuid.uuid4()) for _ in range(2))
 _START = datetime(2026, 12, 7, 18, tzinfo=UTC)
 
 
@@ -110,10 +112,19 @@ def group(engine: Engine) -> Iterator[_Group]:
                 ),
                 {"a": admin, "o": _OWNER, "t": now},
             )
-        conn.execute(
-            text("INSERT INTO practice_staff (user_id, made_by, made_at) VALUES (:a, :o, :t)"),
-            {"a": _STAFF_ADMIN, "o": _OWNER, "t": now},
-        )
+        for staff in (_STAFF_ADMIN, _STAFF_BILLER):
+            conn.execute(
+                text("INSERT INTO practice_staff (user_id, made_by, made_at) VALUES (:a, :o, :t)"),
+                {"a": staff, "o": _OWNER, "t": now},
+            )
+        for biller in (_STAFF_BILLER, _CLINICIAN_BILLER):
+            conn.execute(
+                text(
+                    "INSERT INTO practice_member_roles (user_id, role, granted_by, granted_at)"
+                    " VALUES (:b, 'biller', :o, :t)"
+                ),
+                {"b": biller, "o": _OWNER, "t": now},
+            )
         for gid, leader in ((group_id, _LEADER), (other_group_id, _OTHER_LEADER)):
             _as(conn, schema, leader)
             conn.execute(
@@ -181,8 +192,24 @@ class TestGroupSessions:
 
     @pytest.mark.parametrize(
         "reader",
-        [_COLLEAGUE, _STRANGER, _OTHER_LEADER, _STAFF_ADMIN, ""],
-        ids=["colleague", "stranger", "other_leader", "staff_admin", "unarmed"],
+        [
+            _COLLEAGUE,
+            _STRANGER,
+            _OTHER_LEADER,
+            _STAFF_ADMIN,
+            _STAFF_BILLER,
+            _CLINICIAN_BILLER,
+            "",
+        ],
+        ids=[
+            "colleague",
+            "stranger",
+            "other_leader",
+            "staff_admin",
+            "staff_biller",
+            "clinician_biller",
+            "unarmed",
+        ],
     )
     def test_no_one_else_does_even_with_access_to_every_member(
         self, engine: Engine, group: _Group, reader: str

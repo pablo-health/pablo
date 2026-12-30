@@ -21,7 +21,7 @@ import {
 } from "@/types/availability"
 import { MissingAppointmentTypeOffer } from "@/components/availability/MissingAppointmentTypeOffer"
 import { ReadingChoice } from "@/components/availability/ReadingChoice"
-import { RULE_TYPE_LABELS, RuleForm } from "./AvailabilitySettings"
+import { RuleForm, ruleTypeLabel } from "./AvailabilitySettings"
 import { summarize } from "./availabilitySummary"
 import { scopeLabel } from "./OtherAvailabilityRulesCard"
 
@@ -92,7 +92,7 @@ function ProposalCard({ proposal, typeName }: ProposalCardProps) {
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-neutral-900">
-            {RULE_TYPE_LABELS[proposal.rule_type]}
+            {ruleTypeLabel(proposal.rule_type, visit)}
           </p>
           <p className="text-sm text-neutral-600">{summarize(rule, visit)}</p>
           {scopeLabel(rule, typeName) && (

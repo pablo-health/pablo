@@ -19,6 +19,11 @@ vi.mock("@/lib/api/scheduling", async (importOriginal) => ({
   resolveHeldGoogleRemovals: (...a: unknown[]) => scheduling.resolveHeldGoogleRemovals(...a),
 }))
 
+const readOnlyMode = { readOnly: false }
+vi.mock("@/lib/access/readOnlyMode", () => ({
+  useReadOnlyMode: () => readOnlyMode,
+}))
+
 function change(status: string): InboxItem {
   return {
     kind: "calendar_change",
@@ -42,6 +47,7 @@ describe("CalendarChangeItem", () => {
     vi.clearAllMocks()
     scheduling.resolveGoogleChange.mockResolvedValue({})
     scheduling.resolveHeldGoogleRemovals.mockResolvedValue({ count: 3 })
+    readOnlyMode.readOnly = false
   })
 
   it("keeps Pablo's time or takes Google's for a move it could not follow", async () => {
@@ -66,5 +72,36 @@ describe("CalendarChangeItem", () => {
     await userEvent.click(screen.getByRole("button", { name: "Put back in Google Calendar" }))
     expect(scheduling.resolveHeldGoogleRemovals).toHaveBeenCalledWith("keep_pablo")
     expect(scheduling.resolveGoogleChange).not.toHaveBeenCalled()
+  })
+})
+
+describe("CalendarChangeItem in read-only mode", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    scheduling.resolveGoogleChange.mockResolvedValue({})
+    scheduling.resolveHeldGoogleRemovals.mockResolvedValue({ count: 3 })
+    readOnlyMode.readOnly = false
+  })
+
+  const SETTLES = [
+    ["one change", "external_change", "Keep this time", () => scheduling.resolveGoogleChange],
+    ["a held removal", "missing_in_google", "Cancel here too", () => scheduling.resolveHeldGoogleRemovals],
+  ] as const
+
+  it.each(SETTLES)("settles nothing for %s", async (_name, status, label, write) => {
+    readOnlyMode.readOnly = true
+    renderWithProviders(<CalendarChangeItem item={change(status)} onClose={() => undefined} />)
+
+    const button = screen.getByRole("button", { name: label })
+    expect(button).toBeDisabled()
+    await userEvent.click(button)
+    expect(write()).not.toHaveBeenCalled()
+  })
+
+  it.each(SETTLES)("still settles %s once when writable", async (_name, status, label, write) => {
+    renderWithProviders(<CalendarChangeItem item={change(status)} onClose={() => undefined} />)
+
+    await userEvent.click(screen.getByRole("button", { name: label }))
+    expect(write()).toHaveBeenCalledTimes(1)
   })
 })

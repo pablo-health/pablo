@@ -7,11 +7,14 @@
  * read as prose (a space, or a leading capital). Identifiers, URLs, type
  * literals, object keys and comparisons are not text and are left alone.
  * A line opts out with the guard's marker in a comment on it or the line above.
+ *
+ * Parsing is Babel's (already here for the React Compiler): TypeScript 7 no
+ * longer ships a JavaScript parser API.
  */
 
 import fs from "node:fs"
 import path from "node:path"
-import ts from "typescript"
+import { parseSync } from "@babel/core"
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = []
@@ -26,23 +29,49 @@ function sourceFiles(dir: string): string[] {
   return out
 }
 
+/** The parts of a Babel AST node this scan reads. */
+interface Node {
+  type: string
+  start: number
+  end: number
+  [key: string]: unknown
+}
+
+const isNode = (value: unknown): value is Node =>
+  typeof value === "object" && value !== null && typeof (value as Node).type === "string"
+
 /** Positions where a string is code rather than words on a screen. */
-function isCode(node: ts.Node): boolean {
-  const parent = node.parent
+function isCode(node: Node, parent: Node | undefined, source: string): boolean {
   if (!parent) return false
-  return (
-    ts.isImportDeclaration(parent) ||
-    ts.isExportDeclaration(parent) ||
-    ts.isLiteralTypeNode(parent) ||
-    (ts.isPropertyAssignment(parent) && parent.name === node) ||
-    ts.isBinaryExpression(parent) ||
-    ts.isCaseClause(parent) ||
-    ts.isElementAccessExpression(parent) ||
-    ts.isExpressionStatement(parent) || // "use client"
-    // An Error's message is for the developer reading the log.
-    (ts.isNewExpression(parent) && /Error$/.test(parent.expression.getText())) ||
-    (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.SuperKeyword)
-  )
+  switch (parent.type) {
+    case "ImportDeclaration":
+    case "ExportNamedDeclaration":
+    case "ExportAllDeclaration":
+    case "TSLiteralType":
+    // A comparison, an assignment or a `??` fallback: TypeScript calls all of
+    // these binary expressions.
+    case "BinaryExpression":
+    case "LogicalExpression":
+    case "AssignmentExpression":
+    case "SequenceExpression":
+    case "SwitchCase":
+    case "ExpressionStatement":
+      return true
+    case "ObjectProperty":
+      return parent.key === node && !parent.computed
+    case "MemberExpression":
+    case "OptionalMemberExpression":
+      return Boolean(parent.computed)
+    case "NewExpression": {
+      // An Error's message is for the developer reading the log.
+      const callee = parent.callee as Node
+      return /Error$/.test(source.slice(callee.start, callee.end))
+    }
+    case "CallExpression":
+      return (parent.callee as Node).type === "Super"
+    default:
+      return false
+  }
 }
 
 const readsAsProse = (text: string) => /\s/.test(text.trim()) || /^[A-Z]/.test(text.trim())
@@ -55,31 +84,64 @@ export interface GuardedWord {
   allow: string
 }
 
+/** Calls `visit` on every node under `node`, with its parent. */
+function walk(node: Node, parent: Node | undefined, visit: (node: Node, parent: Node | undefined) => void) {
+  visit(node, parent)
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "loc" || key === "extra" || key.endsWith("Comments")) continue
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (isNode(child)) walk(child, node, visit)
+    }
+  }
+}
+
 export function findHardCodedWords(file: string, source: string, guarded: GuardedWord): string[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const ast = parseSync(source, {
+    filename: file,
+    babelrc: false,
+    configFile: false,
+    sourceType: "module",
+    parserOpts: { plugins: ["jsx", "typescript"], errorRecovery: true },
+  })
+  if (!ast) throw new Error(`${file}: Babel returned no AST`)
   const lines = source.split("\n")
+  const lineOf = (offset: number) => source.slice(0, offset).split("\n").length - 1
   const hits: string[] = []
 
-  const visit = (node: ts.Node) => {
+  walk(ast.program as unknown as Node, undefined, (node, parent) => {
     let text: string | null = null
-    if (ts.isJsxText(node)) {
-      text = node.getText()
-    } else if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && !isCode(node)) {
-      if (readsAsProse(node.text)) text = node.text
-    } else if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
-      const template = ts.isTemplateHead(node) ? node.parent : node.parent.parent
-      if (readsAsProse(node.text) && !isCode(template)) text = node.text
+    let at = node.start
+    if (node.type === "JSXText") {
+      text = source.slice(node.start, node.end)
+      // Count the line from the first word, not the whitespace before it.
+      at = node.start + (text.length - text.trimStart().length)
+    } else if (node.type === "StringLiteral" && !isCode(node, parent, source)) {
+      const value = node.value as string
+      if (readsAsProse(value)) text = value
+    } else if (node.type === "TemplateLiteral") {
+      const quasis = node.quasis as Node[]
+      const code = isCode(node, parent, source)
+      // Without placeholders it is a plain string; with them, each piece is
+      // read on its own, as TypeScript's head, middle and tail were.
+      const pieces = (node.expressions as Node[]).length === 0 ? quasis.slice(0, 1) : quasis
+      for (const quasi of pieces) {
+        const value = (quasi.value as { cooked: string | null }).cooked ?? ""
+        if (!code && readsAsProse(value)) report(value, quasi.start)
+      }
+      return
     }
+    if (text) report(text, at)
+  })
+
+  function report(raw: string, at: number) {
     // A `{session}`-style placeholder is filled by the helper, so it is not the word.
-    if (text) text = text.replace(/\{\w+\}/g, "")
-    if (text && guarded.word.test(text) && !guarded.path.test(text)) {
-      const line = sf.getLineAndCharacterOfPosition(node.getStart()).line
-      const allowed = lines[line]?.includes(guarded.allow) || lines[line - 1]?.includes(guarded.allow)
-      if (!allowed) hits.push(`${file}:${line + 1}: ${text.trim().replace(/\s+/g, " ").slice(0, 80)}`)
-    }
-    ts.forEachChild(node, visit)
+    const text = raw.replace(/\{\w+\}/g, "")
+    if (!guarded.word.test(text) || guarded.path.test(text)) return
+    const line = lineOf(at)
+    const allowed = lines[line]?.includes(guarded.allow) || lines[line - 1]?.includes(guarded.allow)
+    if (!allowed) hits.push(`${file}:${line + 1}: ${text.trim().replace(/\s+/g, " ").slice(0, 80)}`)
   }
-  visit(sf)
+
   return hits
 }
 

@@ -229,7 +229,8 @@ class PatientPaymentRepository(ABC):
         """The kinds of charge holding money on each appointment, keyed by id.
 
         Succeeded or disputed: a disputed visit is not offered for payment
-        again. Appointments with no such charge are absent. Kinds rather than a
+        again. A session bill stamped by a payment holding money counts as a
+        session charge holding it. Appointments with no such charge are absent. Kinds rather than a
         boolean because a session charge settles the visit while a copay is a
         part payment; the unbilled queue makes that judgement, not this query.
         """

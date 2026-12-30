@@ -43,6 +43,7 @@ import {
   UPCOMING_HEADING,
 } from "./appointmentsCopy"
 import { formatWhen } from "./formatting"
+import { useNow } from "@/hooks/useNow"
 
 /**
  * How long before the start a join link is worth offering, when the practice
@@ -119,7 +120,8 @@ export function AppointmentsList({
   onReschedule,
   onCancelled,
 }: AppointmentsListProps) {
-  const clock = now ?? new Date()
+  const tick = useNow()
+  const clock = now ?? tick
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   // The engine's late-change sentence, keyed by the appointment it is about.

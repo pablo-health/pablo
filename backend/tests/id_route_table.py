@@ -72,6 +72,10 @@ _GROUP_NOTES = (
     "test_only_a_leader_writes_and_only_after_the_session_ends"
 )
 
+_REMOVED = Case(
+    "api/test_removed_appointments.py::TestActions::"
+    "test_anything_but_a_removed_clinicians_upcoming_appointment_is_404"
+)
 _IMPORT_RUNS = (
     "api/test_import_run_visibility.py::"
     "test_a_clinician_who_is_not_owner_or_admin_cannot_reach_a_run"
@@ -340,6 +344,8 @@ ROUTES: dict[str, Case | Exempt | Pending] = {
     "POST /api/practice/domains/{domain}/primary": _OPERATIONS,
     "GET /api/practice/members/{user_id}/clients": _OPERATIONS,
     "POST /api/practice/members/{user_id}/remove": _OPERATIONS,
+    "POST /api/practice/members/removed-appointments/{appointment_id}/cancel": _REMOVED,
+    "POST /api/practice/members/removed-appointments/{appointment_id}/reassign": _REMOVED,
     "PUT /api/practice/roles/{user_id}/kind": _OPERATIONS,
     "PUT /api/practice/roles/{user_id}/{role}": _OPERATIONS,
     "DELETE /api/practice/roles/{user_id}/{role}": _OPERATIONS,

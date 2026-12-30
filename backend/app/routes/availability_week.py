@@ -57,10 +57,6 @@ router = APIRouter(
 )
 
 
-def _name(user: User | None) -> str:
-    return ((user.name or "").strip() or user.email) if user else ""
-
-
 def _week(
     user_id: str,
     rule_repo: AvailabilityRuleRepository,
@@ -71,7 +67,7 @@ def _week(
     user = users.get(user_id)
     return WeekResponse(
         user_id=user_id,
-        name=_name(user),
+        name=user.shown_name if user else "",
         timezone=str(_owner_timezone(users, user_id)),
         can_edit=True,
         repeats=week.repeats,
@@ -89,7 +85,7 @@ def list_week_clinicians(
 ) -> WeekClinicians:
     """Whose week an owner or admin may open: the caller first, then by name."""
     found = [
-        WeekClinician(user_id=user.id, name=_name(user))
+        WeekClinician(user_id=user.id, name=user.shown_name)
         for user_id in practice_clinicians(get_db_session(), practice.schema_name)
         if (user := users.get(user_id)) is not None
     ]

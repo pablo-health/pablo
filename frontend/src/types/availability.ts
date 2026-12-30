@@ -241,6 +241,16 @@ export interface AvailabilityWeek {
   bands: WeekBand[]
 }
 
+/** A clinician whose week an owner or admin may open. */
+export interface WeekClinician {
+  user_id: string
+  name: string
+}
+
+export interface WeekClinicianList {
+  data: WeekClinician[]
+}
+
 export interface SaveWeekRequest {
   repeats: WeekRepeats
   week_a_start?: string | null

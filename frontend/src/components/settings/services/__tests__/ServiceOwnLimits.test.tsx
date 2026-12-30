@@ -56,7 +56,7 @@ describe("Your limits for this service", () => {
 
     expect(screen.getByText("Your limits for this service")).toBeInTheDocument()
     expect(screen.getAllByRole("listitem")).toHaveLength(1)
-    expect(screen.getByRole("listitem")).toHaveTextContent("Max 2 appointments per week")
+    expect(screen.getByRole("listitem")).toHaveTextContent("Max 2 sessions per week")
 
     await user.click(screen.getByRole("button", { name: "Remove" }))
     expect(mutateDelete).toHaveBeenCalledTimes(1)

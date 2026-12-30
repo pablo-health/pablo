@@ -130,6 +130,16 @@ export function setOfficeVideo(blocks: WeekBlock[], week: WeekTag, on: boolean):
   )
 }
 
+/** Turning the two-week pattern on: every-week hours become the same hours in Week A and Week B. */
+export function toTwoWeeks(blocks: WeekBlock[]): WeekBlock[] {
+  return blocks.flatMap((b) => (tagOf(b) ? [b] : [{ ...b, week: "a" as const }, { ...b, week: "b" as const }]))
+}
+
+/** Turning it off: Week A's hours become every week's, and Week B's go. */
+export function toEveryWeek(blocks: WeekBlock[]): WeekBlock[] {
+  return blocks.filter((b) => tagOf(b) !== "b").map((b) => ({ ...b, week: null }))
+}
+
 function canonical(blocks: WeekBlock[]): string {
   return JSON.stringify(
     mergeBlocks(blocks).map((b) => [

@@ -56,6 +56,7 @@ import {
   type CalendarDensity,
   type EditorialView,
 } from "./dateUtils"
+import { useNow } from "@/hooks/useNow"
 
 const ALL_STATUSES: CalendarShowing[] = [
   "pending",
@@ -163,19 +164,21 @@ export function EditorialCalendar({
 
   const handleResolveGoogleChange = useCallback(
     (appointment: AppointmentResponse, resolution: GoogleChangeResolution) => {
+      if (readOnly) return
       resolveGoogleChange.mutate(
         { appointmentId: appointment.id, resolution },
         { onSuccess: () => setPeek(null), onError: handleUpdateError },
       )
     },
-    [resolveGoogleChange, handleUpdateError],
+    [readOnly, resolveGoogleChange, handleUpdateError],
   )
 
   const handleResolveHeld = useCallback(
     (resolution: GoogleChangeResolution) => {
+      if (readOnly) return
       resolveHeldGoogleRemovals.mutate(resolution, { onError: handleUpdateError })
     },
-    [resolveHeldGoogleRemovals, handleUpdateError],
+    [readOnly, resolveHeldGoogleRemovals, handleUpdateError],
   )
 
   // Events from the clinician's own calendar still waiting for a client.
@@ -208,10 +211,10 @@ export function EditorialCalendar({
 
   // Decided once, as soon as the hours and this week's sessions are in, and
   // never again: after that the anchor is the clinician's to move.
+  const now = useNow()
   const [openingDecided, setOpeningDecided] = useState(!skipSpentWeek)
   if (!openingDecided && availabilityRulesData && data) {
     setOpeningDecided(true)
-    const now = new Date()
     const next = openingAnchor(availabilityRulesData.data, data.data, now, timeZone)
     if (next !== now) setAnchor(next)
   }

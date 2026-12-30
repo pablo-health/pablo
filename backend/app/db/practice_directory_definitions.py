@@ -104,7 +104,7 @@ CLAIM_COVERAGE_COLUMNS = (
 )
 CLAIM_APPOINTMENT_TYPE_COLUMNS = ("id", "user_id", "default_fee_cents")
 #: Enough of the client's charges to say whether one already paid the visit.
-CLAIM_CHARGE_COLUMNS = ("appointment_id", "kind", "status")
+CLAIM_CHARGE_COLUMNS = ("id", "appointment_id", "kind", "status", "settled_by_charge_id")
 #: What the enrollment lookup reads from the platform table. Its grant and
 #: policy are on the platform chain, not here: the table is not per practice.
 ENROLLMENT_COLUMNS = ("user_id", "practice_id", "payer_id", "status")
@@ -221,7 +221,8 @@ _OUTSIDE_APPOINTMENT_SQL = """
 # One visit, as a claim names it. The coverage is the client's active one,
 # newest first, as the coverage repository picks it; the type and the
 # profile are those of the clinician who held the session. ``visit_paid`` is
-# ``payments.balance.visit_is_paid``: a session charge holding money.
+# ``payments.balance.visit_is_paid``: a session charge holding money, or a
+# session bill stamped by a payment that holds it.
 _CLAIM_SOURCE_SQL = """
     CREATE OR REPLACE FUNCTION __SCHEMA__.practice_claim_source(p_appointment_id uuid)
     RETURNS TABLE (
@@ -291,7 +292,12 @@ _CLAIM_SOURCE_SQL = """
                EXISTS (
                    SELECT 1 FROM __SCHEMA__.patient_charges ch
                    WHERE ch.appointment_id = a.id AND ch.kind = 'session'
-                     AND ch.status IN ('succeeded', 'part_refunded', 'disputed')
+                     AND (ch.status IN ('succeeded', 'part_refunded', 'disputed')
+                          OR EXISTS (
+                              SELECT 1 FROM __SCHEMA__.patient_charges pay
+                              WHERE pay.id = ch.settled_by_charge_id
+                                AND pay.status IN ('succeeded', 'part_refunded', 'disputed')
+                          ))
                ),
                a.add_on_code, a.codes_source, a.note_em_code, a.note_add_on_code,
                a.billing_question, a.billing_question_codes, a.codes_reopened,
