@@ -7,10 +7,11 @@ import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { billingSectionHref } from "./billingSections"
 
 /**
- * Where Unbilled sends a staff member. Its queue lists the caller's own signed
- * visits and staff sign none, so a biller goes to Claims, or to Settings when
- * the practice files no claims here. Null for a clinician; undefined until the
- * answers are in.
+ * Where a section that shows only the member's own work (`OWN_WORK_SECTIONS`)
+ * sends a staff member. Unbilled lists the caller's own signed visits, and
+ * balances and reports the amounts for clients they see; staff have neither. So
+ * a biller goes to Claims, or to Settings when the practice files no claims
+ * here. Null for a clinician; undefined until the answers are in.
  */
 export function useStaffBillingLanding(): string | null | undefined {
   const status = useSettingsUserStatus()

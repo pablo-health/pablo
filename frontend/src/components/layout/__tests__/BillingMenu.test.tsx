@@ -139,12 +139,16 @@ describe("the Billing menu's items", () => {
     },
   )
 
-  it("leave out Unbilled visits for a staff member, who signs no visits", () => {
+  it("leave out Unbilled visits, balances and reports for a staff member, who has none of their own", () => {
     me.staffBiller = true
     route.pathname = "/dashboard/billing/claims"
     render(<Sidebar />)
 
-    expect(menuShape()["Get paid"]).toEqual(["Claims", "Payments from payers", "Client balances"])
+    expect(menuShape()).toEqual({
+      "Get paid": ["Claims", "Payments from payers"],
+      Coverage: FULL_MENU.Coverage,
+      Setup: FULL_MENU.Setup,
+    })
   })
 
   it("leave out Credentialing where the deployment does not offer it", () => {

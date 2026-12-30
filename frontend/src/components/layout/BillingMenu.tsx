@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation"
 import {
   BILLING_SECTION_GROUPS,
   BILLING_SECTIONS,
+  OWN_WORK_SECTIONS,
   billingSectionFor,
   billingSectionHref,
   showsBillingSection,
@@ -33,8 +34,7 @@ export function BillingMenu() {
     name: group.name,
     items: group.sections
       .filter((key) => showsBillingSection(key, showsClaims, isOn))
-      // Unbilled lists the caller's own visits; staff have none.
-      .filter((key) => !(isStaff && key === "unbilled"))
+      .filter((key) => !(isStaff && OWN_WORK_SECTIONS.includes(key)))
       .map((key) => ({ key, label: sayPeople(BILLING_SECTIONS[key].label, people), href: billingSectionHref(key) })),
   })).filter((group) => group.items.length > 0)
 

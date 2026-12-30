@@ -153,6 +153,13 @@ test.describe("@practice-staff a staff member never acts as a clinician", () => 
       const billing = own.page.getByRole("navigation", { name: "Billing" })
       await expect(billing.getByRole("link", { name: "Claims" })).toBeVisible()
       await expect(billing.getByRole("link", { name: "Unbilled visits" })).toHaveCount(0)
+      await expect(billing.getByRole("link", { name: "Client balances" })).toHaveCount(0)
+      await expect(billing.getByRole("link", { name: "Reports" })).toHaveCount(0)
+      // Each of those shows only a member's own work, so its address sends staff on.
+      for (const section of ["", "/balances", "/reports"]) {
+        await own.page.goto(`/dashboard/billing${section}`)
+        await own.page.waitForURL(/\/dashboard\/billing\/claims$/)
+      }
       await billing.getByRole("link", { name: "Main menu" }).click()
 
       const nav = own.page.getByRole("navigation", { name: "Main navigation" })

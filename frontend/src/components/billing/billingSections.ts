@@ -64,6 +64,14 @@ export const BILLING_SECTIONS = {
 
 export type BillingSectionKey = keyof typeof BILLING_SECTIONS
 
+/**
+ * Sections that show only the signed-in member's own work: their signed visits,
+ * or amounts for the clients they see. A staff member has neither, so each
+ * would read as "nothing owed" without having looked. They are left out of a
+ * staff member's menu, and their pages send one on (`useStaffBillingLanding`).
+ */
+export const OWN_WORK_SECTIONS: readonly BillingSectionKey[] = ["unbilled", "balances", "reports"]
+
 export const BILLING_SECTION_GROUPS: { name: string; sections: BillingSectionKey[] }[] = [
   { name: "Get paid", sections: ["unbilled", "claims", "payments", "balances"] },
   { name: "Coverage", sections: ["eligibility"] },
