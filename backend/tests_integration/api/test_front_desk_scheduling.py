@@ -51,6 +51,28 @@ _FRONT_DESK, _STAFF_BILLER = billing._FRONT_DESK, billing._STAFF_BILLER
 _SCHEDULERS = pytest.mark.parametrize("who", [_OWNER, _FRONT_DESK], ids=["owner", "front_desk"])
 #: Each booking takes its own hour, so no two collide on C's calendar.
 _HOURS = itertools.count(1)
+#: What a colleague's calendar answers: no notes, codes, session or meeting handles.
+_CALENDAR_KEYS = {
+    "id",
+    "user_id",
+    "patient_id",
+    "patient_name",
+    "title",
+    "start_at",
+    "end_at",
+    "duration_minutes",
+    "status",
+    "session_type",
+    "appointment_type_id",
+    "pending_expires_at",
+    "skipped",
+    "recurring_appointment_id",
+    "video_link",
+    "video_platform",
+    "outside_source",
+    "warnings",
+}
+_NOTE, _DIAGNOSIS = "probe-note-text", "F41.1"
 _DAY = (datetime.now(UTC) + timedelta(days=30)).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
@@ -96,6 +118,20 @@ def _created_by(engine: Engine, schema: str, appointment_id: str) -> list[str]:
             {"a": appointment_id},
         )
         return [str(row[0]) for row in rows]
+
+
+def _chart_the_visit(engine: Engine, schema: str, pid: str, visit: str) -> None:
+    """Give C's *visit* a diagnosis, codes and a session, as charting it would."""
+    _session_of_c(engine, schema, pid, visit)
+    with engine.begin() as conn:
+        _scoped(conn, schema, _C)
+        conn.execute(
+            text(
+                "UPDATE appointments SET diagnosis_codes = CAST(:d AS jsonb),"
+                " service_code = '90837', unit_count = 1 WHERE id = :a"
+            ),
+            {"d": f'["{_DIAGNOSIS}"]', "a": visit},
+        )
 
 
 def _session_of_c(engine: Engine, schema: str, pid: str, visit: str | None = None) -> str:
@@ -165,7 +201,35 @@ class TestBookingForAColleague:
         listed = _calendar(_as(api, acting, who), clinician_id=_C)
 
         assert listed[booked["id"]]["patient_name"] == "Fran Client"
-        assert listed[booked["id"]]["session_status"] is None
+        assert "session_status" not in listed[booked["id"]]
+
+    @_SCHEDULERS
+    def test_a_colleagues_calendar_answers_without_the_chart(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        client_of_c: str,
+        who: str,
+    ) -> None:
+        body = _slot() | {"patient_id": client_of_c, "clinician_id": _C, "notes": _NOTE}
+        booking = _as(api, acting, who).post("/api/appointments", json=body)
+        assert booking.status_code == 201, booking.text
+        visit = booking.json()["id"]
+        _chart_the_visit(engine, practice[1], client_of_c, visit)
+        own = _calendar(_as(api, acting, _C))[visit]
+        assert (own["notes"], own["diagnosis_codes"]) == (_NOTE, [_DIAGNOSIS])
+
+        listing = _as(api, acting, who).get(
+            "/api/appointments", params=_window() | {"clinician_id": _C}
+        )
+
+        assert set(booking.json()) == _CALENDAR_KEYS
+        assert {frozenset(a) for a in listing.json()["data"]} == {frozenset(_CALENDAR_KEYS)}
+        assert visit in {a["id"] for a in listing.json()["data"]}
+        leaked = [v for v in (_NOTE, _DIAGNOSIS) if v in booking.text + listing.text]
+        assert leaked == []
 
     @pytest.mark.parametrize("who", [_E, _STAFF_BILLER], ids=["clinician_no_role", "biller"])
     def test_anyone_else_gets_403_and_nothing_is_written(
@@ -181,7 +245,9 @@ class TestBookingForAColleague:
         body = _slot() | {"patient_id": client_of_c, "clinician_id": _C}
 
         booking = caller.post("/api/appointments", json=body)
-        listing = caller.get("/api/appointments", params=_window() | {"clinician_id": _C})
+        listing = _as(api, acting, who).get(
+            "/api/appointments", params=_window() | {"clinician_id": _C}
+        )
 
         assert [booking.status_code, listing.status_code] == [403, 403]
         assert _rows(engine, practice[1], client_of_c) == []

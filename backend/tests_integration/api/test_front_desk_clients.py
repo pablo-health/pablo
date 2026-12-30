@@ -260,6 +260,28 @@ class TestMovingAndCancellingAColleaguesVisit:
         assert _visit(engine, practice[1], booked["id"])["status"] == "cancelled"
         assert _actors(engine, practice[1], booked["id"], "appointment_cancelled") == [_FRONT_DESK]
 
+    def test_moving_and_cancelling_answer_without_the_chart(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        client_of_c: str,
+    ) -> None:
+        body = desk._slot() | {"patient_id": client_of_c, "notes": desk._NOTE}
+        booked = _as(api, acting, _C).post("/api/appointments", json=body).json()
+        desk._chart_the_visit(engine, practice[1], client_of_c, booked["id"])
+        path, mine = f"/api/appointments/{booked['id']}", {"clinician_id": _C}
+        caller = _as(api, acting, _FRONT_DESK)
+
+        moved = caller.patch(path, params=mine, json={"title": "Moved"})
+        cancelled = caller.delete(path, params=mine)
+
+        assert [moved.status_code, cancelled.status_code] == [200, 200], moved.text
+        assert [set(moved.json()), set(cancelled.json())] == [desk._CALENDAR_KEYS] * 2
+        leaked = [v for v in (desk._NOTE, desk._DIAGNOSIS) if v in moved.text + cancelled.text]
+        assert leaked == []
+
     @_OUTSIDERS
     def test_anyone_else_gets_403_and_the_visit_stays(
         self,
