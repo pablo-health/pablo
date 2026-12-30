@@ -90,13 +90,10 @@ def test_the_e2e_pattern_is_withheld_where_reserved_identities_are_not_honoured(
     assert _make(gcp_project_id="pablohealth-dev").reserved_e2e_email_pattern is None
 
 
-def test_internal_actor_user_ids_default_is_empty() -> None:
-    assert _make().internal_actor_user_ids == set()
-
-
-def test_internal_actor_user_ids_parses_and_strips() -> None:
-    settings = _make(INTERNAL_ACTOR_USER_IDS=" bot-1 , bot-2 ,, ")
-    assert settings.internal_actor_user_ids == {"bot-1", "bot-2"}
+def test_internal_actor_user_ids_reads_the_env_name() -> None:
+    assert _make().internal_actor_user_ids_raw == ""
+    settings = _make(INTERNAL_ACTOR_USER_IDS="bot-1,bot-2@practice_a")
+    assert settings.internal_actor_user_ids_raw == "bot-1,bot-2@practice_a"
 
 
 def test_assemblyai_speaker_labels_channels_default_is_empty() -> None:
