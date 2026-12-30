@@ -43,7 +43,7 @@ _HAS_PATIENT_ACCESS_SQL = text("SELECT has_patient_access(:pid, :uid)").bindpara
 
 # Unqualified: the tenant search path resolves it to this practice's own.
 _PRACTICE_DIRECTORY_SQL = text(
-    "SELECT id, first_name, last_name, date_of_birth, email, clinician_ids "
+    "SELECT id, first_name, last_name, date_of_birth, email, phone, clinician_ids "
     "FROM practice_client_directory()"
 )
 
@@ -367,6 +367,7 @@ class PostgresPatientRepository(PatientRepository):
                 last_name=row.last_name,
                 date_of_birth=row.date_of_birth,
                 email=row.email,
+                phone=row.phone,
                 clinician_ids=tuple(str(uid) for uid in row.clinician_ids),
             )
             for row in rows
