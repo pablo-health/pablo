@@ -1,15 +1,14 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * Practice admins API client. All three calls are the practice owner's alone;
- * anyone else gets a 403.
+ * Practice admins API client. Both calls are the practice owner's alone;
+ * anyone else gets a 403. The members list itself is `practiceRoles.ts`.
  *
- * `GET /api/practice/admins` — every clinician of the practice,
  * `PUT /api/practice/admins/{user_id}` — make one an admin,
  * `DELETE /api/practice/admins/{user_id}` — take that away.
  */
 
-import { del, get, put } from "./client"
+import { del, put } from "./client"
 
 export interface PracticeClinician {
   user_id: string
@@ -22,10 +21,6 @@ export interface PracticeClinician {
 
 export interface PracticeAdminsResponse {
   clinicians: PracticeClinician[]
-}
-
-export async function fetchPracticeAdmins(token?: string): Promise<PracticeAdminsResponse> {
-  return get<PracticeAdminsResponse>("/api/practice/admins", token)
 }
 
 export async function grantPracticeAdmin(

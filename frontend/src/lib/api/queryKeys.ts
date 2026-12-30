@@ -418,12 +418,12 @@ const baseQueryKeys = {
     window: (start: string, end: string) => ["practiceCalendar", start, end] as const,
   },
 
-  // Who besides the owner may change practice-wide settings
   calendarVisibility: {
     all: ["calendarVisibility"] as const,
   },
-  practiceAdmins: {
-    all: ["practiceAdmins"] as const,
+  // Every member's kind, roles and admin flag
+  practiceRoles: {
+    all: ["practiceRoles"] as const,
   },
 
   // A clinician being removed from the practice: their clients and who may take them

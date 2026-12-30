@@ -100,6 +100,16 @@ export function ClinicianCardExtras(): ReactNode {
   return null
 }
 
+/** A line under "Staff member" in the invite form, for what staff means on this deployment. */
+export function InviteStaffNote(): ReactNode {
+  return null
+}
+
+/** A line under a role's checkbox in the invite form, keyed by the role. */
+export function InviteRoleNote(_props: { role: string }): ReactNode {
+  return null
+}
+
 /** Extra rows on You > Sign-in & security, below the second-factor rows. */
 export function SecurityLegalRows(): ReactNode {
   return null

@@ -111,14 +111,17 @@ vi.mock("@/components/settings/pages/CredentialingStartPage", () => ({
 vi.mock("@/hooks/useBillingProfile", () => ({
   useBillingProfile: () => ({ data: { legal_name: null } }),
 }))
+const CLINICIAN = { npi_number: null, taxonomy_code: null } as Record<string, unknown>
+const me = vi.hoisted(() => ({ data: undefined as Record<string, unknown> | undefined, isError: false }))
 vi.mock("@/components/settings/useSettingsPreferences", () => ({
-  useSettingsUserStatus: () => ({ data: { npi_number: null, taxonomy_code: null } }),
+  useSettingsUserStatus: () => me,
 }))
 vi.mock("@/hooks/useCoverage", () => ({ usePayers: () => ({ data: { data: [], total: 0 } }) }))
 vi.mock("@/hooks/useClaims", () => ({ useClaims: () => ({ data: { data: [], total: 0 } }) }))
 vi.mock("@/hooks/useBilling", () => ({ useUnbilledQueue: () => ({ data: { items: [] } }) }))
 
 beforeEach(() => {
+  me.data = CLINICIAN
   nav.search = new URLSearchParams()
   nav.notFound.mockClear()
   nav.redirect.mockClear()
@@ -215,6 +218,52 @@ describe("Billing itself", () => {
       "href",
       "/dashboard/billing/setup",
     )
+  })
+})
+
+describe("Client balances and Reports, which show amounts only for the member's own clients", () => {
+  const STAFF_BILLER = { member_kind: "staff", practice_roles: ["biller"] }
+  const OWN_AMOUNTS: [string, ComponentType, string][] = [
+    ["/balances", BalancesPage, "balances-view"],
+    ["/reports", ReportsPage, "reports-view"],
+  ]
+
+  it.each(OWN_AMOUNTS)("%s sends a staff biller to Claims", (_path, Page) => {
+    me.data = STAFF_BILLER
+
+    expect(() => render(<Page />)).toThrow("NEXT_REDIRECT /dashboard/billing/claims")
+  })
+
+  it.each(OWN_AMOUNTS)("%s sends a staff biller to Settings when the practice files no claims", (_path, Page) => {
+    me.data = STAFF_BILLER
+    filesClaims.value = false
+
+    expect(() => render(<Page />)).toThrow("NEXT_REDIRECT /dashboard/settings")
+  })
+
+  it.each(OWN_AMOUNTS)("%s shows nothing until it is known who is asking", (_path, Page) => {
+    me.data = undefined
+
+    const { container } = render(<Page />)
+    expect(container).toBeEmptyDOMElement()
+    expect(nav.redirect).not.toHaveBeenCalled()
+  })
+
+  it.each(OWN_AMOUNTS)("%s shows a staff biller nothing while the claims answer loads", (_path, Page) => {
+    me.data = STAFF_BILLER
+    filesClaims.value = undefined
+
+    const { container } = render(<Page />)
+    expect(container).toBeEmptyDOMElement()
+    expect(nav.redirect).not.toHaveBeenCalled()
+  })
+
+  it.each(OWN_AMOUNTS)("%s stays for a clinician who holds the biller role", (_path, Page, panel) => {
+    me.data = { ...CLINICIAN, member_kind: "clinician", practice_roles: ["biller"] }
+    render(<Page />)
+
+    expect(screen.getByTestId(panel)).toBeInTheDocument()
+    expect(nav.redirect).not.toHaveBeenCalled()
   })
 })
 
