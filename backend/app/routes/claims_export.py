@@ -50,6 +50,7 @@ from ..models.claims import ClaimExportFinding, FindingResponse
 from ..repositories import get_claim_repository, get_patient_repository
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
+from .claim_access import ClaimSourceReader, claims_shown
 from .superbills import get_billing_tax_id_loader
 
 if TYPE_CHECKING:
@@ -75,14 +76,16 @@ def export_claims_csv(
     user: CurrentUser,
     claims: ClaimsRepo,
     tax_id: TaxId,
+    claim_source: ClaimSourceReader,
     from_date: Annotated[date, Query(alias="from")],
     to_date: Annotated[date, Query(alias="to")],
     audit: AuditService = Depends(get_audit_service),
 ) -> Response:
-    """The biller CSV for every validated-or-later claim dated in the range."""
+    """The biller CSV for every validated-or-later claim in the range that the caller may see."""
     if to_date < from_date:
         raise UnprocessableEntityError("The range ends before it starts.")
-    selected = claims.list_for_export(from_date, to_date)
+    listed = claims.list_for_export(from_date, to_date)
+    selected = claims_shown(user.id, listed, may_bill=claim_source is not None)
     _refuse_if_blocked(selected)
 
     audit.log(
@@ -117,10 +120,12 @@ def export_claim_cms1500(
     claims: ClaimsRepo,
     patients: PatientsRepo,
     tax_id: TaxId,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> Response:
     """One claim on a letter page in the CMS-1500 layout."""
-    claim, patient = _require_claim(claims, patients, claim_id, user.id)
+    bills = claim_source is not None
+    claim, patient = _require_claim(claims, patients, claim_id, user.id, may_bill=bills)
     if claim.state == "draft":
         raise ConflictError("A draft claim cannot be exported; validate it first.")
     _refuse_if_blocked([claim])
@@ -149,14 +154,19 @@ def export_claim_cms1500(
 
 
 def _require_claim(
-    claims: ClaimRepository, patients: PatientRepository, claim_id: str, user_id: str
+    claims: ClaimRepository,
+    patients: PatientRepository,
+    claim_id: str,
+    user_id: str,
+    *,
+    may_bill: bool,
 ) -> tuple[Claim, Patient]:
-    """404 for an absent claim, and for one whose client the caller cannot see."""
+    """404 for an absent claim, one whose client the caller cannot see, or one not shown them."""
     claim = claims.get(claim_id)
     if claim is None:
         raise NotFoundError(_CLAIM_NOT_FOUND)
     patient = patients.get(claim.patient_id, user_id)
-    if patient is None:
+    if patient is None or not claims_shown(user_id, [claim], may_bill=may_bill):
         raise NotFoundError(_CLAIM_NOT_FOUND)
     return claim, patient
 

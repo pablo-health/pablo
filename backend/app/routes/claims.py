@@ -102,6 +102,7 @@ from ..models.claims_holds import (
 )
 from ..people_term_lookup import practice_row_for
 from ..permissions import practice_roles
+from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..repositories import (
     get_appointment_repository,
     get_appointment_type_repository,
@@ -121,11 +122,15 @@ from ..services.practice_billing_profile import load_billing_profile
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
 from .claim_access import (
+    _HOLD_NOT_FOUND,
     ClaimSourceReader,
     LastSeenLookup,
     _practice_timezone,
+    claims_shown,
     client_name,
+    holds_shown,
     require_claim,
+    require_hold,
     visit_paid,
 )
 
@@ -186,8 +191,6 @@ ChargesRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_
 #: The remittance would bill the client's share on top of the full rate they paid.
 _PAID_SELF_PAY = "The client has already paid this visit in full, so a claim would bill them twice."
 BillingProfile = Annotated["Mapping[str, object]", Depends(get_billing_profile_loader)]
-
-_HOLD_NOT_FOUND = "Remittance hold not found."
 
 
 def get_claim_sources(
@@ -334,6 +337,8 @@ def build_claim(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.detail
         ) from exc
+    if sources.claim_source is None and not claims_shown(user.id, [claim], may_bill=False):
+        for_client(user, claim.patient_id).require(ClinicianAction.VIEW_RATES)
     if visit_paid(charges, sources.claim_source, appointment_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
 
@@ -396,17 +401,19 @@ def list_claims(
     from_date: Annotated[date | None, Query(alias="from")] = None,
     to_date: Annotated[date | None, Query(alias="to")] = None,
 ) -> ClaimTrackerResponse:
-    """The tracker: every claim on a client the caller can see, newest first.
+    """The tracker: every claim :func:`claims_shown` admits, newest first.
 
-    A claim on a client the caller cannot see is left out rather than
-    refused, the same answer the per-claim routes give with their 404.
+    A claim the caller may not see is left out rather than refused, the same
+    answer the per-claim routes give with their 404.
     """
     if from_date is not None and to_date is not None and to_date < from_date:
         raise UnprocessableEntityError("The range ends before it starts.")
     selected = claims.list_all(state=state, from_date=from_date, to_date=to_date)
     visible = patients.get_multiple(list({c.patient_id for c in selected}), user.id)
     if claim_source is None:
-        selected = [c for c in selected if c.patient_id in visible]
+        selected = claims_shown(
+            user.id, [c for c in selected if c.patient_id in visible], may_bill=False
+        )
     today = utc_now().date()
     payers_by_id = {payer_id: payers.get(payer_id) for payer_id in {c.payer_id for c in selected}}
     data = [
@@ -436,26 +443,6 @@ def list_claims(
 # ---------------------------------------------------------------------------
 
 
-def _require_hold(
-    holds: HoldsRepo, patients: PatientRepository, hold_id: str, user_id: str
-) -> tuple[RemittanceHold, Patient]:
-    """404 for an absent hold, and for one whose client the caller cannot see.
-
-    The row policy already hides another clinician's holds, so the first
-    lookup usually answers. The client read is the same belt-and-braces
-    the claim routes use, and it is 404 rather than 403 for the same
-    reason: whether a hold exists on somebody else's client is itself
-    something this caller has no business learning.
-    """
-    hold = holds.get(hold_id)
-    if hold is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_HOLD_NOT_FOUND)
-    patient = patients.get(hold.patient_id, user_id)
-    if patient is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_HOLD_NOT_FOUND)
-    return hold, patient
-
-
 def _to_hold_response(hold: RemittanceHold) -> RemittanceHoldResponse:
     return RemittanceHoldResponse(
         id=hold.id,
@@ -483,10 +470,13 @@ def list_remittance_holds(
     request: Request,
     user: CurrentUser,
     holds: HoldsRepo,
+    claims: ClaimsRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> RemittanceHoldListResponse:
-    """Every remittance still withholding one of this clinician's client bills."""
-    data = [_to_hold_response(hold) for hold in holds.list_open()]
+    """Every remittance still withholding a client bill on a claim :func:`claims_shown` admits."""
+    shown = holds_shown(user.id, holds.list_open(), claims, may_bill=claim_source is not None)
+    data = [_to_hold_response(hold) for hold in shown]
     audit.log(
         AuditAction.CLAIM_REMITTANCE_HOLDS_LISTED,
         user,
@@ -505,6 +495,8 @@ def acknowledge_remittance_hold(
     user: CurrentUser,
     holds: HoldsRepo,
     patients: PatientsRepo,
+    claims: ClaimsRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> RemittanceHoldResponse:
     """Say the disagreement has been seen. The hold stays open.
@@ -518,7 +510,8 @@ def acknowledge_remittance_hold(
     is the fact that silences the short re-notification tier — so if that
     balance is still unbilled months later, the record says who knew.
     """
-    hold, patient = _require_hold(holds, patients, hold_id, user.id)
+    bills = claim_source is not None
+    hold, patient = require_hold(holds, patients, claims, hold_id, user.id, may_bill=bills)
     acknowledged = holds.acknowledge(hold.id, at=utc_now())
     if acknowledged is None:  # pragma: no cover — _require_hold just read it
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_HOLD_NOT_FOUND)
@@ -548,7 +541,9 @@ def resolve_remittance_hold(
     user: CurrentUser,
     holds: HoldsRepo,
     patients: PatientsRepo,
+    claims: ClaimsRepo,
     charges: ChargesRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> RemittanceHoldResponse:
     """Bill the client what the payer stated, or waive it.
@@ -564,7 +559,8 @@ def resolve_remittance_hold(
     as it stands: the first decision is the decision, and the second
     caller is a double-click or a second tab.
     """
-    hold, patient = _require_hold(holds, patients, hold_id, user.id)
+    bills = claim_source is not None
+    hold, patient = require_hold(holds, patients, claims, hold_id, user.id, may_bill=bills)
     if not hold.is_open:
         return _to_hold_response(hold)
     already_billed = sum(
@@ -890,11 +886,14 @@ def list_patient_claims(
     user: CurrentUser,
     claims: ClaimsRepo,
     patients: PatientsRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimListResponse:
-    """The client's claims, newest first."""
+    """The client's claims that :func:`claims_shown` admits, newest first."""
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
-    data = [_to_response(claim) for claim in claims.list_by_patient(patient_id)]
+    listed = claims.list_by_patient(patient_id)
+    shown = claims_shown(user.id, listed, may_bill=claim_source is not None)
+    data = [_to_response(claim) for claim in shown]
     audit.log(
         AuditAction.PATIENT_CLAIMS_VIEWED,
         user,

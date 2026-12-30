@@ -63,7 +63,8 @@ class BillingRecord:
     ``statement`` is the client's statement and ``superbill`` the receipt for
     every visit a claim was filed for, each as a PDF. Both are ``None`` when
     no source was wired, and the superbill is ``None`` when the route would
-    have refused it.
+    have refused it. ``left_out`` is a record not read because the exporter's
+    role does not show the client's amounts; the copy says so (:data:`LEFT_OUT`).
     """
 
     charges: list[ExportCharge] = field(default_factory=list)
@@ -72,11 +73,16 @@ class BillingRecord:
     statement: bytes | None = None
     superbill: bytes | None = None
     balance_cents: int = 0
+    left_out: bool = False
 
 
 #: Given the patient, the exporting clinician's id and the export time, the billing record.
 BillingRecordReader = Callable[["Patient", str, "datetime"], BillingRecord]
 
+LEFT_OUT = (
+    "Billing is not in this copy: the clinician who exported it does not see this client's "
+    "amounts. The practice can export it."
+)
 STATEMENT_PATH = "billing/statement.pdf"
 SUPERBILL_PATH = "billing/superbill.pdf"
 

@@ -221,17 +221,19 @@ def build_archive(
     document: PatientExportDocument,
     chart_pdf: bytes,
     files: Sequence[ArchiveFile] = (),
+    note: str | None = None,
 ) -> bytes:
     """The ZIP: the described files, then the manifest that describes them.
 
     ``files`` are the uploaded documents and intake forms, each at the path
-    ``patient.json`` or the caller gave it.
+    ``patient.json`` or the caller gave it. ``note`` is added to the README.
     """
+    readme = f"{README}\n{note}\n" if note else README
     described = [
         ArchiveFile("chart.pdf", "pdf", chart_pdf),
         ArchiveFile("patient.json", "json", json_bytes(document.model_dump(mode="json"))),
         ArchiveFile("schema.json", "schema", json_bytes(PatientExportDocument.model_json_schema())),
-        ArchiveFile("README.txt", "text", README.encode()),
+        ArchiveFile("README.txt", "text", readme.encode()),
         *files,
     ]
     manifest = ExportManifest(

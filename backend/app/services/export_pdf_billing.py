@@ -21,6 +21,8 @@ from reportlab.lib import colors
 from reportlab.lib.units import inch
 from reportlab.platypus import Flowable, Paragraph, Spacer, Table, TableStyle
 
+from .export_billing import LEFT_OUT
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -123,6 +125,8 @@ def billing_flowables(
     record: BillingRecord, heading: ParagraphStyle, styles: StyleSheet1
 ) -> list[Flowable]:
     """One headed section, a table per list, and the balance the statement carries."""
+    if record.left_out:
+        return [Paragraph("Billing", heading), Paragraph(escape(LEFT_OUT), styles["Normal"])]
     sections = [
         ("Charges", len(record.charges), _charges(record)),
         ("Coverage", len(record.coverage), _coverage(record)),

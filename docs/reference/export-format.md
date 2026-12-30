@@ -58,6 +58,12 @@ service on the client's claims, and it is left out for the same reasons that
 endpoint refuses: a visit in that span with no claim, or a provider or line
 field an insurer needs that is not on file.
 
+A clinician whose role on the client does not show the client's amounts (a
+covering or supervising clinician) still gets the copy, without its billing:
+no `billing/` folder, empty `charges`, `coverage` and `claims`, no rate on
+the client, and a line in `README.txt` and in `chart.pdf`'s Billing section
+saying the billing record is not in this copy.
+
 ## What `patient.json` holds
 
 | Key | Contents |

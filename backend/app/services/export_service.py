@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from ..models import Patient, PatientResponse
 from ..models.export import Practitioner
 from ..notes import get_default_registry
+from ..permissions.clinician_roles import RATE_FIELDS
 from ..problems.models import Problem, derived_diagnosis
 from .export_archive import (
     ArchiveFile,
@@ -37,7 +38,13 @@ from .export_archive import (
     export_document,
     intake_form_archive_path,
 )
-from .export_billing import STATEMENT_PATH, SUPERBILL_PATH, BillingRecord, BillingRecordReader
+from .export_billing import (
+    LEFT_OUT,
+    STATEMENT_PATH,
+    SUPERBILL_PATH,
+    BillingRecord,
+    BillingRecordReader,
+)
 from .export_clinical import ClinicalRecord, ClinicalRecordReader
 from .export_csv import appointments_csv, clients_csv
 from .export_pdf import final_content, render_chart_pdf
@@ -128,6 +135,7 @@ class ExportService:
         *,
         include_transcripts: bool = False,
         include_psychotherapy_notes: bool = False,
+        include_billing: bool = True,
     ) -> dict[str, Any]:
         """
         Export patient data for HIPAA Right to Access (§ 164.524).
@@ -138,6 +146,9 @@ class ExportService:
             export_format: "zip", "json" or "pdf"
             include_transcripts: Add each session's transcript
             include_psychotherapy_notes: Add the caller's restricted notes
+            include_billing: Off for a role that does not see the client's
+                amounts: the rate fields are blank and the billing record is
+                left out, which the copy says.
 
         Returns:
             The JSON object for ``json``; for ``pdf`` and ``zip``, the file
@@ -162,6 +173,8 @@ class ExportService:
         sessions = self.session_repo.list_by_patient(patient_id, user_id)
         notes_by_session, standalone_notes = self._select_notes(patient_id, user_id, selector)
         patient_response = PatientResponse.from_patient(patient)
+        if not include_billing:
+            patient_response = patient_response.model_copy(update=dict.fromkeys(RATE_FIELDS))
         exported_at = datetime.now(UTC)
         exported_at_iso = exported_at.isoformat()
 
@@ -177,7 +190,11 @@ class ExportService:
 
         stem = f"patient_{patient.id}_export_{exported_at_iso.split('T', maxsplit=1)[0]}"
         clinical = self._clinical_record(patient_id, user_id)
-        billing = self._billing_record(patient, user_id, exported_at)
+        billing = (
+            self._billing_record(patient, user_id, exported_at)
+            if include_billing
+            else BillingRecord(left_out=True)
+        )
         if export_format == "pdf":
             return {
                 "content": render_chart_pdf(
@@ -238,7 +255,9 @@ class ExportService:
             ArchiveFile("appointments.csv", "csv", appointments_csv([document]).encode()),
         ]
         return {
-            "content": build_archive(document, chart_pdf, files),
+            "content": build_archive(
+                document, chart_pdf, files, note=LEFT_OUT if billing.left_out else None
+            ),
             "content_type": "application/zip",
             "filename": f"{stem}.zip",
             # The chart as data, for a caller that builds a practice-wide file from many.

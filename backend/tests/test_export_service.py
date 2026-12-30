@@ -5,6 +5,7 @@
 import io
 import json
 import zipfile
+from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
@@ -411,3 +412,85 @@ def test_pdf_escapes_markup_in_transcripts_and_notes(
     )
 
     assert result["content"].startswith(b"%PDF")
+
+
+class TestARoleThatDoesNotSeeAmounts:
+    """``include_billing=False``: the chart still exports, without the client's amounts."""
+
+    @pytest.fixture
+    def billing_reader(self) -> Mock:
+        from app.services.export_billing import BillingRecord
+
+        return Mock(return_value=BillingRecord(balance_cents=4200, statement=b"%PDF statement"))
+
+    @pytest.fixture
+    def service(
+        self, mock_patient, mock_patient_repo, mock_session_repo, mock_notes_repo, billing_reader
+    ) -> ExportService:
+        mock_patient_repo.get.return_value = replace(
+            mock_patient, rate_cents=9000, sliding_scale_note="half fee"
+        )
+        return ExportService(
+            mock_patient_repo, mock_session_repo, mock_notes_repo, billing_record=billing_reader
+        )
+
+    def test_json_blanks_the_rate_fields(self, service: ExportService) -> None:
+        shown = service.get_patient_export_data("patient-123", "user-456", "json")
+        hidden = service.get_patient_export_data(
+            "patient-123", "user-456", "json", include_billing=False
+        )
+
+        assert shown["patient"]["rate_cents"] == 9000
+        assert hidden["patient"]["rate_cents"] is None
+        assert hidden["patient"]["sliding_scale_note"] is None
+
+    def test_the_archive_leaves_the_billing_record_out_and_says_so(
+        self, service: ExportService, billing_reader: Mock
+    ) -> None:
+        from app.services.export_billing import LEFT_OUT
+
+        result = service.get_patient_export_data(
+            "patient-123", "user-456", "zip", include_billing=False
+        )
+
+        billing_reader.assert_not_called()
+        with zipfile.ZipFile(io.BytesIO(result["content"])) as archive:
+            names = archive.namelist()
+            readme = archive.read("README.txt").decode()
+            chart = json.loads(archive.read("patient.json"))
+        assert not [name for name in names if name.startswith("billing/")]
+        assert LEFT_OUT in readme
+        assert (chart["charges"], chart["coverage"], chart["claims"]) == ([], [], [])
+        assert (result["charge_ids"], result["statement"], result["balance_cents"]) == (
+            [],
+            False,
+            0,
+        )
+
+    def test_control_the_archive_carries_the_record_where_the_role_shows_it(
+        self, service: ExportService, billing_reader: Mock
+    ) -> None:
+        from app.services.export_billing import LEFT_OUT
+
+        result = service.get_patient_export_data("patient-123", "user-456", "zip")
+
+        billing_reader.assert_called_once()
+        with zipfile.ZipFile(io.BytesIO(result["content"])) as archive:
+            assert "billing/statement.pdf" in archive.namelist()
+            assert LEFT_OUT not in archive.read("README.txt").decode()
+        assert result["balance_cents"] == 4200
+
+
+def test_the_pdf_billing_section_says_it_was_left_out() -> None:
+    from app.services.export_billing import LEFT_OUT, BillingRecord
+    from app.services.export_pdf_billing import billing_flowables
+    from reportlab.lib.styles import getSampleStyleSheet
+
+    styles = getSampleStyleSheet()
+    left_out = billing_flowables(BillingRecord(left_out=True), styles["Heading2"], styles)
+    shown = billing_flowables(BillingRecord(balance_cents=4200), styles["Heading2"], styles)
+
+    texts = [getattr(f, "text", "") for f in left_out]
+    assert LEFT_OUT in texts
+    assert not any("Balance" in t for t in texts)
+    assert any("Balance: $42.00" in getattr(f, "text", "") for f in shown)

@@ -4,7 +4,7 @@
 
 A route is found by its response model carrying a ``*_cents`` field, plus the
 document routes listed in ``RATE_CHECKED`` whose PDF or CSV carries amounts. A new
-one fails here until it is placed in one of the three tables below. The role
+one fails here until it is placed in one of the two tables below. The role
 behaviour itself is tested on Postgres in
 ``tests_integration/api/test_rate_visibility_routes.py``.
 """
@@ -49,6 +49,21 @@ RATE_CHECKED: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/billing/report"),
         ("GET", "/api/billing/reports/balance-adjustments"),
         ("GET", "/api/billing/export"),
+        ("GET", "/api/claims"),
+        ("GET", "/api/claims/{claim_id}"),
+        ("GET", "/api/patients/{patient_id}/claims"),
+        ("POST", "/api/claims/from-session/{appointment_id}"),
+        ("POST", "/api/claims/{claim_id}/validate"),
+        ("POST", "/api/claims/{claim_id}/correct"),
+        ("POST", "/api/claims/{claim_id}/void"),
+        ("POST", "/api/claims/{claim_id}/status"),
+        ("GET", "/api/claims/holds"),
+        ("POST", "/api/claims/holds/{hold_id}/acknowledge"),
+        ("POST", "/api/claims/holds/{hold_id}/resolve"),
+        # No response model, so only this list names them: a CSV, a PDF, the chart archive.
+        ("GET", "/api/claims/export.csv"),
+        ("GET", "/api/claims/{claim_id}/cms1500.pdf"),
+        ("GET", "/api/patients/{patient_id}/export"),
     }
 )
 
@@ -101,28 +116,16 @@ NOT_A_RATE: typing.Mapping[tuple[str, str], str] = {
     ),
 }
 
-#: Not checked yet; PABLO-6f3h. Empty this, do not add to it.
-NOT_YET: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("POST", "/api/claims/{claim_id}/status"),
-        ("POST", "/api/claims/from-session/{appointment_id}"),
-        ("GET", "/api/claims"),
-        ("GET", "/api/claims/holds"),
-        ("POST", "/api/claims/holds/{hold_id}/acknowledge"),
-        ("POST", "/api/claims/holds/{hold_id}/resolve"),
-        ("GET", "/api/claims/{claim_id}"),
-        ("POST", "/api/claims/{claim_id}/validate"),
-        ("POST", "/api/claims/{claim_id}/correct"),
-        ("POST", "/api/claims/{claim_id}/void"),
-        ("GET", "/api/patients/{patient_id}/claims"),
-        # No response model, so only this list names them: a CSV, a PDF, the chart archive.
-        ("GET", "/api/claims/export.csv"),
-        ("GET", "/api/claims/{claim_id}/cms1500.pdf"),
-        ("GET", "/api/patients/{patient_id}/export"),
-    }
+#: A claim route applies it through ``claim_access``: rates, or a session the caller ran.
+_MARKERS = (
+    "ClinicianAction.VIEW_RATES",
+    "rate_visible(",
+    "_as_seen_by(",
+    "claims_shown(",
+    "holds_shown(",
+    "require_claim(",
+    "require_hold(",
 )
-
-_MARKERS = ("ClinicianAction.VIEW_RATES", "rate_visible(", "_as_seen_by(")
 
 
 def _has_cents(tp: object, seen: set[type]) -> bool:
@@ -155,20 +158,18 @@ def _routes_with_amounts() -> set[tuple[str, str]]:
 
 
 def test_every_route_with_amounts_is_placed() -> None:
-    placed = RATE_CHECKED | NOT_A_RATE.keys() | NOT_YET
+    placed = RATE_CHECKED | NOT_A_RATE.keys()
     assert sorted(_routes_with_amounts() - placed) == []
 
 
 def test_every_placed_route_still_exists() -> None:
     routes = _routes()
-    placed = RATE_CHECKED | NOT_A_RATE.keys() | NOT_YET
+    placed = RATE_CHECKED | NOT_A_RATE.keys()
     assert sorted(placed - routes.keys()) == []
 
 
 def test_the_tables_do_not_overlap() -> None:
     assert not RATE_CHECKED & NOT_A_RATE.keys()
-    assert not RATE_CHECKED & NOT_YET
-    assert not NOT_YET & NOT_A_RATE.keys()
 
 
 def test_every_checked_route_applies_the_rate_check() -> None:

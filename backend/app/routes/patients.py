@@ -675,13 +675,15 @@ def export_patient_data(
 
     Returns demographics, sessions with their notes, and notes written without
     a session; the PDF and the archive add appointments, outcome measures,
-    messages, medications and diagnoses. Both choices are recorded on the
-    audit row.
+    messages, medications and diagnoses, and the billing record where the
+    caller's role shows the client's amounts. Both choices are recorded on
+    the audit row.
     """
     # Get patient for audit log
     patient = repo.get(patient_id, user.id)
     if not patient:
         raise NotFoundError("Patient not found", {"patient_id": patient_id})
+    shows_amounts = for_client(user, patient_id).may(ClinicianAction.VIEW_RATES)
 
     try:
         export_data = export_service.get_patient_export_data(
@@ -690,6 +692,7 @@ def export_patient_data(
             format,
             include_transcripts=include_transcripts,
             include_psychotherapy_notes=include_psychotherapy_notes,
+            include_billing=shows_amounts,
         )
     except ValueError as e:
         logger.error("Patient export failed: %s", e)
@@ -708,6 +711,7 @@ def export_patient_data(
             "export_format": format,
             "include_transcripts": include_transcripts,
             "include_psychotherapy_notes": include_psychotherapy_notes,
+            "billing_included": shows_amounts,
         },
     )
     record_exported_files(audit, user, request, patient, export_data)

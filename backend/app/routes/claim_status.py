@@ -10,7 +10,8 @@ detail view sees it. A look that found nothing new is recorded as a
 503 when the practice has no clearinghouse configured or it is not
 answering.
 
-Access is the claim routes': a claim whose client the caller cannot see is
+Access is the claim routes' (``claim_access.require_claim``), with a grant
+on the client asked of a biller too: a claim not shown to the caller is
 404, never 403. Audited as ``claim_status_checked`` with the claim's ids
 and where it stands afterwards.
 """
@@ -28,7 +29,7 @@ from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..models.claims import ClaimDetailResponse
 from ..services import AuditService, get_audit_service
-from .claim_access import LastSeenLookup, require_claim
+from .claim_access import ClaimSourceReader, LastSeenLookup, require_claim
 from .claims import (
     ClaimsRepo,
     CurrentUser,
@@ -73,10 +74,12 @@ def check_claim_status(
     enrollment: Enrollment,
     last_seen: LastSeenLookup,
     users: UsersRepo,
+    claim_source: ClaimSourceReader,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
     """Ask the clearinghouse about this claim now and return where it stands."""
-    claim, patient = require_claim(claims, patients, claim_id, user.id, None)
+    bills = claim_source is not None
+    claim, patient = require_claim(claims, patients, claim_id, user.id, None, may_bill=bills)
     if client is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_CONFIGURED)
     pipeline = ClaimPipeline(
