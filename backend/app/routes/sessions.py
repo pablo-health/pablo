@@ -149,6 +149,7 @@ from ..services.transcription_queue_service import (
     TranscriptionQueueService,
 )
 from ..settings import get_settings
+from ..supervision import CosignOnSigning, get_cosign_on_signing
 from ..undo_window import UNDO_WINDOW_DAYS, IncludeDeletedMode
 from ..uploads import read_bounded
 from ..utcnow import utc_now
@@ -1027,6 +1028,7 @@ def finalize_session(
     session_service: SessionService = Depends(get_session_service),
     audit: AuditService = Depends(get_audit_service),
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
+    cosign: CosignOnSigning = Depends(get_cosign_on_signing),
 ) -> SessionResponse:
     """Finalize a session after review: apply any note edits, sign if signed, mark it finalized.
 
@@ -1063,6 +1065,7 @@ def finalize_session(
             patient_id=note.patient_id,
             session_id=note.session_id,
         )
+    cosign.signed(note, user, http_request, audit)
     audio_on_signing.after_signing(note, user, http_request, audit)
 
     return SessionResponse.from_session(session, patient_name, _embed_note(note))

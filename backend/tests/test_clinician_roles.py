@@ -38,6 +38,7 @@ OWNER = "owner_or_admin_without_grant"
 EXPECTED: dict[ClinicianAction, set[object]] = {
     A.EDIT_OWN_NOTE: {P, CT, C},
     A.EDIT_FINALIZED_NOTE: set(),
+    A.COSIGN_NOTE: {S},
     A.CHANGE_DIAGNOSIS: {P, C},
     A.CHANGE_TREATMENT_PLAN: {P, C},
     A.VIEW_RATES: {P, CT},

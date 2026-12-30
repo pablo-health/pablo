@@ -260,12 +260,14 @@ class PostgresNotesRepository(NotesRepository):
 
     # --- signed versions and addenda ---
 
-    def list_signatures(self, note: Note, user_id: str) -> list[NoteSignature]:
+    def list_signatures(
+        self, note: Note, user_id: str, kind: str = "sign"
+    ) -> list[NoteSignature]:
         if not self._has_access(note.patient_id, user_id):
             return []
         rows = self._session.scalars(
             select(NoteSignatureRow)
-            .where(NoteSignatureRow.note_id == note.id)
+            .where(NoteSignatureRow.note_id == note.id, NoteSignatureRow.kind == kind)
             .order_by(NoteSignatureRow.version)
         ).all()
         return [_row_to_signature(r) for r in rows]
@@ -325,6 +327,7 @@ def _row_to_signature(row: NoteSignatureRow) -> NoteSignature:
         unlocked_at=row.unlocked_at,
         unlocked_by=row.unlocked_by,
         unlock_reason=row.unlock_reason,
+        kind=row.kind,
     )
 
 
