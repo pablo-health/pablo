@@ -1038,6 +1038,7 @@ def create_appointment(
     type_repo: AppointmentTypeRepository = Depends(get_appointment_type_repository),
     registry: MeetingProviderRegistry = Depends(get_meeting_registry),
     user_repo: UserRepository = Depends(get_user_repository),
+    tz: tzinfo = Depends(get_owner_timezone),
     follow_up: MeetLinkFollowUp = Depends(get_meet_link_follow_up),
     notifier: ClientVideoLinkNotifier = Depends(get_client_video_link_notifier),
 ) -> AppointmentResponse:
@@ -1051,7 +1052,8 @@ def create_appointment(
     # Audited as the caller, after the booking stops running as the clinician.
     with audit.batched(), calendar_of(request.clinician_id, user, user_repo) as clinician:
         require_clinician(clinician)
-        tz = _owner_timezone(user_repo, clinician.id)
+        if clinician is not user:
+            tz = _owner_timezone(user_repo, clinician.id)
         visible_patient(patient_repo, request.patient_id, clinician.id, patient_not_found)
         rule_override = bool(data.pop("rule_override", False))
         data["note_inputs"] = _checked_note_inputs(data.get("note_type"), data.get("note_inputs"))

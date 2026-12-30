@@ -226,6 +226,34 @@ class TestBookingForAColleague:
         assert response.status_code == 404, response.text
         assert _rows(engine, practice[1], client_of_c) == []
 
+    def test_a_time_without_an_offset_is_the_colleagues_wall_clock(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, practice: tuple[str, str]
+    ) -> None:
+        from app.db.platform_models import PlatformUserPreferencesRow
+        from sqlalchemy.orm import Session as OrmSession
+
+        client_of_d = removal._chart(engine, practice[1], _D, "Dana")
+        with OrmSession(engine) as session:
+            session.merge(
+                PlatformUserPreferencesRow(
+                    user_id=_D, preferences={"timezone": "America/Los_Angeles"}
+                )
+            )
+            session.commit()
+        try:
+            body = _slot() | {"patient_id": client_of_d, "clinician_id": _D}
+            body |= {"start_at": "2027-01-15T10:00:00", "end_at": "2027-01-15T10:50:00"}
+            response = _as(api, acting, _FRONT_DESK).post("/api/appointments", json=body)
+        finally:
+            with OrmSession(engine) as session:
+                session.query(PlatformUserPreferencesRow).filter_by(user_id=_D).delete()
+                session.commit()
+
+        assert response.status_code == 201, response.text
+        assert datetime.fromisoformat(response.json()["start_at"]) == datetime(
+            2027, 1, 15, 18, tzinfo=UTC
+        )
+
 
 def test_the_front_desk_opens_none_of_the_chart(
     api: TestClient,
