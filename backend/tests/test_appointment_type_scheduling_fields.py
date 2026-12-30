@@ -293,12 +293,10 @@ class TestBookingAgainstAType:
 
 
 class TestDefaultAppointmentTypeSeeding:
-    """A practice's first read of /api/appointment-types seeds its catalog.
+    """A clinician's first read of /api/appointment-types seeds an empty list.
 
-    A brand-new practice gets all three seed types. A practice that already
-    had its own types keeps them untouched and only gains whichever of
-    Consultation / Intake it is missing — the settings page's migration
-    sentence hinges on telling those two cases apart.
+    A list that already has types is left as it is, so a seed type someone
+    deleted stays deleted.
     """
 
     def test_a_practice_with_no_types_gets_all_three_seeds(self) -> None:
@@ -343,31 +341,31 @@ class TestDefaultAppointmentTypeSeeding:
         assert len(types) == 3
         assert migrated is False
 
-    def test_a_practice_with_its_own_types_keeps_them_and_gains_the_two_seeds(self) -> None:
+    def test_a_practice_with_its_own_types_is_not_seeded(self) -> None:
         repo = InMemoryAppointmentTypeRepository()
-        for name in ("Individual", "Couples", "Group"):
+        for name in ("Individual", "Couples"):
             repo.create(AppointmentType(id=name, user_id="u1", name=name))
 
         types, migrated = ensure_default_appointment_types(repo, "u1")
 
-        assert {t.name for t in types} == {
-            "Individual",
-            "Couples",
-            "Group",
-            "Consultation",
-            "Intake",
-        }
-        assert migrated is True
-        # The pre-existing types are untouched, not overwritten with seed windows.
-        individual = next(t for t in types if t.name == "Individual")
-        assert individual.audience == "existing"
-        assert individual.min_notice_hours is None
+        assert {t.name for t in types} == {"Individual", "Couples"}
+        assert migrated is False
 
-    def test_migration_is_idempotent_and_does_not_duplicate_the_seeds(self) -> None:
+    def test_a_deleted_seed_type_stays_deleted(self) -> None:
         repo = InMemoryAppointmentTypeRepository()
-        repo.create(AppointmentType(id="i1", user_id="u1", name="Individual"))
+        types, _ = ensure_default_appointment_types(repo, "u1")
+        intake = next(t for t in types if t.name == "Intake")
+        repo.delete(intake.id, "u1")
 
-        ensure_default_appointment_types(repo, "u1")
+        types, _ = ensure_default_appointment_types(repo, "u1")
+
+        assert {t.name for t in types} == {"Session", "Consultation"}
+
+    def test_own_types_beside_consultation_and_intake_read_as_migrated(self) -> None:
+        repo = InMemoryAppointmentTypeRepository()
+        for name in ("Individual", "Consultation", "Intake"):
+            repo.create(AppointmentType(id=name, user_id="u1", name=name))
+
         types, migrated = ensure_default_appointment_types(repo, "u1")
 
         assert len(types) == 3
