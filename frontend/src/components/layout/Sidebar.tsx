@@ -5,8 +5,9 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { sayPeople } from "@/lib/peopleTerm"
-import { BILLING_HREF, isBillingRoute } from "@/components/billing/billingSections"
+import { BILLING_HREF, billingSectionHref, isBillingRoute } from "@/components/billing/billingSections"
 import { chartPatientId } from "@/components/patients/chartSections"
 import { AdminNav } from "./AdminNav"
 import { BillingMenu } from "./BillingMenu"
@@ -37,15 +38,22 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus: hideProp = false,
   const pathname = usePathname()
   const isVisible = useNavVisibility()
   const isStaff = useIsStaff()
-  // A staff member sees no clinical items; one who holds the biller role has Billing.
-  const staffBills = useIsStaffBiller() && !hideProp
+  // A staff member sees no clinical items. A biller has Billing, opening on
+  // Claims, when the practice files claims here: claims are all a biller works.
+  const isBiller = useIsStaffBiller()
+  const showsClaims = useShowsClaimsWork()
+  const staffBills = isBiller && showsClaims === true && !hideProp
   const hideClinicianMenus = hideProp || isStaff
 
   // Inside a client's chart, or in Billing, the sidebar is that area's menu, with a way back.
   const chartId = hideClinicianMenus ? null : chartPatientId(pathname)
   const inBilling = (!hideClinicianMenus || staffBills) && isBillingRoute(pathname)
   const inArea = chartId !== null || inBilling
-  const staffItems = staffBills ? clinicianNavigation.filter((item) => item.href === BILLING_HREF) : []
+  const staffItems = staffBills
+    ? clinicianNavigation
+        .filter((item) => item.href === BILLING_HREF)
+        .map((item) => ({ ...item, href: billingSectionHref("claims") }))
+    : []
   const items = (
     hideClinicianMenus ? [...staffItems, settingsItem] : [...clinicianNavigation, settingsItem]
   ).filter(isVisible)

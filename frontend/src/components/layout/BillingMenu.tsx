@@ -26,12 +26,15 @@ export function BillingMenu() {
   const people = usePeopleTerm()
   // Home sends a staff member back to Billing, so their way out is Settings,
   // which shows the main menu.
-  const mainMenuHref = useIsStaff() ? "/dashboard/settings" : "/dashboard"
+  const isStaff = useIsStaff()
+  const mainMenuHref = isStaff ? "/dashboard/settings" : "/dashboard"
 
   const groups = BILLING_SECTION_GROUPS.map((group) => ({
     name: group.name,
     items: group.sections
       .filter((key) => showsBillingSection(key, showsClaims, isOn))
+      // Unbilled lists the caller's own visits; staff have none.
+      .filter((key) => !(isStaff && key === "unbilled"))
       .map((key) => ({ key, label: sayPeople(BILLING_SECTIONS[key].label, people), href: billingSectionHref(key) })),
   })).filter((group) => group.items.length > 0)
 

@@ -2,7 +2,8 @@
 
 /**
  * A staff member's sidebar has no clinical items, whatever roles they hold. One
- * who holds the biller role has Billing, and its menu on a Billing page.
+ * who holds the biller role has Billing, opening on Claims, and its menu on a
+ * Billing page, when the practice files claims here.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -11,11 +12,13 @@ import { Sidebar } from "../Sidebar"
 
 const route = vi.hoisted(() => ({ pathname: "/dashboard" }))
 const status = vi.hoisted(() => ({ data: undefined as Record<string, unknown> | undefined }))
+const claims = vi.hoisted(() => ({ shows: true as boolean | undefined }))
 
 vi.mock("next/navigation", () => ({ usePathname: () => route.pathname }))
 vi.mock("@/components/settings/useSettingsPreferences", () => ({
   useSettingsUserStatus: () => status,
 }))
+vi.mock("@/hooks/useShowsClaimsWork", () => ({ useShowsClaimsWork: () => claims.shows }))
 vi.mock("@/hooks/usePeopleTerm", () => ({
   usePeopleTerm: () => ({ one: "client", many: "clients", One: "Client", Many: "Clients" }),
 }))
@@ -37,6 +40,7 @@ const links = () =>
 
 beforeEach(() => {
   route.pathname = "/dashboard"
+  claims.shows = true
 })
 
 describe("the sidebar by kind and role", () => {
@@ -59,6 +63,27 @@ describe("the sidebar by kind and role", () => {
     status.data = { member_kind: "staff", practice_roles: roles }
     render(<Sidebar />)
     expect(links()).toEqual(expected)
+  })
+
+  it("opens a staff biller's Billing on Claims", () => {
+    status.data = { member_kind: "staff", practice_roles: ["biller"] }
+    render(<Sidebar />)
+    const nav = screen.getByRole("navigation", { name: "Main navigation" })
+    expect(within(nav).getByRole("link", { name: "Billing" })).toHaveAttribute("href", "/dashboard/billing/claims")
+  })
+
+  it.each([false, undefined])("gives a staff biller no Billing when the practice's claims answer is %s", (answer) => {
+    claims.shows = answer
+    status.data = { member_kind: "staff", practice_roles: ["biller"] }
+    render(<Sidebar />)
+    expect(links()).toEqual(["Settings"])
+  })
+
+  it("keeps Billing on the overview for a clinician who bills", () => {
+    status.data = { member_kind: "clinician", practice_roles: ["biller"] }
+    render(<Sidebar />)
+    const nav = screen.getByRole("navigation", { name: "Main navigation" })
+    expect(within(nav).getByRole("link", { name: "Billing" })).toHaveAttribute("href", "/dashboard/billing")
   })
 
   it("gives a staff biller the Billing menu on a Billing page", () => {

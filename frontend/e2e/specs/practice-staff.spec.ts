@@ -6,7 +6,8 @@
  * made a client's primary and can't book a visit as themselves. When the owner
  * removes them, their roles, staff row and admin go with them. On Team, the
  * owner invites one and sees their roles as chips; the staff member's own
- * sidebar has no clinical items, and Billing because they hold the biller role.
+ * sidebar has no clinical items, and Billing, opening on Claims, because they
+ * hold the biller role.
  *
  * What only the real stack can prove: redeem writes the kind and roles into
  * the practice's own schema, and the next requests of the owner and the staff
@@ -145,11 +146,13 @@ test.describe("@practice-staff a staff member never acts as a clinician", () => 
       await context.close()
     }
 
-    // A biller's first item is Billing, so that is where they land, in its menu.
-    const own = await signInAs(browser, email, PASSWORD, {}, /\/dashboard\/billing/)
+    // A biller's first item is Billing, which for staff opens on Claims: Unbilled
+    // lists only the caller's own visits, and staff have none.
+    const own = await signInAs(browser, email, PASSWORD, {}, /\/dashboard\/billing\/claims$/)
     try {
       const billing = own.page.getByRole("navigation", { name: "Billing" })
-      await expect(billing.getByRole("link", { name: "Unbilled visits" })).toBeVisible()
+      await expect(billing.getByRole("link", { name: "Claims" })).toBeVisible()
+      await expect(billing.getByRole("link", { name: "Unbilled visits" })).toHaveCount(0)
       await billing.getByRole("link", { name: "Main menu" }).click()
 
       const nav = own.page.getByRole("navigation", { name: "Main navigation" })
