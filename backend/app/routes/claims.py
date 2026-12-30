@@ -330,7 +330,7 @@ def build_claim(
     try:
         claim = build_claim_from_session(appointment_id, user, sources, add_on=add_on)
         if not access.shown([claim]):
-            raise AppointmentNotFoundError(appointment_id)
+            access.require_amounts(claim.patient_id)
     except (AppointmentNotFoundError, ClientNotFoundError) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found."
@@ -465,11 +465,6 @@ def _require_hold(
     return hold, patient
 
 
-def _to_hold_response(hold: RemittanceHold) -> RemittanceHoldResponse:
-    stored = set(RemittanceHoldResponse.model_fields) - {"delta_cents"}
-    return RemittanceHoldResponse(**hold.model_dump(include=stored), delta_cents=hold.delta_cents)
-
-
 @router.get("/holds", response_model=RemittanceHoldListResponse)
 def list_remittance_holds(
     request: Request,
@@ -482,7 +477,7 @@ def list_remittance_holds(
     """Every remittance still withholding a client bill on a claim the caller sees."""
     open_holds = holds.list_open()
     shown = {c.id for c in access.shown(claims.get_many([h.claim_id for h in open_holds]))}
-    data = [_to_hold_response(hold) for hold in open_holds if hold.claim_id in shown]
+    data = access.hold_responses([hold for hold in open_holds if hold.claim_id in shown])
     audit.log(
         AuditAction.CLAIM_REMITTANCE_HOLDS_LISTED,
         user,
@@ -535,7 +530,7 @@ def acknowledge_remittance_hold(
             "reason": hold.reason,
         },
     )
-    return _to_hold_response(acknowledged)
+    return access.hold_responses([acknowledged])[0]
 
 
 @router.post("/holds/{hold_id}/resolve", response_model=RemittanceHoldResponse)
@@ -556,7 +551,8 @@ def resolve_remittance_hold(
     Both answers are available for the whole life of the hold — never
     disabled, never gated on acknowledging first, never waiting on anybody
     outside the practice. The practice holds the client relationship and
-    the authority over that balance.
+    the authority over that balance, so the decision is for those who see the
+    client's amounts: 403 for a clinician who only ran the visit.
 
     ``bill_as_stated`` writes exactly the ledger row that was withheld,
     recomputed against the ledger now rather than read from a stored copy.
@@ -565,8 +561,9 @@ def resolve_remittance_hold(
     caller is a double-click or a second tab.
     """
     hold, patient = _require_hold(holds, patients, hold_id, claims, access)
+    access.require_amounts(hold.patient_id)
     if not hold.is_open:
-        return _to_hold_response(hold)
+        return access.hold_responses([hold])[0]
     already_billed = sum(
         row.amount_cents
         for row in charges.list_charges(hold.patient_id)
@@ -610,7 +607,7 @@ def resolve_remittance_hold(
             "billed_cents": written,
         },
     )
-    return _to_hold_response(resolved)
+    return access.hold_responses([resolved])[0]
 
 
 class ClaimReminderResponse(BaseModel):

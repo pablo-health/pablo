@@ -43,6 +43,7 @@ function hold(overrides: Partial<RemittanceHold> = {}): RemittanceHold {
     acknowledged_at: null,
     resolved_at: null,
     finding: null,
+    can_resolve: true,
     ...overrides,
   }
 }
@@ -147,5 +148,21 @@ describe("RemittanceHolds", () => {
     fireEvent.click(screen.getByRole("button", { name: /bill .* as stated/i }))
 
     expect(screen.getByRole("alert")).toHaveTextContent(/nothing was billed/i)
+  })
+
+  it("gives someone who may not decide no decision to make, and says who does", () => {
+    holds = [hold({ can_resolve: false })]
+    render(<RemittanceHolds />)
+
+    const card = screen.getByTestId("remittance-hold")
+    expect(card).toHaveTextContent(/not.*been billed/i)
+    expect(card).toHaveTextContent("Ask the practice to bill $30.00 or waive it.")
+    expect(screen.queryByRole("button", { name: /as stated/i })).toBeNull()
+    expect(screen.queryByRole("button", { name: /waive/i })).toBeNull()
+    expect(screen.queryByText(/Decide what the/)).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: /seen this/i }))
+    expect(acknowledge).toHaveBeenCalledWith({ holdId: "hold-1" })
+    expect(resolve).not.toHaveBeenCalled()
   })
 })

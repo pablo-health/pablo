@@ -9,10 +9,19 @@ edges with the two reads stood in.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
-from app.permissions import client_amounts
+from app.models.enums import ClinicianRole
+from app.permissions import client_amounts, clinician_roles
 
 from tests.claims_fixtures import claim, line
+from tests.test_claims_routes import (  # noqa: F401 — the claim routes' harness
+    _APPOINTMENT_ID,
+    _PATIENT_ID,
+    _build,
+    harness,
+)
 
 _ME = "me"
 
@@ -58,3 +67,42 @@ def test_a_claim_naming_no_visit_is_shown_by_role_alone(reads: dict[str, set[str
     reads["ran"] = {"mine"}
 
     assert client_amounts.claims_shown(_ME, [_claim("a", "client", None)]) == []
+
+
+@pytest.fixture
+def covering(monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """The caller covers every client; the returned set is the visits they ran."""
+    ran: set[str] = set()
+    monkeypatch.setattr(
+        clinician_roles, "roles_held", lambda _user, ids: dict.fromkeys(ids, ClinicianRole.COVERING)
+    )
+    monkeypatch.setattr(client_amounts, "visits_run", lambda _user, ids: ran & set(ids))
+    return ran
+
+
+class TestBuildingAClaim:
+    """On Postgres a colleague's visit is refused sooner, for want of their profile (422).
+
+    Only here, where that profile is readable, does the role's own answer show.
+    """
+
+    def test_a_covering_clinician_builds_the_claim_for_a_visit_they_ran(
+        self,
+        harness: dict[str, Any],  # noqa: F811 — the imported fixture
+        covering: set[str],
+    ) -> None:
+        covering.add(_APPOINTMENT_ID)
+
+        assert _build(harness)["total_charge_cents"] > 0
+
+    def test_a_colleagues_visit_is_refused_by_role_and_nothing_is_stored(
+        self,
+        harness: dict[str, Any],  # noqa: F811 — the imported fixture
+        covering: set[str],
+    ) -> None:
+        response = harness["client"].post(f"/api/claims/from-session/{_APPOINTMENT_ID}")
+
+        assert response.status_code == 403, response.text
+        assert response.json()["error"]["code"] == "CLINICIAN_ROLE_FORBIDS"
+        assert "cents" not in response.text
+        assert harness["claims"].list_by_patient(_PATIENT_ID) == []

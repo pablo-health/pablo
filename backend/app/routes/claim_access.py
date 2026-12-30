@@ -24,17 +24,20 @@ from ..auth.service import require_baa_acceptance
 from ..billing_access import ClaimSource, can_bill, read_claim_source
 from ..claims.prior_visits import last_seen_before
 from ..db import get_db_session
+from ..models.claims_holds import RemittanceHoldResponse
 from ..payments.balance import visit_is_paid
 from ..people_term_lookup import practice_row_for
 from ..permissions.client_amounts import claims_shown
+from ..permissions.clinician_roles import ClinicianAction, for_client, rate_visible
 from ..repositories import get_patient_repository, get_user_repository
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
     from datetime import tzinfo
 
     from ..models import User
     from ..models.claims import Claim
+    from ..models.claims_holds import RemittanceHold
     from ..models.patient import Patient
     from ..repositories.claims import ClaimRepository
     from ..repositories.patient import PatientRepository
@@ -105,6 +108,27 @@ class ClaimAccess:
         if self.billing is not None:
             return list(claims)
         return claims_shown(self.user.id, claims)
+
+    def amounts_shown(self, patient_ids: Iterable[str]) -> set[str]:
+        """Which of the clients' amounts the caller sees: every one, for whoever may bill."""
+        ids = set(patient_ids)
+        return ids if self.billing is not None else rate_visible(self.user.id, ids)
+
+    def require_amounts(self, patient_id: str) -> None:
+        """403 ``CLINICIAN_ROLE_FORBIDS`` unless the caller sees the client's amounts.
+
+        For what running a visit does not carry: building a claim on a
+        colleague's visit, and deciding what the client owes.
+        """
+        if self.billing is None:
+            for_client(self.user, patient_id).require(ClinicianAction.VIEW_RATES)
+
+    def hold_responses(self, holds: Sequence[RemittanceHold]) -> list[RemittanceHoldResponse]:
+        """Each hold for the caller: they may resolve it where they see the client's amounts."""
+        sees = self.amounts_shown(hold.patient_id for hold in holds)
+        return [
+            RemittanceHoldResponse.of(hold, can_resolve=hold.patient_id in sees) for hold in holds
+        ]
 
     def require(
         self, claims: ClaimRepository, claim_id: str, *, on_chart: bool = False

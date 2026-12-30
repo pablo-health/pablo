@@ -24,13 +24,14 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from tests_integration.api.test_coverage import _scoped
 from tests_integration.api.test_cross_clinician_export_routes import (
@@ -38,6 +39,8 @@ from tests_integration.api.test_cross_clinician_export_routes import (
     _open_session,
     _unzip,
 )
+
+# ``acting`` signs requests in from this module's ``_CLINICIANS`` and ``_OWNER``.
 from tests_integration.api.test_patient_clinicians_routes import (  # noqa: F401 — fixtures
     _A,
     _B,
@@ -68,14 +71,16 @@ _CHARGES = {_A: 15100, _C: 15200, _OUTSIDER: 15300}
 _RAN = list(_CHARGES)
 #: C supervises and the outsider covers: neither role shows the client's amounts.
 _OWN_ONLY = pytest.mark.parametrize("who", [_C, _OUTSIDER], ids=["supervising", "covering"])
-_SEES_ALL = pytest.mark.parametrize(
-    "who", [_A, _B, _OWNER], ids=["primary", "co_treating", "owner"]
-)
 _TODAY = datetime.now(UTC).date()
 _WINDOW = {"from": str(_TODAY - timedelta(days=90)), "to": str(_TODAY + timedelta(days=1))}
 #: Hours back for each seeded visit: one clinician's visits may not overlap.
 _VISIT_HOURS = itertools.count(1)
-_PAYER_OWES = 4100
+_PAYER_OWES = 41300
+#: The ``team`` fixture's rate on the client, and a payment on its ledger.
+_RATE = 9000
+_OWED = 27300
+#: The list fee of the type A's visit is booked as: what a claim built for it would charge.
+_VISIT_FEE = 17700
 
 #: Each route that answers for one claim, and what its own clinician gets for a
 #: submitted claim. No clearinghouse is configured, so a status check that was
@@ -112,6 +117,7 @@ def billed(engine: Engine, tenant_schema: str, team: str) -> _Billed:  # noqa: F
     from app.models.claims_holds import RemittanceHold
     from app.models.coverage import PatientCoverage
     from app.repositories.postgres.appointment import PostgresAppointmentRepository
+    from app.repositories.postgres.appointment_type import PostgresAppointmentTypeRepository
     from app.repositories.postgres.claims import PostgresClaimRepository
     from app.repositories.postgres.coverage import (
         PostgresPatientCoverageRepository,
@@ -119,10 +125,12 @@ def billed(engine: Engine, tenant_schema: str, team: str) -> _Billed:  # noqa: F
     )
     from app.repositories.postgres.remittance_hold import PostgresRemittanceHoldRepository
     from app.scheduling_engine.models.appointment import Appointment
+    from app.scheduling_engine.models.appointment_type import AppointmentType
     from app.services.coverage_intake import new_payer
     from tests.claims_fixtures import claim, line
 
     now = datetime.now(UTC).replace(microsecond=0)
+    priced = str(uuid.uuid4())
     coverage_id = str(uuid.uuid4())
     session, tokens = _open_session(engine, tenant_schema, _A)
     try:
@@ -137,6 +145,15 @@ def billed(engine: Engine, tenant_schema: str, team: str) -> _Billed:  # noqa: F
                 member_id="M-TEAM",
                 created_at=now,
                 updated_at=now,
+            )
+        )
+        PostgresAppointmentTypeRepository(session).create(
+            AppointmentType(
+                id=priced,
+                user_id=_A,
+                name=f"Individual {priced[:8]}",
+                default_fee_cents=_VISIT_FEE,
+                cpt="90834",
             )
         )
         session.commit()
@@ -155,6 +172,7 @@ def billed(engine: Engine, tenant_schema: str, team: str) -> _Billed:  # noqa: F
                     id=visit,
                     user_id=runner,
                     patient_id=team,
+                    appointment_type_id=priced if runner == _A else None,
                     title="Session",
                     start_at=start,
                     end_at=start + timedelta(minutes=50),
@@ -226,8 +244,18 @@ def _seen(billed: _Billed, who: str) -> set[str]:
     return {billed.claims[runner] for runner in runners}
 
 
-def _hidden_amounts(billed: _Billed, who: str) -> list[str]:
-    return [str(_CHARGES[r]) for r in _RAN if billed.claims[r] not in _seen(billed, who)]
+def _hidden_amounts(billed: _Billed, who: str) -> set[int]:
+    return {_CHARGES[r] for r in _RAN if billed.claims[r] not in _seen(billed, who)}
+
+
+def _numbers(body: str | bytes) -> set[int]:
+    """Every whole number written in *body*.
+
+    A run of digits inside an id, a checksum or a date is not one: searching
+    the raw text for "15100" would now and then find it in a random id.
+    """
+    written = body.decode("latin-1") if isinstance(body, bytes) else body
+    return {int(n) for n in re.findall(r"(?<![\w.-])\d+(?![\w.-])", written)}
 
 
 def _tracker(api: TestClient, billed: _Billed) -> tuple[set[str], str]:
@@ -245,8 +273,7 @@ class TestLists:
         acting["id"] = who
         listed, body = _tracker(api, billed)
         assert listed == _seen(billed, who)
-        for amount in _hidden_amounts(billed, who):
-            assert amount not in body
+        assert not _hidden_amounts(billed, who) & _numbers(body)
 
     @pytest.mark.parametrize("who", [_A, _B, _C, _OUTSIDER])
     def test_the_clients_claims_list_only_the_claims_the_caller_sees(
@@ -256,8 +283,7 @@ class TestLists:
         response = api.get(f"/api/patients/{billed.client}/claims")
         assert response.status_code == 200, response.text
         assert {item["id"] for item in response.json()["data"]} == _seen(billed, who)
-        for amount in _hidden_amounts(billed, who):
-            assert amount not in response.text
+        assert not _hidden_amounts(billed, who) & _numbers(response.text)
 
     @pytest.mark.parametrize("who", [_A, _B, _C, _OUTSIDER, _OWNER])
     def test_the_claims_csv_carries_only_the_claims_the_caller_sees(
@@ -298,7 +324,7 @@ class TestOneClaim:
         unknown = api.request(method, path.format(c=str(uuid.uuid4())))
         assert response.status_code == 404, response.text
         assert response.json() == unknown.json()
-        assert str(_CHARGES[_A]) not in response.text
+        assert _CHARGES[_A] not in _numbers(response.text)
 
     @_OWN_ONLY
     @pytest.mark.parametrize(("method", "path", "allowed"), _PER_CLAIM, ids=_PER_CLAIM_IDS)
@@ -417,6 +443,35 @@ class TestOneClaim:
         assert api.get(f"/api/claims/{misnamed}").status_code == 200
 
 
+def test_a_visit_moved_to_a_colleague_takes_its_claim_with_it(
+    api: TestClient,
+    acting: dict[str, str],
+    billed: _Billed,
+    tenant_schema: str,  # noqa: F811
+) -> None:
+    """The visit's clinician is read as it stands. No clinician may rewrite it: a superuser does."""
+    acting["id"] = _OUTSIDER
+    moved = billed.claims[_OUTSIDER]
+    assert api.get(f"/api/claims/{moved}").status_code == 200
+    superuser = create_engine(os.environ["INTEGRATION_SUPERUSER_DATABASE_URL"])
+    try:
+        with superuser.begin() as conn:
+            conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
+            conn.execute(
+                text(
+                    "UPDATE appointments SET user_id = CAST(:c AS uuid) WHERE id = CAST(:v AS uuid)"
+                ),
+                {"c": _C, "v": billed.visits[_OUTSIDER]},
+            )
+    finally:
+        superuser.dispose()
+
+    assert api.get(f"/api/claims/{moved}").status_code == 404
+    assert moved not in _tracker(api, billed)[0]
+    acting["id"] = _C
+    assert api.get(f"/api/claims/{moved}").status_code == 200
+
+
 class TestBuild:
     @_OWN_ONLY
     def test_they_build_and_read_a_claim_for_a_visit_they_ran(
@@ -436,7 +491,8 @@ class TestBuild:
     ) -> None:
         acting["id"] = who
         refused = api.post(f"/api/claims/from-session/{billed.visits[_A]}")
-        assert refused.status_code in (404, 422), refused.text
+        assert refused.status_code in (403, 422), refused.text
+        assert not {_VISIT_FEE, _CHARGES[_A], _RATE} & _numbers(refused.text)
         acting["id"] = _A
         listed = api.get(f"/api/patients/{billed.client}/claims").json()["data"]
         assert len(listed) == len(_RAN)
@@ -452,21 +508,57 @@ class TestHolds:
         seen = api.post(f"/api/claims/holds/{hold}/acknowledge")
         settled = api.post(f"/api/claims/holds/{hold}/resolve", json={"finding": "waived"})
         assert (seen.status_code, settled.status_code) == (404, 404), (seen.text, settled.text)
-        assert str(_PAYER_OWES) not in seen.text + settled.text
+        assert _PAYER_OWES not in _numbers(seen.text + settled.text)
         acting["id"] = _A
         (still,) = [h for h in api.get("/api/claims/holds").json()["data"] if h["id"] == hold]
         assert (still["state"], still["acknowledged_at"]) == ("open", None)
 
-    @pytest.mark.parametrize("who", [_A, _B, _C, _OUTSIDER])
-    def test_a_hold_on_a_claim_the_caller_sees_is_theirs_to_acknowledge_and_resolve(
+    @pytest.mark.parametrize("who", [_A, _B], ids=["primary", "co_treating"])
+    def test_primary_and_co_treating_acknowledge_and_resolve_a_hold(
         self, api: TestClient, acting: dict[str, str], billed: _Billed, who: str
     ) -> None:
         acting["id"] = who
-        hold = billed.holds[who if who in _CHARGES else _A]
+        hold = billed.holds[_OUTSIDER]
+        (listed,) = [h for h in api.get("/api/claims/holds").json()["data"] if h["id"] == hold]
         seen = api.post(f"/api/claims/holds/{hold}/acknowledge")
         settled = api.post(f"/api/claims/holds/{hold}/resolve", json={"finding": "waived"})
         assert (seen.status_code, settled.status_code) == (200, 200), (seen.text, settled.text)
-        assert settled.json()["state"] == "resolved"
+        assert (listed["can_resolve"], settled.json()["state"]) == (True, "resolved")
+
+    @_OWN_ONLY
+    @pytest.mark.parametrize("finding", ["bill_as_stated", "waived"])
+    def test_on_their_own_claim_they_say_they_have_seen_a_hold_and_decide_nothing(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        billed: _Billed,
+        engine: Engine,
+        tenant_schema: str,  # noqa: F811
+        who: str,
+        finding: str,
+    ) -> None:
+        """Resolving bills or waives what the client owes: for those who see those amounts."""
+        acting["id"] = who
+        hold = billed.holds[who]
+        (listed,) = [h for h in api.get("/api/claims/holds").json()["data"] if h["id"] == hold]
+        seen = api.post(f"/api/claims/holds/{hold}/acknowledge")
+        settled = api.post(f"/api/claims/holds/{hold}/resolve", json={"finding": finding})
+
+        assert listed["can_resolve"] is False
+        assert seen.status_code == 200, seen.text
+        assert (seen.json()["state"], seen.json()["can_resolve"]) == ("acknowledged", False)
+        assert settled.status_code == 403, settled.text
+        assert settled.json()["error"]["code"] == "CLINICIAN_ROLE_FORBIDS"
+        acting["id"] = _A
+        (still,) = [h for h in api.get("/api/claims/holds").json()["data"] if h["id"] == hold]
+        assert (still["state"], still["finding"]) == ("acknowledged", None)
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            billed_rows = conn.execute(
+                text("SELECT count(*) FROM patient_charges WHERE patient_id = CAST(:p AS uuid)"),
+                {"p": billed.client},
+            ).scalar_one()
+        assert billed_rows == 0
 
 
 @pytest.fixture
@@ -522,6 +614,11 @@ class TestWhoeverMayBill:
         assert read.status_code == 200, read.text
         assert read.json()["total_charge_cents"] == _CHARGES[_A]
         assert _zip_export(api, billed.client)["billing_included"] is True
+        settled = api.post(
+            f"/api/claims/holds/{billed.holds[_A]}/resolve", json={"finding": "waived"}
+        )
+        assert settled.status_code == 200, settled.text
+        assert (settled.json()["state"], settled.json()["can_resolve"]) == ("resolved", True)
 
     def test_a_covering_clinician_who_is_a_practice_admin_sees_every_claim(
         self, api: TestClient, acting: dict[str, str], billed: _Billed, covering_administers: None
@@ -543,9 +640,9 @@ def owing(engine: Engine, tenant_schema: str, billed: _Billed) -> _Billed:  # no
             text(
                 "INSERT INTO patient_charges (id, patient_id, kind, amount_cents, currency, "
                 "status, created_by_user_id, created_at) VALUES (:id, CAST(:p AS uuid), "
-                "'patient_resp', 2500, 'usd', 'succeeded', :u, now())"
+                "'patient_resp', :owed, 'usd', 'succeeded', :u, now())"
             ),
-            {"id": uuid.uuid4().hex, "p": billed.client, "u": _A},
+            {"id": uuid.uuid4().hex, "p": billed.client, "u": _A, "owed": _OWED},
         )
     return billed
 
@@ -567,7 +664,7 @@ class TestChartExport:
         files = _unzip(response.content)
         document = json.loads(files["patient.json"])
         assert document["billing_included"] is True
-        assert [c["amount_cents"] for c in document["charges"]] == [2500]
+        assert [c["amount_cents"] for c in document["charges"]] == [_OWED]
         assert {c["id"] for c in document["claims"]} == set(owing.claims.values())
         assert "billing/statement.pdf" in files
         assert "not in this copy" not in files["README.txt"].decode()
@@ -586,8 +683,7 @@ class TestChartExport:
         assert not [name for name in files if name.startswith("billing/")]
         assert "Billing records are not in this copy." in files["README.txt"].decode()
         every_text = b"".join(data for name, data in files.items() if not name.endswith(".pdf"))
-        for amount in ("2500", "9000", *map(str, _CHARGES.values())):
-            assert amount.encode() not in every_text
+        assert not {_OWED, _RATE, *_CHARGES.values()} & _numbers(every_text)
 
     @pytest.mark.parametrize(
         ("who", "sees"), [(_A, True), (_B, True), (_C, False), (_OUTSIDER, False)]
@@ -600,7 +696,7 @@ class TestChartExport:
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["billing_included"] is sees
-        assert body["patient"].get("rate_cents") == (9000 if sees else None)
+        assert body["patient"].get("rate_cents") == (_RATE if sees else None)
         assert ("rate_cents" in body["patient"]) is sees
 
     @_OWN_ONLY

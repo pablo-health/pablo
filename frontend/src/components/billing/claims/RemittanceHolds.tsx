@@ -6,7 +6,9 @@
  * Three things here are deliberate and easy to undo by accident:
  *
  * 1. Both answers stay live — never disabled, never behind an
- *    acknowledgement, never waiting on anyone outside the practice.
+ *    acknowledgement, never waiting on anyone outside the practice. A
+ *    clinician who ran the visit but does not see the client's amounts
+ *    (`can_resolve` false) gets neither button: the card says who decides.
  * 2. Two figures side by side, not a delta. "The payer says $30, the lines
  *    say $0" is actionable; "off by $30" is not.
  * 3. No amount is presented as the answer — the stated figure is labelled
@@ -110,8 +112,10 @@ function HoldCard({ hold }: { hold: RemittanceHold }) {
 
           <p className="text-sm text-neutral-700">
             This {people.one} has <strong>not</strong> been billed. The payer&rsquo;s payment posted
-            normally. Bill {formatCents(hold.patient_responsibility_cents)} as the payer stated,
-            or waive it.
+            normally.{" "}
+            {hold.can_resolve
+              ? `Bill ${formatCents(hold.patient_responsibility_cents)} as the payer stated, or waive it.`
+              : `Ask the practice to bill ${formatCents(hold.patient_responsibility_cents)} or waive it.`}
           </p>
 
           {error && (
@@ -121,13 +125,17 @@ function HoldCard({ hold }: { hold: RemittanceHold }) {
           )}
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => decide("bill_as_stated")} disabled={busy}>
-              {resolve.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-              Bill {formatCents(hold.patient_responsibility_cents)} as stated
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => decide("waived")} disabled={busy}>
-              Waive it
-            </Button>
+            {hold.can_resolve && (
+              <>
+                <Button size="sm" onClick={() => decide("bill_as_stated")} disabled={busy}>
+                  {resolve.isPending && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                  Bill {formatCents(hold.patient_responsibility_cents)} as stated
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => decide("waived")} disabled={busy}>
+                  Waive it
+                </Button>
+              </>
+            )}
             {hold.state === "open" && (
               <Button
                 size="sm"
@@ -169,8 +177,9 @@ export function RemittanceHolds() {
         </h2>
         <p className="mt-1 text-sm text-neutral-600">
           A payer stated one of these {people.many}&rsquo; share twice and the two statements disagree,
-          so nothing was billed to them. The payment itself posted. Decide what the {people.one} owes
-          and it will be billed — or waive it.
+          so nothing was billed to them. The payment itself posted.
+          {holds.some((hold) => hold.can_resolve) &&
+            ` Decide what the ${people.one} owes and it will be billed — or waive it.`}
         </p>
       </div>
       <ul className="space-y-3">
