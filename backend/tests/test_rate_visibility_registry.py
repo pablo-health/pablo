@@ -72,6 +72,11 @@ NOT_A_RATE: typing.Mapping[tuple[str, str], str] = {
     ("GET", "/api/appointment-types"): "the practice's list fees, not one client's rate",
     ("POST", "/api/appointment-types"): "the practice's list fees, not one client's rate",
     ("PATCH", "/api/appointment-types/{appointment_type_id}"): "the practice's list fees",
+    ("GET", "/api/practice/services"): "the practice's list fees, for its owner and admins",
+    ("POST", "/api/practice/services"): "the practice's list fees, for its owner and admins",
+    ("PATCH", "/api/practice/services"): "the practice's list fees, for its owner and admins",
+    ("PUT", "/api/practice/services/clinicians"): "the practice's list fees",
+    ("PUT", "/api/practice/services/when"): "the practice's list fees",
     ("GET", "/api/patient/good-faith-estimates"): "the client's own, in the portal",
     ("GET", "/api/patient/intake/assignments/{assignment_id}/items/{item_id}/estimate"): (
         "the client's own estimate, in their intake packet"

@@ -9,9 +9,9 @@ replaces only the service's own hours and closed days (see ``service_when``).
 from __future__ import annotations
 
 import contextlib
-import uuid
 from collections.abc import Callable
 from dataclasses import asdict
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends
 
@@ -19,7 +19,6 @@ from ..auth.service import TenantContext, get_tenant_context, require_active_sub
 from ..db import get_db_session
 from ..models.service_when import SaveServiceWhenRequest, ServiceWhenResponse, WhenDay
 from ..portal.clinicians import practice_clinicians
-from ..scheduling_engine.models.availability import AvailabilityRule
 from ..scheduling_engine.repositories.appointment_type import (
     AppointmentTypeRepository,  # noqa: TC001 - FastAPI reads it at runtime
 )
@@ -27,7 +26,8 @@ from ..scheduling_engine.repositories.availability_rule import (
     AvailabilityRuleRepository,  # noqa: TC001 - FastAPI reads it at runtime
 )
 from ..scheduling_engine.services.availability import AvailabilityEngine  # noqa: TC001
-from ..scheduling_engine.services.service_when import plan_when, read_when
+from ..scheduling_engine.services.service_when import read_when
+from ..services.practice_services import write_when
 from ..utcnow import utc_now
 from ._appointment_type import own_appointment_type
 from .scheduling import (
@@ -36,6 +36,9 @@ from .scheduling import (
     get_availability_rule_repository,
     get_savepoint,
 )
+
+if TYPE_CHECKING:
+    from ..scheduling_engine.models.availability import AvailabilityRule
 
 router = APIRouter(
     prefix="/api/appointment-types",
@@ -91,28 +94,8 @@ def save_service_when(
     what it costs the clinician's other services.
     """
     own_appointment_type(type_repo, appointment_type_id, ctx.user_id)
-    rule_repo.lock_week(ctx.user_id)
-    delete_ids, new_rules = plan_when(
-        rule_repo.list_by_user(ctx.user_id), appointment_type_id, request.to_when()
-    )
-    now = utc_now()
     with savepoint():
-        for rule_id in delete_ids:
-            rule_repo.delete(rule_id, ctx.user_id)
-        for new in new_rules:
-            rule_repo.create(
-                AvailabilityRule(
-                    id=str(uuid.uuid4()),
-                    user_id=ctx.user_id,
-                    rule_type=new.rule_type,
-                    enforcement=new.enforcement,
-                    params=new.params,
-                    appointment_type_id=appointment_type_id,
-                    allow_other_types=new.allow_other_types,
-                    created_at=now,
-                    updated_at=now,
-                )
-            )
+        write_when(rule_repo, ctx.user_id, appointment_type_id, request.to_when(), utc_now())
     rules = rule_repo.list_by_user(ctx.user_id)
     warnings = [
         warning
