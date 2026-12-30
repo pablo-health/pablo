@@ -23,10 +23,8 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, Depends, Request
 from pydantic import AwareDatetime, BaseModel
 
-from ..api_errors import ForbiddenError, NotFoundError
 from ..auth.service import require_baa_acceptance
 from ..db import get_db_session
-from ..db.platform_models import PracticeRow
 from ..db.practice_members import notify_membership_change
 from ..db.staff_guards import lock_members
 from ..groups.service import GroupService
@@ -56,7 +54,7 @@ from ..services.telehealth import (  # noqa: TC001 — fastapi resolves the anno
     MeetingProviderRegistry,
 )
 from ..utcnow import utc_now
-from ._deps import practice_id_or_404
+from ._calendar_of import scheduling_practice
 from .groups import audit_access
 from .scheduling import (
     _owner_timezone,
@@ -276,18 +274,6 @@ class RemovedAppointmentChange(BaseModel):
     status: str
 
 
-def _scheduling_practice(user: User) -> PracticeRow:
-    """The caller's practice, 403 unless they schedule for every clinician of it."""
-    practice = get_db_session().get(PracticeRow, practice_id_or_404(user))
-    if practice is None:
-        raise NotFoundError("Practice not found", code="NO_PRACTICE")
-    if not removed.can_schedule_for_practice(practice, user):
-        raise ForbiddenError(
-            "Only someone who schedules for the practice can do this", code="NOT_PRACTICE_ADMIN"
-        )
-    return practice
-
-
 @router.get("/removed-appointments")
 def list_removed_appointments(
     http_request: Request,
@@ -296,7 +282,7 @@ def list_removed_appointments(
     audit: AuditService = Depends(get_audit_service),
 ) -> RemovedAppointmentsResponse:
     """Upcoming appointments whose clinician has left the practice, soonest first."""
-    practice = _scheduling_practice(user)
+    practice = scheduling_practice(user)
     session = get_db_session()
     active = removal.receivers(session, practice, "", users)
     listed = removed.list_removed(session, practice.schema_name, [u.id for u in active], utc_now())
@@ -401,7 +387,7 @@ def reassign_removed_appointment(
     a clinician outside the practice or who doesn't see the client, or a time
     that has passed; 409 when their calendar is taken then.
     """
-    practice = _scheduling_practice(user)
+    practice = scheduling_practice(user)
     session = get_db_session()
     active = [u.id for u in removal.receivers(session, practice, "", users)]
     cancelled, created = removed.reassign(
@@ -449,7 +435,7 @@ def cancel_removed_appointment(
     audit: AuditService = Depends(get_audit_service),
 ) -> RemovedAppointmentChange:
     """Cancel the appointment. 404 as for reassign."""
-    practice = _scheduling_practice(user)
+    practice = scheduling_practice(user)
     session = get_db_session()
     cancelled = removed.cancel(session, practice.schema_name, str(appointment_id), user.id)
     audit.log_appointment_action(
