@@ -25,15 +25,22 @@ Run it from an environment holding exactly the lock:
         --only-binary :all: -r services/transcription/requirements.txt
     /tmp/tx/bin/python scripts/transcription_decode_probe.py
 
-Exits non-zero, naming the failing formats, if any format fails.
+Exits non-zero, naming the failing formats, if any format fails. The model is
+loaded once, before any format: if it cannot be downloaded, the probe says so,
+names the HTTP status and exits non-zero without blaming the formats. CI sets
+``WHISPER_MODEL_REVISION`` to pin the model and caches it; a download answered
+429 or 5xx is retried, honouring ``Retry-After``.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
+import time
 import traceback
 from fractions import Fraction
+from http import HTTPStatus
 from pathlib import Path
 
 import numpy as np
@@ -44,8 +51,11 @@ sys.path.insert(0, str(WORKER_DIR))
 import av  # noqa: E402
 from config import TranscriptionSettings  # noqa: E402
 from faster_whisper import decode_audio  # noqa: E402
+from faster_whisper.utils import download_model  # noqa: E402
 from worker import TranscriptionWorker  # noqa: E402
 
+MODEL_SIZE = "tiny"
+DOWNLOAD_ATTEMPTS = 4
 SAMPLE_RATE = 16000
 SECONDS = 3
 
@@ -94,6 +104,47 @@ def _write_clip(path: Path, container_format: str, codec: str) -> None:
         container.mux(stream.encode(None))
 
 
+def _http_status(exc: BaseException) -> int | None:
+    response = getattr(exc, "response", None)
+    return getattr(response, "status_code", None)
+
+
+def _retry_after(exc: BaseException, attempt: int) -> float:
+    response = getattr(exc, "response", None)
+    header: str = getattr(response, "headers", {}).get("Retry-After", "")
+    try:
+        return min(float(header), 120.0)
+    except ValueError:
+        return 10.0 * 2.0**attempt
+
+
+def _fetch_model() -> str | None:
+    """Download (or, offline, find in the cache) the model; None after saying why not."""
+    revision = os.environ.get("WHISPER_MODEL_REVISION") or None
+    for attempt in range(DOWNLOAD_ATTEMPTS):
+        try:
+            path: str = download_model(MODEL_SIZE, revision=revision)
+        except Exception as exc:
+            status = _http_status(exc)
+            retryable = status is not None and (
+                status == HTTPStatus.TOO_MANY_REQUESTS or status >= HTTPStatus.INTERNAL_SERVER_ERROR
+            )
+            if retryable and attempt + 1 < DOWNLOAD_ATTEMPTS:
+                wait = _retry_after(exc, attempt)
+                print(f"model download got HTTP {status}; retrying in {wait:.0f}s")
+                time.sleep(wait)
+                continue
+            traceback.print_exc()
+            reason = f"HTTP {status}" if status is not None else type(exc).__name__
+            print(f"Decode probe could not run: model download failed ({reason}).")
+            return None
+        offline = os.environ.get("HF_HUB_OFFLINE") == "1"
+        source = "cache, offline" if offline else "Hugging Face Hub"
+        print(f"model {MODEL_SIZE} revision {revision or 'main'} from {source}: {path}")
+        return path
+    return None
+
+
 def main() -> int:
     allowlist = set(TranscriptionWorker._ALLOWED_AUDIO_SUFFIXES)
     if allowlist != set(FORMATS):
@@ -101,10 +152,19 @@ def main() -> int:
         return 1
 
     print(f"av {av.__version__}")
+    model_path = _fetch_model()
+    if model_path is None:
+        return 1
     settings = TranscriptionSettings(
-        whisper_model_size="tiny", whisper_device="cpu", whisper_compute_type="int8"
+        whisper_model_size=model_path, whisper_device="cpu", whisper_compute_type="int8"
     )
     worker = TranscriptionWorker(settings)
+    try:
+        worker.model  # noqa: B018 - load once, before any format
+    except Exception:
+        traceback.print_exc()
+        print("Decode probe could not run: the model failed to load.")
+        return 1
 
     failed: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
