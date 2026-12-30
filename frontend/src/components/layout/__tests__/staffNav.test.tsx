@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-/** A staff member's sidebar has no clinical items, whatever roles they hold. */
+/**
+ * A staff member's sidebar has no clinical items, whatever roles they hold. One
+ * who holds the biller role has Billing, and its menu on a Billing page.
+ */
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen, within } from "@testing-library/react"
@@ -48,13 +51,35 @@ describe("the sidebar by kind and role", () => {
   })
 
   it.each([
-    ["no role", []],
-    ["the Biller role", ["biller"]],
-    ["the Front desk role", ["front_desk"]],
-    ["several roles", ["biller", "front_desk"]],
-  ])("shows a staff member with %s no clinical item", (_who, roles) => {
+    ["no role", [], ["Settings"]],
+    ["the Front desk role", ["front_desk"], ["Settings"]],
+    ["the Biller role", ["biller"], ["Billing", "Settings"]],
+    ["several roles", ["biller", "front_desk"], ["Billing", "Settings"]],
+  ])("shows a staff member with %s no clinical item", (_who, roles, expected) => {
     status.data = { member_kind: "staff", practice_roles: roles }
     render(<Sidebar />)
+    expect(links()).toEqual(expected)
+  })
+
+  it("gives a staff biller the Billing menu on a Billing page", () => {
+    route.pathname = "/dashboard/billing/claims"
+    status.data = { member_kind: "staff", practice_roles: ["biller"] }
+    render(<Sidebar />)
+    expect(screen.getByRole("navigation", { name: "Billing" })).toBeInTheDocument()
+    expect(screen.queryByRole("navigation", { name: "Main navigation" })).toBeNull()
+  })
+
+  it("gives a staff member without the biller role no Billing menu on a Billing page", () => {
+    route.pathname = "/dashboard/billing/claims"
+    status.data = { member_kind: "staff", practice_roles: ["front_desk"] }
+    render(<Sidebar />)
+    expect(screen.queryByRole("navigation", { name: "Billing" })).toBeNull()
+    expect(links()).toEqual(["Settings"])
+  })
+
+  it("shows Billing to no one when the clinician menus are hidden", () => {
+    status.data = { member_kind: "staff", practice_roles: ["biller"] }
+    render(<Sidebar hideClinicianMenus />)
     expect(links()).toEqual(["Settings"])
   })
 

@@ -11,3 +11,12 @@ import { useSettingsUserStatus } from "@/components/settings/useSettingsPreferen
 export function useIsStaff(): boolean {
   return useSettingsUserStatus().data?.member_kind === "staff"
 }
+
+/**
+ * Whether the signed-in member is staff and holds the biller role, so their
+ * nav has Billing. Nav only, like `useIsStaff`.
+ */
+export function useIsStaffBiller(): boolean {
+  const me = useSettingsUserStatus().data
+  return me?.member_kind === "staff" && me.practice_roles?.includes("biller") === true
+}

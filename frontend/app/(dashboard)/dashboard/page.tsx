@@ -20,6 +20,7 @@ export default async function DashboardPage() {
   let user
   let isPlatformAdmin = false
   let isStaff = false
+  let staffBills = false
 
   if (IS_DEV_MODE) {
     user = mockUser
@@ -36,6 +37,7 @@ export default async function DashboardPage() {
         const status = await getCachedUserStatus(session.token)
         isPlatformAdmin = status.is_platform_admin
         isStaff = status.member_kind === "staff"
+        staffBills = isStaff && status.practice_roles?.includes("biller") === true
         user = {
           name: status.name || user.name,
           email: status.email || user.email,
@@ -48,7 +50,7 @@ export default async function DashboardPage() {
   }
 
   // Home is clinical; a staff member lands on the first item their nav has.
-  if (isStaff) redirect("/dashboard/settings")
+  if (isStaff) redirect(staffBills ? "/dashboard/billing" : "/dashboard/settings")
 
   return (
     <div className="space-y-6">
