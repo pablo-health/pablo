@@ -28,6 +28,7 @@ import pytest
 from sqlalchemy import text
 
 from tests_integration.api.test_coverage import _scoped
+from tests_integration.api.test_patient_clinicians_routes import _opens
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -182,13 +183,6 @@ def _pair(api: TestClient, acting: dict[str, str], **dates: str) -> dict:
     )
     assert created.status_code == 201, created.text
     return created.json()
-
-
-def _opens(api: TestClient, acting: dict[str, str], who: str, pid: str) -> bool:
-    acting["id"] = who
-    response = api.get(f"/api/patients/{pid}")
-    assert response.status_code in (200, 404), response.text
-    return response.status_code == 200
 
 
 def _signed(api: TestClient, acting: dict[str, str], note_id: str) -> dict:
