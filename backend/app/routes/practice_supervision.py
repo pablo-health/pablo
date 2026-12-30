@@ -36,7 +36,7 @@ from ..models import User  # noqa: TC001 — fastapi resolves the annotation at 
 from ..models.audit import AuditAction, ResourceType
 from ..models.audit_via import VIA_LIST
 from ..models.note import Note  # noqa: TC001 — annotation used at runtime
-from ..models.notes import CreateNoteAddendumRequest, NoteSignatureResponse, NoteSignerFields
+from ..models.notes import NoteSignatureResponse, NoteSignerFields
 from ..permissions.clinician_roles import ClinicianAction, for_client
 from ..permissions.practice_roles import require_clinician
 from ..portal.clinicians import clinician_name, practice_clinicians
@@ -97,6 +97,12 @@ class CosignStatus(BaseModel):
 
 class ReturnRequest(BaseModel):
     comment: str = Field(min_length=1, max_length=5000)
+
+
+class ResubmitRequest(NoteSignerFields):
+    """The addendum that answers a return."""
+
+    text: str = Field(max_length=20000)
 
 
 def _pairing(row: SupervisionPairingRow, today: date) -> Pairing:
@@ -361,7 +367,7 @@ def return_note(
 @router.post("/api/notes/{note_id}/cosign/resubmit")
 def resubmit_note(
     note_id: str,
-    body: CreateNoteAddendumRequest,
+    body: ResubmitRequest,
     http_request: Request,
     user: User = Depends(require_clinician),
     note_service: NoteService = Depends(get_note_service),
