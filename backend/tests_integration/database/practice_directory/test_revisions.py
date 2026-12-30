@@ -24,6 +24,7 @@ from .catalog import (
 )
 from .helpers import (
     _A,
+    _COLUMNS,
     _PARENT_REVISION,
     _ROLE,
     _as,
@@ -39,6 +40,8 @@ _VISIT_PAID = "76377404541f"
 _VISIT_PAID_PARENT = "c3e81f5a0d27"
 _NO_CLIENT_RATE = "5ee4889a9239"
 _NO_CLIENT_RATE_PARENT = "e3b7c1d9a5f2"
+_PHONE = "ab4a75456da2"
+_PHONE_PARENT = "c6e368e9e5d8"
 
 pytestmark = pytest.mark.skipif(
     not _DB_URL or os.environ.get("DATABASE_BACKEND") != "postgres",
@@ -189,3 +192,33 @@ class TestTheNoClientRateRevision:
             assert not _role_reads_rate(engine, schema)
         finally:
             _drop(engine, schema)
+
+
+class TestTheDirectoryPhoneRevision:
+    """The directory returns the client's phone, and stays the role's, pinned, both ways."""
+
+    def test_it_sits_on_its_parent(self) -> None:
+        script = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI_PATH)))
+        assert script.get_revision(_PHONE).down_revision == _PHONE_PARENT
+
+    def test_it_downgrades_and_upgrades_a_role_owned_directory(self, engine: Engine) -> None:
+        schema = _new_schema(engine, "directory_phone")
+        pinned = [f"search_path=pg_catalog, {schema}, pg_temp"]
+        try:
+            _walk(engine, schema, "downgrade", _PHONE_PARENT)
+            assert (_owner(engine, schema), _config(engine, schema)) == (_ROLE, pinned)
+            assert _directory_columns(engine, schema) == [c for c in _COLUMNS if c != "phone"]
+
+            _walk(engine, schema, "upgrade", "head")
+            assert (_owner(engine, schema), _config(engine, schema)) == (_ROLE, pinned)
+            assert _directory_columns(engine, schema) == _COLUMNS
+        finally:
+            _drop(engine, schema)
+
+
+def _directory_columns(engine: Engine, schema: str) -> list[str]:
+    conn = _as(engine, schema, _A)
+    try:
+        return list(conn.execute(text("SELECT * FROM practice_client_directory()")).keys())
+    finally:
+        conn.close()

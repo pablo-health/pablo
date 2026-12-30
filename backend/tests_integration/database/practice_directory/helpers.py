@@ -28,7 +28,7 @@ _CALENDAR = f"calendar:{_MAIN}"
 _A = "0b5c2e81-3f6d-5a47-9c18-4e7d2a90b1c3"
 _B = "7e14a9d2-6c0b-5f83-a2d5-91b6c3e8f047"
 _FAMILY = "family@example.com"
-_COLUMNS = ["id", "first_name", "last_name", "date_of_birth", "email", "clinician_ids"]
+_COLUMNS = ["id", "first_name", "last_name", "date_of_birth", "email", "phone", "clinician_ids"]
 
 
 def _new_schema(engine: Engine, label: str) -> str:
