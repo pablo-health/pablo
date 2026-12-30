@@ -25,6 +25,7 @@ import { CalendarReviewStep } from "./CalendarReviewStep"
 import { VideoDefaultLine, useMeetIsDefault } from "./VideoDefaultLine"
 import { newClientName, newClientNameFields, type NewClientName } from "./NewClientNameFields"
 import { seenElsewhere } from "./WhichClientsList"
+import { initialReview } from "./reviewSeed"
 import {
   recallAndClearFollowWanted,
   recallAndClearImportPending,
@@ -367,22 +368,9 @@ export function CalendarSetupWizard({
         return
       }
       setProposal(result)
-      // Seed the review step's checkboxes from what the API preselected —
-      // never all-checked, never all-unchecked.
-      setChecked(
-        Object.fromEntries(result.series.map((series) => [series.candidate_key, series.preselected]))
-      )
-      // A certain match is that client, and a name-only match starts on the
-      // chart it named; anything less starts as a new client until the
-      // therapist picks one of the possible names.
-      setClientFor(
-        Object.fromEntries(
-          result.series.map((series) => [
-            series.candidate_key,
-            series.match.patient?.patient_id ?? series.match.suggested_patient_id ?? null,
-          ])
-        )
-      )
+      const review = initialReview(result)
+      setChecked(review.checked)
+      setClientFor(review.clientFor)
       setNotClient({})
       setNames({})
     } catch (err) {

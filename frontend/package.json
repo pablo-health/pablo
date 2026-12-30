@@ -49,6 +49,7 @@
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.7.3",
+    "typescript": "^7.1.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -75,7 +76,6 @@
     "postcss-load-config": "^6.0.1",
     "tailwindcss": "^4.1.18",
     "tw-animate-css": "^1.5.0",
-    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   },
   "overrides": {
@@ -93,9 +93,6 @@
     "brace-expansion@1": "^1.1.21",
     "typed-rest-client": {
       "qs": "^6.16.1"
-    },
-    "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.1"
     },
     "@stryker-mutator/core": {
       "minimatch": "^11.0.1"
