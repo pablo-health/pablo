@@ -206,8 +206,14 @@ from ..services.telehealth import (
 from ..services.video_default import default_to_meet_on_calendar_connect
 from ..settings import get_settings
 from ..utcnow import utc_now
+from ._appointment_response import to_response
 from ._appointment_type import apply_appointment_type, own_appointment_type
-from ._calendar_of import calendar_of
+from ._calendar_of import (
+    ColleagueAppointment,
+    ColleagueCalendar,
+    calendar_of,
+    colleague_appointment,
+)
 from ._deps import patient_not_found, visible_patient
 from ._seed_appointment_types import ensure_default_appointment_types
 from .practice_locations import get_practice_location_repository
@@ -967,62 +973,9 @@ def _checked_note_inputs(
         ) from e
 
 
-def _to_response(
-    appt: Appointment,
-    *,
-    patient_name: str | None = None,
-    session_status: SessionStatus | None = None,
-    warnings: list[str] | None = None,
-) -> AppointmentResponse:
-    return AppointmentResponse(
-        id=appt.id,
-        user_id=appt.user_id,
-        patient_id=appt.patient_id,
-        title=appt.title,
-        patient_name=patient_name,
-        start_at=appt.start_at,
-        end_at=appt.end_at,
-        duration_minutes=appt.duration_minutes,
-        status=appt.status,
-        session_type=appt.session_type,
-        pending_expires_at=appt.pending_expires_at,
-        skipped=appt.skipped,
-        video_link=appt.video_link,
-        video_platform=appt.video_platform,
-        provider=appt.provider,
-        meeting_external_id=appt.meeting_external_id,
-        notes=appt.notes,
-        note_type=appt.note_type,
-        note_inputs=appt.note_inputs,
-        recurrence_rule=appt.recurrence_rule,
-        recurring_appointment_id=appt.recurring_appointment_id,
-        recurrence_index=appt.recurrence_index,
-        is_exception=appt.is_exception,
-        google_event_id=appt.google_event_id,
-        google_sync_status=appt.google_sync_status,
-        ical_uid=appt.ical_uid,
-        ical_source=appt.ical_source,
-        ical_sync_status=appt.ical_sync_status,
-        ehr_appointment_url=appt.ehr_appointment_url,
-        outside_source=appt.outside_source,
-        outside_event_id=appt.outside_event_id,
-        appointment_type_id=appt.appointment_type_id,
-        session_id=appt.session_id,
-        session_status=session_status,
-        service_code=appt.service_code,
-        modifiers=appt.modifiers,
-        unit_count=appt.unit_count,
-        place_of_service=appt.place_of_service,
-        diagnosis_codes=appt.diagnosis_codes,
-        created_at=appt.created_at,
-        updated_at=appt.updated_at,
-        warnings=warnings or [],
-    )
-
-
 @router.post(
     "/api/appointments",
-    response_model=AppointmentResponse,
+    response_model=AppointmentResponse | ColleagueAppointment,
     status_code=status.HTTP_201_CREATED,
 )
 def create_appointment(
@@ -1041,7 +994,7 @@ def create_appointment(
     tz: tzinfo = Depends(get_owner_timezone),
     follow_up: MeetLinkFollowUp = Depends(get_meet_link_follow_up),
     notifier: ClientVideoLinkNotifier = Depends(get_client_video_link_notifier),
-) -> AppointmentResponse:
+) -> AppointmentResponse | ColleagueAppointment:
     """Create a new appointment, on a colleague's calendar when ``clinician_id`` names one.
 
     Booking for a colleague is for whoever schedules for the practice (403
@@ -1113,10 +1066,12 @@ def create_appointment(
             service, appt, practice_id=_ctx.practice_id, patients=patient_repo, zone=lambda: tz
         )
         name = _patient_name_map(patient_repo, clinician.id, [appt]).get(appt.patient_id)
-    return _to_response(appt, patient_name=name, warnings=warnings)
+    if clinician is not user:
+        return colleague_appointment(appt, patient_name=name, warnings=warnings)
+    return to_response(appt, patient_name=name, warnings=warnings)
 
 
-@router.get("/api/appointments", response_model=AppointmentListResponse)
+@router.get("/api/appointments", response_model=AppointmentListResponse | ColleagueCalendar)
 def list_appointments(
     http_request: Request,
     start: datetime = Query(..., description="Range start (ISO 8601)"),
@@ -1130,7 +1085,7 @@ def list_appointments(
     audit: AuditService = Depends(get_audit_service),
     user_repo: UserRepository = Depends(get_user_repository),
     tz: tzinfo = Depends(get_owner_timezone),
-) -> AppointmentListResponse:
+) -> AppointmentListResponse | ColleagueCalendar:
     """List appointments in a date range, on a colleague's calendar when ``clinician_id`` says.
 
     ``start``/``end`` are parsed and validated as ISO 8601 at the request
@@ -1144,8 +1099,6 @@ def list_appointments(
             clinician.id, start.isoformat(), end.isoformat(), tz=tz
         )
         names = _patient_name_map(patient_repo, clinician.id, appointments)
-        # The caller's own sessions only: a colleague's carry no status.
-        statuses = _session_status_map(session_repo, user.id, appointments)
     # The payload carries each client's name, so the row names every
     # appointment shown rather than recording bare calendar metadata.
     audit.log_list_read(
@@ -1157,9 +1110,17 @@ def list_appointments(
         resource_type=ResourceType.APPOINTMENT,
         records=[(a.id, a.patient_id) for a in appointments],
     )
+    if clinician is not user:
+        return ColleagueCalendar(
+            data=[
+                colleague_appointment(a, patient_name=names.get(a.patient_id)) for a in appointments
+            ],
+            total=len(appointments),
+        )
+    statuses = _session_status_map(session_repo, user.id, appointments)
     return AppointmentListResponse(
         data=[
-            _to_response(
+            to_response(
                 a,
                 patient_name=names.get(a.patient_id),
                 session_status=statuses.get(a.session_id) if a.session_id else None,
@@ -1194,7 +1155,7 @@ def get_appointment(
         patient_id=appt.patient_id,
     )
     statuses = _session_status_map(session_repo, user.id, [appt])
-    return _to_response(
+    return to_response(
         appt,
         patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
         session_status=statuses.get(appt.session_id) if appt.session_id else None,
@@ -1378,7 +1339,7 @@ def update_appointment(
     appt = notifier.notify(
         service, appt, practice_id=_ctx.practice_id, patients=patient_repo, zone=lambda: tz
     )
-    return _to_response(
+    return to_response(
         appt,
         patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
         warnings=warnings,
@@ -1421,7 +1382,7 @@ def cancel_appointment(
     )
     _release_meeting(registry, user, appt)
     _push_cancellation_to_google(gcal_service, user, appt)
-    return _to_response(
+    return to_response(
         appt,
         patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
     )
@@ -1467,7 +1428,7 @@ def resolve_google_change(
         patient_id=appt.patient_id,
         changes={"google_change_resolution": resolution.value},
     )
-    return _to_response(
+    return to_response(
         appt,
         patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
     )
@@ -1746,7 +1707,7 @@ def create_recurring_appointment(
     )
     names = _patient_name_map(patient_repo, user.id, appointments)
     return AppointmentListResponse(
-        data=[_to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
+        data=[to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
         total=len(appointments),
     )
 
@@ -1785,7 +1746,7 @@ def edit_series(
     )
     names = _patient_name_map(patient_repo, user.id, appointments)
     return AppointmentListResponse(
-        data=[_to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
+        data=[to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
         total=len(appointments),
     )
 
@@ -1819,7 +1780,7 @@ def cancel_series(
     )
     names = _patient_name_map(patient_repo, user.id, appointments)
     return AppointmentListResponse(
-        data=[_to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
+        data=[to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
         total=len(appointments),
     )
 
