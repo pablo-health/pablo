@@ -1142,8 +1142,8 @@ def list_appointments(
             clinician.id, start.isoformat(), end.isoformat(), tz=tz
         )
         names = _patient_name_map(patient_repo, clinician.id, appointments)
-        own = clinician.id == user.id
-        statuses = _session_status_map(session_repo, user.id, appointments) if own else {}
+        # The caller's own sessions only: a colleague's carry no status.
+        statuses = _session_status_map(session_repo, user.id, appointments)
     # The payload carries each client's name, so the row names every
     # appointment shown rather than recording bare calendar metadata.
     audit.log_list_read(
