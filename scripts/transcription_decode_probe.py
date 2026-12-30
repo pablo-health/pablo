@@ -43,27 +43,6 @@ from pathlib import Path
 
 import numpy as np
 
-# TEMPORARY (proof 2, reverted): a local Hub that answers every request 429.
-import http.server  # noqa: E402
-import threading  # noqa: E402
-
-
-class _TooMany(http.server.BaseHTTPRequestHandler):
-    def _reply(self) -> None:
-        self.send_response(429)
-        self.send_header("Retry-After", "1")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    do_GET = do_HEAD = _reply
-
-
-_hub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _TooMany)
-threading.Thread(target=_hub.serve_forever, daemon=True).start()
-os.environ["HF_ENDPOINT"] = f"http://127.0.0.1:{_hub.server_address[1]}"
-os.environ["HF_HOME"] = tempfile.mkdtemp()
-os.environ["HF_HUB_OFFLINE"] = "0"
-
 WORKER_DIR = Path(__file__).resolve().parent.parent / "services" / "transcription"
 sys.path.insert(0, str(WORKER_DIR))
 
