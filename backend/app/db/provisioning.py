@@ -558,14 +558,15 @@ def _apply_tenant_template(engine: Engine, schema_name: str) -> None:
 
 def _apply_template_row_security(engine: Engine, schema_name: str) -> None:
     """Apply the row-level security part of the template to a fresh practice schema."""
-    from .practice_directory import DIRECTORY_ROLE, require_directory_role
+    from .practice_directory import DIRECTORY_ROLE, VISIT_CODER_ROLE, require_directory_role
 
     _, row_security = _read_template()
     if not row_security.strip():
         return
-    if DIRECTORY_ROLE in row_security:
-        with engine.connect() as conn:
-            require_directory_role(conn)
+    with engine.connect() as conn:
+        for role in (DIRECTORY_ROLE, VISIT_CODER_ROLE):
+            if role in row_security:
+                require_directory_role(conn, role)
     apply_template_sql(engine, schema_name, row_security)
 
 

@@ -104,7 +104,7 @@ class _Recording(VisitCoding):
         self.writes: list[tuple[dict[str, object], tuple[str, ...]]] = []
 
     def _write(  # type: ignore[override]
-        self, note: Note, values: dict[str, object], fields: tuple[str, ...], *only_if: Any
+        self, note: Note, write: str, values: dict[str, object], fields: tuple[str, ...]
     ) -> tuple[str, tuple[str, ...]]:
         self.writes.append((values, fields))
         return "appointment-1", fields

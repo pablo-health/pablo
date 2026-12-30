@@ -64,8 +64,8 @@ def _directory_policies(engine: Engine, schema: str) -> set[str]:
         )
 
 
-def _directory_access(engine: Engine, schema: str) -> dict[str, object]:
-    """Everything the directory's access consists of, read from the catalog."""
+def _directory_access(engine: Engine, schema: str, role: str = _ROLE) -> dict[str, object]:
+    """Everything one definer role's access consists of, read from the catalog."""
     with engine.connect() as conn:
         functions = conn.execute(
             text(
@@ -81,19 +81,20 @@ def _directory_access(engine: Engine, schema: str) -> dict[str, object]:
                 "FROM information_schema.column_privileges "
                 "WHERE table_schema = :s AND grantee = :r ORDER BY 1, 2, 3"
             ),
-            {"s": schema, "r": _ROLE},
+            {"s": schema, "r": role},
         ).all()
         usage, create = conn.execute(
             text(
                 "SELECT has_schema_privilege(:r, :s, 'USAGE'), "
                 "has_schema_privilege(:r, :s, 'CREATE')"
             ),
-            {"s": schema, "r": _ROLE},
+            {"s": schema, "r": role},
         ).one()
         policies = conn.execute(
             text(
-                "SELECT tablename, cmd, roles, qual FROM pg_policies "
-                "WHERE schemaname = :s AND policyname = 'rls_practice_directory_read' ORDER BY 1"
+                "SELECT tablename, cmd, roles, qual FROM pg_policies WHERE schemaname = :s "
+                "AND policyname IN ('rls_practice_directory_read', 'rls_visit_coder_write') "
+                "ORDER BY 1, 2"
             ),
             {"s": schema},
         ).all()

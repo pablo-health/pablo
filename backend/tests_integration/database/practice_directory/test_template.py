@@ -37,6 +37,7 @@ class TestTheTemplateCarriesTheAccess:
     def test_a_new_practice_has_all_of_it_and_the_access_pass_finds_nothing_to_change(
         self, engine: Engine
     ) -> None:
+        from app.claims.visit_coding import CODED_FIELDS
         from app.db.practice_directory import (
             APPOINTMENT_COLUMNS,
             PATIENT_COLUMNS,
@@ -67,6 +68,7 @@ class TestTheTemplateCarriesTheAccess:
                 ("practice_claim_source", _ROLE, path),
                 ("practice_client_directory", _ROLE, path),
                 ("practice_clinician_summary", _ROLE, path),
+                ("practice_code_visit", "pablo_visit_coder", path),
                 ("practice_enrollment_status", _ROLE, path),
                 ("practice_outside_appointment", _ROLE, path),
                 ("practice_staff_guard", _ROLE, path),
@@ -107,6 +109,7 @@ class TestTheTemplateCarriesTheAccess:
             assert [(table, cmd, roles) for table, cmd, roles, _ in policies] == [
                 ("appointment_types", "SELECT", [_ROLE]),
                 ("appointments", "SELECT", [_ROLE]),
+                ("appointments", "UPDATE", ["pablo_visit_coder"]),
                 ("claim_lines", "SELECT", [_ROLE]),
                 ("claims", "SELECT", [_ROLE]),
                 ("clinician_profiles", "SELECT", [_ROLE]),
@@ -118,9 +121,28 @@ class TestTheTemplateCarriesTheAccess:
                 ("therapy_sessions", "SELECT", [_ROLE]),
             ]
 
+            # The visit coder reads what its function and the tables' own
+            # policies read, writes the codes, and holds no other right.
+            coder = _directory_access(engine, schema, "pablo_visit_coder")
+            assert coder["columns"] == sorted(
+                {
+                    (table, column, "SELECT")
+                    for table, columns in (
+                        ("appointments", ("id", "user_id", "patient_id", "session_id")),
+                        ("appointments", CODED_FIELDS),
+                        ("patient_clinicians", SUMMARY_GRANT_COLUMNS),
+                        ("patients", ("id", "deleted_at")),
+                    )
+                    for column in columns
+                }
+                | {("appointments", column, "UPDATE") for column in CODED_FIELDS}
+            )
+            assert coder["schema"] == (True, False)
+
             # The code that does the same work, run over it: nothing differs.
             with engine.begin() as conn:
                 apply_practice_directory_access(conn, schema)
             assert _directory_access(engine, schema) == provisioned
+            assert _directory_access(engine, schema, "pablo_visit_coder") == coder
         finally:
             _drop(engine, schema)
