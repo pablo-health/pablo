@@ -302,6 +302,7 @@ test.describe("patient export", () => {
     const text = read("patient.json").toString("utf8")
     const document = JSON.parse(text) as {
       schema_version: string
+      billing_included: boolean
       options: ExportedChart["options"]
       patient: { identifier: string }
       sessions: {
@@ -329,7 +330,9 @@ test.describe("patient export", () => {
       sha256(records.body),
     )
     expect([...files.keys()].sort()).toEqual([...ARCHIVE_FILES, uploaded.archive_path].sort())
-    expect(document.schema_version).toBe("1.4")
+    expect(document.schema_version).toBe("1.5")
+    // The client's own clinician exports: the billing record is in the copy.
+    expect(document.billing_included).toBe(true)
     expect(document.options).toEqual({
       include_transcripts: false,
       include_psychotherapy_notes: false,
@@ -345,7 +348,7 @@ test.describe("patient export", () => {
 
     // The manifest names every other file, with its true size and checksum.
     const manifest = JSON.parse(read("manifest.json").toString("utf8")) as ArchiveManifest
-    expect(manifest.schema_version).toBe("1.4")
+    expect(manifest.schema_version).toBe("1.5")
     expect(manifest.options).toEqual(document.options)
     expect(manifest.files.map((file) => file.path).sort()).toEqual(
       [...files.keys()].filter((name) => name !== "manifest.json").sort(),
@@ -430,7 +433,7 @@ test.describe("patient export", () => {
       message_threads: ExportedThread[]
     }
     expect(validate(document), JSON.stringify(validate.errors)).toBe(true)
-    expect(document.schema_version).toBe("1.4")
+    expect(document.schema_version).toBe("1.5")
 
     const phq9 = document.outcome_measures.filter((measure) => measure.instrument === "phq9")
     expect(phq9, "the PHQ-9 the client completed").toHaveLength(1)
