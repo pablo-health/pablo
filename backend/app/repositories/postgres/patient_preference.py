@@ -15,6 +15,7 @@ from sqlalchemy import select
 from ...db.models import PatientPreferenceRow
 from ...preferences.models import Preference
 from ..patient_preference import PatientPreferenceRepository, sort_preferences
+from .patient import _is_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -71,6 +72,10 @@ class PostgresPatientPreferenceRepository(PatientPreferenceRepository):
         return sort_preferences([_to_preference(r) for r in rows])
 
     def get(self, patient_id: str, preference_id: str) -> Preference | None:
+        # Both ids come from the path; one that is not a uuid fails Postgres's
+        # cast (a 500). It names no preference, so it reads as unknown.
+        if not (_is_uuid(patient_id) and _is_uuid(preference_id)):
+            return None
         row = self._session.scalars(
             select(PatientPreferenceRow).where(
                 PatientPreferenceRow.id == preference_id,
