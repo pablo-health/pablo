@@ -286,6 +286,52 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_clinician_summary(p_start timestamp w
 
 
 
+CREATE FUNCTION __TENANT_SCHEMA__.practice_code_visit(p_session_id uuid, p_patient_id uuid, p_write text, p_service_code character varying, p_add_on_code character varying, p_codes_source character varying, p_note_em_code character varying, p_note_add_on_code character varying, p_billing_question character varying, p_billing_question_codes jsonb, p_codes_reopened boolean, p_changed_at timestamp with time zone) RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    DECLARE
+        caller text := coalesce(current_setting('app.current_user_id', true), '');
+        coded boolean := p_write = 'coded';
+        written uuid;
+    BEGIN
+        IF caller = '' OR p_write IS NULL OR p_write NOT IN ('coded', 'cleared', 'reopened') THEN
+            RAISE EXCEPTION USING
+                MESSAGE = 'practice_code_visit: no clinician armed, or no such write',
+                ERRCODE = 'insufficient_privilege';
+        END IF;
+        WITH w AS (
+            UPDATE __TENANT_SCHEMA__.appointments a SET
+                service_code = CASE WHEN coded THEN p_service_code ELSE a.service_code END,
+                add_on_code = CASE WHEN coded THEN p_add_on_code ELSE a.add_on_code END,
+                codes_source = CASE WHEN coded THEN p_codes_source ELSE a.codes_source END,
+                note_em_code = CASE WHEN coded THEN p_note_em_code ELSE a.note_em_code END,
+                note_add_on_code = CASE
+                    WHEN coded THEN p_note_add_on_code ELSE a.note_add_on_code END,
+                billing_question = CASE
+                    WHEN p_write = 'reopened' THEN a.billing_question ELSE p_billing_question END,
+                billing_question_codes = CASE
+                    WHEN p_write = 'reopened' THEN a.billing_question_codes
+                    ELSE p_billing_question_codes END,
+                codes_reopened = p_codes_reopened,
+                codes_changed_at = CASE
+                    WHEN coded AND (a.service_code IS DISTINCT FROM p_service_code
+                                    OR a.add_on_code IS DISTINCT FROM p_add_on_code)
+                    THEN p_changed_at ELSE a.codes_changed_at END
+            WHERE a.session_id = p_session_id
+              AND a.patient_id = p_patient_id
+              AND (a.user_id::text = caller
+                   OR __TENANT_SCHEMA__.has_patient_access(a.patient_id, caller::character varying))
+              AND (p_write <> 'cleared' OR (a.codes_reopened AND a.codes_source <> 'note'))
+            RETURNING a.id
+        )
+        SELECT w.id INTO written FROM w LIMIT 1;
+        RETURN written;
+    END;
+    $$;
+
+
+
 CREATE FUNCTION __TENANT_SCHEMA__.practice_enrollment_status(p_appointment_id uuid, p_payer_id uuid) RETURNS TABLE(status character varying)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
@@ -6484,6 +6530,8 @@ CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries USING (((
 
 COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries IS 'rls-fingerprint-v1-15d381ab7711336c96bd345977f928db01288ce7ce18c31f9cef10f34774425d';
 
+CREATE POLICY rls_visit_coder_write ON __TENANT_SCHEMA__.appointments FOR UPDATE TO pablo_visit_coder USING (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying))) WITH CHECK (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying)));
+
 -- Practice directory access: grants, pinned search paths and function ownership.
 
 GRANT USAGE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
@@ -6513,6 +6561,16 @@ GRANT SELECT (claim_id, appointment_id, line_number, paid_cents) ON __TENANT_SCH
 GRANT SELECT (user_id) ON __TENANT_SCHEMA__.practice_admins TO pablo_practice_directory;
 
 GRANT SELECT (user_id, role) ON __TENANT_SCHEMA__.practice_member_roles TO pablo_practice_directory;
+
+GRANT USAGE ON SCHEMA __TENANT_SCHEMA__ TO pablo_visit_coder;
+
+GRANT SELECT (id, user_id, patient_id, session_id, service_code, add_on_code, codes_source, note_em_code, note_add_on_code, billing_question, billing_question_codes, codes_reopened, codes_changed_at) ON __TENANT_SCHEMA__.appointments TO pablo_visit_coder;
+
+GRANT SELECT (patient_id, user_id, role, starts_at, expires_at) ON __TENANT_SCHEMA__.patient_clinicians TO pablo_visit_coder;
+
+GRANT SELECT (id, deleted_at) ON __TENANT_SCHEMA__.patients TO pablo_visit_coder;
+
+GRANT UPDATE (service_code, add_on_code, codes_source, note_em_code, note_add_on_code, billing_question, billing_question_codes, codes_reopened, codes_changed_at) ON __TENANT_SCHEMA__.appointments TO pablo_visit_coder;
 
 ALTER FUNCTION __TENANT_SCHEMA__.practice_client_directory() SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
 
@@ -6569,3 +6627,11 @@ GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
 ALTER FUNCTION __TENANT_SCHEMA__.practice_staff_guard() OWNER TO pablo_practice_directory;
 
 REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_visit_coder;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) OWNER TO pablo_visit_coder;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_visit_coder;

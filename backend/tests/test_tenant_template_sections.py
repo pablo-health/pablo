@@ -21,7 +21,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from app.db.practice_directory import DIRECTORY_POLICY, DIRECTORY_ROLE, directory_access_sql
+from app.claims.visit_coding import CODED_FIELDS
+from app.db.practice_directory import (
+    DIRECTORY_POLICY,
+    DIRECTORY_ROLE,
+    VISIT_CODER_POLICY,
+    VISIT_CODER_ROLE,
+    directory_access_sql,
+)
 from app.db.provisioning import (
     _TENANT_TEMPLATE_SQL_PATH,
     TEMPLATE_ROW_SECURITY_MARKER,
@@ -81,8 +88,15 @@ def test_every_policy_in_the_section_is_forced_and_fingerprinted() -> None:
         )
     )
     assert created, "the section carries no policies"
-    # The practice directory's read policies are the exception: the reconcile
+    # The definer roles' policies are the exception: the reconcile
     # does not manage them, so it wrote no fingerprint to capture.
+    written = {(name, table) for name, table in created if name == VISIT_CODER_POLICY}
+    assert written == {(VISIT_CODER_POLICY, "__TENANT_SCHEMA__.appointments")}
+    assert re.search(
+        rf"^CREATE POLICY {VISIT_CODER_POLICY} ON \S+ FOR UPDATE TO {VISIT_CODER_ROLE} USING",
+        row_security,
+        re.MULTILINE,
+    )
     directory = {(name, table) for name, table in created if name == DIRECTORY_POLICY}
     assert {table for _, table in directory} == {
         "__TENANT_SCHEMA__.appointment_types",
@@ -97,7 +111,7 @@ def test_every_policy_in_the_section_is_forced_and_fingerprinted() -> None:
         "__TENANT_SCHEMA__.patients",
         "__TENANT_SCHEMA__.therapy_sessions",
     }
-    assert created - directory <= commented
+    assert created - directory - written <= commented
     forced = set(
         re.findall(
             r"^ALTER TABLE ONLY (\S+) FORCE ROW LEVEL SECURITY;$", row_security, re.MULTILINE
@@ -144,7 +158,11 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "practice_admins",
         "practice_member_roles",
     ):
-        assert sql.count(f" ON practice_x.{table} TO {DIRECTORY_ROLE};") == 1
+        reads = [line for line in sql.splitlines() if line.startswith("GRANT SELECT")]
+        assert (
+            sum(line.endswith(f" ON practice_x.{table} TO {DIRECTORY_ROLE};") for line in reads)
+            == 1
+        )
     for function in (
         "practice_client_directory()",
         "practice_outside_appointment(text, text, text)",
@@ -160,9 +178,39 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
             f"ALTER FUNCTION practice_x.{function} "
             "SET search_path = pg_catalog, practice_x, pg_temp;" in sql
         )
-    # The role may create in the schema only while it is being made an owner.
-    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 7
-    assert sql.rstrip().endswith(f"REVOKE CREATE ON SCHEMA practice_x FROM {DIRECTORY_ROLE};")
+    code_visit = (
+        "practice_code_visit(uuid, uuid, text, character varying, character varying, "
+        "character varying, character varying, character varying, character varying, jsonb, "
+        "boolean, timestamp with time zone)"
+    )
+    assert f"ALTER FUNCTION practice_x.{code_visit} OWNER TO {VISIT_CODER_ROLE};" in sql
+    # Each role may create in the schema only while it is being made an owner.
+    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 8
+    assert sql.rstrip().endswith(f"REVOKE CREATE ON SCHEMA practice_x FROM {VISIT_CODER_ROLE};")
+
+
+def test_the_directory_role_writes_nothing_and_the_visit_coder_only_the_codes() -> None:
+    sql = directory_access_sql("practice_x")
+    [write] = [line for line in sql.splitlines() if line.startswith("GRANT UPDATE")]
+    assert write == (
+        f"GRANT UPDATE ({', '.join(CODED_FIELDS)}) ON practice_x.appointments "
+        f"TO {VISIT_CODER_ROLE};"
+    )
+    coder = sorted(
+        line for line in sql.splitlines() if line.startswith("GRANT ") and VISIT_CODER_ROLE in line
+    )
+    assert coder == sorted(
+        [
+            f"GRANT USAGE ON SCHEMA practice_x TO {VISIT_CODER_ROLE};",
+            "GRANT SELECT (id, user_id, patient_id, session_id, "
+            f"{', '.join(CODED_FIELDS)}) ON practice_x.appointments TO {VISIT_CODER_ROLE};",
+            "GRANT SELECT (patient_id, user_id, role, starts_at, expires_at) "
+            f"ON practice_x.patient_clinicians TO {VISIT_CODER_ROLE};",
+            f"GRANT SELECT (id, deleted_at) ON practice_x.patients TO {VISIT_CODER_ROLE};",
+            write,
+            f"GRANT CREATE ON SCHEMA practice_x TO {VISIT_CODER_ROLE};",
+        ]
+    )
 
 
 def test_the_schema_part_forces_nothing() -> None:

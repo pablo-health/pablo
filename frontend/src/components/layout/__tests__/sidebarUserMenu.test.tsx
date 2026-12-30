@@ -18,6 +18,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
 vi.mock("../sidebarVisibility", () => ({ useNavVisibility: () => () => true }))
+vi.mock("../useIsStaff", () => ({ useIsStaff: () => false, useIsStaffBiller: () => false }))
+vi.mock("@/hooks/useShowsClaimsWork", () => ({ useShowsClaimsWork: () => true }))
 vi.mock("../HelpNavItem", () => ({ HelpNavItem: () => null }))
 vi.mock("../NavBadge", () => ({ NavBadge: () => null }))
 vi.mock("../PabloNote", () => ({ PabloNote: () => null }))

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation"
 import {
   BILLING_SECTION_GROUPS,
   BILLING_SECTIONS,
+  OWN_WORK_SECTIONS,
   billingSectionFor,
   billingSectionHref,
   showsBillingSection,
@@ -15,6 +16,7 @@ import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { useFeaturePredicate } from "@/lib/featureGates"
 import { sayPeople } from "@/lib/peopleTerm"
 import { SectionMenu } from "./SectionMenu"
+import { useIsStaff } from "./useIsStaff"
 
 /** The sidebar on every Billing page: back to the main menu, and Billing's sections. */
 export function BillingMenu() {
@@ -23,11 +25,16 @@ export function BillingMenu() {
   const showsClaims = useShowsClaimsWork() === true
   const isOn = useFeaturePredicate()
   const people = usePeopleTerm()
+  // Home sends a staff member back to Billing, so their way out is Settings,
+  // which shows the main menu.
+  const isStaff = useIsStaff()
+  const mainMenuHref = isStaff ? "/dashboard/settings" : "/dashboard"
 
   const groups = BILLING_SECTION_GROUPS.map((group) => ({
     name: group.name,
     items: group.sections
       .filter((key) => showsBillingSection(key, showsClaims, isOn))
+      .filter((key) => !(isStaff && OWN_WORK_SECTIONS.includes(key)))
       .map((key) => ({ key, label: sayPeople(BILLING_SECTIONS[key].label, people), href: billingSectionHref(key) })),
   })).filter((group) => group.items.length > 0)
 
@@ -35,7 +42,7 @@ export function BillingMenu() {
     <SectionMenu
       label="Billing"
       testId="billing-menu"
-      back={{ href: "/dashboard", label: "Main menu" }}
+      back={{ href: mainMenuHref, label: "Main menu" }}
       header={<p className="font-display text-xl font-semibold text-neutral-900">Billing</p>}
       groups={groups}
       open={billingSectionFor(pathname)}
