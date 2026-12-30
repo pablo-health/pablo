@@ -470,12 +470,14 @@ jobs:
       # The Hub rate-limits the hosted runners' shared IPs, and a 429 once
       # failed every format at once. Keep the pinned model in the Actions
       # cache; on a hit the probe runs offline and never calls the Hub.
+      # Cache the whole hub folder: huggingface-hub 2.x keeps large files in
+      # the shared hub/blobs/, so the model's own folder holds only symlinks.
       - id: whisper-cache
         if: steps.scope.outputs.relevant == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ~/.cache/huggingface/hub/models--Systran--faster-whisper-tiny
-          key: faster-whisper-tiny-${{ env.WHISPER_MODEL_REVISION }}
+          path: ~/.cache/huggingface/hub
+          key: hf-hub-faster-whisper-tiny-${{ env.WHISPER_MODEL_REVISION }}
 
       - name: Decode probe
         if: steps.scope.outputs.relevant == 'true'
