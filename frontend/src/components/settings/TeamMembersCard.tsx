@@ -4,7 +4,7 @@
  * TeamMembersCard
  *
  * Everyone in the practice with their kind and a chip for Owner, Admin and each
- * role. The owner and admins change a member's kind and roles here; only the
+ * role. The owner and admins change a member's type and roles here; only the
  * owner makes admins and removes members. Everyone else reads the list. The
  * server decides every change; this only hides what it would refuse. A removed
  * clinician's upcoming appointments are listed under the members, where the
@@ -55,7 +55,7 @@ export function TeamMembersCard({ canManage, isOwner }: { canManage: boolean; is
   if (!data) return null
 
   return (
-    <SettingsCard title="Members" description="Everyone in your practice and what they can do.">
+    <SettingsCard title="Members" description="Everyone in your practice and their roles.">
       <ul aria-label="Members of your practice">
         {data.members.map((member) => {
           const name = displayName(member)
@@ -82,7 +82,7 @@ export function TeamMembersCard({ canManage, isOwner }: { canManage: boolean; is
                     variant="ghost"
                     size="sm"
                     aria-expanded={open === member.user_id}
-                    aria-label={`Change ${name}'s kind and roles`}
+                    aria-label={`Change ${name}'s type and roles`}
                     onClick={() => setOpen(open === member.user_id ? null : member.user_id)}
                   >
                     Change
@@ -136,7 +136,7 @@ function MemberEditor({
   return (
     <li className="mb-3 ml-11 space-y-3 rounded-lg border border-border p-3 text-sm">
       <fieldset>
-        <legend className="mb-1 font-medium">Kind</legend>
+        <legend className="mb-1 font-medium">Type</legend>
         <div className="flex gap-4">
           {(["clinician", "staff"] as const).map((k) => (
             <label key={k} className="flex items-center gap-1.5">
@@ -177,7 +177,7 @@ function MemberEditor({
             <label key={option.key} className="flex items-center gap-1.5">
               <input
                 type="checkbox"
-                aria-label={`${name} is ${option.label}`}
+                aria-label={`${name} has the ${option.label} role`}
                 checked={member.roles.includes(option.key)}
                 disabled={busy}
                 onChange={(e) => {

@@ -140,12 +140,12 @@ describe("TeamMembersCard", () => {
   it("lets the owner grant Biller, and the chip appears", async () => {
     renderCard("owner")
 
-    expect(screen.queryByRole("button", { name: "Change Olive Owner's kind and roles" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Change Olive Owner's type and roles" })).toBeNull()
     await userEvent.click(
-      await screen.findByRole("button", { name: "Change Sam Staff's kind and roles" }),
+      await screen.findByRole("button", { name: "Change Sam Staff's type and roles" }),
     )
     expect(screen.getByRole("checkbox", { name: "Sam Staff is an admin" })).not.toBeChecked()
-    await userEvent.click(screen.getByRole("checkbox", { name: "Sam Staff is Biller" }))
+    await userEvent.click(screen.getByRole("checkbox", { name: "Sam Staff has the Biller role" }))
 
     expect(api.put).toHaveBeenCalledWith("/api/practice/roles/s/biller", {}, undefined)
     await waitFor(async () =>
@@ -158,9 +158,9 @@ describe("TeamMembersCard", () => {
     renderCard("admin")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Change Sam Staff's kind and roles" }),
+      await screen.findByRole("button", { name: "Change Sam Staff's type and roles" }),
     )
-    await userEvent.click(screen.getByRole("checkbox", { name: "Sam Staff is Front desk" }))
+    await userEvent.click(screen.getByRole("checkbox", { name: "Sam Staff has the Front desk role" }))
 
     expect(api.del).toHaveBeenCalledWith("/api/practice/roles/s/front_desk", undefined)
   })
@@ -169,7 +169,7 @@ describe("TeamMembersCard", () => {
     renderCard("admin")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Change Casey Colleague's kind and roles" }),
+      await screen.findByRole("button", { name: "Change Casey Colleague's type and roles" }),
     )
     expect(screen.queryByRole("checkbox", { name: "Casey Colleague is an admin" })).toBeNull()
     expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull()
@@ -188,7 +188,7 @@ describe("TeamMembersCard", () => {
     renderCard("owner")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Change Casey Colleague's kind and roles" }),
+      await screen.findByRole("button", { name: "Change Casey Colleague's type and roles" }),
     )
     await userEvent.click(screen.getByRole("radio", { name: "Staff" }))
 

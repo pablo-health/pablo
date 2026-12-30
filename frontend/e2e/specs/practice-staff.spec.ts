@@ -6,7 +6,7 @@
  * made a client's primary and can't book a visit as themselves. When the owner
  * removes them, their roles, staff row and admin go with them. On Team, the
  * owner invites one and sees their roles as chips; the staff member's own
- * sidebar has no clinical items.
+ * sidebar has no clinical items, and Billing because they hold the biller role.
  *
  * What only the real stack can prove: redeem writes the kind and roles into
  * the practice's own schema, and the next requests of the owner and the staff
@@ -136,8 +136,8 @@ test.describe("@practice-staff a staff member never acts as a clinician", () => 
 
       // The owner grants a second role from the list. The box follows the
       // server's answer, so click and wait rather than check().
-      await row.getByRole("button", { name: /kind and roles$/ }).click()
-      await page.getByRole("checkbox", { name: /is Front desk$/ }).click()
+      await row.getByRole("button", { name: /type and roles$/ }).click()
+      await page.getByRole("checkbox", { name: /has the Front desk role$/ }).click()
       await expect(row.getByText("Front desk", { exact: true })).toBeVisible()
       const listed = await owner.get<{ members: Member[] }>("/api/practice/roles")
       expect(listed.members.find((m) => m.email === email)?.roles).toEqual(["biller", "front_desk"])
@@ -145,11 +145,17 @@ test.describe("@practice-staff a staff member never acts as a clinician", () => 
       await context.close()
     }
 
-    const own = await signInAs(browser, email, PASSWORD, {}, /\/dashboard\/settings/)
+    // A biller's first item is Billing, so that is where they land, in its menu.
+    const own = await signInAs(browser, email, PASSWORD, {}, /\/dashboard\/billing/)
     try {
+      const billing = own.page.getByRole("navigation", { name: "Billing" })
+      await expect(billing.getByRole("link", { name: "Unbilled visits" })).toBeVisible()
+      await billing.getByRole("link", { name: "Main menu" }).click()
+
       const nav = own.page.getByRole("navigation", { name: "Main navigation" })
+      await expect(nav.getByRole("link", { name: "Billing" })).toBeVisible()
       await expect(nav.getByRole("link", { name: "Settings" })).toBeVisible()
-      await expect(nav.getByRole("link")).toHaveCount(1)
+      await expect(nav.getByRole("link")).toHaveCount(2)
     } finally {
       await own.context.close()
     }

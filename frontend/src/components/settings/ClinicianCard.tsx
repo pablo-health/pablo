@@ -78,7 +78,7 @@ export function ClinicianCard() {
   return (
     <SettingsCard
       title="Invite"
-      description="Invite a clinician or a staff member to your practice by email."
+      description="Invite a clinician or staff member by email."
     >
       <div className="space-y-4">
         {invites && invites.invites.length > 0 && (

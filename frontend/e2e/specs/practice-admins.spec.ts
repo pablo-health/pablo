@@ -62,7 +62,7 @@ test.describe("Practice admins", () => {
       await owner.api.delete(`/api/practice/admins/${entry!.user_id}`)
       const name = entry!.name?.trim() || entry!.email
       const label = `${name} is an admin`
-      const change = `Change ${name}'s kind and roles`
+      const change = `Change ${name}'s type and roles`
 
       expect(await renameStatus(colleague, "Renamed By Colleague")).toBe(403)
 
