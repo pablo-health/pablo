@@ -169,7 +169,7 @@ def tenant_schema(engine: Engine) -> Iterator[str]:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _no_owner(engine: Engine, tenant_schema: str) -> Iterator[None]:
+def _no_owner(engine: Engine, tenant_schema: str) -> None:
     """Both clinicians sign in with the practice's email; neither may be its owner.
 
     The owner may bill any client and so reach a statement. Modules that import
@@ -180,7 +180,6 @@ def _no_owner(engine: Engine, tenant_schema: str) -> Iterator[None]:
             text("UPDATE platform.practices SET owner_email = '' WHERE schema_name = :s"),
             {"s": tenant_schema},
         )
-    yield
 
 
 def _open_session(engine: Engine, schema: str, user_id: str) -> tuple[Session, tuple[Any, ...]]:
