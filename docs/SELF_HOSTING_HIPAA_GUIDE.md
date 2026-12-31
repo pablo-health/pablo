@@ -167,12 +167,19 @@ Do these once the installer prints "Pablo is running".
   so nothing is needed by hand. If you ever run migrations as a different
   database user than the app connects as, grant the app's user both:
   `GRANT pablo_practice_directory, pablo_visit_coder TO <app user> WITH
-  INHERIT FALSE, SET TRUE;`. The app's user must also be a member of the
-  migrating user that inherits its privileges (`GRANT <migrating user> TO
-  <app user> WITH INHERIT TRUE;`): the right to write a visit's billing
-  codes is granted only to the user that runs migrations, so without it
-  signing or unlocking a note fails with `permission denied for function
-  practice_code_visit`.
+  INHERIT FALSE, SET TRUE;`. The right to write a visit's billing codes
+  (EXECUTE on `practice_code_visit`) is granted only to the user that runs
+  migrations, so the app's user needs it too, in one of two ways:
+  - Make the app's user a member of the migrating user that inherits its
+    privileges: `GRANT <migrating user> TO <app user> WITH INHERIT TRUE;`.
+    This covers every practice schema, including ones created later.
+  - Or grant it in each practice schema, as the function's owner:
+    `SET ROLE pablo_visit_coder; GRANT EXECUTE ON FUNCTION
+    <practice schema>.practice_code_visit TO <app user>; RESET ROLE;`.
+    A practice schema created later needs the same statement.
+
+  Without either, signing or unlocking a note fails with `permission denied
+  for function practice_code_visit`.
 
 ## Encryption
 

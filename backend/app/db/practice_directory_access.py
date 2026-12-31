@@ -163,9 +163,10 @@ def directory_access_sql(schema: str) -> str:
 
 
 def _execute_for_caller_sql(schema: str, definer: _Definer) -> str:
-    """EXECUTE on the function for the role running this (the tables' owner), and no one else.
+    """EXECUTE on the function for the role running this (the migrating user), and no one else.
 
-    An app that connects as a different role must inherit from this one.
+    That need not be the app's user: one that differs must inherit from it or
+    be granted EXECUTE itself (docs/SELF_HOSTING_HIPAA_GUIDE.md).
     Only the function's owner can grant once it owns it, and the caller holds
     that role without inheriting it, so the grant is made as the owner.
     """
