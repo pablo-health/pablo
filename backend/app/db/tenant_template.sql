@@ -1446,6 +1446,20 @@ CREATE TABLE __TENANT_SCHEMA__.note_chart_proposals (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.note_cosigns (
+    id uuid NOT NULL,
+    note_id uuid NOT NULL,
+    pairing_id uuid NOT NULL,
+    supervisor_user_id uuid NOT NULL,
+    state text NOT NULL,
+    comment text,
+    requested_at timestamp with time zone NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT ck_note_cosigns_state CHECK ((state = ANY (ARRAY['awaiting'::text, 'returned'::text, 'cosigned'::text])))
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.note_signatures (
     id uuid NOT NULL,
     note_id uuid NOT NULL,
@@ -1463,6 +1477,8 @@ CREATE TABLE __TENANT_SCHEMA__.note_signatures (
     unlocked_at timestamp with time zone,
     unlocked_by uuid,
     unlock_reason text,
+    kind character varying(10) DEFAULT 'sign'::character varying NOT NULL,
+    CONSTRAINT ck_note_signatures_kind CHECK (((kind)::text = ANY ((ARRAY['sign'::character varying, 'cosign'::character varying])::text[]))),
     CONSTRAINT ck_note_signatures_unlock_reason CHECK (((unlocked_at IS NULL) = (unlock_reason IS NULL)))
 );
 
@@ -2398,6 +2414,22 @@ CREATE TABLE __TENANT_SCHEMA__.supervision_hours (
 
 
 
+CREATE TABLE __TENANT_SCHEMA__.supervision_pairings (
+    id uuid NOT NULL,
+    supervisor_user_id uuid NOT NULL,
+    supervisee_user_id uuid NOT NULL,
+    starts_on date NOT NULL,
+    ends_on date,
+    created_by uuid NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    ended_by uuid,
+    ended_at timestamp with time zone,
+    CONSTRAINT ck_supervision_pairings_dates CHECK (((ends_on IS NULL) OR (ends_on >= starts_on))),
+    CONSTRAINT ck_supervision_pairings_two_people CHECK ((supervisor_user_id <> supervisee_user_id))
+);
+
+
+
 CREATE TABLE __TENANT_SCHEMA__.supervision_relationships (
     id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -2787,6 +2819,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.note_chart_proposals
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.note_cosigns
+    ADD CONSTRAINT note_cosigns_pkey PRIMARY KEY (id);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.note_signatures
     ADD CONSTRAINT note_signatures_pkey PRIMARY KEY (id);
 
@@ -3047,6 +3084,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.supervision_hours
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.supervision_pairings
+    ADD CONSTRAINT supervision_pairings_pkey PRIMARY KEY (id);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.supervision_relationships
     ADD CONSTRAINT supervision_relationships_pkey PRIMARY KEY (id);
 
@@ -3127,8 +3169,13 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.note_chart_proposals
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.note_cosigns
+    ADD CONSTRAINT uq_note_cosigns_note UNIQUE (note_id);
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.note_signatures
-    ADD CONSTRAINT uq_note_signatures_note_version UNIQUE (note_id, version);
+    ADD CONSTRAINT uq_note_signatures_note_version UNIQUE (note_id, kind, version);
 
 
 
@@ -3491,6 +3538,10 @@ CREATE INDEX ix_note_addenda_patient_id ON __TENANT_SCHEMA__.note_addenda USING 
 
 
 
+CREATE INDEX ix_note_cosigns_supervisor_state ON __TENANT_SCHEMA__.note_cosigns USING btree (supervisor_user_id, state);
+
+
+
 CREATE INDEX ix_note_signatures_note_id ON __TENANT_SCHEMA__.note_signatures USING btree (note_id);
 
 
@@ -3768,6 +3819,14 @@ CREATE INDEX ix_supervision_hours_supervision_relationship_id ON __TENANT_SCHEMA
 
 
 CREATE INDEX ix_supervision_hours_user_id ON __TENANT_SCHEMA__.supervision_hours USING btree (user_id);
+
+
+
+CREATE INDEX ix_supervision_pairings_supervisee ON __TENANT_SCHEMA__.supervision_pairings USING btree (supervisee_user_id);
+
+
+
+CREATE INDEX ix_supervision_pairings_supervisor ON __TENANT_SCHEMA__.supervision_pairings USING btree (supervisor_user_id);
 
 
 
@@ -4392,6 +4451,11 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.note_chart_proposals
 
 
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.note_cosigns
+    ADD CONSTRAINT note_cosigns_note_id_fkey FOREIGN KEY (note_id) REFERENCES __TENANT_SCHEMA__.notes(id) ON DELETE CASCADE;
+
+
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.note_signatures
     ADD CONSTRAINT note_signatures_note_id_fkey FOREIGN KEY (note_id) REFERENCES __TENANT_SCHEMA__.notes(id) ON DELETE CASCADE;
 
@@ -4778,6 +4842,8 @@ ALTER TABLE ONLY __TENANT_SCHEMA__.note_chart_proposal_runs FORCE ROW LEVEL SECU
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.note_chart_proposals FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE ONLY __TENANT_SCHEMA__.note_cosigns FORCE ROW LEVEL SECURITY;
+
 ALTER TABLE ONLY __TENANT_SCHEMA__.note_signatures FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE ONLY __TENANT_SCHEMA__.notes FORCE ROW LEVEL SECURITY;
@@ -4917,6 +4983,8 @@ ALTER TABLE __TENANT_SCHEMA__.note_addenda ENABLE ROW LEVEL SECURITY;
 ALTER TABLE __TENANT_SCHEMA__.note_chart_proposal_runs ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.note_chart_proposals ENABLE ROW LEVEL SECURITY;
+
+ALTER TABLE __TENANT_SCHEMA__.note_cosigns ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE __TENANT_SCHEMA__.note_signatures ENABLE ROW LEVEL SECURITY;
 
@@ -5753,6 +5821,12 @@ CREATE POLICY rls_note_child_access ON __TENANT_SCHEMA__.note_addenda USING ((EX
   WHERE (n.id = note_addenda.note_id))));
 
 COMMENT ON POLICY rls_note_child_access ON __TENANT_SCHEMA__.note_addenda IS 'rls-fingerprint-v1-ff0cf922e088a30307ba7746b72e28317f456f98bacc6ad7521a22d53b99e697';
+
+CREATE POLICY rls_note_child_access ON __TENANT_SCHEMA__.note_cosigns USING ((EXISTS ( SELECT 1
+   FROM __TENANT_SCHEMA__.notes n
+  WHERE (n.id = note_cosigns.note_id))));
+
+COMMENT ON POLICY rls_note_child_access ON __TENANT_SCHEMA__.note_cosigns IS 'rls-fingerprint-v1-2a7af6f2748467f5ccf7943695225a7592ac6f1b8f60e11f3e450d74296b2f6e';
 
 CREATE POLICY rls_note_child_access ON __TENANT_SCHEMA__.note_signatures USING ((EXISTS ( SELECT 1
    FROM __TENANT_SCHEMA__.notes n

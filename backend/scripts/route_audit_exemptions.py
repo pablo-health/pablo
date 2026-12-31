@@ -388,6 +388,7 @@ AUDIT_EXEMPT_NON_PHI_ROUTES: frozenset[tuple[str, str]] = frozenset(
             "/api/practice/calendar-visibility",
         ),  # clinicians and their levels; no patient data
         ("get", "/api/practice/roles"),  # members, kinds and roles; no patient data
+        ("get", "/api/practice/supervision"),  # who supervises whom; no patient data
         # practice_invites.py — invitations for clinicians to join the
         # practice; create, revoke and redeem are audited.
         ("get", "/api/practice/invites"),  # pending clinician invitations; no patient data
