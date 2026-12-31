@@ -10,8 +10,8 @@ What each test would catch: a biller refused a client's card, charge, balance,
 statement or coverage (``billing_access.read_billing_client`` or a money
 table's ``rls_practice_billing`` arm missing the role); a member without the
 role who reaches them; a card read that shows more than its display fields; a
-biller write audited as someone else; and the practice-wide balances list and
-report reading empty for a staff biller.
+biller write audited as someone else; a deleted client's money still open; and
+the practice-wide balances list and report reading empty for a staff biller.
 
 Run: ``make test-integration``.
 """
@@ -177,6 +177,33 @@ def _audited(engine: Engine, schema: str, client: str) -> list[tuple[str, str]]:
     return [(str(a), str(u)) for a, u in rows]
 
 
+def _money_calls(client: str) -> list[tuple[str, str, dict[str, Any] | None]]:
+    base = f"/api/patients/{client}"
+    return [
+        ("POST", f"{base}/payment-method/setup", None),
+        ("POST", f"{base}/payment-method", {"setup_intent_id": "seti_1"}),
+        ("GET", f"{base}/payment-method", None),
+        ("POST", f"{base}/charges", {"amount_cents": 2500}),
+        ("POST", f"{base}/charge-balance", None),
+        ("GET", f"{base}/charges", None),
+        ("GET", f"{base}/balance", None),
+        ("GET", f"{base}/coverage", None),
+        ("GET", f"{base}/statement", None),
+        ("POST", f"{base}/payments", {"amount_cents": 1000, "method": "check"}),
+        ("POST", f"{base}/write-offs", {"amount_cents": 100, "reason": "courtesy"}),
+    ]
+
+
+def _delete(engine: Engine, schema: str, client: str) -> None:
+    """Soft-delete the client as C, who holds them."""
+    with engine.begin() as conn:
+        _scoped(conn, schema, _C)
+        conn.execute(
+            text("UPDATE patients SET deleted_at = now() WHERE id = CAST(:p AS uuid)"),
+            {"p": client},
+        )
+
+
 class TestTheArms:
     @_MAY_BILL
     @pytest.mark.parametrize("table", _MONEY_TABLES)
@@ -264,22 +291,28 @@ class TestCards:
         who: str,
     ) -> None:
         client = _as(api, acting, who)
-        base = f"/api/patients/{owing.client}"
-        for method, path, body in (
-            ("POST", f"{base}/payment-method/setup", None),
-            ("POST", f"{base}/payment-method", {"setup_intent_id": "seti_1"}),
-            ("GET", f"{base}/payment-method", None),
-            ("POST", f"{base}/charges", {"amount_cents": 2500}),
-            ("POST", f"{base}/charge-balance", None),
-            ("GET", f"{base}/charges", None),
-            ("GET", f"{base}/balance", None),
-            ("GET", f"{base}/coverage", None),
-            ("GET", f"{base}/statement", None),
-            ("POST", f"{base}/payments", {"amount_cents": 1000, "method": "check"}),
-            ("POST", f"{base}/write-offs", {"amount_cents": 100, "reason": "courtesy"}),
-        ):
+        for method, path, body in _money_calls(owing.client):
             response = client.request(method, path, json=body)
             assert response.status_code in {403, 404}, (path, response.text)
+
+    @pytest.mark.parametrize(
+        "who", [_STAFF_BILLER, _C], ids=["staff_biller", "clinician_with_grant"]
+    )
+    def test_a_deleted_client_is_refused_on_every_money_route(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        owing: _Billed,
+        processor: _Processor,
+        who: str,
+    ) -> None:
+        _delete(engine, practice[1], owing.client)
+        client = _as(api, acting, who)
+        for method, path, body in _money_calls(owing.client):
+            response = client.request(method, path, json=body)
+            assert response.status_code == 404, (path, response.text)
 
 
 class TestReads:
@@ -379,3 +412,20 @@ def test_the_billing_read_returns_a_name_and_a_rate_and_nothing_else(
         )
     assert set(row) == {"id", "first_name", "last_name", "rate_cents"}
     assert row["rate_cents"] == 12000
+
+
+def test_the_billing_read_returns_no_row_for_a_deleted_client(
+    engine: Engine,
+    practice: tuple[str, str],
+    owing: _Billed,
+) -> None:
+    from app.db.practice_directory import BILLING_CLIENT_FUNCTION
+
+    _delete(engine, practice[1], owing.client)
+    with engine.begin() as conn:
+        _scoped(conn, practice[1], _STAFF_BILLER)
+        rows = conn.execute(
+            text(f"SELECT * FROM {BILLING_CLIENT_FUNCTION}(CAST(:p AS uuid))"),  # noqa: S608 — a constant
+            {"p": owing.client},
+        ).all()
+    assert rows == []
