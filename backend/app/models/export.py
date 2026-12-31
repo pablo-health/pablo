@@ -380,7 +380,8 @@ class PatientExportDocument(BaseModel):
         default=True,
         description=(
             "False when the copy was made without the client's billing records: "
-            "charges, coverage and claims are then left out, not empty."
+            "charges, coverage and claims are then empty lists because they were "
+            "not read, not because the client has none."
         ),
     )
 
