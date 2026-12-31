@@ -82,7 +82,8 @@ def _visit(engine: Engine, schema: str, appointment_id: str) -> dict[str, Any]:
         _scoped(conn, schema, _C)
         row = conn.execute(
             text(
-                "SELECT user_id::text, status, start_at, service_code, notes, note_type"
+                "SELECT user_id::text, status, start_at, service_code, notes, note_type,"
+                " patient_id::text, diagnosis_codes, session_id::text, cancelled_by_id::text"
                 " FROM appointments"
                 " WHERE id = :a"
             ),
@@ -279,6 +280,36 @@ class TestMovingAndCancellingAColleaguesVisit:
         assert _visit(engine, practice[1], booked.json()["id"]) == before
         assert (before["notes"], before["note_type"]) == (desk._NOTE, "dap")
 
+    def test_the_visits_client_is_the_colleagues_to_set(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        client_of_c: str,
+    ) -> None:
+        booked = _booked_by_c(api, acting, client_of_c)
+        desk._chart_the_visit(engine, practice[1], client_of_c, booked["id"])
+        other_client = desk.removal._chart(engine, practice[1], _C, "Gus")
+        before = _visit(engine, practice[1], booked["id"])
+        path, mine = f"/api/appointments/{booked['id']}", {"clinician_id": _C}
+        caller = _as(api, acting, _FRONT_DESK)
+
+        moved = caller.patch(path, params=mine, json={"patient_id": other_client})
+        resent = caller.patch(path, params=mine, json={"patient_id": client_of_c})
+
+        assert (moved.status_code, moved.json()["error"]["code"]) == (
+            403,
+            "NOT_YOUR_VISIT_FIELD",
+        )
+        assert resent.status_code == 200, resent.text
+        assert _visit(engine, practice[1], booked["id"]) == before
+        assert (before["patient_id"], before["service_code"]) == (client_of_c, "90837")
+        assert (before["diagnosis_codes"], before["session_id"] is not None) == (
+            [desk._DIAGNOSIS],
+            True,
+        )
+
     def test_an_edit_reads_a_time_in_the_colleagues_zone(
         self,
         api: TestClient,
@@ -366,7 +397,8 @@ class TestMovingAndCancellingAColleaguesVisit:
         )
 
         assert response.status_code == 200, response.text
-        assert _visit(engine, practice[1], booked["id"])["status"] == "cancelled"
+        row = _visit(engine, practice[1], booked["id"])
+        assert (row["status"], row["cancelled_by_id"]) == ("cancelled", _FRONT_DESK)
         assert _actors(engine, practice[1], booked["id"], "appointment_cancelled") == [_FRONT_DESK]
 
     def test_moving_and_cancelling_answer_without_the_chart(

@@ -21,6 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Qu
 from ..api_errors import (
     BadRequestError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     UnprocessableEntityError,
 )
@@ -144,7 +145,7 @@ from ..scheduling_engine.exceptions import (
     InvalidRecurrenceError,
     RuleViolationError,
 )
-from ..scheduling_engine.models.appointment import AppointmentStatus
+from ..scheduling_engine.models.appointment import AppointmentStatus, ChangeRecord
 from ..scheduling_engine.models.availability import AvailabilityRule, EnforcementLevel, RuleType
 from ..scheduling_engine.services import floating_block
 from ..scheduling_engine.services.availability import AvailabilityEngine
@@ -1193,10 +1194,13 @@ def _require_reachable_ids(
     service: SchedulingService,
     patient_repo: PatientRepository,
     type_repo: AppointmentTypeRepository,
+    *,
+    colleague: bool,
 ) -> None:
     """404 unless a new client is one the caller can see and a type is the caller's own.
 
     The client already on the appointment passes, so an edit that resends it saves after a transfer.
+    On a colleague's visit any other client is 403: its codes and session would move unseen.
     """
     if request.appointment_type_id:
         own_appointment_type(type_repo, request.appointment_type_id, user_id)
@@ -1207,6 +1211,10 @@ def _require_reachable_ids(
     except AppointmentNotFoundError as e:
         raise NotFoundError(str(e)) from e
     if request.patient_id != current:
+        if colleague:
+            raise ForbiddenError(
+                "A visit's client is set by its clinician", code="NOT_YOUR_VISIT_FIELD"
+            )
         visible_patient(patient_repo, request.patient_id, user_id, patient_not_found)
 
 
@@ -1277,7 +1285,13 @@ def update_appointment(
     with audit.batched(), calendar_of(clinician_id, user, user_repo) as clinician:
         tz = _calendar_zone(user_repo, clinician, user, tz)
         _require_reachable_ids(
-            request, appointment_id, clinician.id, service, patient_repo, type_repo
+            request,
+            appointment_id,
+            clinician.id,
+            service,
+            patient_repo,
+            type_repo,
+            colleague=clinician is not user,
         )
         updates, rule_override, requested_provider = _edit_fields(request, clinician, user)
         coded = _require_coding_rights(service, appointment_id, user, updates)
@@ -1390,7 +1404,11 @@ def cancel_appointment(
     # Audited as the caller, after the cancel stops running as the clinician.
     with audit.batched(), calendar_of(clinician_id, user, user_repo) as clinician:
         try:
-            appt = service.cancel_appointment(appointment_id, clinician.id, skip=skip)
+            # The fee record names who cancelled for the clinician: a late cancel turns on it.
+            record = ChangeRecord(by_id=user.id) if clinician is not user else None
+            appt = service.cancel_appointment(
+                appointment_id, clinician.id, record=record, skip=skip
+            )
         except AppointmentNotFoundError as e:
             raise NotFoundError(str(e)) from e
         except InvalidAppointmentError as e:
