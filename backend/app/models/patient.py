@@ -72,6 +72,8 @@ class CreatePatientRequest(BaseModel):
     # X12 DMG03 administrative sex code set (M/F/U) — labeled "Sex on
     # insurance card" in the UI. Not a gender-identity field.
     sex: str | None = Field(None, pattern=r"^[MFU]$")
+    #: The colleague who will hold the chart; only for someone who schedules for the practice.
+    clinician_id: str | None = None
 
     @field_validator("email")
     @classmethod

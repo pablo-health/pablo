@@ -30,6 +30,7 @@ class PracticeClient:
     last_name: str
     date_of_birth: date | None
     email: str | None
+    phone: str | None
     clinician_ids: tuple[str, ...]
 
 
@@ -421,6 +422,7 @@ class InMemoryPatientRepository(PatientRepository):
                 last_name=p.last_name,
                 date_of_birth=date.fromisoformat(p.date_of_birth[:10]) if p.date_of_birth else None,
                 email=p.email,
+                phone=p.phone,
                 clinician_ids=tuple(sorted(uid for pid, uid in self._access if pid == p.id)),
             )
             for p in self._patients.values()
