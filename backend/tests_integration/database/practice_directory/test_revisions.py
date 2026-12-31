@@ -40,6 +40,8 @@ _VISIT_PAID = "76377404541f"
 _VISIT_PAID_PARENT = "c3e81f5a0d27"
 _NO_CLIENT_RATE = "5ee4889a9239"
 _NO_CLIENT_RATE_PARENT = "e3b7c1d9a5f2"
+_BILLING_CLIENT = "c20b91cbd71b"
+_BILLING_CLIENT_PARENT = "ab4a75456da2"
 _PHONE = "ab4a75456da2"
 _PHONE_PARENT = "1d885ce528ef"
 
@@ -179,17 +181,72 @@ class TestTheNoClientRateRevision:
         pinned = [f"search_path=pg_catalog, {schema}, pg_temp"]
         try:
             assert "rate_cents" not in _claim_source_columns(engine, schema)
-            assert not _role_reads_rate(engine, schema)
 
             _walk(engine, schema, "downgrade", _NO_CLIENT_RATE_PARENT)
             assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
             assert "rate_cents" in _claim_source_columns(engine, schema)
             assert _role_reads_rate(engine, schema)
 
+            # Mid-chain the head body reads visit columns not added yet, so only the grant.
+            _walk(engine, schema, "upgrade", _NO_CLIENT_RATE)
+            assert not _role_reads_rate(engine, schema)
+
             _walk(engine, schema, "upgrade", "head")
             assert _claim_source_catalog(engine, schema) == (_ROLE, pinned)
             assert "rate_cents" not in _claim_source_columns(engine, schema)
+        finally:
+            _drop(engine, schema)
+
+
+def _billing_client_owner(engine: Engine, schema: str) -> str | None:
+    with engine.connect() as conn:
+        return conn.execute(
+            text("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = to_regprocedure(:fn)"),
+            {"fn": f"{schema}.practice_billing_client(uuid)"},
+        ).scalar()
+
+
+def _billing_arms(engine: Engine, schema: str) -> list[str]:
+    with engine.connect() as conn:
+        return sorted(
+            conn.execute(
+                text(
+                    "SELECT tablename FROM pg_policies WHERE schemaname = :s"
+                    " AND policyname = 'rls_practice_billing'"
+                ),
+                {"s": schema},
+            ).scalars()
+        )
+
+
+class TestTheBillingClientRevision:
+    """It adds the billing read of a client, and its downgrade takes the money arms with it."""
+
+    def test_it_sits_on_its_parent(self) -> None:
+        script = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI_PATH)))
+        assert script.get_revision(_BILLING_CLIENT).down_revision == _BILLING_CLIENT_PARENT
+
+    def test_it_downgrades_and_upgrades_again(self, engine: Engine) -> None:
+        schema = _new_schema(engine, "billing_client")
+        money = [
+            "eligibility_refresh_items",
+            "patient_charges",
+            "patient_coverage",
+            "patient_payment_methods",
+        ]
+        try:
+            assert _billing_client_owner(engine, schema) == _ROLE
+            assert _role_reads_rate(engine, schema)
+            assert set(money) <= set(_billing_arms(engine, schema))
+
+            _walk(engine, schema, "downgrade", _BILLING_CLIENT_PARENT)
+            assert _billing_client_owner(engine, schema) is None
             assert not _role_reads_rate(engine, schema)
+            assert _billing_arms(engine, schema) == ["claim_events", "claim_lines", "claims"]
+
+            _walk(engine, schema, "upgrade", "head")
+            assert _billing_client_owner(engine, schema) == _ROLE
+            assert _role_reads_rate(engine, schema)
         finally:
             _drop(engine, schema)
 

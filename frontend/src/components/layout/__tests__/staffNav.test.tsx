@@ -2,8 +2,8 @@
 
 /**
  * A staff member's sidebar has no clinical items, whatever roles they hold. One
- * who holds the biller role has Billing, opening on Claims, and its menu on a
- * Billing page, when the practice files claims here.
+ * who holds the biller role has Billing, opening on Claims (or on balances when
+ * the practice files no claims here), and its menu on a Billing page.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -72,8 +72,16 @@ describe("the sidebar by kind and role", () => {
     expect(within(nav).getByRole("link", { name: "Billing" })).toHaveAttribute("href", "/dashboard/billing/claims")
   })
 
-  it.each([false, undefined])("gives a staff biller no Billing when the practice's claims answer is %s", (answer) => {
-    claims.shows = answer
+  it("opens a staff biller's Billing on balances when the practice files no claims", () => {
+    claims.shows = false
+    status.data = { member_kind: "staff", practice_roles: ["biller"] }
+    render(<Sidebar />)
+    const nav = screen.getByRole("navigation", { name: "Main navigation" })
+    expect(within(nav).getByRole("link", { name: "Billing" })).toHaveAttribute("href", "/dashboard/billing/balances")
+  })
+
+  it("gives a staff biller no Billing while the practice's claims answer loads", () => {
+    claims.shows = undefined
     status.data = { member_kind: "staff", practice_roles: ["biller"] }
     render(<Sidebar />)
     expect(links()).toEqual(["Settings"])

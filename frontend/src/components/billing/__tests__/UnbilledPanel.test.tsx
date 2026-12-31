@@ -2,7 +2,7 @@
 
 /**
  * Unbilled lists the caller's own signed visits, so a staff member, who signs
- * none, is sent on: a biller to Claims, or to Settings when the practice files
+ * none, is sent on: a biller to Claims, or to balances when the practice files
  * no claims here. A clinician gets the queue.
  */
 
@@ -58,10 +58,10 @@ describe("UnbilledPanel", () => {
     expect(useUnbilledQueue).not.toHaveBeenCalled()
   })
 
-  it("sends a staff biller to Settings when the practice files no claims", () => {
+  it("sends a staff biller to balances when the practice files no claims", () => {
     status.data = STAFF_BILLER
     claims.shows = false
-    expect(() => render(<UnbilledPanel />)).toThrow("NEXT_REDIRECT /dashboard/settings")
+    expect(() => render(<UnbilledPanel />)).toThrow("NEXT_REDIRECT /dashboard/billing/balances")
   })
 
   it("sends a staff member without the biller role to Settings", () => {
