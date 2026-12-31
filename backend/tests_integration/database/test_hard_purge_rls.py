@@ -302,12 +302,17 @@ def _is_uuid(value: str) -> bool:
 def _text_values(value: object) -> list[str]:
     """Every text value in an audit row, its JSON included, lower-cased.
 
+    Keys count as text too: a diff in ``changes`` could be keyed by a name.
     Ids and timestamps are left out: they are random, so "ada" or "1815"
     turns up in one of them every so often, and a name or birth date can
     never be written into one.
     """
     if isinstance(value, dict):
-        return [text for item in value.values() for text in _text_values(item)]
+        return [
+            text
+            for key, item in value.items()
+            for text in (*_text_values(key), *_text_values(item))
+        ]
     if isinstance(value, list | tuple):
         return [text for item in value for text in _text_values(item)]
     if value is None or isinstance(value, datetime | uuid.UUID):
@@ -355,6 +360,7 @@ def test_the_purge_leaves_one_audit_entry_with_no_name_or_birth_date(
     assert _seeded_phi_in({**entry, "changes": {"first_name": "Ada"}}) == ["ada"]
     assert _seeded_phi_in({**entry, "actor_component": "Lovelace"}) == ["lovelace"]
     assert _seeded_phi_in({**entry, "changes": {"dob": ["1815-12-10"]}}) == ["1815"]
+    assert _seeded_phi_in({**entry, "changes": {"Ada": True}}) == ["ada"]
 
 
 def test_without_the_setting_nothing_is_visible(engine: Engine, tenant_schema: str) -> None:
