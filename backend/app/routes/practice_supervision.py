@@ -37,7 +37,7 @@ from ..models.audit import AuditAction, ResourceType
 from ..models.audit_via import VIA_LIST
 from ..models.note import Note  # noqa: TC001 — annotation used at runtime
 from ..models.notes import NoteSignatureResponse, NoteSignerFields
-from ..permissions.clinician_roles import ClinicianAction, for_client
+from ..permissions.clinician_roles import ClinicianAction
 from ..permissions.practice_roles import require_clinician
 from ..portal.clinicians import clinician_name, practice_clinicians
 from ..repositories.postgres.patient import _is_uuid
@@ -257,17 +257,15 @@ def _status(user: User, note: Note) -> CosignStatus:
 
 
 def _may_cosign(user: User, note: Note, row: NoteCosignRow) -> bool:
-    return row.supervisor_user_id == user.id and for_client(user, note.patient_id).may(
-        ClinicianAction.COSIGN_NOTE
-    )
+    return supervision.may_cosign(get_db_session(), user.id, note, row)
 
 
 def _require_cosigner(user: User, note: Note, row: NoteCosignRow) -> None:
     if not _may_cosign(user, note, row):
         raise ForbiddenError(
             "Only the note's supervisor can co-sign or return it",
-            {"action": ClinicianAction.COSIGN_NOTE.value},
-            code="CLINICIAN_ROLE_FORBIDS",
+            {"note_id": note.id},
+            code="NOT_THE_SUPERVISOR",
         )
 
 

@@ -52,15 +52,13 @@ class ClinicianAction(StrEnum):
     GRANT_ACCESS = "grant_access"
     CODE_VISIT = "code_visit"
     MERGE = "merge"
-    COSIGN_NOTE = "cosign_note"
 
 
 _P = ClinicianRole.PRIMARY
 _CT = ClinicianRole.CO_TREATING
 _C = ClinicianRole.COVERING
-_S = ClinicianRole.SUPERVISOR
 
-#: Who may take each action on a client they hold a grant on. A supervisor reads and co-signs.
+#: Who may take each action on a client they hold a grant on. A supervisor reads only.
 ALLOWED: Mapping[ClinicianAction, frozenset[ClinicianRole]] = MappingProxyType(
     {
         ClinicianAction.EDIT_OWN_NOTE: frozenset({_P, _CT, _C}),
@@ -75,7 +73,6 @@ ALLOWED: Mapping[ClinicianAction, frozenset[ClinicianRole]] = MappingProxyType(
         ClinicianAction.CODE_VISIT: frozenset({_P, _CT, _C}),
         # Merging needs this on both records: primary on both, or the owner or an admin.
         ClinicianAction.MERGE: frozenset({_P}),
-        ClinicianAction.COSIGN_NOTE: frozenset({_S}),
     }
 )
 

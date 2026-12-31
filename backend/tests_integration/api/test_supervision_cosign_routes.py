@@ -12,7 +12,10 @@ a progress note that joins it; a note unlocked while it waits; anyone but the
 supervisor co-signing or returning it; a co-signature that leaves the
 supervisor fields empty or writes no ``cosign`` version; a return answered
 without an addendum; a grant that outlives the pairing; and a step with no
-audit row, or a name in one.
+audit row, or a name in one. And: a supervisor who also treats the client and
+cannot co-sign; a supervisor's grant that outlives the supervisee's own after
+a transfer, a removal or coverage ending; a second supervisor co-signing a
+note that waits for the first; and a visit before the pairing joining the queue.
 
 Run: ``make test-integration``.
 """
@@ -27,7 +30,7 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import text
 
-from tests_integration.api.test_coverage import _scoped
+from tests_integration.api.test_coverage import _REVIEWED, _scoped
 from tests_integration.api.test_patient_clinicians_routes import _opens
 
 if TYPE_CHECKING:
@@ -49,12 +52,14 @@ _SUP = "7b2e5d91-4c8a-4f36-b1e0-9a6c3d2f8e57"
 _SEE = "3a9d6f20-8e1b-4c74-9f52-6b0e4a7c1d38"
 _OTHER = "c5e1b8d4-2a7f-4396-8d0b-1f9e6c3a5b72"
 _STAFF = "e8a3c6f1-9d2b-4b57-a4e8-0c7d5f2b9a16"
+_SUP2 = "94d7a2c5-1e6b-4f83-b9a0-5c2e8d1f6b49"
 _CLINICIANS = {
     _OWNER: ("sup-owner@example.com", "Dale Owner"),
     _SUP: ("sup-sup@example.com", "Sasha Supervisor"),
     _SEE: ("sup-see@example.com", "Rowan Trainee"),
     _OTHER: ("sup-other@example.com", "Mika Elsewhere"),
     _STAFF: ("sup-staff@example.com", "Pat Frontdesk"),
+    _SUP2: ("sup-sup2@example.com", "Jordan Mentor"),
 }
 _SIGNER = {"signer_name": "Rowan Trainee", "signer_credentials": "LPC-A"}
 _COSIGNER = {"signer_name": "Sasha Supervisor", "signer_credentials": "LPC-S"}
@@ -142,9 +147,9 @@ def practice(engine: Engine, tenant_schema: str) -> Iterator[_Practice]:
         _client_of(engine, tenant_schema, _SEE), _client_of(engine, tenant_schema, _OTHER)
     )
     with engine.begin() as conn:
-        _scoped(conn, tenant_schema, _SUP)
-        conn.execute(text("DELETE FROM patient_clinicians WHERE role = 'supervisor'"))
-        conn.execute(text(f"SET search_path = {tenant_schema}, platform, public"))
+        for supervisor in (_SUP, _SUP2):
+            _scoped(conn, tenant_schema, supervisor)
+            conn.execute(text("DELETE FROM patient_clinicians WHERE role = 'supervisor'"))
         conn.execute(text("DELETE FROM supervision_pairings"))
 
 
@@ -170,13 +175,15 @@ def _note(engine: Engine, schema: str, pid: str, note_type: str) -> str:
     return note_id
 
 
-def _pair(api: TestClient, acting: dict[str, str], **dates: str) -> dict:
+def _pair(
+    api: TestClient, acting: dict[str, str], sup: str = _SUP, see: str = _SEE, **dates: str
+) -> dict:
     acting["id"] = _OWNER
     created = api.post(
         "/api/practice/supervision",
         json={
-            "supervisor_user_id": _SUP,
-            "supervisee_user_id": _SEE,
+            "supervisor_user_id": sup,
+            "supervisee_user_id": see,
             "starts_on": (date.today() - timedelta(days=30)).isoformat(),
             **dates,
         },
@@ -197,6 +204,24 @@ def _status(api: TestClient, acting: dict[str, str], who: str, note_id: str) -> 
     status = api.get(f"/api/notes/{note_id}/cosign")
     assert status.status_code == 200, status.text
     return status.json()
+
+
+def _co_treating(api: TestClient, acting: dict[str, str], by: str, pid: str, who: str) -> None:
+    acting["id"] = by
+    added = api.put(f"/api/patients/{pid}/clinicians/{who}", json={"role": "co_treating"})
+    assert added.status_code == 200, added.text
+
+
+def _grant_ends(engine: Engine, schema: str, who: str, pid: str) -> datetime | None:
+    with engine.begin() as conn:
+        _scoped(conn, schema, who)
+        return conn.execute(
+            text(
+                "SELECT expires_at FROM patient_clinicians "
+                "WHERE user_id = CAST(:u AS uuid) AND patient_id = CAST(:p AS uuid)"
+            ),
+            {"u": who, "p": pid},
+        ).scalar_one()
 
 
 def _audit(engine: Engine, schema: str, reader: str, action: str, about: str) -> list[dict]:
@@ -336,6 +361,66 @@ class TestPairing:
         assert again.json()["error"]["code"] == "PAIRING_OVERLAPS"
 
 
+class TestGrantsFollowTheSupervisee:
+    def test_a_transfer_ends_the_supervisors_grant(
+        self, api: TestClient, acting: dict[str, str], practice: _Practice
+    ) -> None:
+        _pair(api, acting)
+        assert _opens(api, acting, _SUP, practice.supervisees)
+        acting["id"] = _SEE
+        moved = api.post(
+            f"/api/patients/{practice.supervisees}/transfer", json={"to_user_id": _OTHER}
+        )
+        assert moved.status_code == 200, moved.text
+        assert _opens(api, acting, _OTHER, practice.supervisees)
+        assert not _opens(api, acting, _SUP, practice.supervisees)
+
+    def test_removing_the_supervisee_ends_the_supervisors_grant(
+        self, api: TestClient, acting: dict[str, str], practice: _Practice
+    ) -> None:
+        _co_treating(api, acting, _OTHER, practice.others, _SEE)
+        _pair(api, acting)
+        assert _opens(api, acting, _SUP, practice.others)
+        acting["id"] = _OTHER
+        removed = api.delete(f"/api/patients/{practice.others}/clinicians/{_SEE}")
+        assert removed.status_code == 200, removed.text
+        assert not _opens(api, acting, _SEE, practice.others)
+        assert not _opens(api, acting, _SUP, practice.others)
+
+    def test_coverage_ending_ends_the_supervisors_grant(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        practice: _Practice,
+    ) -> None:
+        acting["id"] = _OTHER
+        today = datetime.now(UTC).date()
+        away = api.post(
+            "/api/away-periods",
+            json={
+                "start_date": (today - timedelta(days=1)).isoformat(),
+                "end_date": (today + timedelta(days=5)).isoformat(),
+                "covering_user_id": _SEE,
+                "acknowledgment_text": _REVIEWED,
+            },
+        )
+        assert away.status_code == 201, away.text
+        acting["id"] = _SEE
+        assert api.post(f"/api/covering/{away.json()['id']}/accept").status_code == 200
+        _pair(api, acting)
+        assert _opens(api, acting, _SUP, practice.others)
+        # Left alone, the supervisor's grant runs out when the coverage does.
+        covering = _grant_ends(engine, tenant_schema, _SEE, practice.others)
+        assert covering is not None
+        assert _grant_ends(engine, tenant_schema, _SUP, practice.others) == covering
+
+        acting["id"] = _OTHER
+        assert api.post(f"/api/away-periods/{away.json()['id']}/end").status_code == 200
+        assert not _opens(api, acting, _SUP, practice.others)
+
+
 class TestCosign:
     def test_an_intake_note_waits_until_the_supervisor_cosigns_it(
         self,
@@ -462,3 +547,51 @@ class TestCosign:
         _pair(api, acting)
         progress = _note(engine, tenant_schema, practice.supervisees, "soap")
         assert _signed(api, acting, progress)["state"] == "none"
+
+    def test_a_visit_before_the_pairing_starts_does_not_wait(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        practice: _Practice,
+    ) -> None:
+        _pair(api, acting, starts_on=(date.today() + timedelta(days=2)).isoformat())
+        note_id = _note(engine, tenant_schema, practice.supervisees, "intake")
+        assert _signed(api, acting, note_id)["state"] == "none"
+
+    def test_a_supervisor_who_also_treats_the_client_cosigns(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        practice: _Practice,
+    ) -> None:
+        _co_treating(api, acting, _SEE, practice.supervisees, _SUP)
+        _pair(api, acting)
+        note_id = _note(engine, tenant_schema, practice.supervisees, "intake")
+        assert _signed(api, acting, note_id)["state"] == "awaiting"
+        assert _status(api, acting, _SUP, note_id)["can_cosign"] is True
+        cosigned = api.post(f"/api/notes/{note_id}/cosign", json=_COSIGNER)
+        assert cosigned.status_code == 200, cosigned.text
+        assert cosigned.json()["state"] == "cosigned"
+
+    def test_another_supervisor_on_a_shared_client_cannot_cosign(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        practice: _Practice,
+    ) -> None:
+        _co_treating(api, acting, _SEE, practice.supervisees, _OTHER)
+        _pair(api, acting)
+        _pair(api, acting, sup=_SUP2, see=_OTHER)
+        assert _opens(api, acting, _SUP2, practice.supervisees)
+        note_id = _note(engine, tenant_schema, practice.supervisees, "intake")
+        _signed(api, acting, note_id)
+        assert _status(api, acting, _SUP2, note_id)["can_cosign"] is False
+        cosign = api.post(f"/api/notes/{note_id}/cosign", json=_COSIGNER)
+        assert cosign.status_code == 403, cosign.text
+        assert _status(api, acting, _SEE, note_id)["state"] == "awaiting"

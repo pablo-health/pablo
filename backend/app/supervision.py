@@ -85,19 +85,19 @@ def list_pairings(session: Session) -> list[SupervisionPairingRow]:
     )
 
 
-def _treated_by(session: Session, clinician_id: str) -> list[str]:
-    """The clients *clinician_id* treats now, read as them (nobody sees a colleague's grants)."""
+def _treated_by(session: Session, clinician_id: str) -> dict[str, datetime | None]:
+    """The clients *clinician_id* treats now, each with when that grant ends; read as them."""
     rows = read_once_as(
         session,
         principal="app.current_user_id",
         value=clinician_id,
-        statement=select(PatientClinicianRow.patient_id).where(
+        statement=select(PatientClinicianRow.patient_id, PatientClinicianRow.expires_at).where(
             PatientClinicianRow.user_id == clinician_id,
             PatientClinicianRow.role.in_([r.value for r in _TREATING]),
             grant_in_force(),
         ),
     )
-    return [str(row[0]) for row in rows]
+    return {str(row[0]): row[1] for row in rows}
 
 
 def _grant_window(pairing: SupervisionPairingRow, tz: tzinfo) -> tuple[datetime, datetime | None]:
@@ -112,6 +112,7 @@ def sync_supervisor_grants(
 
     Returns (clients granted, clients whose grant ended). A client the
     supervisor already treats keeps that grant; nothing here replaces it.
+    Each grant ends no later than the supervisee's own grant on that client.
     """
     today = _today(tz, now)
     live = [
@@ -125,8 +126,11 @@ def sync_supervisor_grants(
     ]
     windows: dict[str, list[tuple[datetime, datetime | None]]] = {}
     for pairing in live:
-        for patient_id in _treated_by(session, pairing.supervisee_user_id):
-            windows.setdefault(patient_id, []).append(_grant_window(pairing, tz))
+        starts, ends = _grant_window(pairing, tz)
+        for patient_id, held_until in _treated_by(session, pairing.supervisee_user_id).items():
+            # The supervisor's grant ends no later than the supervisee's own.
+            capped = min((e for e in (ends, held_until) if e is not None), default=None)
+            windows.setdefault(patient_id, []).append((starts, capped))
     replaceable = or_(
         PatientClinicianRow.role == ClinicianRole.SUPERVISOR.value, not_(grant_in_force())
     )
@@ -151,6 +155,21 @@ def sync_supervisor_grants(
         )
     ended = _expire_supervisor_grants(session, supervisor_id, keep=set(windows), now=now)
     return granted, ended
+
+
+def resync_supervisors_of(session: Session, clinician_id: str, *, now: datetime) -> None:
+    """Re-sync each live supervisor of *clinician_id*; call it when one of their grants ends."""
+    tz = clinician_zone(session, clinician_id)
+    today = _today(tz, now)
+    for pairing in session.scalars(
+        select(SupervisionPairingRow).where(
+            SupervisionPairingRow.supervisee_user_id == clinician_id
+        )
+    ):
+        if is_live(pairing, today):
+            sync_supervisor_grants(
+                session, pairing.supervisor_user_id, by=pairing.created_by, now=now, tz=tz
+            )
 
 
 def _expire_supervisor_grants(
@@ -277,6 +296,30 @@ def pairing_for(
 
 def cosign_of(session: Session, note_id: str) -> NoteCosignRow | None:
     return session.scalar(select(NoteCosignRow).where(NoteCosignRow.note_id == note_id))
+
+
+def may_cosign(session: Session, user_id: str, note: Note, row: NoteCosignRow) -> bool:
+    """The row's supervisor, under a live pairing covering the visit, with any grant on the client.
+
+    The right rests on the pairing, not the grant's role: a supervisor who also
+    treats the client holds that role instead of ``supervisor``.
+    """
+    pairing = session.get(SupervisionPairingRow, row.pairing_id)
+    if row.supervisor_user_id != user_id or pairing is None:
+        return False
+    tz = clinician_zone(session, pairing.supervisee_user_id)
+    return (
+        is_live(pairing, _today(tz, utc_now()))
+        and covers(pairing, visit_day(session, note, tz))
+        and session.scalar(
+            select(PatientClinicianRow.patient_id).where(
+                PatientClinicianRow.user_id == user_id,
+                PatientClinicianRow.patient_id == note.patient_id,
+                grant_in_force(),
+            )
+        )
+        is not None
+    )
 
 
 def request_cosignature(

@@ -9,8 +9,25 @@ from enum import StrEnum
 from typing import Any
 
 from ..utcnow import utc_now_iso
-from .audit_cursor import AuditCursor  # noqa: F401 — re-exported; callers import it from here
-from .audit_resource import ResourceType  # noqa: F401 — re-exported; callers import it from here
+from .audit_cursor import AuditCursor
+from .audit_resource import ResourceType
+
+# AuditCursor and ResourceType live in their own modules; callers import them from here.
+__all__ = [
+    "ACTOR_COMPONENT_MAX_LENGTH",
+    "ACTOR_TYPES",
+    "ACTOR_TYPE_ANONYMOUS",
+    "ACTOR_TYPE_CLINICIAN",
+    "ACTOR_TYPE_PATIENT",
+    "ACTOR_TYPE_PLATFORM_STAFF",
+    "ACTOR_TYPE_SYSTEM",
+    "AUDIT_LOG_RETENTION_DAYS",
+    "PHI_FIELD_NAMES",
+    "AuditAction",
+    "AuditCursor",
+    "AuditLogEntry",
+    "ResourceType",
+]
 
 
 class AuditAction(StrEnum):
