@@ -20,7 +20,7 @@ from typing import Annotated, Any, Final, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION: Final = "1.4"
+SCHEMA_VERSION: Final = "1.5"
 
 
 def _with_offset(value: datetime) -> datetime:
@@ -356,7 +356,7 @@ class ExportClaim(BaseModel):
 class PatientExportDocument(BaseModel):
     """One client's chart as structured data (``patient.json``)."""
 
-    schema_version: Literal["1.4"] = SCHEMA_VERSION
+    schema_version: Literal["1.5"] = SCHEMA_VERSION
     exported_at: Timestamp
     options: ExportOptions
     patient: ExportPatient
@@ -376,6 +376,13 @@ class PatientExportDocument(BaseModel):
     charges: list[ExportCharge] = Field(description="The ledger, oldest first.")
     coverage: list[Coverage] = Field(description="Every plan on the chart, newest first.")
     claims: list[ExportClaim] = Field(description="Every claim filed, oldest first.")
+    billing_included: bool = Field(
+        default=True,
+        description=(
+            "False when the copy was made without the client's billing records: "
+            "charges, coverage and claims are then left out, not empty."
+        ),
+    )
 
 
 ManifestFileKind = Literal[
@@ -402,7 +409,7 @@ class ManifestFile(BaseModel):
 class ExportManifest(BaseModel):
     """``manifest.json``: every other file in the archive, with its checksum."""
 
-    schema_version: Literal["1.4"] = SCHEMA_VERSION
+    schema_version: Literal["1.5"] = SCHEMA_VERSION
     exported_at: Timestamp
     options: ExportOptions
     files: list[ManifestFile]

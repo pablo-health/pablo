@@ -147,6 +147,17 @@ class RemittanceHoldResponse(BaseModel):
     acknowledged_at: datetime | None = None
     resolved_at: datetime | None = None
     finding: HoldFinding | None = None
+    #: Whether the caller may bill or waive it. Resolving decides what the
+    #: client owes, so it is for those who see the client's amounts; the
+    #: clinician who only ran the visit may say they have seen it.
+    can_resolve: bool = True
+
+    @classmethod
+    def of(cls, hold: RemittanceHold, *, can_resolve: bool) -> RemittanceHoldResponse:
+        stored = set(cls.model_fields) - {"delta_cents", "can_resolve"}
+        return cls(
+            **hold.model_dump(include=stored), delta_cents=hold.delta_cents, can_resolve=can_resolve
+        )
 
 
 class RemittanceHoldListResponse(BaseModel):

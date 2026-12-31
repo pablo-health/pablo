@@ -38,6 +38,7 @@ from ..models.export import (
     Practitioner,
 )
 from .export_pdf import final_content
+from .export_pdf_billing import BILLING_LEFT_OUT
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -49,6 +50,8 @@ if TYPE_CHECKING:
     from .export_clinical import ClinicalRecord
     from .record_set import RecordSetSelector
 
+_BILLING_FOLDER = "The client's statement, and the superbill for the visits claims were filed for."
+
 README = f"""\
 This archive is one client's chart, exported from Pablo.
 Schema version: {SCHEMA_VERSION} (see docs/reference/export-format.md in the Pablo source).
@@ -58,7 +61,7 @@ patient.json   The same chart as structured data.
 schema.json    The JSON Schema that patient.json follows.
 documents/     Files uploaded to the chart, as they were uploaded.
 intake/        Each submitted intake form, as a document to read or print.
-billing/       The client's statement, and the superbill for the visits claims were filed for.
+billing/       {_BILLING_FOLDER}
 clients.csv    The client's demographics as one row, for another system's importer.
 appointments.csv  The client's appointments, one row each, for the same.
 manifest.json  Every other file in this archive, with its size and SHA-256 checksum.
@@ -210,7 +213,14 @@ def build_export_document(
         charges=billing.charges if billing else [],
         coverage=billing.coverage if billing else [],
         claims=billing.claims if billing else [],
+        billing_included=not (billing and billing.left_out),
     )
+
+
+def _readme(document: PatientExportDocument) -> str:
+    if document.billing_included:
+        return README
+    return README.replace(_BILLING_FOLDER, BILLING_LEFT_OUT)
 
 
 def json_bytes(value: object) -> bytes:
@@ -231,7 +241,7 @@ def build_archive(
         ArchiveFile("chart.pdf", "pdf", chart_pdf),
         ArchiveFile("patient.json", "json", json_bytes(document.model_dump(mode="json"))),
         ArchiveFile("schema.json", "schema", json_bytes(PatientExportDocument.model_json_schema())),
-        ArchiveFile("README.txt", "text", README.encode()),
+        ArchiveFile("README.txt", "text", _readme(document).encode()),
         *files,
     ]
     manifest = ExportManifest(
