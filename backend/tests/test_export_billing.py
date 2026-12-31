@@ -261,7 +261,7 @@ def test_the_archive_carries_the_lists_and_the_documents(payments: Mock) -> None
 
     document = json.loads(files["patient.json"])
     Draft202012Validator(json.loads(files["schema.json"])).validate(document)
-    assert document["schema_version"] == "1.4"
+    assert document["schema_version"] == "1.5"
     assert {key: len(document[key]) for key in ("charges", "coverage", "claims")} == {
         "charges": 2,
         "coverage": 2,
@@ -342,3 +342,45 @@ def test_the_pdf_on_its_own_carries_the_billing_section(payments: Mock) -> None:
     assert result["content"].startswith(b"%PDF")
     assert result["claim_ids"] == [CLAIM_ID]
     assert result["statement"] is True
+
+
+@pytest.mark.parametrize("export_format", ["zip", "pdf"])
+def test_a_copy_without_billing_reads_none_of_it_and_says_so(
+    payments: Mock, export_format: str
+) -> None:
+    """An empty list or a zero balance would read as a client who owes nothing."""
+    patients, sessions, notes = Mock(), Mock(), Mock()
+    patients.get.return_value = _patient()
+    sessions.list_by_patient.return_value = []
+    notes.list_by_patient.return_value = []
+    service = ExportService(patients, sessions, notes, billing_record=_source(payments).read)
+
+    result = service.get_patient_export_data(
+        PATIENT_ID, USER_ID, export_format, include_billing=False
+    )
+
+    payments.list_charges.assert_not_called()
+    assert result["billing_included"] is False
+    assert (result["charge_ids"], result["claim_ids"], result["statement"]) == ([], [], False)
+    chart = result["content"]
+    if export_format == "zip":
+        with zipfile.ZipFile(io.BytesIO(result["content"])) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        chart = files["chart.pdf"]
+        document = json.loads(files["patient.json"])
+        Draft202012Validator(json.loads(files["schema.json"])).validate(document)
+        assert document["billing_included"] is False
+        assert (document["charges"], document["coverage"], document["claims"]) == ([], [], [])
+        assert not [name for name in files if name.startswith("billing/")]
+        assert "Billing records are not in this copy." in files["README.txt"].decode()
+    text = _readable("chart.pdf", chart)
+    assert "Billing records are not in this copy." in text
+    assert "Balance:" not in text
+
+
+def test_a_copy_with_billing_says_it_is_included(payments: Mock) -> None:
+    _, files = _archive(payments)
+
+    assert json.loads(files["patient.json"])["billing_included"] is True
+    assert "not in this copy" not in files["README.txt"].decode()
+    assert "billing/       The client's statement" in files["README.txt"].decode()

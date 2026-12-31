@@ -41,8 +41,8 @@ from app.repositories import get_claim_repository, get_patient_repository
 from app.repositories.audit import InMemoryAuditRepository
 from app.repositories.claims import InMemoryClaimRepository
 from app.repositories.patient import InMemoryPatientRepository
+from app.routes import claim_access, claims_export
 from app.routes import claims as claims_routes
-from app.routes import claims_export
 from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -97,6 +97,8 @@ def harness() -> dict[str, Any]:
     app.dependency_overrides[require_baa_acceptance] = _user
     app.dependency_overrides[get_patient_repository] = lambda: patients
     app.dependency_overrides[get_claim_repository] = lambda: claims
+    # Nobody here bills for the practice: every claim is reached through the client.
+    app.dependency_overrides[claim_access.get_claim_source_reader] = lambda: None
     app.dependency_overrides[get_audit_service] = lambda: AuditService(audit_repo)
     app.dependency_overrides[claims_export.get_billing_tax_id_loader] = lambda: tax_id["value"]
     client = TestClient(app, raise_server_exceptions=False)

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 #: ``infer_rls_on_schema`` gives them the ``rls_note_child_access`` policy,
 #: keyed on ``note_id``.
 NOTE_CHILD_TABLES: frozenset[str] = frozenset(
-    {"note_signatures", "note_addenda", "session_dictations"}
+    {"note_signatures", "note_addenda", "session_dictations", "note_cosigns"}
 )
 
 #: Clinician-owned tables that any clinician with a live grant on the row's

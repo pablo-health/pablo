@@ -1005,7 +1005,7 @@ class TestZip:
         assert result["content_type"] == "application/zip"
         files = _unzip(result["content"])
         document = _assert_archive_keeps_its_promises(files)
-        assert document["schema_version"] == "1.4"
+        assert document["schema_version"] == "1.5"
         assert document["options"] == {
             "include_transcripts": True,
             "include_psychotherapy_notes": True,

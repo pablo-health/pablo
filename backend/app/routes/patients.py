@@ -34,6 +34,7 @@ from ..models import (
 from ..models.audit import ResourceType
 from ..models.audit_via import VIA_LIST, VIA_SEARCH
 from ..models.export import Practitioner
+from ..permissions.client_amounts import sees_amounts
 from ..permissions.clinician_roles import (
     RATE_FIELDS,
     ClientPermissions,
@@ -705,6 +706,7 @@ def export_patient_data(
             format,
             include_transcripts=include_transcripts,
             include_psychotherapy_notes=include_psychotherapy_notes,
+            include_billing=sees_amounts(user, patient_id),
         )
     except ValueError as e:
         logger.error("Patient export failed: %s", e)
@@ -723,6 +725,7 @@ def export_patient_data(
             "export_format": format,
             "include_transcripts": include_transcripts,
             "include_psychotherapy_notes": include_psychotherapy_notes,
+            "billing_included": export_data.get("billing_included", True),
         },
     )
     record_exported_files(audit, user, request, patient, export_data)

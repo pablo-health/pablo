@@ -23,7 +23,7 @@
 import type { Locator, Page } from "@playwright/test"
 import { expect, test } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
-import { BROWSER_TIME_ZONE } from "../fixtures/clock"
+import { BROWSER_TIME_ZONE, lastFridayAt } from "../fixtures/clock"
 import { signInToFreshPractice } from "../fixtures/freshPractice"
 
 test.describe.configure({ retries: 0 })
@@ -55,34 +55,6 @@ function browserDate(at: Date): { weekday: string; label: string } {
     weekday: part({ weekday: "long" }),
     label: `${part({ weekday: "long" })} ${part({ month: "short" })} ${part({ day: "numeric" })}`,
   }
-}
-
-/**
- * 7 PM on the most recent Friday in the browser's zone that is already
- * behind us. In the past rather than ahead, so the sign-in token the stack
- * issued a moment ago still reads as current under the browser's clock.
- */
-function lastFridayEvening(): Date {
-  const now = Date.now()
-  for (let back = 0; back < 8; back++) {
-    // 23:00 UTC is 7 PM in New York in daylight time and 6 PM in standard
-    // time; the hour is corrected below from the zone's own answer.
-    const day = new Date(now - back * DAY_MS)
-    if (browserDate(day).weekday !== "Friday") continue
-    const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: BROWSER_TIME_ZONE }).format(day)
-    const [y, m, d] = ymd.split("-").map(Number)
-    const guess = new Date(Date.UTC(y, m - 1, d, 23, 0))
-    const hour = Number(
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: BROWSER_TIME_ZONE,
-        hour: "numeric",
-        hourCycle: "h23",
-      }).format(guess),
-    )
-    const evening = new Date(guess.getTime() + (19 - hour) * 60 * 60 * 1000)
-    if (evening.getTime() < now) return evening
-  }
-  throw new Error("no Friday evening in the last week")
 }
 
 function weekColumn(page: Page, label: string): Locator {
@@ -117,7 +89,7 @@ test("hours described on a Friday evening show up as working time in the week an
   try {
     await startFresh(api)
 
-    const fridayEvening = lastFridayEvening()
+    const fridayEvening = lastFridayAt(19).at
     await page.clock.install({ time: fridayEvening })
     const thisSunday = new Date(fridayEvening.getTime() - 5 * DAY_MS)
     const nextSunday = new Date(fridayEvening.getTime() + 2 * DAY_MS)

@@ -95,12 +95,8 @@ from ..repositories import (
 from ..repositories import (
     get_notes_repository as _notes_repo_factory,
 )
-from ..repositories import (
-    get_patient_problem_repository as _problem_repo_factory,
-)
-from ..repositories import (
-    get_patient_repository as _patient_repo_factory,
-)
+from ..repositories import get_patient_problem_repository as _problem_repo_factory
+from ..repositories import get_patient_repository as _patient_repo_factory
 from ..scheduling_engine.exceptions import AppointmentNotFoundError
 from ..scheduling_engine.services.scheduling import SchedulingService
 from ..scheduling_engine.services.type_place import remember_place
@@ -122,6 +118,7 @@ from ..services.note_signing import current_signature
 from ..services.session_dictation_service import awaiting_addendum
 from ..services.session_generation_worker import resolve_tenant_schema_for_user
 from ..settings import get_settings
+from ..supervision import CosignOnSigning, get_cosign_on_signing
 from ..utcnow import utc_now
 from ._deps import require_unlock, writable_note
 from .patients import get_therapy_session_repository
@@ -370,6 +367,7 @@ def finalize_note(
     audit: AuditService = Depends(get_audit_service),
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
     visit_coding: VisitCoding = Depends(get_visit_coding),
+    cosign: CosignOnSigning = Depends(get_cosign_on_signing),
 ) -> NoteResponse:
     """Finalize a note — record quality rating + finalized_at."""
     try:
@@ -404,6 +402,7 @@ def finalize_note(
         changes={"quality_rating": request.quality_rating},
     )
     visit_coding.signed(note, user, http_request, audit)
+    cosign.signed(note, user, http_request, audit)
     audio_on_signing.after_signing(note, user, http_request, audit)
     return NoteResponse.from_note(note)
 
@@ -450,6 +449,7 @@ def sign_note(
     audit: AuditService = Depends(get_audit_service),
     audio_on_signing: AudioOnSigning = Depends(get_audio_on_signing),
     visit_coding: VisitCoding = Depends(get_visit_coding),
+    cosign: CosignOnSigning = Depends(get_cosign_on_signing),
 ) -> NoteResponse:
     """Sign and lock a note with the name and credentials entered."""
     _refuse_imported(note_id, user, note_service, sessions)
@@ -480,6 +480,7 @@ def sign_note(
         },
     )
     visit_coding.signed(note, user, http_request, audit)
+    cosign.signed(note, user, http_request, audit)
     audio_on_signing.after_signing(note, user, http_request, audit)
     return NoteResponse.from_note(note)
 

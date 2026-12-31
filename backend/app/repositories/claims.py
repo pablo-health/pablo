@@ -34,6 +34,10 @@ class ClaimRepository(ABC):
         """One claim with its lines, or ``None``."""
 
     @abstractmethod
+    def get_many(self, claim_ids: Collection[str]) -> list[Claim]:
+        """The claims among ``claim_ids`` that exist, each with its lines, in no set order."""
+
+    @abstractmethod
     def get_by_control_number(self, control_number: str) -> Claim | None:
         """The claim filed under ``control_number``, matched case-insensitively.
 
@@ -152,6 +156,10 @@ class InMemoryClaimRepository(ClaimRepository):
     def get(self, claim_id: str) -> Claim | None:
         claim = self._claims.get(claim_id)
         return claim.model_copy(deep=True) if claim is not None else None
+
+    def get_many(self, claim_ids: Collection[str]) -> list[Claim]:
+        found = (self._claims.get(claim_id) for claim_id in set(claim_ids))
+        return [claim.model_copy(deep=True) for claim in found if claim is not None]
 
     def get_by_control_number(self, control_number: str) -> Claim | None:
         wanted = control_number.upper()
