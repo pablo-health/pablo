@@ -27,8 +27,9 @@ Run it from an environment holding exactly the lock:
 
 Exits non-zero, naming the failing formats, if any format fails. The model is
 loaded once, before any format: if it cannot be downloaded, the probe says so,
-names the HTTP status and exits non-zero without blaming the formats. CI sets
-``WHISPER_MODEL_REVISION`` to pin the model and caches it; with a pinned
+names the HTTP status and exits non-zero without blaming the formats; offline
+(``HF_HUB_OFFLINE=1``), it says the cache could not serve the model instead. CI
+sets ``WHISPER_MODEL_REVISION`` to pin the model and caches it; with a pinned
 revision the Hub client retries a 429 or 5xx itself, honouring ``Retry-After``.
 """
 
@@ -125,15 +126,21 @@ def _fetch_model() -> str | None:
     429 or 5xx itself, honouring ``Retry-After``.
     """
     revision = os.environ.get("WHISPER_MODEL_REVISION") or None
+    offline = os.environ.get("HF_HUB_OFFLINE") == "1"
     try:
         path: str = download_model(MODEL_SIZE, revision=revision)
     except Exception as exc:
         traceback.print_exc()
         status = _http_status(exc)
         reason = f"HTTP {status}" if status is not None else type(exc).__name__
-        print(f"Decode probe could not run: model download failed ({reason}).")
+        if offline:
+            print(
+                "Decode probe could not run: the run was offline and the cached "
+                f"model could not be served ({reason}). No download was tried."
+            )
+        else:
+            print(f"Decode probe could not run: model download failed ({reason}).")
         return None
-    offline = os.environ.get("HF_HUB_OFFLINE") == "1"
     source = "cache, offline" if offline else "Hugging Face Hub"
     print(f"model {MODEL_SIZE} revision {revision or 'main'} from {source}: {path}")
     return path
