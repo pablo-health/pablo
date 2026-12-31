@@ -131,8 +131,8 @@ class NotesRepository(ABC):
     # the note. Reads return ``[]`` without access; writes raise.
 
     @abstractmethod
-    def list_signatures(self, note: Note, user_id: str) -> list[NoteSignature]:
-        """Every signed version of the note, oldest first."""
+    def list_signatures(self, note: Note, user_id: str, kind: str = "sign") -> list[NoteSignature]:
+        """Every signed version of the note (or co-signature, by *kind*), oldest first."""
 
     @abstractmethod
     def add_signature(self, signature: NoteSignature, user_id: str) -> NoteSignature:
@@ -304,10 +304,12 @@ class InMemoryNotesRepository(NotesRepository):
 
     # --- signed versions and addenda ---
 
-    def list_signatures(self, note: Note, user_id: str = _TEST_DEFAULT_USER) -> list[NoteSignature]:
+    def list_signatures(
+        self, note: Note, user_id: str = _TEST_DEFAULT_USER, kind: str = "sign"
+    ) -> list[NoteSignature]:
         if not self._can_access(note.patient_id, user_id):
             return []
-        found = [s for s in self._signatures.values() if s.note_id == note.id]
+        found = [s for s in self._signatures.values() if s.note_id == note.id and s.kind == kind]
         return sorted(found, key=lambda s: s.version)
 
     def add_signature(

@@ -148,6 +148,7 @@ from .routes import (
     practice_overview,
     practice_roles,
     practice_services,
+    practice_supervision,
     public_booking,
     refill_requests,
     scheduling,
@@ -405,6 +406,8 @@ app.include_router(practice_locations.router)
 app.include_router(practice_domains.router)
 app.include_router(practice_admins.router)
 app.include_router(calendar_visibility.router)
+app.include_router(practice_supervision.practice_router)
+app.include_router(practice_supervision.router)
 app.include_router(practice_members.router)
 app.include_router(practice_roles.router)
 app.include_router(practice_overview.router)

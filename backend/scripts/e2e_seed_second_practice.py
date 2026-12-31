@@ -198,6 +198,17 @@ FRESH_WHOSE_WEEK = SeededPractice(
     emptied=("availability_rules", "practice_admins"),
     colleagues=("e2e-fresh-whose-week-colleague@example.com",),
 )
+# Its own practice for the spec about a two-week pattern: saving a week
+# replaces all of a clinician's hours, and the spec reads every hour the
+# calendar draws, so nothing else may put hours there. Emptied on every
+# bring-up.
+FRESH_TWO_WEEK = SeededPractice(
+    id="e2e-fresh-two-week",
+    schema="practice_e2e_fresh_two_week",
+    email="e2e-fresh-two-week@example.com",
+    name="Fresh Practice Two Week",
+    emptied=("availability_rules",),
+)
 # Its own practice for the spec about starting a recording against a client's
 # answer about AI-assisted notes. That answer only counts while the practice
 # asks its clients, and the spec about the setting turns it off in the shared
@@ -398,6 +409,7 @@ SEEDED = (
     FRESH_HOURS,
     FRESH_WEEK,
     FRESH_WHOSE_WEEK,
+    FRESH_TWO_WEEK,
     FRESH_CONSENT,
     FRESH_RETENTION,
     FRESH_AWAY,

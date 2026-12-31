@@ -169,6 +169,72 @@ def test_one_failing_practice_does_not_stop_the_rest(
     assert b.get(b_claim.id).state == "submitted"
 
 
+def test_a_practice_offboarded_mid_pass_is_counted_as_gone(
+    practices: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A schema dropped after the pass listed it is gone, not a failure.
+
+    Offboarding drops the schema in one step, and the pass may already have
+    the practice in its list. Its preamble then finds no table. That is the
+    expected end of a practice, so it is counted and logged at info, and
+    the practices after it still file.
+    """
+    b: PipelineHarness = practices["harnesses"]["practice_b"]
+    b_claim = b.add(state="validated")
+
+    def account_for(practice: PracticeContext) -> Any:
+        if practice.schema == "practice_a":
+            raise RuntimeError('relation "practice_billing_profile" does not exist')
+        return ACCOUNT
+
+    monkeypatch.setattr(job, "_account_for", account_for)
+    monkeypatch.setattr(job, "_schema_vanished", lambda schema: schema == "practice_a")
+
+    with caplog.at_level(logging.INFO, logger=job.logger.name):
+        totals = job.run_pipeline()
+
+    assert totals["practices_gone"] == 1
+    assert totals["practice_errors"] == 0
+    assert not [
+        r for r in caplog.records if r.name == job.logger.name and r.levelno >= logging.ERROR
+    ]
+    assert b.get(b_claim.id).state == "submitted"
+
+
+def test_a_failing_practice_whose_schema_is_present_is_still_an_error(
+    practices: dict[str, Any], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def account_for(practice: PracticeContext) -> Any:
+        if practice.schema == "practice_a":
+            raise RuntimeError("boom")
+        return ACCOUNT
+
+    monkeypatch.setattr(job, "_account_for", account_for)
+    monkeypatch.setattr(job, "_schema_vanished", lambda _schema: False)
+
+    with caplog.at_level(logging.INFO, logger=job.logger.name):
+        totals = job.run_pipeline()
+
+    assert totals["practice_errors"] == 1
+    assert totals["practices_gone"] == 0
+    assert [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == job.logger.name and r.levelno >= logging.ERROR
+    ] == ["claims_pipeline_practice_failed schema=practice_a"]
+
+
+def test_a_schema_check_that_cannot_run_does_not_call_the_schema_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_engine() -> Any:
+        raise RuntimeError("database unreachable")
+
+    monkeypatch.setattr(job, "get_engine", no_engine)
+
+    assert job._schema_vanished("practice_a") is False
+
+
 def test_a_practice_with_no_clinicians_is_counted_and_not_entered(
     practices: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
