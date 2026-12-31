@@ -33,7 +33,7 @@
 
 import type { Locator, Page } from "@playwright/test"
 import { expect, test } from "../fixtures/auth"
-import { BROWSER_TIME_ZONE } from "../fixtures/clock"
+import { BROWSER_TIME_ZONE, lastFridayAt } from "../fixtures/clock"
 import { signInToFreshPractice } from "../fixtures/freshPractice"
 
 const WEEK_A = { start: "08:00", end: "10:00", shown: "8:00 AM – 10:00 AM" }
@@ -41,7 +41,6 @@ const WEEK_B = { start: "10:00", end: "14:00", shown: "10:00 AM – 2:00 PM" }
 const WEEKDAYS = [0, 1, 2, 3, 4]
 // Settings lists the week from Monday, as day_of_week counts it.
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-const DAY_MS = 24 * 60 * 60 * 1000
 
 type WeekBlock = { day_of_week: number; start: string; end: string; place: string; week: "a" | "b" | null }
 type Week = { repeats: "every_week" | "two_weeks"; week_a_start: string | null; blocks: WeekBlock[] }
@@ -57,29 +56,6 @@ function minutesOf(clock: string): number {
 function addDays(civil: string, days: number): string {
   const [y, m, d] = civil.split("-").map(Number)
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
-}
-
-/**
- * 3 PM on the most recent Friday in the browser's zone that is already
- * behind us, and its date. In the past, so the sign-in token issued a moment
- * ago still reads as current under the browser's clock.
- */
-function lastFridayAfternoon(): { at: Date; civil: string } {
-  const now = Date.now()
-  const inZone = (at: Date, options: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat("en-US", { timeZone: BROWSER_TIME_ZONE, ...options }).format(at)
-  for (let back = 0; back < 8; back++) {
-    const day = new Date(now - back * DAY_MS)
-    if (inZone(day, { weekday: "long" }) !== "Friday") continue
-    const civil = new Intl.DateTimeFormat("en-CA", { timeZone: BROWSER_TIME_ZONE }).format(day)
-    const [y, m, d] = civil.split("-").map(Number)
-    // 20:00 UTC is 3 PM in New York in standard time; the zone corrects it.
-    const guess = new Date(Date.UTC(y, m - 1, d, 20))
-    const hour = Number(inZone(guess, { hour: "numeric", hourCycle: "h23" }))
-    const at = new Date(guess.getTime() + (15 - hour) * 60 * 60 * 1000)
-    if (at.getTime() < now) return { at, civil }
-  }
-  throw new Error("no Friday afternoon in the last week")
 }
 
 /** A "YYYY-MM-DD" date as the calendar labels its column: "Sunday Jan 3". */
@@ -141,19 +117,13 @@ async function settledWeek(page: Page, sunday: string): Promise<DrawnWeek> {
 }
 
 /**
- * This week and the three after it. A calendar opened right after setup
- * lands on next week when nothing is left in this one, so if it opens
- * there it is walked back first; settledWeek checks each week's dates.
+ * This week and the three after it. Setup is finished through the API, so
+ * the calendar opens on the current week; settledWeek checks each week's
+ * dates, the first one included.
  */
 async function fourWeeks(page: Page, thisSunday: string): Promise<DrawnWeek[]> {
   await page.goto("/dashboard/calendar")
   await expect(page.getByLabel("Weekly appointment calendar")).toBeVisible()
-  const first = page.getByLabel(DAY_COLUMNS).first()
-  await expect(first).toBeVisible()
-  const nextWeek = `${columnLabel(addDays(thisSunday, 7))} schedule. Click to add appointment.`
-  if ((await first.getAttribute("aria-label")) === nextWeek) {
-    await page.getByRole("button", { name: "Previous", exact: true }).click()
-  }
   const read: DrawnWeek[] = []
   for (let i = 0; i < 4; i++) {
     if (i > 0) await page.getByRole("button", { name: "Next", exact: true }).click()
@@ -228,7 +198,7 @@ test("a two-week pattern keeps Week A and Week B apart, on Settings and on the c
     // The browser's clock reads the most recent Friday afternoon, after Week
     // B's hours, on every run, so the weeks counted never depend on the day
     // the suite happens to run.
-    const friday = lastFridayAfternoon()
+    const friday = lastFridayAt(15)
     await page.clock.install({ time: friday.at })
     const thisSunday = addDays(friday.civil, -5)
     const anchor = addDays(thisSunday, 10) // next week's Wednesday
