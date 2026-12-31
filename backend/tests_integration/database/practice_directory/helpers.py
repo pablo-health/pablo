@@ -48,6 +48,18 @@ def _drop(engine: Engine, schema: str) -> None:
         conn.commit()
 
 
+def _walk_down(engine: Engine, schema: str, to: str) -> None:
+    from alembic import command
+    from app.db.migrate_tenants import _alembic_config_for
+
+    with engine.begin() as conn:
+        conn.execute(text(f"SET search_path = {schema}, platform, public"))
+        cfg = _alembic_config_for(schema)
+        cfg.attributes["connection"] = conn
+        cfg.attributes["version_table_schema"] = schema
+        command.downgrade(cfg, to)
+
+
 def _as(engine: Engine, schema: str, user_id: str | None) -> Connection:
     conn = engine.connect()
     conn.execute(text(f"SET search_path = {schema}, platform, public"))

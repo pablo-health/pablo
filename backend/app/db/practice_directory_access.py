@@ -105,6 +105,7 @@ def _apply_visit_coder_access(db: Session | Connection, schema: str) -> None:
             )
         )
     _own(db, schema, _CODE_VISIT, owner)
+    db.execute(text(_execute_for_caller_sql(schema, _CODE_VISIT)))
 
 
 def _own(db: Session | Connection, schema: str, definer: _Definer, owner: str) -> None:
@@ -157,7 +158,26 @@ def directory_access_sql(schema: str) -> str:
                 f"REVOKE CREATE ON SCHEMA {schema} FROM {definer.owner};",
             ]
         )
+    statements.append(_execute_for_caller_sql(schema, _CODE_VISIT))
     return "\n\n".join(statements) + "\n"
+
+
+def _execute_for_caller_sql(schema: str, definer: _Definer) -> str:
+    """EXECUTE on the function for the role running this (the tables' owner), and no one else.
+
+    Only the function's owner can grant once it owns it, and the caller holds
+    that role without inheriting it, so the grant is made as the owner.
+    """
+    function = definer.regprocedure(schema)
+    return (
+        "DO $$\nDECLARE caller text := current_user;\nBEGIN\n"
+        f"    SET LOCAL ROLE {definer.owner};\n"
+        f"    REVOKE ALL ON FUNCTION {function} FROM PUBLIC;\n"
+        f"    EXECUTE 'GRANT EXECUTE ON FUNCTION {function} TO ' || quote_ident(caller);\n"
+        # Back to the caller, not RESET: a caller already under SET ROLE keeps it.
+        "    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);\n"
+        "END\n$$;"
+    )
 
 
 def _reads(definers: Iterable[_Definer]) -> dict[str, tuple[str, ...]]:

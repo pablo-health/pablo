@@ -186,7 +186,16 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
     assert f"ALTER FUNCTION practice_x.{code_visit} OWNER TO {VISIT_CODER_ROLE};" in sql
     # Each role may create in the schema only while it is being made an owner.
     assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 8
-    assert sql.rstrip().endswith(f"REVOKE CREATE ON SCHEMA practice_x FROM {VISIT_CODER_ROLE};")
+    # Last, as the new owner: only the app's role may call the one that writes.
+    assert sql.count("FROM PUBLIC;") == 1
+    assert sql.rstrip().endswith(
+        f"SET LOCAL ROLE {VISIT_CODER_ROLE};\n"
+        f"    REVOKE ALL ON FUNCTION practice_x.{code_visit} FROM PUBLIC;\n"
+        f"    EXECUTE 'GRANT EXECUTE ON FUNCTION practice_x.{code_visit} TO ' "
+        "|| quote_ident(caller);\n"
+        "    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);\n"
+        "END\n$$;"
+    )
 
 
 def test_the_directory_role_writes_nothing_and_the_visit_coder_only_the_codes() -> None:
