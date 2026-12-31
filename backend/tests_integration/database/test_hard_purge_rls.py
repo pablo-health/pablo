@@ -83,9 +83,12 @@ def _seed_client(
     clinician: str,
     deleted_days_ago: int | None,
     hour: int,
+    patient_id: str | None = None,
 ) -> dict[str, str]:
     """A client with one of everything the purge deletes, written as its clinician."""
     ids = {name: str(uuid.uuid4()) for name in ("patient", "session", "conversation")}
+    if patient_id is not None:
+        ids["patient"] = patient_id
     start = datetime(2026, 9, 1, hour, tzinfo=UTC)
     with engine.begin() as conn:
         _as(conn, schema, user_id=clinician)
@@ -281,11 +284,54 @@ def test_only_a_client_archived_past_the_retention_period_is_purged(
         assert set(_rows_left(engine, tenant_schema, kept).values()) == {1}
 
 
+#: What the seeded client's name and birth date leave in text, lower-cased.
+_SEEDED_PHI = ("ada", "lovelace", "1815")
+#: A client id holding "ada": a substring check over the whole row, ids
+#: included, failed on this one although no name was written.
+_ID_HOLDING_ADA = "7b798ada-0796-4041-9c6d-ba67bf371498"
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _text_values(value: object) -> list[str]:
+    """Every text value in an audit row, its JSON included, lower-cased.
+
+    Ids and timestamps are left out: they are random, so "ada" or "1815"
+    turns up in one of them every so often, and a name or birth date can
+    never be written into one.
+    """
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _text_values(item)]
+    if isinstance(value, list | tuple):
+        return [text for item in value for text in _text_values(item)]
+    if value is None or isinstance(value, datetime | uuid.UUID):
+        return []
+    if isinstance(value, str) and _is_uuid(value):
+        return []
+    return [str(value).lower()]
+
+
+def _seeded_phi_in(entry: dict[str, Any]) -> list[str]:
+    values = _text_values(entry)
+    return [phi for phi in _SEEDED_PHI if any(phi in value for value in values)]
+
+
 def test_the_purge_leaves_one_audit_entry_with_no_name_or_birth_date(
     engine: Engine, tenant_schema: str
 ) -> None:
     old = _seed_client(
-        engine, tenant_schema, clinician=_CLINICIAN_A, deleted_days_ago=_PAST_RETENTION, hour=9
+        engine,
+        tenant_schema,
+        clinician=_CLINICIAN_A,
+        deleted_days_ago=_PAST_RETENTION,
+        hour=9,
+        patient_id=_ID_HOLDING_ADA,
     )
 
     assert _run_purge(tenant_schema, _RecordingStorage()) == 0
@@ -304,9 +350,11 @@ def test_the_purge_leaves_one_audit_entry_with_no_name_or_birth_date(
     assert entry["resource_id"] == old["patient"]
     assert str(entry["patient_id"]) == old["patient"]
     assert entry["actor_type"] == "system"
-    flattened = " ".join(str(value) for value in entry.values()).lower()
-    for phi in ("ada", "lovelace", "1815"):
-        assert phi not in flattened
+    assert _seeded_phi_in(entry) == []
+    # The check still sees a name or birth date written into the row.
+    assert _seeded_phi_in({**entry, "changes": {"first_name": "Ada"}}) == ["ada"]
+    assert _seeded_phi_in({**entry, "actor_component": "Lovelace"}) == ["lovelace"]
+    assert _seeded_phi_in({**entry, "changes": {"dob": ["1815-12-10"]}}) == ["1815"]
 
 
 def test_without_the_setting_nothing_is_visible(engine: Engine, tenant_schema: str) -> None:
