@@ -162,17 +162,25 @@ def tenant_schema(engine: Engine) -> Iterator[str]:
         conn.commit()
 
     with _seeded_practice(engine, _TENANT_EMAIL) as schema:
-        # Both clinicians sign in with the practice's email; neither is its
-        # owner, who may bill any client and so reach a statement.
-        with engine.begin() as conn:
-            conn.execute(
-                text("UPDATE platform.practices SET owner_email = '' WHERE schema_name = :s"),
-                {"s": schema},
-            )
         yield schema
     with engine.connect() as conn:
         conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         conn.commit()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _no_owner(engine: Engine, tenant_schema: str) -> Iterator[None]:
+    """Both clinicians sign in with the practice's email; neither may be its owner.
+
+    The owner may bill any client and so reach a statement. Modules that import
+    ``tenant_schema`` keep their owner: this fixture is local to this module.
+    """
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE platform.practices SET owner_email = '' WHERE schema_name = :s"),
+            {"s": tenant_schema},
+        )
+    yield
 
 
 def _open_session(engine: Engine, schema: str, user_id: str) -> tuple[Session, tuple[Any, ...]]:
