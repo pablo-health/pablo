@@ -126,6 +126,8 @@ class CreateAppointmentRequest(BaseModel):
     #: caller that says nothing gets exactly today's behaviour: a hard rule
     #: still refuses the booking.
     rule_override: bool = False
+    #: Book on this colleague's calendar; only for someone who schedules for the practice.
+    clinician_id: str | None = None
 
 
 class CreateRecurringAppointmentRequest(BaseModel):
