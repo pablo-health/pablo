@@ -41,7 +41,7 @@ _VISIT_PAID_PARENT = "c3e81f5a0d27"
 _NO_CLIENT_RATE = "5ee4889a9239"
 _NO_CLIENT_RATE_PARENT = "e3b7c1d9a5f2"
 _PHONE = "ab4a75456da2"
-_PHONE_PARENT = "5d2b8e7a41c3"
+_PHONE_PARENT = "1d885ce528ef"
 
 pytestmark = pytest.mark.skipif(
     not _DB_URL or os.environ.get("DATABASE_BACKEND") != "postgres",

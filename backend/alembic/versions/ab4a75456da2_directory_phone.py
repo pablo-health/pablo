@@ -11,7 +11,7 @@ created again, as its owner when that is the directory role. Idempotent.
 Downgrade restores the body below.
 
 Revision ID: ab4a75456da2
-Revises: 5d2b8e7a41c3
+Revises: 1d885ce528ef
 Create Date: 2026-12-30
 """
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 __all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
 
 revision: str = "ab4a75456da2"
-down_revision: str | Sequence[str] | None = "5d2b8e7a41c3"
+down_revision: str | Sequence[str] | None = "1d885ce528ef"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
