@@ -106,26 +106,24 @@ def _grant_window(pairing: SupervisionPairingRow, tz: tzinfo) -> tuple[datetime,
 
 
 def sync_supervisor_grants(
-    session: Session, supervisor_id: str, *, by: str, now: datetime, tz: tzinfo
+    session: Session, supervisor_id: str, *, by: str, now: datetime
 ) -> tuple[list[str], list[str]]:
     """Make *supervisor_id*'s supervisor grants the union over their live pairings.
 
     Returns (clients granted, clients whose grant ended). A client the
     supervisor already treats keeps that grant; nothing here replaces it.
     Each grant ends no later than the supervisee's own grant on that client.
+    Each pairing's days are read on its supervisee's calendar.
     """
-    today = _today(tz, now)
-    live = [
-        p
-        for p in session.scalars(
-            select(SupervisionPairingRow).where(
-                SupervisionPairingRow.supervisor_user_id == supervisor_id
-            )
-        )
-        if is_live(p, today)
-    ]
     windows: dict[str, list[tuple[datetime, datetime | None]]] = {}
-    for pairing in live:
+    for pairing in session.scalars(
+        select(SupervisionPairingRow).where(
+            SupervisionPairingRow.supervisor_user_id == supervisor_id
+        )
+    ):
+        tz = clinician_zone(session, pairing.supervisee_user_id)
+        if not is_live(pairing, _today(tz, now)):
+            continue
         starts, ends = _grant_window(pairing, tz)
         for patient_id, held_until in _treated_by(session, pairing.supervisee_user_id).items():
             # The supervisor's grant ends no later than the supervisee's own.
@@ -168,7 +166,7 @@ def resync_supervisors_of(session: Session, clinician_id: str, *, now: datetime)
     ):
         if is_live(pairing, today):
             sync_supervisor_grants(
-                session, pairing.supervisor_user_id, by=pairing.created_by, now=now, tz=tz
+                session, pairing.supervisor_user_id, by=pairing.created_by, now=now
             )
 
 
@@ -231,7 +229,7 @@ def create_pairing(  # noqa: PLR0913 — the row's fields
     )
     session.add(pairing)
     session.flush()
-    granted, _ = sync_supervisor_grants(session, supervisor_id, by=by, now=now, tz=tz)
+    granted, _ = sync_supervisor_grants(session, supervisor_id, by=by, now=now)
     return pairing, granted
 
 
@@ -242,7 +240,7 @@ def _overlap(pairing: SupervisionPairingRow, starts_on: date, ends_on: date | No
 
 
 def end_pairing(
-    session: Session, pairing_id: str, *, by: str, now: datetime, tz: tzinfo
+    session: Session, pairing_id: str, *, by: str, now: datetime
 ) -> tuple[SupervisionPairingRow, list[str]]:
     """End a pairing now. Returns it and the clients whose supervisor grant ended."""
     pairing = session.get(SupervisionPairingRow, pairing_id)
@@ -252,7 +250,7 @@ def end_pairing(
         return pairing, []
     pairing.ended_at, pairing.ended_by = now, by
     session.flush()
-    _, ended = sync_supervisor_grants(session, pairing.supervisor_user_id, by=by, now=now, tz=tz)
+    _, ended = sync_supervisor_grants(session, pairing.supervisor_user_id, by=by, now=now)
     return pairing, ended
 
 
@@ -333,9 +331,7 @@ def request_cosignature(
     if pairing is None:
         return None
     # A client the supervisee took on after the pairing began gets its grant now.
-    sync_supervisor_grants(
-        session, pairing.supervisor_user_id, by=pairing.created_by, now=now, tz=tz
-    )
+    sync_supervisor_grants(session, pairing.supervisor_user_id, by=pairing.created_by, now=now)
     row = cosign_of(session, note.id) or NoteCosignRow(id=str(uuid.uuid4()), note_id=note.id)
     row.pairing_id, row.supervisor_user_id = pairing.id, pairing.supervisor_user_id
     row.state, row.comment, row.requested_at, row.decided_at = AWAITING, None, now, None

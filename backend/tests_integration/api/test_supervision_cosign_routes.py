@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text
@@ -224,6 +225,23 @@ def _grant_ends(engine: Engine, schema: str, who: str, pid: str) -> datetime | N
         ).scalar_one()
 
 
+def _grant_span(engine: Engine, schema: str, who: str, pid: str) -> tuple[datetime, datetime]:
+    with engine.begin() as conn:
+        _scoped(conn, schema, who)
+        row = conn.execute(
+            text(
+                "SELECT starts_at, expires_at FROM patient_clinicians "
+                "WHERE user_id = CAST(:u AS uuid) AND patient_id = CAST(:p AS uuid)"
+            ),
+            {"u": who, "p": pid},
+        ).one()
+    return row[0], row[1]
+
+
+def _midnight(day: date, zone: str) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=ZoneInfo(zone)).astimezone(UTC)
+
+
 def _audit(engine: Engine, schema: str, reader: str, action: str, about: str) -> list[dict]:
     """*action*'s rows that name *about* (a note or a pairing), as *reader* sees them."""
     with engine.begin() as conn:
@@ -316,6 +334,47 @@ class TestPairing:
         assert past.status_code == 400
         assert past.json()["error"]["code"] == "ENDS_IN_PAST"
         assert not _opens(api, acting, _SUP, practice.supervisees)
+
+    def test_each_pairings_window_is_on_its_own_supervisees_calendar(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        practice: _Practice,
+    ) -> None:
+        from app.db.platform_models import PlatformUserPreferencesRow
+        from app.models import UserPreferences
+        from app.repositories.postgres.user import PostgresUserRepository
+        from sqlalchemy.orm import Session as OrmSession
+
+        zones = {_SEE: "Pacific/Auckland", _OTHER: "America/Los_Angeles"}
+        with OrmSession(engine) as s:
+            for user_id, zone in zones.items():
+                PostgresUserRepository(s).save_preferences(user_id, UserPreferences(timezone=zone))
+            s.commit()
+        starts_on, ends_on = date.today() - timedelta(days=30), date.today() + timedelta(days=40)
+        dates = {"starts_on": starts_on.isoformat(), "ends_on": ends_on.isoformat()}
+        expected = {
+            pid: (_midnight(starts_on, zone), _midnight(ends_on + timedelta(days=1), zone))
+            for pid, zone in ((practice.supervisees, zones[_SEE]), (practice.others, zones[_OTHER]))
+        }
+        try:
+            _pair(api, acting, sup=_SUP2, **dates)
+            # Each sync runs from one supervisee's side and must not move the other's window.
+            _pair(api, acting, sup=_SUP2, see=_OTHER, **dates)
+            for pid, span in expected.items():
+                assert _grant_span(engine, tenant_schema, _SUP2, pid) == span
+            note_id = _note(engine, tenant_schema, practice.supervisees, "intake")
+            assert _signed(api, acting, note_id)["state"] == "awaiting"
+            for pid, span in expected.items():
+                assert _grant_span(engine, tenant_schema, _SUP2, pid) == span
+        finally:
+            with OrmSession(engine) as s:
+                s.query(PlatformUserPreferencesRow).filter(
+                    PlatformUserPreferencesRow.user_id.in_(list(zones))
+                ).delete()
+                s.commit()
 
     @pytest.mark.parametrize("who", [_SUP, _SEE, _OTHER])
     def test_only_the_owner_or_an_admin_records_one(
@@ -576,6 +635,26 @@ class TestCosign:
         cosigned = api.post(f"/api/notes/{note_id}/cosign", json=_COSIGNER)
         assert cosigned.status_code == 200, cosigned.text
         assert cosigned.json()["state"] == "cosigned"
+
+    def test_a_supervisor_who_also_treats_the_client_cannot_cosign_after_the_pairing_ends(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        tenant_schema: str,
+        practice: _Practice,
+    ) -> None:
+        _co_treating(api, acting, _SEE, practice.supervisees, _SUP)
+        pairing = _pair(api, acting)
+        note_id = _note(engine, tenant_schema, practice.supervisees, "intake")
+        assert _signed(api, acting, note_id)["state"] == "awaiting"
+        acting["id"] = _OWNER
+        assert api.post(f"/api/practice/supervision/{pairing['id']}/end").status_code == 200
+        assert _opens(api, acting, _SUP, practice.supervisees)
+        assert _status(api, acting, _SUP, note_id)["can_cosign"] is False
+        cosign = api.post(f"/api/notes/{note_id}/cosign", json=_COSIGNER)
+        assert cosign.status_code == 403, cosign.text
+        assert cosign.json()["error"]["code"] == "NOT_THE_SUPERVISOR"
 
     def test_another_supervisor_on_a_shared_client_cannot_cosign(
         self,
