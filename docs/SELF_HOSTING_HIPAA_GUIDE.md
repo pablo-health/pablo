@@ -167,7 +167,12 @@ Do these once the installer prints "Pablo is running".
   so nothing is needed by hand. If you ever run migrations as a different
   database user than the app connects as, grant the app's user both:
   `GRANT pablo_practice_directory, pablo_visit_coder TO <app user> WITH
-  INHERIT FALSE, SET TRUE;`.
+  INHERIT FALSE, SET TRUE;`. The app's user must also be a member of the
+  migrating user that inherits its privileges (`GRANT <migrating user> TO
+  <app user> WITH INHERIT TRUE;`): the right to write a visit's billing
+  codes is granted only to the user that runs migrations, so without it
+  signing or unlocking a note fails with `permission denied for function
+  practice_code_visit`.
 
 ## Encryption
 
