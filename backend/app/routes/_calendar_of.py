@@ -62,6 +62,18 @@ def practice_clinician(clinician_id: str, user: User, users: UserRepository) -> 
     return clinician
 
 
+#: What a visit's clinician alone sets: what the note is drafted from, and how the visit went.
+CLINICIAN_ONLY_FIELDS = frozenset({"notes", "note_type", "note_inputs", "status"})
+
+
+def refuse_clinician_only_fields(updates: dict[str, object], clinician: User, user: User) -> None:
+    """403 when an edit of a colleague's visit sets a field only its clinician sets."""
+    if clinician is not user and not CLINICIAN_ONLY_FIELDS.isdisjoint(updates):
+        raise ForbiddenError(
+            "A visit's note and status are set by its clinician", code="NOT_YOUR_VISIT_FIELD"
+        )
+
+
 @contextmanager
 def calendar_of(clinician_id: str | None, user: User, users: UserRepository) -> Iterator[User]:
     """The clinician whose calendar the block works on, the block running as them.

@@ -214,6 +214,7 @@ from ._calendar_of import (
     calendar_answer,
     calendar_of,
     colleague_appointment,
+    refuse_clinician_only_fields,
 )
 from ._deps import patient_not_found, visible_patient
 from ._seed_appointment_types import ensure_default_appointment_types
@@ -1230,6 +1231,20 @@ def _require_coding_rights(
     return coded
 
 
+def _edit_fields(
+    request: UpdateAppointmentRequest, clinician: User, user: User
+) -> tuple[dict[str, Any], bool, str | None]:
+    """The columns an edit writes, its rule override, and the video service it asks for."""
+    payload = request.model_dump()
+    rule_override = bool(payload.pop("rule_override", False))
+    # As on create, a service asked for is a request, not a column: the row
+    # records who actually made the room, which is decided after the write.
+    requested_provider = payload.pop("provider", None)
+    updates = {k: v for k, v in payload.items() if v is not None}
+    refuse_clinician_only_fields(updates, clinician, user)
+    return updates, rule_override, requested_provider
+
+
 @router.patch(
     "/api/appointments/{appointment_id}",
     response_model=AppointmentResponse | ColleagueAppointment,
@@ -1264,12 +1279,7 @@ def update_appointment(
         _require_reachable_ids(
             request, appointment_id, clinician.id, service, patient_repo, type_repo
         )
-        payload = request.model_dump()
-        rule_override = bool(payload.pop("rule_override", False))
-        # As on create, a service asked for is a request, not a column: the row
-        # records who actually made the room, which is decided after the write.
-        requested_provider = payload.pop("provider", None)
-        updates = {k: v for k, v in payload.items() if v is not None}
+        updates, rule_override, requested_provider = _edit_fields(request, clinician, user)
         coded = _require_coding_rights(service, appointment_id, user, updates)
         if request.note_inputs is not None:
             # Checked against the note type the appointment will have after this

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import itertools
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,8 @@ from tests_integration.api.test_coverage import _scoped
 from tests_integration.api.test_practice_roles_routes import _as
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from fastapi.testclient import TestClient
     from sqlalchemy.engine import Engine
 
@@ -154,6 +157,32 @@ def _session_of_c(engine: Engine, schema: str, pid: str, visit: str | None = Non
                 {"s": session_id, "a": visit},
             )
     return session_id
+
+
+#: 10am with no offset, and what it is on a calendar kept in Los Angeles.
+WALL_CLOCK_TEN = {"start_at": "2027-01-15T10:00:00", "end_at": "2027-01-15T10:50:00"}
+TEN_IN_LOS_ANGELES = datetime(2027, 1, 15, 18, tzinfo=UTC)
+
+
+@contextmanager
+def in_los_angeles(engine: Engine, clinician: str) -> Iterator[None]:
+    """*clinician*'s calendar kept in Los Angeles, a zone no caller here chose."""
+    from app.db.platform_models import PlatformUserPreferencesRow
+    from sqlalchemy.orm import Session as OrmSession
+
+    with OrmSession(engine) as session:
+        session.merge(
+            PlatformUserPreferencesRow(
+                user_id=clinician, preferences={"timezone": "America/Los_Angeles"}
+            )
+        )
+        session.commit()
+    try:
+        yield
+    finally:
+        with OrmSession(engine) as session:
+            session.query(PlatformUserPreferencesRow).filter_by(user_id=clinician).delete()
+            session.commit()
 
 
 @pytest.fixture
@@ -295,30 +324,13 @@ class TestBookingForAColleague:
     def test_a_time_without_an_offset_is_the_colleagues_wall_clock(
         self, api: TestClient, acting: dict[str, str], engine: Engine, practice: tuple[str, str]
     ) -> None:
-        from app.db.platform_models import PlatformUserPreferencesRow
-        from sqlalchemy.orm import Session as OrmSession
-
         client_of_d = removal._chart(engine, practice[1], _D, "Dana")
-        with OrmSession(engine) as session:
-            session.merge(
-                PlatformUserPreferencesRow(
-                    user_id=_D, preferences={"timezone": "America/Los_Angeles"}
-                )
-            )
-            session.commit()
-        try:
-            body = _slot() | {"patient_id": client_of_d, "clinician_id": _D}
-            body |= {"start_at": "2027-01-15T10:00:00", "end_at": "2027-01-15T10:50:00"}
+        with in_los_angeles(engine, _D):
+            body = _slot() | {"patient_id": client_of_d, "clinician_id": _D} | WALL_CLOCK_TEN
             response = _as(api, acting, _FRONT_DESK).post("/api/appointments", json=body)
-        finally:
-            with OrmSession(engine) as session:
-                session.query(PlatformUserPreferencesRow).filter_by(user_id=_D).delete()
-                session.commit()
 
         assert response.status_code == 201, response.text
-        assert datetime.fromisoformat(response.json()["start_at"]) == datetime(
-            2027, 1, 15, 18, tzinfo=UTC
-        )
+        assert datetime.fromisoformat(response.json()["start_at"]) == TEN_IN_LOS_ANGELES
 
 
 def test_the_front_desk_opens_none_of_the_chart(

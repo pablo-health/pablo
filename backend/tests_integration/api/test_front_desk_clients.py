@@ -6,11 +6,12 @@ The practice and staff members of ``test_front_desk_scheduling``, on the real
 stack as the app's NOBYPASSRLS role.
 
 What each test would catch: a directory carrying anything past name, date of
-birth, email and phone, or open to someone who does not schedule for the
-practice; a client made for a colleague who does not hold it, or held by the
+birth, email and phone, out of name order, or open to someone who does not
+schedule for the practice; a client made for a colleague who does not hold it, or held by the
 front desk too, or given a rate by the front desk; a reschedule or cancel of
-a colleague's visit that misses their calendar, is recorded as theirs, or is
-open to anyone else; and the front desk writing a visit's billing code.
+a colleague's visit that misses their calendar, zone, calendar connection or
+video service, is recorded as theirs, or is open to anyone else; and the
+front desk writing a visit's billing code, note or status.
 
 Run: ``make test-integration``.
 """
@@ -21,6 +22,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from app.routes import scheduling as scheduling_routes
 from sqlalchemy import text
 
 from tests_integration.api import test_front_desk_scheduling as desk
@@ -80,7 +82,8 @@ def _visit(engine: Engine, schema: str, appointment_id: str) -> dict[str, Any]:
         _scoped(conn, schema, _C)
         row = conn.execute(
             text(
-                "SELECT user_id::text, status, start_at, service_code FROM appointments"
+                "SELECT user_id::text, status, start_at, service_code, notes, note_type"
+                " FROM appointments"
                 " WHERE id = :a"
             ),
             {"a": appointment_id},
@@ -131,6 +134,21 @@ class TestTheDirectory:
                 {"p": made.json()["id"], "u": _FRONT_DESK},
             ).scalars()
             assert True in set(named)
+
+    def test_clients_come_by_last_then_first_name(
+        self, api: TestClient, acting: dict[str, str], joiners: None
+    ) -> None:
+        names = [("Ann", "zorn"), ("Bea", "Abbot"), ("abe", "Abbot")]
+        made = {}
+        for first, last in names:
+            body = {"first_name": first, "last_name": last, "date_of_birth": "1990-04-02"}
+            response = _as(api, acting, _C).post("/api/patients", json=body)
+            assert response.status_code == 201, response.text
+            made[response.json()["id"]] = first
+
+        listed = _as(api, acting, _FRONT_DESK).get("/api/practice/clients").json()["clients"]
+
+        assert [made[c["id"]] for c in listed if c["id"] in made] == ["abe", "Bea", "Ann"]
 
     @_OUTSIDERS
     def test_anyone_who_does_not_schedule_gets_403(
@@ -222,6 +240,97 @@ class TestMovingAndCancellingAColleaguesVisit:
         assert response.json()["patient_name"] == "Fran Client"
         assert _actors(engine, practice[1], booked["id"], "appointment_updated") == [_FRONT_DESK]
         assert booked["id"] in desk._calendar(_as(api, acting, _C))
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            {"note_type": "soap"},
+            {"notes": "desk wrote this"},
+            {"note_inputs": {}},
+            {"status": "completed"},
+        ],
+        ids=["note_type", "notes", "note_inputs", "status"],
+    )
+    def test_the_note_and_status_are_the_colleagues_to_set(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        client_of_c: str,
+        field: dict[str, Any],
+    ) -> None:
+        body = desk._slot() | {"patient_id": client_of_c, "notes": desk._NOTE, "note_type": "dap"}
+        booked = _as(api, acting, _C).post("/api/appointments", json=body)
+        assert booked.status_code == 201, booked.text
+        before = _visit(engine, practice[1], booked.json()["id"])
+        moved = {k: desk._slot()[k] for k in ("start_at", "end_at")}
+
+        response = _as(api, acting, _FRONT_DESK).patch(
+            f"/api/appointments/{booked.json()['id']}",
+            params={"clinician_id": _C},
+            json=moved | field,
+        )
+
+        assert (response.status_code, response.json()["error"]["code"]) == (
+            403,
+            "NOT_YOUR_VISIT_FIELD",
+        )
+        assert _visit(engine, practice[1], booked.json()["id"]) == before
+        assert (before["notes"], before["note_type"]) == (desk._NOTE, "dap")
+
+    def test_an_edit_reads_a_time_in_the_colleagues_zone(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        engine: Engine,
+        practice: tuple[str, str],
+        client_of_c: str,
+    ) -> None:
+        booked = _booked_by_c(api, acting, client_of_c)
+
+        with desk.in_los_angeles(engine, _C):
+            response = _as(api, acting, _FRONT_DESK).patch(
+                f"/api/appointments/{booked['id']}",
+                params={"clinician_id": _C},
+                json=desk.WALL_CLOCK_TEN,
+            )
+
+        assert response.status_code == 200, response.text
+        start = _visit(engine, practice[1], booked["id"])["start_at"]
+        assert start == desk.TEN_IN_LOS_ANGELES
+
+    def test_the_calendar_connection_and_video_service_are_the_colleagues(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        client_of_c: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        ran_as: list[tuple[str, str]] = []
+
+        def sync(_service: Any, _gcal: Any, user: Any, appt: Any, **_: Any) -> Any:
+            ran_as.append(("google sync", user.id))
+            return appt
+
+        def recorder(name: str) -> Any:
+            return lambda _handle, user, _appt: ran_as.append((name, user.id))
+
+        monkeypatch.setattr(scheduling_routes, "_sync_appointment_to_google", sync)
+        monkeypatch.setattr(scheduling_routes, "_release_meeting", recorder("meeting release"))
+        monkeypatch.setattr(
+            scheduling_routes, "_push_cancellation_to_google", recorder("google delete")
+        )
+        booked = _booked_by_c(api, acting, client_of_c)
+        ran_as.clear()
+        path, mine = f"/api/appointments/{booked['id']}", {"clinician_id": _C}
+        caller = _as(api, acting, _FRONT_DESK)
+
+        moved = caller.patch(path, params=mine, json={"title": "Moved"})
+        cancelled = caller.delete(path, params=mine)
+
+        assert [moved.status_code, cancelled.status_code] == [200, 200], moved.text
+        assert ran_as == [("google sync", _C), ("meeting release", _C), ("google delete", _C)]
 
     def test_the_front_desk_writes_no_billing_code(
         self,
