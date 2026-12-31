@@ -96,6 +96,12 @@ _PER_CLAIM = [
 _PER_CLAIM_IDS = [path.rsplit("/", 1)[-1].replace("{c}", "detail") for _m, path, _s in _PER_CLAIM]
 
 
+def _dollars(body: bytes) -> set[str]:
+    """Every amount written in dollars and cents in *body*, as ``151.00``: how a text writer
+    that formats money would put it, which :func:`_numbers` does not read."""
+    return set(re.findall(r"(?<![\d.])\d+\.\d{2}(?!\d)", body.decode("latin-1")))
+
+
 @dataclass(frozen=True)
 class _Billed:
     client: str
@@ -369,6 +375,23 @@ class TestOneClaim:
         voided = api.post(f"/api/claims/{billed.claims[runner]}/void")
         assert (read.status_code, voided.status_code) == (200, 201), (read.text, voided.text)
         assert read.json()["total_charge_cents"] == _CHARGES[runner]
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [("GET", "/api/claims/{c}/cms1500.pdf"), ("POST", "/api/claims/{c}/status")],
+        ids=["cms1500", "status"],
+    )
+    def test_a_cms1500_and_a_status_check_need_a_grant_on_the_client_of_the_owner_too(
+        self, api: TestClient, acting: dict[str, str], billed: _Billed, method: str, path: str
+    ) -> None:
+        """The form carries the practice's full tax id: billing for the practice is not enough."""
+        acting["id"] = _OWNER
+        claim_id = billed.claims[_A]
+        assert api.get(f"/api/claims/{claim_id}").status_code == 200
+        response = api.request(method, path.format(c=claim_id))
+        unknown = api.request(method, path.format(c=str(uuid.uuid4())))
+        assert response.status_code == 404, response.text
+        assert response.json() == unknown.json()
 
     @_OWN_ONLY
     def test_they_read_their_own_claims_amounts(
@@ -683,7 +706,9 @@ class TestChartExport:
         assert not [name for name in files if name.startswith("billing/")]
         assert "Billing records are not in this copy." in files["README.txt"].decode()
         every_text = b"".join(data for name, data in files.items() if not name.endswith(".pdf"))
-        assert not {_OWED, _RATE, *_CHARGES.values()} & _numbers(every_text)
+        hidden = {_OWED, _RATE, *_CHARGES.values()}
+        assert not hidden & _numbers(every_text)
+        assert not {f"{cents / 100:.2f}" for cents in hidden} & _dollars(every_text)
 
     @pytest.mark.parametrize(
         ("who", "sees"), [(_A, True), (_B, True), (_C, False), (_OUTSIDER, False)]
