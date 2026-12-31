@@ -119,10 +119,17 @@ def _dates(claim: ExportClaim) -> str:
     return dates[0] if len(dates) == 1 else f"{dates[0]} to {dates[-1]}"
 
 
+#: What a copy says where its billing would be. A balance of zero or an empty
+#: list would read as a client who owes nothing.
+BILLING_LEFT_OUT = "Billing records are not in this copy. Ask the practice for them."
+
+
 def billing_flowables(
     record: BillingRecord, heading: ParagraphStyle, styles: StyleSheet1
 ) -> list[Flowable]:
     """One headed section, a table per list, and the balance the statement carries."""
+    if record.left_out:
+        return [Paragraph("Billing", heading), Paragraph(BILLING_LEFT_OUT, styles["Normal"])]
     sections = [
         ("Charges", len(record.charges), _charges(record)),
         ("Coverage", len(record.coverage), _coverage(record)),

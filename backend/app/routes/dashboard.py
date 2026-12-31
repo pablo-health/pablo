@@ -42,10 +42,10 @@ from ..repositories import (
 )
 from ..scheduling_engine.services.scheduling import SchedulingService, _to_utc
 from ..services import AuditService, get_audit_service
+from ._appointment_response import to_response
 from .groups import calendar_sessions, practice_group_service, sessions_shown
 from .scheduling import (
     _session_status_map,
-    _to_response,
     get_owner_timezone,
     get_scheduling_service,
 )
@@ -184,7 +184,7 @@ def get_dashboard_summary(
 
     return DashboardSummaryResponse(
         today_appointments=[
-            _to_response(a, session_status=statuses.get(a.session_id) if a.session_id else None)
+            to_response(a, session_status=statuses.get(a.session_id) if a.session_id else None)
             for a in today_appts
         ],
         today_group_sessions=today_groups,

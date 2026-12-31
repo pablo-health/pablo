@@ -87,7 +87,15 @@ test.describe("@practice-staff a staff member never acts as a clinician", () => 
         })),
       "made co-treating",
     ).toEqual([422, "NOT_A_CLINICIAN"])
-    expect(await refusal(staff.post("/api/appointments", {})), "books as themselves").toEqual([
+    // A valid booking, so the refusal is the staff check and not the body's validation.
+    const booking = {
+      patient_id: client.id,
+      title: "Staff booking",
+      start_at: "2030-01-07T15:00:00Z",
+      end_at: "2030-01-07T15:50:00Z",
+      duration_minutes: 50,
+    }
+    expect(await refusal(staff.post("/api/appointments", booking)), "books as themselves").toEqual([
       403,
       "NOT_A_CLINICIAN",
     ])

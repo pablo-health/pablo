@@ -305,6 +305,8 @@ export interface RemittanceHold {
   acknowledged_at: string | null
   resolved_at: string | null
   finding: RemittanceHoldFinding | null
+  /** Whether this person may bill or waive it; anyone who sees the hold may mark it seen. */
+  can_resolve: boolean
 }
 
 export interface RemittanceHoldListResponse {
