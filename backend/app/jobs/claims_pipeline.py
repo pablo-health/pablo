@@ -118,6 +118,25 @@ def _practice_pass_lock(schema: str) -> Iterator[bool]:
                     conn.invalidate()
 
 
+def _schema_vanished(schema: str) -> bool:
+    """True only when ``schema`` is confirmed gone from the database.
+
+    Offboarding a practice drops its schema, and it can do so while a pass
+    that listed the practice is still on its way to it. Setting a search
+    path to a missing schema succeeds, so the first sign is a missing
+    table. A check that itself fails answers False: an unknown state is
+    reported as the failure it may be, never quietly counted as gone.
+    """
+    try:
+        with get_engine().connect() as conn:
+            found = conn.execute(
+                text("SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = :s"), {"s": schema}
+            ).first()
+    except Exception:
+        return False
+    return found is None
+
+
 def _account_for(practice: PracticeContext) -> SubmissionAccount | None:
     with create_standalone_session(practice.schema) as session:
         return load_submission_account(session, practice.practice_id)
@@ -324,6 +343,12 @@ def run_pipeline(
                 # the blast radius of one malformed tenant was everyone's
                 # money. The heartbeat in the `finally` below fired anyway,
                 # leaving an aborted run looking like a quiet one.
+                if _schema_vanished(practice.schema):
+                    # Offboarded after this pass listed it: nothing is left to
+                    # file, so this is not a failure.
+                    totals["practices_gone"] += 1
+                    logger.info("claims_pipeline_practice_gone schema=%s", practice.schema)
+                    continue
                 totals["practice_errors"] += 1
                 logger.exception("claims_pipeline_practice_failed schema=%s", practice.schema)
     finally:
