@@ -14,7 +14,7 @@ reconcile pass that follows every revision, as the claim tables' did.
 Idempotent. Downgrade drops the function, the four arms and the column grant.
 
 Revision ID: c20b91cbd71b
-Revises: 5d2b8e7a41c3
+Revises: ab4a75456da2
 Create Date: 2026-12-30
 """
 
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 __all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
 
 revision: str = "c20b91cbd71b"
-down_revision: str | Sequence[str] | None = "5d2b8e7a41c3"
+down_revision: str | Sequence[str] | None = "ab4a75456da2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

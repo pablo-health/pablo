@@ -24,12 +24,14 @@ from ..db.platform_models import PracticeRow
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres.patient_clinicians import acting_as
 from ..services.removed_appointments import can_schedule_for_practice
+from ._appointment_response import to_response
 from ._deps import practice_id_or_404
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from ..models import User
+    from ..models.scheduling import AppointmentResponse
     from ..repositories import UserRepository
     from ..scheduling_engine.models.appointment import Appointment
 
@@ -58,6 +60,18 @@ def practice_clinician(clinician_id: str, user: User, users: UserRepository) -> 
     ):
         raise NotFoundError("No clinician of this practice with that id", code="NO_CLINICIAN")
     return clinician
+
+
+#: What a visit's clinician alone sets: what the note is drafted from, and how the visit went.
+CLINICIAN_ONLY_FIELDS = frozenset({"notes", "note_type", "note_inputs", "status"})
+
+
+def refuse_clinician_only_fields(updates: dict[str, object], clinician: User, user: User) -> None:
+    """403 when an edit of a colleague's visit sets a field only its clinician sets."""
+    if clinician is not user and not CLINICIAN_ONLY_FIELDS.isdisjoint(updates):
+        raise ForbiddenError(
+            "A visit's note and status are set by its clinician", code="NOT_YOUR_VISIT_FIELD"
+        )
 
 
 @contextmanager
@@ -126,3 +140,17 @@ def colleague_appointment(
         outside_source=appt.outside_source,
         warnings=warnings or [],
     )
+
+
+def calendar_answer(
+    appt: Appointment,
+    clinician: User,
+    user: User,
+    *,
+    patient_name: str | None,
+    warnings: list[str] | None = None,
+) -> AppointmentResponse | ColleagueAppointment:
+    """The whole record on the caller's own calendar, :class:`ColleagueAppointment` on another's."""
+    if clinician.id == user.id:
+        return to_response(appt, patient_name=patient_name, warnings=warnings)
+    return colleague_appointment(appt, patient_name=patient_name, warnings=warnings)

@@ -17,7 +17,10 @@ if TYPE_CHECKING:
 
 from .helpers import (
     _ROLE,
+    _drop,
+    _new_schema,
     _platform_revision,
+    _walk_down,
 )
 
 _DB_URL = os.environ.get("DATABASE_URL", "")
@@ -163,3 +166,70 @@ class TestTheVisitCoderDowngrade:
                 conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
                 conn.execute(text(f"DROP ROLE IF EXISTS {role}"))
                 conn.commit()
+
+
+_CODE_VISIT = "practice_code_visit"
+_CALL_CODE_VISIT = text(
+    "SELECT practice_code_visit(gen_random_uuid(), gen_random_uuid(), 'coded', "
+    "'99214', NULL, 'note', NULL, NULL, NULL, NULL, false, now())"
+)
+
+
+def _execute_acl(engine: Engine, schema: str) -> tuple[bool, bool, str | None]:
+    """Whether PUBLIC and the app's role may call the visit coder, and its ACL as text."""
+    with engine.connect() as conn:
+        row = conn.execute(
+            text(
+                "SELECT has_function_privilege('public', p.oid, 'EXECUTE'), "
+                "has_function_privilege(current_user, p.oid, 'EXECUTE'), p.proacl::text "
+                "FROM pg_proc p WHERE p.pronamespace = to_regnamespace(:s) AND p.proname = :f"
+            ),
+            {"s": schema, "f": _CODE_VISIT},
+        ).one()
+    return (row[0], row[1], row[2])
+
+
+class TestOnlyTheAppRoleCallsTheVisitCoder:
+    """The visit coder writes, so EXECUTE is the app's role's alone."""
+
+    def test_a_role_with_the_schema_and_no_grant_is_refused(self, engine: Engine) -> None:
+        schema = _new_schema(engine, "coder_acl")
+        role = f"no_execute_{uuid.uuid4().hex[:8]}"
+        secret = uuid.uuid4().hex
+        outsider: Engine | None = None
+        try:
+            with engine.connect() as conn:
+                conn.execute(text(f"CREATE ROLE {role} LOGIN PASSWORD '{secret}' NOBYPASSRLS"))
+                conn.execute(text(f"GRANT USAGE ON SCHEMA {schema} TO {role}"))
+                conn.commit()
+            outsider = create_engine(engine.url.set(username=role, password=secret))
+            with outsider.connect() as conn:
+                conn.execute(text(f"SET search_path = {schema}, platform, public"))
+                with pytest.raises(DBAPIError, match="permission denied for function"):
+                    conn.execute(_CALL_CODE_VISIT)
+            assert _execute_acl(engine, schema)[:2] == (False, True)
+        finally:
+            if outsider is not None:
+                outsider.dispose()
+            _drop(engine, schema)
+            with engine.connect() as conn:
+                conn.execute(text(f"DROP ROLE IF EXISTS {role}"))
+                conn.commit()
+
+    def test_the_revision_takes_public_away_and_its_downgrade_gives_it_back(
+        self, engine: Engine
+    ) -> None:
+        from app.db.migrate_tenants import upgrade_tenant_schema
+
+        schema = _new_schema(engine, "coder_acl_walk")
+        try:
+            provisioned = _execute_acl(engine, schema)
+            assert provisioned[:2] == (False, True)
+
+            _walk_down(engine, schema, "c6e368e9e5d8")
+            assert _execute_acl(engine, schema)[:2] == (True, True)
+
+            assert upgrade_tenant_schema(engine, schema).status.value == "success"
+            assert _execute_acl(engine, schema) == provisioned
+        finally:
+            _drop(engine, schema)

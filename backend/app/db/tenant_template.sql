@@ -212,11 +212,11 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_claim_source(p_appointment_id uuid) R
 
 
 
-CREATE FUNCTION __TENANT_SCHEMA__.practice_client_directory() RETURNS TABLE(id uuid, first_name character varying, last_name character varying, date_of_birth date, email character varying, clinician_ids uuid[])
+CREATE FUNCTION __TENANT_SCHEMA__.practice_client_directory() RETURNS TABLE(id uuid, first_name character varying, last_name character varying, date_of_birth date, email character varying, phone character varying, clinician_ids uuid[])
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
-        SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.email,
+        SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.email, p.phone,
                coalesce(
                    array_agg(g.user_id ORDER BY g.user_id)
                        FILTER (WHERE g.user_id IS NOT NULL),
@@ -6687,7 +6687,7 @@ CREATE POLICY rls_visit_coder_write ON __TENANT_SCHEMA__.appointments FOR UPDATE
 
 GRANT USAGE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
 
-GRANT SELECT (id, first_name, last_name, date_of_birth, email, status, deleted_at, sex, address_line1, address_line2, city, state, postal_code, phone, rate_cents) ON __TENANT_SCHEMA__.patients TO pablo_practice_directory;
+GRANT SELECT (id, first_name, last_name, date_of_birth, email, phone, status, deleted_at, sex, address_line1, address_line2, city, state, postal_code, rate_cents) ON __TENANT_SCHEMA__.patients TO pablo_practice_directory;
 
 GRANT SELECT (patient_id, user_id, starts_at, expires_at, role) ON __TENANT_SCHEMA__.patient_clinicians TO pablo_practice_directory;
 
@@ -6794,3 +6794,13 @@ GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_visit_coder;
 ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) OWNER TO pablo_visit_coder;
 
 REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_visit_coder;
+
+DO $$
+DECLARE caller text := current_user;
+BEGIN
+    SET LOCAL ROLE pablo_visit_coder;
+    REVOKE ALL ON FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) FROM PUBLIC;
+    EXECUTE 'GRANT EXECUTE ON FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) TO ' || quote_ident(caller);
+    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);
+END
+$$;

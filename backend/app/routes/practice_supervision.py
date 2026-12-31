@@ -195,7 +195,7 @@ def end_pairing(
         raise NotFoundError("No supervision pairing with that id", code="PAIRING_NOT_FOUND")
     already = existing.ended_at is not None
     now, tz = utc_now(), clinician_zone(db, existing.supervisee_user_id)
-    row, ended = supervision.end_pairing(db, pairing_id, by=user.id, now=now, tz=tz)
+    row, ended = supervision.end_pairing(db, pairing_id, by=user.id, now=now)
     if not already:
         audit.log(
             AuditAction.SUPERVISION_PAIRING_ENDED,

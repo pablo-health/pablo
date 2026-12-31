@@ -12,8 +12,8 @@ other read and wrong for this one.
 
 ``practice_client_directory()`` is that exception, and it is narrow: for
 each live chart in its own schema it returns the id, first and last name,
-date of birth, email, and the ids of the clinicians holding a grant. Nothing
-else — no notes, no other contact details, no diagnoses.
+date of birth, email, phone, and the ids of the clinicians holding a grant.
+Nothing else — no notes, no address, no diagnoses.
 
 ``practice_outside_appointment(source, calendar_id, event_id)`` is the
 second, narrower still: the id of the live appointment following one

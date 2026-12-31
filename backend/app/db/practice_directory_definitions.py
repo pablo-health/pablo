@@ -28,6 +28,7 @@ PATIENT_COLUMNS = (
     "last_name",
     "date_of_birth",
     "email",
+    "phone",
     "status",
     "deleted_at",
 )
@@ -180,12 +181,13 @@ _DIRECTORY_SQL = """
         last_name character varying,
         date_of_birth date,
         email character varying,
+        phone character varying,
         clinician_ids uuid[]
     )
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
     AS $$
-        SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.email,
+        SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.email, p.phone,
                coalesce(
                    array_agg(g.user_id ORDER BY g.user_id)
                        FILTER (WHERE g.user_id IS NOT NULL),
