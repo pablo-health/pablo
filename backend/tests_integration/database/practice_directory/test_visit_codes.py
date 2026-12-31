@@ -18,7 +18,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from alembic import command
 from alembic.script import ScriptDirectory
 from app import db as app_db
 from app.claims.visit_coding import CODED_FIELDS, VisitCoding
@@ -34,7 +33,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.engine import Connection, Engine
 
-from .helpers import _A, _B, _ROLE, _as, _Chart, _chart, _drop, _new_schema
+from .helpers import _A, _B, _ROLE, _as, _Chart, _chart, _drop, _new_schema, _walk_down
 
 _CODER = "pablo_visit_coder"
 
@@ -578,15 +577,6 @@ class TestTheWriter:
         )
 
 
-def _walk_down(engine: Engine, schema: str, to: str = _PARENT) -> None:
-    with engine.begin() as conn:
-        conn.execute(text(f"SET search_path = {schema}, platform, public"))
-        cfg = _alembic_config_for(schema)
-        cfg.attributes["connection"] = conn
-        cfg.attributes["version_table_schema"] = schema
-        command.downgrade(cfg, to)
-
-
 def _stamp(engine: Engine, schema: str, revision: str) -> None:
     with engine.begin() as conn:
         conn.execute(
@@ -601,7 +591,7 @@ class TestTheBackfill:
         assert script.get_revision(_UNDER_TEST).down_revision == _PARENT
 
     def test_it_codes_signed_unclaimed_visits_once(self, engine: Engine, schema: str) -> None:
-        _walk_down(engine, schema)
+        _walk_down(engine, schema, _PARENT)
         patient = _chart(engine, schema, _B, _Chart("Ada", "Lovelace"))
         conn = _as(engine, schema, _B)
         try:
@@ -664,7 +654,7 @@ class TestTheBackfill:
         assert before == {a: _codes(engine, schema, a) for a in before}
 
     def test_the_downgrade_takes_the_columns_away(self, engine: Engine, schema: str) -> None:
-        _walk_down(engine, schema)
+        _walk_down(engine, schema, _PARENT)
         with engine.connect() as conn:
             columns = {
                 row[0]

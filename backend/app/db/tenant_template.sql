@@ -6709,3 +6709,13 @@ GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_visit_coder;
 ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) OWNER TO pablo_visit_coder;
 
 REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_visit_coder;
+
+DO $$
+DECLARE caller text := current_user;
+BEGIN
+    SET LOCAL ROLE pablo_visit_coder;
+    REVOKE ALL ON FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) FROM PUBLIC;
+    EXECUTE 'GRANT EXECUTE ON FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) TO ' || quote_ident(caller);
+    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);
+END
+$$;
