@@ -9,7 +9,7 @@ that pass over each existing practice. Downgrade gives PUBLIC its EXECUTE back
 and takes the role's grant away, the ACL the function had before.
 
 Revision ID: 1d885ce528ef
-Revises: c6e368e9e5d8
+Revises: 5d2b8e7a41c3
 Create Date: 2026-12-30
 """
 
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 __all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
 
 revision: str = "1d885ce528ef"
-down_revision: str | Sequence[str] | None = "c6e368e9e5d8"
+down_revision: str | Sequence[str] | None = "5d2b8e7a41c3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
