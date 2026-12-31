@@ -10,8 +10,8 @@ detail view sees it. A look that found nothing new is recorded as a
 503 when the practice has no clearinghouse configured or it is not
 answering.
 
-Access is the claim routes': a claim whose client the caller cannot see is
-404, never 403. Audited as ``claim_status_checked`` with the claim's ids
+Access is the claim routes': a claim the caller does not see, or whose client
+they hold no grant on, is 404, never 403. Audited as ``claim_status_checked`` with the claim's ids
 and where it stands afterwards.
 """
 
@@ -28,12 +28,14 @@ from ..db import get_db_session
 from ..models.audit import AuditAction, ResourceType
 from ..models.claims import ClaimDetailResponse
 from ..services import AuditService, get_audit_service
-from .claim_access import LastSeenLookup, require_claim
+from .claim_access import (  # noqa: TC001 — FastAPI resolves them at run time
+    LastSeenLookup,
+    ShownClaims,
+)
 from .claims import (
     ClaimsRepo,
     CurrentUser,
     Enrollment,
-    PatientsRepo,
     PayersRepo,
     ReceiptsRepo,
     UsersRepo,
@@ -66,17 +68,17 @@ def check_claim_status(
     user: CurrentUser,
     claims: ClaimsRepo,
     receipts: ReceiptsRepo,
-    patients: PatientsRepo,
     payers: PayersRepo,
     client: Clearinghouse,
     session: DbSession,
     enrollment: Enrollment,
     last_seen: LastSeenLookup,
     users: UsersRepo,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
     """Ask the clearinghouse about this claim now and return where it stands."""
-    claim, patient = require_claim(claims, patients, claim_id, user.id, None)
+    claim, patient = access.require(claims, claim_id, on_chart=True)
     if client is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, _NOT_CONFIGURED)
     pipeline = ClaimPipeline(

@@ -135,6 +135,14 @@ class PostgresClaimRepository(ClaimRepository):
             return None
         return _to_claim(row, self._lines_for([row.id]).get(row.id, []))
 
+    def get_many(self, claim_ids: Collection[str]) -> list[Claim]:
+        ids = list(set(claim_ids))
+        if not ids:
+            return []
+        rows = self._session.execute(select(ClaimRow).where(ClaimRow.id.in_(ids))).scalars().all()
+        lines = self._lines_for([row.id for row in rows])
+        return [_to_claim(row, lines.get(row.id, [])) for row in rows]
+
     def get_by_control_number(self, control_number: str) -> Claim | None:
         row = self._session.execute(
             select(ClaimRow).where(func.upper(ClaimRow.control_number) == control_number.upper())

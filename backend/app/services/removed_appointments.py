@@ -27,6 +27,7 @@ from ..db import read_once_as
 from ..db.models import AppointmentRow, AppointmentTypeRow, PatientClinicianRow, PatientRow
 from ..db.practice_directory import CALENDAR_FUNCTION
 from ..db.practice_owner import is_owner_or_admin
+from ..permissions.practice_roles import holds_role_here
 from ..portal.clinicians import practice_clinicians
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.appointment import PostgresAppointmentRepository, _row_to_appointment
@@ -52,9 +53,9 @@ _NOT_FOUND = "No removed clinician's upcoming appointment with that id"
 def can_schedule_for_practice(practice: PracticeRow, user: User) -> bool:
     """Whether ``user`` may book, move and cancel for any clinician of ``practice``.
 
-    The one test of that capability. Today: the owner or an admin.
+    The one test of that capability: the owner, an admin, or a holder of the front desk role.
     """
-    return is_owner_or_admin(practice, user)
+    return is_owner_or_admin(practice, user) or holds_role_here(user.id, "front_desk")
 
 
 @dataclass
