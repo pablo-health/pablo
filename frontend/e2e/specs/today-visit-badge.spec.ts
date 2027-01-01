@@ -14,7 +14,7 @@ import type { Page } from "@playwright/test"
 
 import type { ApiClient } from "../fixtures/api"
 import { test, expect } from "../fixtures/auth"
-import { givePatient } from "../fixtures/scenarios"
+import { freeStart, givePatient } from "../fixtures/scenarios"
 
 type Session = { id: string; status: string }
 
@@ -25,15 +25,23 @@ const VISIT = [
 ].join("\n")
 
 // Early on the browser's own calendar day, so the visit is on Today whatever
-// the hour the suite runs; a random minute keeps reruns from overlapping.
+// the hour the suite runs; a minute the calendar is free, because earlier runs
+// and other specs book on the same shared clinician.
 async function bookToday(page: Page, api: ApiClient, patientId: string, title: string) {
-  const minute = Math.floor(Math.random() * 50)
-  const startAt = await page.evaluate((m) => {
+  const fiveAm = await page.evaluate(() => {
     const d = new Date()
-    d.setHours(5, m, 0, 0)
+    d.setHours(5, 0, 0, 0)
     return d.toISOString()
-  }, minute)
-  const endAt = new Date(new Date(startAt).getTime() + 5 * 60 * 1000).toISOString()
+  })
+  const from = new Date(fiveAm)
+  const start = await freeStart(api, {
+    from,
+    to: new Date(from.getTime() + 49 * 60 * 1000),
+    minutes: 5,
+    stepMinutes: 1,
+  })
+  const startAt = start.toISOString()
+  const endAt = new Date(start.getTime() + 5 * 60 * 1000).toISOString()
   return api.post<{ id: string }>("/api/appointments", {
     patient_id: patientId,
     title,

@@ -21,7 +21,7 @@ import { ApiClient, ApiError, ensureEmulatorUser } from "../fixtures/api"
 import { expect, test } from "../fixtures/auth"
 import { signInToFreshPractice } from "../fixtures/freshPractice"
 import { firstLink, mail } from "../fixtures/mail"
-import { givePatient } from "../fixtures/scenarios"
+import { freeStart, givePatient } from "../fixtures/scenarios"
 
 const PASSWORD = "E2e-remove-clinician-password-long-enough"
 const OWNER_NAME = "Remy Owner"
@@ -55,11 +55,19 @@ test("@practice-remove-clinician the owner removes a colleague and opens their c
     const colleague = await ApiClient.forUser(email, PASSWORD)
     await colleague.post("/api/invites/redeem", { token, confirm_mismatch: false })
     await colleague.patch("/api/users/me", { name: COLLEAGUE_NAME })
-    const client = await givePatient(colleague, { first_name: "Handed", last_name: "Over" })
+    // Unique too: a client left by an earlier try would be a second "Handed Over" row.
+    const CLIENT_NAME = `Handed Over${run}`
+    const client = await givePatient(colleague, { first_name: "Handed", last_name: `Over${run}` })
     expect(await status(owner.api, `/api/patients/${client.id}`), "before").toBe(404)
-    // A day out, at an hour of its own, so the owner's calendar is free then.
-    const startAt = new Date(Date.now() + (24 + Math.floor(Math.random() * 500)) * 60 * 60 * 1000)
-    startAt.setUTCMinutes(0, 0, 0)
+    // A day out, at an hour the owner's calendar is free: the reassignment
+    // below books it there, and the owner is shared with other specs.
+    const firstHour = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    firstHour.setUTCMinutes(0, 0, 0)
+    const startAt = await freeStart(owner.api, {
+      from: firstHour,
+      to: new Date(firstHour.getTime() + 500 * 60 * 60 * 1000),
+      minutes: 50,
+    })
     await colleague.post<Appointment>("/api/appointments", {
       patient_id: client.id,
       title: "Session",
@@ -75,7 +83,7 @@ test("@practice-remove-clinician the owner removes a colleague and opens their c
       .getByRole("button", { name: `Remove ${COLLEAGUE_NAME} from the practice` })
       .click()
     const dialog = page.getByRole("dialog")
-    await expect(dialog.getByText("Handed Over")).toBeVisible()
+    await expect(dialog.getByText(CLIENT_NAME)).toBeVisible()
     await expect(dialog.getByText("1 upcoming appointment stays on the calendar.", { exact: false })).toBeVisible()
     await dialog.getByLabel(/^Hand their /).selectOption({ label: OWNER_NAME })
     await dialog.getByRole("button", { name: `Remove ${COLLEAGUE_NAME}` }).click()
@@ -89,8 +97,12 @@ test("@practice-remove-clinician the owner removes a colleague and opens their c
     )
     expect(await status(colleague, "/api/patients"), "the colleague is cut off").not.toBe(200)
 
-    const toRearrange = page.getByRole("region", { name: "Appointments to rearrange" })
-    await expect(toRearrange.getByText("Handed Over")).toBeVisible()
+    // This run's row: an earlier try's appointment can still be listed beside it.
+    const toRearrange = page
+      .getByRole("region", { name: "Appointments to rearrange" })
+      .getByRole("listitem")
+      .filter({ hasText: CLIENT_NAME })
+    await expect(toRearrange).toBeVisible()
     await expect(toRearrange.getByText(`with ${COLLEAGUE_NAME}`, { exact: false })).toBeVisible()
     await toRearrange.getByRole("button", { name: "Reassign" }).click()
     await expect(toRearrange.getByRole("combobox")).toHaveValue(

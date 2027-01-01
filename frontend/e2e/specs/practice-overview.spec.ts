@@ -20,7 +20,7 @@
 import { expect, test } from "../fixtures/auth"
 import { ApiClient, ApiError, ensureEmulatorUser } from "../fixtures/api"
 import { freshPracticeApi } from "../fixtures/freshPractice"
-import { givePatient } from "../fixtures/scenarios"
+import { freeStart, givePatient } from "../fixtures/scenarios"
 
 const COLLEAGUE = {
   email: "e2e-fresh-overview-colleague@example.com",
@@ -51,8 +51,14 @@ test("the owner sees a colleague's visit without the client's name; the colleagu
   const colleague = await ApiClient.forUser(COLLEAGUE.email, COLLEAGUE.password)
   const me = await colleague.get<{ id: string }>("/api/users/me")
 
-  // A minute of its own, so a retry or an earlier run never overlaps it.
-  const start = new Date(Date.UTC(2030, 0, 7, 9) + Math.floor(Math.random() * 60 * 24 * 300) * 60_000)
+  // A time the colleague's calendar is free: a retry or an earlier run left visits on it.
+  const from = new Date(Date.UTC(2030, 0, 7, 9))
+  const start = await freeStart(colleague, {
+    from,
+    to: new Date(from.getTime() + 300 * 24 * 60 * 60_000),
+    minutes: 50,
+    stepMinutes: 10,
+  })
   const client = await givePatient(colleague, { first_name: "Overview", last_name: "Client" })
   const visit = await colleague.post<{ id: string }>("/api/appointments", {
     patient_id: client.id,

@@ -18,7 +18,7 @@ import type { Locator, Page } from "@playwright/test"
 
 import { test, expect } from "../fixtures/auth"
 import type { ApiClient } from "../fixtures/api"
-import { givePatient } from "../fixtures/scenarios"
+import { freeStart, givePatient } from "../fixtures/scenarios"
 
 type Session = { id: string; status: string }
 type Appointment = { id: string }
@@ -40,7 +40,13 @@ async function draftedVisit(
   transcript: string,
   cleanup: string[],
 ): Promise<Session> {
-  const startAt = new Date(Date.now() - (30 + Math.floor(Math.random() * 500)) * 60 * 60 * 1000)
+  // A past hour the calendar is free for the visit: the worker's clinician
+  // is shared, and other specs book on the same calendar.
+  const startAt = await freeStart(api, {
+    from: new Date(Date.now() - 530 * 60 * 60 * 1000),
+    to: new Date(Date.now() - 30 * 60 * 60 * 1000),
+    minutes: 30,
+  })
   const appointment = await api.post<Appointment>("/api/appointments", {
     patient_id: patientId,
     title: "Visit",

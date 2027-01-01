@@ -19,7 +19,7 @@
 
 import { expect, test } from "../fixtures/auth"
 import { signInAs, signInToFreshPractice, type FreshPractice } from "../fixtures/freshPractice"
-import { givePatient } from "../fixtures/scenarios"
+import { freeStart, givePatient } from "../fixtures/scenarios"
 
 test.describe.configure({ mode: "serial", retries: 0 })
 
@@ -67,9 +67,15 @@ test.afterAll(async () => {
 test("a colleague sees busy times, the covered client while covering, and busy times again", async () => {
   const me = await colleague.api.get<{ id: string }>("/api/users/me")
   const client = await givePatient(owner.api, { first_name: "Covered", last_name: "Visit" })
-  // Later today on a minute of its own, so a re-run never books over it.
-  const start = new Date(Date.now() + 60 * 60_000 + Math.floor(Math.random() * 120) * 60_000)
-  start.setSeconds(0, 0)
+  // Later today, at a minute the owner's calendar is free: a re-run's visit is still on it.
+  const from = new Date(Date.now() + 60 * 60_000)
+  from.setSeconds(0, 0)
+  const start = await freeStart(owner.api, {
+    from,
+    to: new Date(from.getTime() + 119 * 60_000),
+    minutes: 50,
+    stepMinutes: 1,
+  })
   const visit = await owner.api.post<{ id: string }>("/api/appointments", {
     patient_id: client.id,
     title: "Session",

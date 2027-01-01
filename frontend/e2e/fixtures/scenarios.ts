@@ -92,6 +92,75 @@ export async function giveAvailabilityRule(
   })
 }
 
+export interface FreeStartWindow {
+  /** The earliest start to consider. */
+  from: Date
+  /** The latest start to consider. */
+  to: Date
+  /** How long the visit lasts. */
+  minutes: number
+  /** Starts are this many minutes apart, counted from *from*. Defaults to 60. */
+  stepMinutes?: number
+  /** For a weekly series: how many visits, a week apart. Defaults to 1. */
+  weeks?: number
+  /**
+   * Minutes kept clear either side of each visit. A series booked in a zone
+   * that changes its clocks moves an hour in UTC partway through, so it needs 60.
+   */
+  slackMinutes?: number
+}
+
+/**
+ * A start in *window* when the calendar of the clinician behind *api* is free
+ * for the whole visit, or for every visit of a weekly series, drawn at random
+ * from the free ones.
+ *
+ * The calendar refuses a booking that overlaps anything on it except a
+ * cancelled appointment, and a reassignment refuses the same way on the
+ * receiver's calendar. A shared clinician's calendar holds what other specs and
+ * earlier runs left, so a random time is only assumed to be free. This one is
+ * read. It is not a reservation: a spec booking on the same calendar in
+ * parallel could still take it, and the random draw keeps that unlikely.
+ */
+export async function freeStart(api: ApiClient, window: FreeStartWindow): Promise<Date> {
+  const MINUTE = 60_000
+  const WEEK = 7 * 24 * 60 * MINUTE
+  const step = (window.stepMinutes ?? 60) * MINUTE
+  const weeks = window.weeks ?? 1
+  const length = window.minutes * MINUTE
+  const slack = (window.slackMinutes ?? 0) * MINUTE
+  // The list matches by start, so it reaches a day back for a visit that
+  // began before the window and is still running at its edge.
+  const params = new URLSearchParams({
+    start: new Date(window.from.getTime() - 24 * 60 * MINUTE - slack).toISOString(),
+    end: new Date(window.to.getTime() + (weeks - 1) * WEEK + length + slack).toISOString(),
+  })
+  const listed = await api.get<{ data: { start_at: string; end_at: string; status: string }[] }>(
+    `/api/appointments?${params}`,
+  )
+  const busy = listed.data
+    .filter((a) => a.status !== "cancelled")
+    .map((a) => [new Date(a.start_at).getTime(), new Date(a.end_at).getTime()] as const)
+  const clear = (start: number): boolean => {
+    for (let w = 0; w < weeks; w += 1) {
+      const from = start + w * WEEK - slack
+      const to = start + w * WEEK + length + slack
+      if (busy.some(([s, e]) => s < to && from < e)) return false
+    }
+    return true
+  }
+  const free: number[] = []
+  for (let t = window.from.getTime(); t <= window.to.getTime(); t += step) {
+    if (clear(t)) free.push(t)
+  }
+  if (free.length === 0) {
+    throw new Error(
+      `no free ${window.minutes}-minute start between ${window.from.toISOString()} and ${window.to.toISOString()}: ${busy.length} appointments in the way`,
+    )
+  }
+  return new Date(free[Math.floor(Math.random() * free.length)])
+}
+
 export interface ScheduledSession {
   id: string
   status: string
