@@ -453,7 +453,8 @@ class JSONFormatter(logging.Formatter):
             if record.levelno >= logging.ERROR and record.exc_info[0] is not None:
                 self._add_error_report(payload, http_request)
 
-        return _bound_record(payload, record.exc_info)
+        # ``exc_info`` may also be False, which means the same as None here.
+        return _bound_record(payload, record.exc_info or None)
 
     def _add_trace(self, payload: dict[str, Any], trace: LogTrace) -> None:
         if self._project_id is None:
