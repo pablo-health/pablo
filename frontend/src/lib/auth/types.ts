@@ -36,10 +36,6 @@ export interface AuthState {
 }
 
 /**
- * Client-side auth contract the React app depends on. Exactly one
- * concrete implementation is active per deployment.
- */
-/**
  * The sign-in service could not be reached to refresh the id token. The
  * sign-in itself is not known to be over, so the caller fails its request
  * and leaves the session alone.
@@ -56,6 +52,10 @@ export function isTokenRefreshNetworkError(error: unknown): boolean {
   return error instanceof Error && error.name === "TokenRefreshNetworkError"
 }
 
+/**
+ * Client-side auth contract the React app depends on. Exactly one
+ * concrete implementation is active per deployment.
+ */
 export interface ClientAuthProvider {
   readonly id: AuthProviderId
   /**
