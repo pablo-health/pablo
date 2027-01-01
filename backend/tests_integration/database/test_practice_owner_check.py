@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -345,7 +346,6 @@ class TestFreshAndUpgradedSchemas:
         assert "PUBLIC" in _executors(engine, world.schema, "practice_client_directory()")
 
     def test_an_upgraded_practice_has_none_and_the_narrowed_grant(self, engine: Engine) -> None:
-        from app.db import get_session_factory
         from app.db.practice_directory import DIRECTORY_ROLE
         from app.db.provisioning import create_practice_schema
         from app.db.rls_runtime import apply_practice_rls
@@ -361,7 +361,7 @@ class TestFreshAndUpgradedSchemas:
             assert "PUBLIC" in _executors(engine, schema, billing)
 
             _walk(engine, schema, "upgrade", "head")
-            with get_session_factory()() as session:
+            with Session(engine) as session:
                 apply_practice_rls(session, schema, strict=False)
                 session.commit()
 
