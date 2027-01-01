@@ -117,6 +117,52 @@ describe("AppointmentTypesCard — booking controls", () => {
     expect(mockUpdateType).toHaveBeenCalledWith("type_session", { self_bookable: false }, undefined)
   })
 
+  it("sends a second save to a service only after the first has answered", async () => {
+    // Picking a unit saves, and so does the number typed straight after. Sent
+    // together, the first can answer last and put its value back.
+    mockPolicy.mockResolvedValue(policy(false))
+    let answerFirst: (saved: unknown) => void = () => {}
+    mockUpdateType
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+      .mockResolvedValue({ ...SESSION, min_notice_hours: 4 })
+    const user = userEvent.setup({ delay: null })
+    renderWithProviders(<AppointmentTypesCard />)
+
+    await user.click(await screen.findByRole("button", { name: "Expand" }))
+    await user.click(await screen.findByRole("combobox", { name: "As soon as: unit" }))
+    await user.click(screen.getByRole("option", { name: "hours" }))
+    const soon = await screen.findByRole("spinbutton", { name: "As soon as: number" })
+    await user.clear(soon)
+    await user.type(soon, "4{Enter}")
+
+    // Long enough for a save that was not held back to have gone out.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mockUpdateType.mock.calls.map((call) => call[1])).toEqual([{ min_notice_hours: 1 }])
+
+    answerFirst({ ...SESSION, min_notice_hours: 1 })
+    await waitFor(() =>
+      expect(mockUpdateType.mock.calls.map((call) => call[1])).toEqual([
+        { min_notice_hours: 1 },
+        { min_notice_hours: 4 },
+      ]),
+    )
+  })
+
+  it("still sends the next save to a service after one has failed", async () => {
+    mockPolicy.mockResolvedValue(policy(true))
+    mockUpdateType
+      .mockRejectedValueOnce(new Error("save failed"))
+      .mockResolvedValue({ ...SESSION, self_bookable: false })
+    const user = userEvent.setup({ delay: null })
+    renderWithProviders(<AppointmentTypesCard />)
+
+    const toggle = await screen.findByRole("switch", { name: "Session self-book" })
+    await user.click(toggle)
+    await waitFor(() => expect(mockUpdateType).toHaveBeenCalledTimes(1))
+    await user.click(toggle)
+    await waitFor(() => expect(mockUpdateType).toHaveBeenCalledTimes(2))
+  })
+
   it("keeps the patients' cutoffs out of the defaults until they can book", async () => {
     mockPolicy.mockResolvedValue(policy(false))
     renderWithProviders(<AppointmentTypesCard />)

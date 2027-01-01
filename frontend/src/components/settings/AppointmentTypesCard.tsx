@@ -3,7 +3,7 @@
 "use client"
 
 import { ChevronDown, ChevronUp, Plus } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -116,9 +116,22 @@ export function AppointmentTypesCard({
     )
   }
 
+  // Saves to one record go out one at a time, in the order they were made.
+  // Two in flight can finish in either order, and the earlier one landing
+  // last puts back the value the later one replaced.
+  const saves = useRef(new Map<string, Promise<unknown>>())
+  function inOrder<T>(key: string, save: () => Promise<T>): Promise<T> {
+    const saved = (saves.current.get(key) ?? Promise.resolve()).then(save)
+    saves.current.set(
+      key,
+      saved.catch(() => undefined),
+    )
+    return saved
+  }
+
   function handleChange(id: string, patch: UpdateAppointmentTypeRequest): Promise<boolean> {
     setSaveError(null)
-    return updateType.mutateAsync({ id, data: patch }).then(
+    return inOrder(id, () => updateType.mutateAsync({ id, data: patch })).then(
       () => true,
       (err: unknown) => {
         setSaveError(saveErrorMessage(err))
@@ -209,7 +222,9 @@ export function AppointmentTypesCard({
                 min={0}
                 disabled={!canEdit}
                 onChange={(hours) =>
-                  updatePolicy.mutateAsync({ min_notice_hours: hours ?? policy.min_notice_hours }).then(
+                  inOrder("policy", () =>
+                    updatePolicy.mutateAsync({ min_notice_hours: hours ?? policy.min_notice_hours }),
+                  ).then(
                     () => true,
                     () => false,
                   )
