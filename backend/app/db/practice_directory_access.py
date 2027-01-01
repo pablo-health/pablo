@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from .practice_directory_definitions import (
     _ARMED,
+    _BILLING_CLIENT,
     _CODE_VISIT,
     _DEFINERS,
     _GRANTED,
@@ -80,6 +81,8 @@ def _apply_directory_definer_access(
 
     for definer, owner in present:
         _own(db, schema, definer, owner)
+        if definer is _BILLING_CLIENT:
+            db.execute(text(_execute_for_caller_sql(schema, _BILLING_CLIENT)))
 
 
 def _apply_visit_coder_access(db: Session | Connection, schema: str) -> None:
@@ -158,6 +161,7 @@ def directory_access_sql(schema: str) -> str:
                 f"REVOKE CREATE ON SCHEMA {schema} FROM {definer.owner};",
             ]
         )
+    statements.append(_execute_for_caller_sql(schema, _BILLING_CLIENT))
     statements.append(_execute_for_caller_sql(schema, _CODE_VISIT))
     return "\n\n".join(statements) + "\n"
 

@@ -13,6 +13,48 @@
 -- Regenerate after any revision in backend/alembic_platform/ that touches DDL:
 --   poetry run python backend/scripts/regen_platform_schema.py
 
+CREATE TABLE platform.practices (
+    id character varying(128) NOT NULL,
+    name character varying(255) NOT NULL,
+    schema_name character varying(128) NOT NULL,
+    tenant_id character varying(128),
+    owner_email character varying(255) NOT NULL,
+    owner_user_id uuid,
+    product character varying(20) NOT NULL,
+    status character varying(20) NOT NULL,
+    is_active boolean NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    is_pentest boolean DEFAULT false NOT NULL,
+    audio_retention_days integer DEFAULT 365 NOT NULL,
+    offboard_scheduled_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    provisioning_status character varying(20) DEFAULT 'ready'::character varying NOT NULL,
+    address character varying(500),
+    phone character varying(50),
+    baa_accepted_at timestamp with time zone,
+    baa_version character varying(10),
+    baa_legal_name character varying(255),
+    baa_license_number character varying(100),
+    baa_license_state character varying(2),
+    baa_practice_name character varying(255),
+    baa_business_address character varying(500),
+    baa_full_text text,
+    edition character varying(20) DEFAULT 'therapist'::character varying NOT NULL,
+    people_term character varying(10),
+    ask_clients_about_ai_notes boolean DEFAULT true NOT NULL,
+    send_clients_video_link boolean DEFAULT true NOT NULL,
+    accept_verbal_ai_notes_consent boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_practices_audio_retention_days_range CHECK (((audio_retention_days >= 0) AND (audio_retention_days <= 2555))),
+    CONSTRAINT ck_practices_edition CHECK (((edition)::text = ANY (ARRAY[('therapist'::character varying)::text, ('personal'::character varying)::text]))),
+    CONSTRAINT ck_practices_people_term CHECK (((people_term)::text = ANY (ARRAY[('clients'::character varying)::text, ('patients'::character varying)::text]))),
+    CONSTRAINT practices_pentest_schema_name CHECK ((is_pentest = ((schema_name)::text ~~ like_escape('practice\_pentest\_%'::text, '\'::text)))),
+    CONSTRAINT practices_provisioning_status_chk CHECK (((provisioning_status)::text = ANY ((ARRAY['pending'::character varying, 'in_progress'::character varying, 'ready'::character varying, 'failed'::character varying, 'archived'::character varying])::text[])))
+);
+
+CREATE FUNCTION platform.armed_user_owns_practice(rel regclass) RETURNS boolean
+    LANGUAGE sql STABLE PARALLEL SAFE
+    RETURN (EXISTS (SELECT 1 FROM platform.practices p WHERE (((p.owner_user_id)::text = NULLIF(current_setting('app.current_user_id'::text, true), ''::text)) AND ((p.schema_name)::text = (SELECT (n.nspname)::text AS nspname FROM (pg_class c JOIN pg_namespace n ON ((n.oid = c.relnamespace))) WHERE (c.oid = (armed_user_owns_practice.rel)::oid))))));
+
 CREATE FUNCTION platform.practices_pentest_immutable() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -644,44 +686,6 @@ CREATE TABLE platform.practice_sites (
     served_hide_from_search boolean,
     served_hosted_host character varying(253),
     last_previewed_at timestamp with time zone
-);
-
-CREATE TABLE platform.practices (
-    id character varying(128) NOT NULL,
-    name character varying(255) NOT NULL,
-    schema_name character varying(128) NOT NULL,
-    tenant_id character varying(128),
-    owner_email character varying(255) NOT NULL,
-    owner_user_id uuid,
-    product character varying(20) NOT NULL,
-    status character varying(20) NOT NULL,
-    is_active boolean NOT NULL,
-    created_at timestamp with time zone NOT NULL,
-    is_pentest boolean DEFAULT false NOT NULL,
-    audio_retention_days integer DEFAULT 365 NOT NULL,
-    offboard_scheduled_at timestamp with time zone,
-    deleted_at timestamp with time zone,
-    provisioning_status character varying(20) DEFAULT 'ready'::character varying NOT NULL,
-    address character varying(500),
-    phone character varying(50),
-    baa_accepted_at timestamp with time zone,
-    baa_version character varying(10),
-    baa_legal_name character varying(255),
-    baa_license_number character varying(100),
-    baa_license_state character varying(2),
-    baa_practice_name character varying(255),
-    baa_business_address character varying(500),
-    baa_full_text text,
-    edition character varying(20) DEFAULT 'therapist'::character varying NOT NULL,
-    people_term character varying(10),
-    ask_clients_about_ai_notes boolean DEFAULT true NOT NULL,
-    send_clients_video_link boolean DEFAULT true NOT NULL,
-    accept_verbal_ai_notes_consent boolean DEFAULT false NOT NULL,
-    CONSTRAINT ck_practices_audio_retention_days_range CHECK (((audio_retention_days >= 0) AND (audio_retention_days <= 2555))),
-    CONSTRAINT ck_practices_edition CHECK (((edition)::text = ANY (ARRAY[('therapist'::character varying)::text, ('personal'::character varying)::text]))),
-    CONSTRAINT ck_practices_people_term CHECK (((people_term)::text = ANY (ARRAY[('clients'::character varying)::text, ('patients'::character varying)::text]))),
-    CONSTRAINT practices_pentest_schema_name CHECK ((is_pentest = ((schema_name)::text ~~ like_escape('practice\_pentest\_%'::text, '\'::text)))),
-    CONSTRAINT practices_provisioning_status_chk CHECK (((provisioning_status)::text = ANY ((ARRAY['pending'::character varying, 'in_progress'::character varying, 'ready'::character varying, 'failed'::character varying, 'archived'::character varying])::text[])))
 );
 
 CREATE TABLE platform.processed_payment_events (
