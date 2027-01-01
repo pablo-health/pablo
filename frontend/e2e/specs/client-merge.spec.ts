@@ -24,6 +24,7 @@ import { signInAs, signInToFreshPractice, type FreshPractice } from "../fixtures
 import { firstLink, mail } from "../fixtures/mail"
 import {
   giveBookableType,
+  freeStart,
   giveCoverage,
   givePatient,
   giveWorkingHours,
@@ -72,9 +73,15 @@ async function status(api: ApiClient, path: string): Promise<number> {
   )
 }
 
-/** A minute of its own in 2030, so a retry or an earlier run never overlaps it. */
-function freeMinute(): Date {
-  return new Date(Date.UTC(2030, 0, 7, 9) + Math.floor(Math.random() * 60 * 24 * 300) * 60_000)
+/** A time in 2030 the calendar is free: a retry or an earlier run left visits on it. */
+async function freeMinute(api: ApiClient): Promise<Date> {
+  const from = new Date(Date.UTC(2030, 0, 7, 9))
+  return freeStart(api, {
+    from,
+    to: new Date(from.getTime() + 300 * DAY_MS),
+    minutes: 50,
+    stepMinutes: 10,
+  })
 }
 
 /** The next `BOOKABLE_WEEKDAY` at least two days out, as `YYYY-MM-DD` in UTC. */
@@ -167,7 +174,7 @@ test("the owner merges a booked duplicate into the colleague's chart, then undoe
     note_type: "soap",
     content_edited: { subjective: "Sleeping better." },
   })
-  const start = freeMinute()
+  const start = await freeMinute(colleague.api)
   const aVisit = await colleague.api.post<{ id: string }>("/api/appointments", {
     patient_id: a.id,
     title: "Session",

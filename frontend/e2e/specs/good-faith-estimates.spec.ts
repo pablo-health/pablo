@@ -25,7 +25,7 @@ import {
   openPortalSection,
   signInToPortal,
 } from "../fixtures/portal"
-import { givePatient, givePracticeReadyToBill } from "../fixtures/scenarios"
+import { freeStart, givePatient, givePracticeReadyToBill } from "../fixtures/scenarios"
 
 const COMPOSE_FILE = fileURLToPath(new URL("../../../docker-compose.e2e.yml", import.meta.url))
 const DEMO_PAUSE_MS = Number(process.env.E2E_DEMO_PAUSE_MS ?? 0)
@@ -62,14 +62,22 @@ interface Visit {
 }
 
 /**
- * Eight weekly visits from a time no other run books: a slot well ahead, its
- * day and ten-minute start drawn at random so a retry does not overlap.
+ * Eight weekly visits well ahead, at a ten-minute start the shared calendar is
+ * free for all eight. An hour is kept clear either side of each: the series
+ * keeps New York's wall clock, so it moves an hour in UTC across a clock change.
  */
 async function giveWeeklySeries(api: ApiClient, patientId: string): Promise<Visit[]> {
-  const start = new Date()
-  start.setUTCHours(0, 0, 0, 0)
-  start.setUTCDate(start.getUTCDate() + 30 + Math.floor(Math.random() * 300))
-  start.setUTCMinutes(Math.floor(Math.random() * 144) * 10)
+  const from = new Date()
+  from.setUTCHours(0, 0, 0, 0)
+  from.setUTCDate(from.getUTCDate() + 30)
+  const start = await freeStart(api, {
+    from,
+    to: new Date(from.getTime() + 300 * 24 * 60 * 60 * 1000),
+    minutes: 50,
+    stepMinutes: 10,
+    weeks: 8,
+    slackMinutes: 60,
+  })
   const end = new Date(start.getTime() + 50 * 60 * 1000)
   const series = await api.post<{ data: Visit[] }>("/api/appointments/recurring", {
     patient_id: patientId,
