@@ -26,12 +26,31 @@ import logging
 import os
 import sys
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime
 
 from ..logging_config import configure_job_logging
+from .attestation_inventory import (
+    DAILY_WINDOW_DAYS,
+    PENTEST_WINDOW_DAYS,
+)
+from .attestation_inventory import bucket_inventory as _bucket_inventory
+from .attestation_inventory import empty_inventory as _empty_inventory
+from .attestation_services import configured_services, named_services, other_model_prefixes
 
 logger = logging.getLogger("hipaa_attestation")
+
+HIPAA_RETENTION_FLOOR_DAYS = 2190  # six years, § 164.316(b)(2)(i)
+UNREADABLE = "could not be read"
+NOT_GIVEN = "This job was not given the service's settings, so this could not be checked."
+NAMED = "named by the deployment, not detected"
+# The job says so itself when it runs with the service's own settings. Without
+# this a report built from defaults would look complete and name nothing.
+SETTINGS_GIVEN_ENV = "ATTESTATION_HAS_SERVICE_SETTINGS"
+NAMED_SERVICES_ENV = "ATTESTATION_NAMED_SERVICES"
+MEASURED = "*Measured by this run.*"
+STATED = "*Stated by policy, not checked by this run.*"
+# The plain summary names the missing days itself up to this many, then counts them.
+_SUMMARY_DATES = 5
 
 
 @dataclass
@@ -49,11 +68,24 @@ class Evidence:
     audit_newest_ts: str | None
     audit_retention_days: int
 
-    # GCS inventory — counts + sample of recent items per prefix
-    daily_review_count_30d: int
-    monthly_review_count_1y: int
-    pentest_count_90d: int
-    heartbeat_count_30d: int
+    # GCS inventory. A count that is None is a listing that failed: the report
+    # says so, and never prints it as zero.
+    #
+    # Reviews are counted by day and month, not by file, and a day or month
+    # counts only when its run records show every practice covered
+    # (attestation_inventory). The three lists beside the count say why a day
+    # did not: nothing ran, a practice was not covered, or no run record says.
+    daily_window_start: str
+    daily_window_end: str
+    daily_review_days: int | None
+    daily_review_missing: list[str] | None
+    daily_review_incomplete: list[tuple[str, str]] | None
+    daily_review_unconfirmed: list[tuple[str, str]] | None
+    monthly_review_months: int | None
+    monthly_review_partial: list[tuple[str, str]] | None
+    pentest_count_90d: int | None
+    heartbeat_count_30d: int | None
+    heartbeat_seen: bool
     last_daily_review: str | None
     last_pentest: str | None
     last_heartbeat: str | None
@@ -62,6 +94,20 @@ class Evidence:
     compliance_bucket: str | None
     bucket_retention_days: int | None
     bucket_retention_locked: bool | None
+
+    # Read from the settings of the process that generates the report, and only
+    # when the job says it was given the service's settings. Otherwise the two
+    # sections that depend on them say they could not be checked.
+    service_settings_given: bool
+    # Services the deployment names itself: (name, what it may receive). None
+    # when its list could not be read.
+    named_services: list[tuple[str, str]] | None
+    require_mfa: bool
+    mfa_skipped_in_development: bool
+    mfa_exempt_accounts: int
+    # (name, what it may receive, the settings the row reads), switched on only.
+    outside_services: list[tuple[str, str, tuple[str, ...]]]
+    other_model_prefixes: list[str]
 
 
 def run() -> int:
@@ -82,10 +128,16 @@ def run() -> int:
 def _gather_evidence(gcs_bucket: str | None, project_id: str) -> Evidence:
     now = datetime.now(UTC)
     audit_count, audit_practices, audit_oldest, audit_newest = _audit_stats()
-    inventory = _bucket_inventory(gcs_bucket) if gcs_bucket else _empty_inventory()
+    inventory = _bucket_inventory(gcs_bucket, now) if gcs_bucket else _empty_inventory(now)
     retention_days, retention_locked = _bucket_retention(gcs_bucket)
 
     from ..models.audit import AUDIT_LOG_RETENTION_DAYS  # noqa: PLC0415
+    from ..settings import get_settings  # noqa: PLC0415
+
+    settings = get_settings()
+    exempt = 0 if settings.is_prod_project else len(settings.e2e_test_emails)
+    given = os.environ.get(SETTINGS_GIVEN_ENV, "").strip().lower() in ("1", "true", "yes")
+    detected = configured_services(settings) if given else []
 
     return Evidence(
         generated_at=now.isoformat().replace("+00:00", "Z"),
@@ -96,16 +148,30 @@ def _gather_evidence(gcs_bucket: str | None, project_id: str) -> Evidence:
         audit_oldest_ts=audit_oldest,
         audit_newest_ts=audit_newest,
         audit_retention_days=AUDIT_LOG_RETENTION_DAYS,
-        daily_review_count_30d=inventory["daily_count_30d"],
-        monthly_review_count_1y=inventory["monthly_count_1y"],
+        daily_window_start=inventory["daily_window_start"],
+        daily_window_end=inventory["daily_window_end"],
+        daily_review_days=inventory["daily_days"],
+        daily_review_missing=inventory["daily_missing"],
+        daily_review_incomplete=inventory["daily_incomplete"],
+        daily_review_unconfirmed=inventory["daily_unconfirmed"],
+        monthly_review_months=inventory["monthly_months"],
+        monthly_review_partial=inventory["monthly_partial"],
         pentest_count_90d=inventory["pentest_count_90d"],
         heartbeat_count_30d=inventory["heartbeat_count_30d"],
+        heartbeat_seen=inventory["heartbeat_seen"],
         last_daily_review=inventory["last_daily"],
         last_pentest=inventory["last_pentest"],
         last_heartbeat=inventory["last_heartbeat"],
         compliance_bucket=gcs_bucket,
         bucket_retention_days=retention_days,
         bucket_retention_locked=retention_locked,
+        service_settings_given=given,
+        named_services=named_services(os.environ.get(NAMED_SERVICES_ENV, "")),
+        require_mfa=settings.require_mfa,
+        mfa_skipped_in_development=settings.is_development,
+        mfa_exempt_accounts=exempt,
+        outside_services=[(s.name, s.receives, s.reads) for s in detected],
+        other_model_prefixes=other_model_prefixes(settings) if given else [],
     )
 
 
@@ -159,70 +225,6 @@ def _audit_stats() -> tuple[int, int, str | None, str | None]:
     return total, len(schemas), _iso(oldest), _iso(newest)
 
 
-def _empty_inventory() -> dict[str, Any]:
-    return {
-        "daily_count_30d": 0,
-        "monthly_count_1y": 0,
-        "pentest_count_90d": 0,
-        "heartbeat_count_30d": 0,
-        "last_daily": None,
-        "last_pentest": None,
-        "last_heartbeat": None,
-    }
-
-
-def _bucket_inventory(gcs_bucket: str) -> dict[str, Any]:
-    """List evidence blobs under each routine's prefix and summarize."""
-    try:
-        # google.cloud is a namespace package that mypy cannot resolve
-        from google.cloud import storage  # type: ignore[attr-defined]  # noqa: PLC0415
-    except ImportError:
-        logger.exception("google-cloud-storage not installed — empty inventory")
-        return _empty_inventory()
-
-    client = storage.Client()
-    bucket = client.bucket(gcs_bucket)
-    now = datetime.now(UTC)
-
-    daily = _list_blobs(bucket, "hipaa-log-review/daily/")
-    monthly = _list_blobs(bucket, "hipaa-log-review/monthly/")
-    pentest = _list_blobs(bucket, "pentest/")
-    heartbeat = _list_blobs(bucket, "heartbeat/")
-
-    return {
-        "daily_count_30d": _count_since(daily, now - timedelta(days=30)),
-        "monthly_count_1y": _count_since(monthly, now - timedelta(days=365)),
-        "pentest_count_90d": _count_since(pentest, now - timedelta(days=90)),
-        "heartbeat_count_30d": _count_since(heartbeat, now - timedelta(days=30)),
-        "last_daily": _latest_name(daily),
-        "last_pentest": _latest_name(pentest),
-        "last_heartbeat": _latest_name(heartbeat),
-    }
-
-
-def _list_blobs(bucket: Any, prefix: str) -> list[Any]:
-    try:
-        return list(bucket.list_blobs(prefix=prefix))
-    except Exception:
-        logger.exception("Failed to list %s — continuing with empty", prefix)
-        return []
-
-
-def _count_since(blobs: list[Any], cutoff: datetime) -> int:
-    return sum(1 for b in blobs if getattr(b, "time_created", None) and b.time_created >= cutoff)
-
-
-def _latest_name(blobs: list[Any]) -> str | None:
-    if not blobs:
-        return None
-    sorted_blobs = sorted(
-        (b for b in blobs if getattr(b, "time_created", None)),
-        key=lambda b: b.time_created,
-        reverse=True,
-    )
-    return sorted_blobs[0].name if sorted_blobs else None
-
-
 def _bucket_retention(gcs_bucket: str | None) -> tuple[int | None, bool | None]:
     if not gcs_bucket:
         return None, None
@@ -242,26 +244,209 @@ def _bucket_retention(gcs_bucket: str | None) -> tuple[int | None, bool | None]:
     return days, locked
 
 
+def _figure(value: int | None) -> str:
+    return UNREADABLE if value is None else f"{value:,}"
+
+
+def _name(value: str | None, *, read: bool) -> str:
+    if not read:
+        return UNREADABLE
+    return f"`{value}`" if value else "`(none)`"
+
+
+def _yes_no(value: bool) -> str:
+    return "yes" if value else "no"
+
+
+def _services_table(e: Evidence) -> str:
+    """The outside services: the ones detected from settings, then the ones named."""
+    rows = [
+        f"| {name} | {receives} | {', '.join(f'`{s.upper()}`' for s in reads) or 'always listed'} |"
+        for name, receives, reads in e.outside_services
+    ]
+    rows += [f"| {name} | {receives} | {NAMED} |" for name, receives in e.named_services or []]
+    parts = []
+    if not e.service_settings_given:
+        parts.append(
+            f"**{NOT_GIVEN}** Set `{SETTINGS_GIVEN_ENV}=true` on a job that runs with them."
+        )
+    if e.named_services is None:
+        parts.append(
+            f"**The deployment's own list could not be read:** `{NAMED_SERVICES_ENV}` is not "
+            "a JSON list of objects with a `name` and what it `receives`."
+        )
+    if rows:
+        parts.append(
+            "| Service | May receive | How it is known |\n|---|---|---|\n" + "\n".join(rows)
+        )
+    elif e.service_settings_given and e.named_services is not None:
+        parts.append("None configured.")
+    return "\n\n".join(parts)
+
+
+def _second_factor(e: Evidence) -> str:
+    if not e.service_settings_given:
+        return f"**{NOT_GIVEN}**"
+    return f"""| Setting | Value |
+|---|---|
+| A second factor is required (`REQUIRE_MFA`) | {_yes_no(e.require_mfa)} |
+| The check is skipped because this is a development environment | {
+        _yes_no(e.mfa_skipped_in_development)
+    } |
+| Accounts exempt from it (`E2E_TEST_EMAILS`, never in a production project) | {
+        e.mfa_exempt_accounts
+    } |
+
+When it is required, the backend refuses a signed-in request whose sign-in
+carried no second factor, on every route that asks for one. This run reads
+the setting; it does not walk the routes."""
+
+
+def _dated(items: list[tuple[str, str]] | None) -> str:
+    """Days or months with the reason each is listed, grouped by reason."""
+    if items is None:
+        return UNREADABLE
+    by_reason: dict[str, list[str]] = {}
+    for when, why in items:
+        by_reason.setdefault(why, []).append(when)
+    return "; ".join(f"{', '.join(days)} ({why})" for why, days in by_reason.items()) or "none"
+
+
+def _review_line(e: Evidence) -> str:
+    """The daily reviews in one sentence: the gaps, then what could not be confirmed."""
+    if e.daily_review_missing is None:
+        return f"Daily log reviews {UNREADABLE}: the report folder could not be listed."
+    unconfirmed = e.daily_review_unconfirmed or []
+    gaps = sorted([*e.daily_review_missing, *(day for day, _ in e.daily_review_incomplete or [])])
+    why = ", ".join(sorted({reason for _, reason in unconfirmed}))
+    if gaps:
+        days = ", ".join(gaps) if len(gaps) <= _SUMMARY_DATES else "listed below"
+        line = (
+            f"GAP: {len(gaps)} of the last {DAILY_WINDOW_DAYS} days had no daily log review "
+            f"of every practice ({days})."
+        )
+        if unconfirmed:
+            line += (
+                f" On {len(unconfirmed)} more, a review ran but this run cannot confirm "
+                f"every practice was covered ({why})."
+            )
+        return line
+    if unconfirmed:
+        return (
+            f"A daily log review ran on each of the last {DAILY_WINDOW_DAYS} days, but on "
+            f"{len(unconfirmed)} of them this run cannot confirm every practice was covered "
+            f"({why})."
+        )
+    return (
+        f"A daily log review covered every practice on each of the last {DAILY_WINDOW_DAYS} days."
+    )
+
+
+def _summary(e: Evidence) -> str:
+    """Ten lines at most, for an owner who is not an engineer."""
+    reviews = _review_line(e)
+    monthly = f"Months in the last year with a monthly log review of every practice: {
+        _figure(e.monthly_review_months)
+    }."
+    if e.monthly_review_partial:
+        monthly += f" {len(e.monthly_review_partial)} more are not shown complete (listed below)."
+    if e.pentest_count_90d is None:
+        pentests = f"Security tests {UNREADABLE}."
+    elif e.pentest_count_90d == 0:
+        pentests = f"GAP: no security test report in the last {PENTEST_WINDOW_DAYS} days."
+    else:
+        pentests = (
+            f"Security test reports in the last {PENTEST_WINDOW_DAYS} days: {e.pentest_count_90d}."
+        )
+    services = len(e.outside_services) + len(e.named_services or [])
+    services_line = (
+        f"- Outside services that may receive client data: {services}, listed under "
+        "§ 164.314(a). Each needs a signed agreement (a BAA) before it is used."
+    )
+    lines = []
+    if not e.service_settings_given:
+        services_line = (
+            f"- Outside services named by the deployment: {services}. The ones its "
+            "settings switch on are not listed (see the gap below)."
+        )
+        lines.append(
+            "- GAP: this job was not given the service's settings, so the outside services "
+            "and the second-factor setting could not be checked."
+        )
+    if e.named_services is None:
+        lines.append("- GAP: the deployment's own list of outside services could not be read.")
+    return "\n".join(
+        [
+            "- This counts the evidence this installation kept. It is not an audit.",
+            f"- Audit log: {e.audit_row_count:,} entries across "
+            f"{e.audit_practice_count} practices.",
+            f"- {reviews}",
+            f"- {monthly}",
+            f"- {pentests}",
+            services_line,
+            "- This report does not say whether the reviews found anything. Read the "
+            "review reports for that.",
+            '- Sections marked "stated by policy" describe how Pablo is meant to be set '
+            "up. This run did not check them.",
+            *lines,
+        ]
+    )
+
+
 def _render_markdown(e: Evidence) -> str:
-    """Deterministic template. No LLM — every line traces to a queryable fact."""
+    """Deterministic template. No LLM: every measured line traces to a queryable fact."""
+    reviews_read = e.daily_review_days is not None
+    daily_days = f"{e.daily_review_days} of {DAILY_WINDOW_DAYS}" if reviews_read else UNREADABLE
+    if e.daily_review_missing is None:
+        daily_missing = UNREADABLE
+    else:
+        daily_missing = ", ".join(e.daily_review_missing) or "none"
+    if e.heartbeat_count_30d is None:
+        last_heartbeat = heartbeat_count = UNREADABLE
+    elif not e.heartbeat_seen:
+        last_heartbeat = heartbeat_count = "not configured"
+    else:
+        last_heartbeat = _name(e.last_heartbeat, read=True)
+        heartbeat_count = _figure(e.heartbeat_count_30d)
     retention_line = (
         f"{e.bucket_retention_days} days"
         + (" (LOCKED)" if e.bucket_retention_locked else " (not yet locked)")
         if e.bucket_retention_days is not None
         else "not configured"
     )
+    if e.audit_retention_days >= HIPAA_RETENTION_FLOOR_DAYS:
+        retention_floor = "meets"
+    else:
+        retention_floor = "is BELOW"
+    other_models = (
+        "\n\nModels are also configured with a provider prefix this codebase does not "
+        f"know: {', '.join(f'`{p}`' for p in e.other_model_prefixes)}. Find out where those "
+        "calls go; they are not in the table."
+        if e.other_model_prefixes
+        else ""
+    )
+    bucket = e.compliance_bucket or "<unconfigured>"
     return f"""# Pablo HIPAA Attestation Snapshot
 
 Generated: {e.generated_at}
 Project:   {e.project_id}
 Version:   {e.pablo_version}
 
-This document is a point-in-time snapshot of the technical and
-administrative safeguards Pablo has in place, mapped to the HIPAA
-Security Rule (45 CFR § 164 Subpart C) and NIST SP 800-66 r2. Every
-statistic is pulled from a running system — GCS object listings,
-Postgres queries, and bucket metadata — not from narrative. Auditors
-can re-run this job to verify.
+## In plain words
+
+{_summary(e)}
+
+## How to read this
+
+This is a point-in-time snapshot, mapped to the HIPAA Security Rule
+(45 CFR § 164 Subpart C) and NIST SP 800-66 r2. Each section is marked one
+of two ways:
+
+- **Measured by this run**: a count or a setting this job read from the
+  running system: object listings, database queries, bucket metadata and
+  the process's own settings. Re-run the job to verify.
+- **Stated by policy, not checked by this run**: how Pablo is designed or
+  meant to be deployed. Nothing here verifies it.
 
 ---
 
@@ -269,28 +454,57 @@ can re-run this job to verify.
 
 ### § 164.308(a)(1)(ii)(D) — Information System Activity Review
 
-Implemented as scheduled Cloud Run Jobs that run every day (focused
-anomaly detection on a 24-hour window) and every month (slow-burn
-patterns on a 30-day window). Reports are written to
-`gs://{e.compliance_bucket or "<unconfigured>"}/hipaa-log-review/` and
-retained under the bucket's lifecycle policy (see § 164.316(b)(2)).
+{MEASURED}
+
+The log review job reads each practice's audit log, over a 24-hour window
+(daily) and over a calendar month (monthly), and writes one report for
+each practice under `gs://{bucket}/hipaa-log-review/`. How often it runs
+is set by the deployment's scheduler. Each run also writes a run record
+under `hipaa-log-review/runs/`: the practices it reviewed, the ones whose
+review failed and the ones whose log it could not read. This run counts
+from both.
 
 | Metric | Value |
 |---|---|
-| Daily reviews in last 30 days | {e.daily_review_count_30d} |
-| Monthly rollups in last 365 days | {e.monthly_review_count_1y} |
-| Most recent daily review | `{e.last_daily_review or "(none)"}` |
+| Days with a daily review of every practice, {e.daily_window_start} to {e.daily_window_end} | {
+        daily_days
+    } |
+| Days in that window with no daily review | {daily_missing} |
+| Days a review ran and did not cover every practice | {_dated(e.daily_review_incomplete)} |
+| Days a review ran that cannot be confirmed to cover every practice | {
+        _dated(e.daily_review_unconfirmed)
+    } |
+| Months with a monthly rollup of every practice in last 365 days | {
+        _figure(e.monthly_review_months)
+    } |
+| Months a rollup ran and is not shown to cover every practice | {
+        _dated(e.monthly_review_partial)
+    } |
+| Most recent daily review | {_name(e.last_daily_review, read=reviews_read)} |
+
+A review run writes one report for each practice it reviewed, so days and
+months are counted, not files, and a day or month counts only when its run
+records show every practice covered. Where a review ran and no run record
+can be read, this run cannot tell whether every practice was covered: the
+day is not counted, and it is not called a failure either. Run records
+were first written in version 2.0.0, so a review by an older version has
+none. The window is the {DAILY_WINDOW_DAYS} whole UTC days before the day this document
+was generated; that day's review may not have run yet. These counts say
+that a review ran, not what it found.
 
 ### § 164.308(a)(8) — Evaluation (Pentest)
 
-Owner-authorized weekly pentest runs as a Cloud Run Job invoking a
-bundled Claude Code skill. Reports are redacted of any PHI and stored
-alongside the log review evidence.
+{MEASURED}
+
+The penetration test job writes one report for each run under
+`gs://{bucket}/pentest/`. How often it runs is set by the deployment. This
+run counts the reports from the last {PENTEST_WINDOW_DAYS} days, by the time in each
+report's name; other files under that prefix are not counted.
 
 | Metric | Value |
 |---|---|
-| Pentests in last 90 days | {e.pentest_count_90d} |
-| Most recent pentest | `{e.last_pentest or "(none)"}` |
+| Pentest reports in last {PENTEST_WINDOW_DAYS} days | {_figure(e.pentest_count_90d)} |
+| Most recent pentest | {_name(e.last_pentest, read=e.pentest_count_90d is not None)} |
 
 Maps to **NIST SP 800-53 CA-8 (Penetration Testing)**.
 
@@ -300,11 +514,7 @@ Maps to **NIST SP 800-53 CA-8 (Penetration Testing)**.
 
 ### § 164.312(b) — Audit Controls
 
-Every PHI-accessing route captures an `audit_logs` row through
-`AuditService`. The table is PHI-free by schema (no denormalized
-names, emails, or free-text — only opaque IDs, action enums,
-timestamps, and field-name diffs). A CLAUDE.md guardrail prohibits
-routes from bypassing the service.
+{MEASURED}
 
 | Metric | Value |
 |---|---|
@@ -314,44 +524,50 @@ routes from bypassing the service.
 | Newest entry | `{e.audit_newest_ts or "(empty)"}` |
 | Configured retention (days) | {e.audit_retention_days} |
 
-Retention of {e.audit_retention_days} days exceeds the HIPAA minimum
-of 6 years (§ 164.316(b)(2)(i) — 2190 days).
+Retention of {e.audit_retention_days} days {retention_floor} the HIPAA minimum
+of 6 years (§ 164.316(b)(2)(i), {HIPAA_RETENTION_FLOOR_DAYS} days).
+
+{STATED} Routes that touch client data write an `audit_logs` row through
+one service, and the table holds ids, action names, timestamps and field
+names, never names or free text. Both are rules of the codebase, kept by
+its tests. This run counts the rows; it does not check that every route
+writes one.
 
 Maps to **NIST SP 800-53 AU-2, AU-6, AU-12**.
 
 ### § 164.312(a)(2)(i) — Unique User Identification
 
-Every user has a system-assigned UUID; identities are managed by
-Firebase Identity Platform. Usernames/emails are carried on the User
-record; session tokens are bound to the UUID, not the email.
+{STATED}
+
+Every user record has an id of its own, assigned by the system, and a
+session is tied to that id. Sign-in is handled by the deployment's
+identity provider.
 
 ### § 164.312(d) — Person/Entity Authentication
 
-- Multi-Factor Authentication (TOTP) is required for every user at
-  enrollment and at every sign-in (enforced by Firebase Identity
-  Platform policy).
-- Password policy is NIST SP 800-63B compliant (minimum 15
-  characters, no composition rules, breach-list checks) — configured
-  by `install.sh` (`deploy/vm/lib/identity.sh`).
+{MEASURED}
 
-*Verify in GCP Console → Identity Platform → Settings → Sign-in methods.*
+{_second_factor(e)}
+
+{STATED} Which second factors are offered (an authenticator-app code, a
+passkey) and the password rules are set in the identity provider. The
+install script for a single-server deployment sets a minimum password
+length of 15 there (`deploy/vm/lib/identity.sh`).
 
 ### § 164.312(e)(1) — Transmission Security
 
-- All Cloud Run services are HTTPS-only; HTTP requests receive 301
-  redirects enforced by the Cloud Run front-end.
-- Cloud SQL connections go through the Cloud SQL Auth Proxy with
-  mutual TLS.
+{STATED}
+
+Pablo is meant to be served over HTTPS only and to reach its database over
+an encrypted connection. Both depend on how the deployment is hosted.
 
 ### At-rest encryption (§ 164.312(a)(2)(iv))
 
-- Cloud SQL instances: AES-256 at rest by default (Google-managed
-  encryption).
-- GCS buckets: Google-managed encryption by default.
-- Secret Manager: AES-256 at rest by default.
+{STATED}
 
-Customers requiring CMEK can enable it per GCP Console without code
-changes.
+Pablo keeps client data in the deployment's database, object storage and
+secret store, and relies on each to encrypt what it holds. Whether they do,
+and with whose keys, is a setting of the hosting account.
 
 ---
 
@@ -359,14 +575,22 @@ changes.
 
 ### § 164.314(a) — Business Associate Contracts
 
-Pablo's data path for AI inference flows to Claude **via Vertex AI**,
-keeping all PHI-adjacent processing inside the customer's Google Cloud
-project. This is covered by the customer's existing Google Cloud BAA
-— **no separate AI-vendor BAA is required**. No PHI is sent to
-`api.anthropic.com` or any non-GCP endpoint.
+{MEASURED}
 
-*Action required by the customer: sign the Google Cloud BAA if not
-already signed.*
+The services outside the database that may receive client data: the ones
+switched on in this process's settings, and the ones the deployment names
+itself.
+
+{_services_table(e)}{other_models}
+
+**Sign a BAA with each provider named above before it is used with client
+data.** This run reads settings; it cannot tell whether an agreement is
+signed.
+
+Settings cannot show what a deployment adds in code (its own email or
+text-message gateway, a model provider of its own). A deployment names
+those itself in `{NAMED_SERVICES_ENV}`; this run prints them as given and
+does not detect them. Services that hold no client data are not listed.
 
 ---
 
@@ -374,30 +598,34 @@ already signed.*
 
 ### § 164.316(b)(2)(i) — Retention of Documentation (6-year minimum)
 
-The compliance reports bucket
-(`gs://{e.compliance_bucket or "<unconfigured>"}`) is configured with
-a retention policy of **{retention_line}**. Bucket lock makes the
-retention policy irreversible for the configured period, satisfying
-the "retained for 6 years" requirement for all review artifacts.
+{MEASURED}
 
-Audit log rows carry an `expires_at` set to {e.audit_retention_days}
-days after creation; a retention-enforcement job (future work) will
-purge rows past this bound.
+The compliance reports bucket (`gs://{bucket}`) has a retention policy of
+**{retention_line}**. A locked policy cannot be shortened for the
+configured period.
+
+{STATED} An audit log row carries an `expires_at` {e.audit_retention_days}
+days after it is written. Rows past that date are deleted by the audit
+retention job (`app.jobs.audit_retention_cron`) when the deployment
+schedules it. This run does not check that it is scheduled.
 
 ---
 
 ## Pipeline health
 
-The compliance pipeline itself is monitored with two signals:
+{MEASURED}
 
 | Signal | Last observed |
 |---|---|
-| Weekly synthetic heartbeat (Monday 09:00 local) | `{e.last_heartbeat or "(none)"}` |
-| Heartbeat emissions in last 30 days | {e.heartbeat_count_30d} |
+| Most recent heartbeat file | {last_heartbeat} |
+| Heartbeat files in last 30 days | {heartbeat_count} |
 
-A Cloud Monitoring log-based alert fires on the structured `ERROR`
-log each routine emits on HIGH findings; a separate alert fires if
-`hipaa-log-review` hasn't completed successfully in > 30 hours.
+The heartbeat job writes one file each time it runs. "not configured"
+means no heartbeat file exists at all.
+
+{STATED} A deployment should alert on the ERROR line a log review writes
+for a HIGH finding, and when no review has completed for more than a day.
+Whether those alerts exist is not checked by this run.
 
 ---
 
@@ -406,15 +634,14 @@ log each routine emits on HIGH findings; a separate alert fires if
 - HIPAA Security Rule: 45 CFR § 164 Subpart C
 - NIST SP 800-66 r2 (February 2024): Implementing the HIPAA Security Rule
 - NIST SP 800-53 r5: Security and Privacy Controls for Information Systems
-- NIST SP 800-63B: Digital Identity Guidelines — Authentication and Lifecycle Management
 
 ---
 
 *This document is generated by ``backend/app/jobs/hipaa_attestation.py``
-and is reproducible. To regenerate, run:*
+and is reproducible. To regenerate, run the job again:*
 
 ```
-gcloud run jobs execute hipaa-attestation --region <region> --project {e.project_id}
+python -m app.jobs.hipaa_attestation
 ```
 """
 
