@@ -63,7 +63,7 @@ export function ServiceWhen({ appointmentTypeId, serviceName }: { appointmentTyp
   return (
     <WhenEditor
       saved={data.days}
-      oneClinician={data.one_clinician}
+      whenever={data.one_clinician ? "Whenever you're working" : "Whenever the clinician is working"}
       serviceName={serviceName}
       save={(days) => save.mutateAsync(days).then((r) => r.warnings)}
     />
@@ -76,13 +76,14 @@ export function ServiceWhen({ appointmentTypeId, serviceName }: { appointmentTyp
  */
 export function WhenEditor({
   saved,
-  oneClinician,
+  whenever,
   serviceName,
   save,
   unsaved = false,
 }: {
   saved: WhenDay[]
-  oneClinician: boolean
+  /** The label of the "whenever" choice. */
+  whenever: string
   serviceName: string
   save: (days: WhenDay[]) => Promise<string[]>
   unsaved?: boolean
@@ -140,14 +141,12 @@ export function WhenEditor({
     changeDay(day.day_of_week, (d) => ({ ...d, offered: ranges.length ? "times" : "any", ranges }))
   }
 
-  function chooseWhenever(whenever: boolean) {
-    setCertain(!whenever)
-    if (whenever && (unsaved || days.some((d) => d.offered !== "any"))) {
+  function chooseWhenever(any: boolean) {
+    setCertain(!any)
+    if (any && (unsaved || days.some((d) => d.offered !== "any"))) {
       commit(days.map((d) => ({ day_of_week: d.day_of_week, offered: "any", ranges: [] })))
     }
   }
-
-  const whenever = oneClinician ? "Whenever you're working" : "Whenever the clinician is working"
 
   return (
     <div className="grid gap-2" data-testid="service-when">

@@ -44,10 +44,28 @@ export function upcomingCount(err: unknown): number | null {
   return err instanceof ApiError && err.code === "UPCOMING_APPOINTMENTS" ? Number(err.details?.count ?? 0) : null
 }
 
-export function upcomingLine(count: number): string {
-  return count === 1
-    ? "1 upcoming appointment of it stays booked, with its time and label."
-    : `${count} upcoming appointments of it stay booked, with their time and label.`
+/** "{who} has 3 upcoming Intake appointments. They stay booked, ..." */
+export function upcomingLine(who: string, count: number, serviceName = ""): string {
+  const what = [serviceName, count === 1 ? "appointment" : "appointments"].filter(Boolean).join(" ")
+  const stay = count === 1 ? "It stays booked, with its time and label." : "They stay booked, with their time and label."
+  return `${who} has ${count} upcoming ${what}. ${stay}`
+}
+
+/** The question a fee or code edit asks when clinicians' fees or codes differ. */
+function sameValueQuestion(serviceName: string, patch: UpdateAppointmentTypeRequest) {
+  if ("cpt" in patch) {
+    return {
+      title: `Use one service code for ${serviceName}?`,
+      body: patch.cpt ? `Everyone who offers it will use ${patch.cpt}.` : "Everyone who offers it will have no service code.",
+      action: "Use this code",
+    }
+  }
+  const cents = patch.default_fee_cents
+  return {
+    title: `Set one fee for ${serviceName}?`,
+    body: cents == null ? "Everyone who offers it will have no fee set." : `Everyone who offers it will charge $${cents / 100}.`,
+    action: "Use this fee",
+  }
 }
 
 /** The row's shape. A field in `varies` holds a stand-in the row does not show. */
@@ -140,7 +158,9 @@ export function ServiceWho({
               Stop offering {service.name} with {stopping?.name}?
             </DialogTitle>
             <DialogDescription>
-              {upcoming === null ? "Appointments already booked keep their time and label." : upcomingLine(upcoming)}
+              {upcoming === null
+                ? "Appointments already booked keep their time and label."
+                : upcomingLine(stopping?.name ?? "", upcoming, service.name)}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -178,7 +198,7 @@ function PracticeWhen({ service }: { service: PracticeService }) {
   return (
     <WhenEditor
       saved={service.when ?? WEEK_OF_ANY}
-      oneClinician={false}
+      whenever="Whenever each clinician is working"
       serviceName={service.name}
       unsaved={service.when_varies}
       save={(days) => write.mutateAsync(() => setPracticeServiceWhen(serviceKey(service), days)).then(() => [])}
@@ -213,6 +233,7 @@ export function PracticeServiceList({
   const write = usePracticeServiceWrite()
   // A fee or code edit the server held back because the copies differ.
   const [sameFee, setSameFee] = useState<{ service: PracticeService; patch: UpdateAppointmentTypeRequest } | null>(null)
+  const question = sameFee && sameValueQuestion(sameFee.service.name, sameFee.patch)
 
   function change(service: PracticeService, patch: UpdateAppointmentTypeRequest, confirm = false): Promise<boolean> {
     return write.mutateAsync(() => updatePracticeService(serviceKey(service), { ...patch, confirm })).then(
@@ -259,11 +280,8 @@ export function PracticeServiceList({
       <Dialog open={sameFee != null} onOpenChange={(open) => !open && setSameFee(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Charge everyone the same for {sameFee?.service.name}?</DialogTitle>
-            <DialogDescription>
-              Clinicians charge different fees or use different codes for it now. This gives everyone who offers it
-              the one you entered.
-            </DialogDescription>
+            <DialogTitle>{question?.title}</DialogTitle>
+            <DialogDescription>{question?.body}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setSameFee(null)} disabled={write.isPending}>
@@ -277,7 +295,7 @@ export function PracticeServiceList({
               }}
               disabled={write.isPending}
             >
-              Charge everyone the same
+              {question?.action}
             </Button>
           </DialogFooter>
         </DialogContent>

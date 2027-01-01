@@ -122,8 +122,8 @@ export function AppointmentTypesCard({
     setSaveError(null)
     if (practiceData) {
       const name = unusedNewTypeName(practiceData.data.map((s) => s.name))
-      // Offered by the caller, listed first; the chips add colleagues.
-      const user_ids = [practiceData.clinicians[0].user_id]
+      // Offered by the caller (the owner of their own services); the chips add colleagues.
+      const user_ids = [types[0]?.user_id ?? practiceData.clinicians[0].user_id]
       writePractice
         .mutateAsync(() => createPracticeService({ ...NEW_TYPE_DEFAULTS, name, user_ids }))
         .then(
@@ -318,9 +318,11 @@ export function AppointmentTypesCard({
           <DialogHeader>
             <DialogTitle>Delete {deleteTarget?.name}?</DialogTitle>
             <DialogDescription>
+              {deleteTarget?.service && "It's removed for everyone who offers it. "}
               {deleteUpcoming === null
-                ? "Appointments already booked as this service keep their time and label. New ones can no longer be offered or booked as it."
-                : upcomingLine(deleteUpcoming)}
+                ? "Appointments already booked as this service keep their time and label."
+                : upcomingLine(deleteTarget?.name ?? "", deleteUpcoming)}{" "}
+              New ones can no longer be offered or booked as it.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

@@ -161,7 +161,7 @@ describe("Services, the practice view", () => {
     await user.click(chip("Sam Ortiz"))
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop offering" }))
     expect(
-      await screen.findByText("3 upcoming appointments of it stay booked, with their time and label.")
+      await screen.findByText("Sam Ortiz has 3 upcoming Intake appointments. They stay booked, with their time and label.")
     ).toBeInTheDocument()
 
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop offering" }))
@@ -213,7 +213,9 @@ describe("Services, the practice view", () => {
       { default_fee_cents: 20000, confirm: false }
     )
 
-    await user.click(within(dialog).getByRole("button", { name: "Charge everyone the same" }))
+    expect(within(dialog).getByText("Set one fee for Intake?")).toBeInTheDocument()
+    expect(within(dialog).getByText("Everyone who offers it will charge $200.")).toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "Use this fee" }))
     await waitFor(() =>
       expect(api.update).toHaveBeenLastCalledWith(
         { name: "Intake", minutes: 60 },
@@ -230,8 +232,37 @@ describe("Services, the practice view", () => {
     await user.click(screen.getByRole("button", { name: "Set for everyone" }))
     expect(api.when).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole("radio", { name: "Whenever the clinician is working" }))
+    await user.click(screen.getByRole("radio", { name: "Whenever each clinician is working" }))
     await waitFor(() => expect(api.when).toHaveBeenCalledWith({ name: "Intake", minutes: 60 }, week()))
+  })
+
+  it("deletes the service for everyone, saying how many upcoming appointments stay booked", async () => {
+    api.listPractice.mockResolvedValue(practice([service()]))
+    api.remove
+      .mockRejectedValueOnce(new ApiError("UPCOMING_APPOINTMENTS", "Upcoming", { count: 1 }, 409))
+      .mockResolvedValueOnce(undefined)
+    const user = await openRow()
+
+    await user.click(screen.getByRole("button", { name: "Delete service" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(dialog).toHaveTextContent("It's removed for everyone who offers it.")
+    await user.click(within(dialog).getByRole("button", { name: "Delete service" }))
+    expect(await within(dialog).findByText(/Intake has 1 upcoming appointment\. It stays booked/)).toBeInTheDocument()
+    expect(api.remove).toHaveBeenLastCalledWith({ name: "Intake", minutes: 60 }, undefined)
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete service" }))
+    await waitFor(() => expect(api.remove).toHaveBeenLastCalledWith({ name: "Intake", minutes: 60 }, "keep"))
+  })
+
+  it("adds a new service offered by the caller", async () => {
+    api.listPractice.mockResolvedValue(practice([service()], [COLLEAGUE, OWNER]))
+    api.create.mockResolvedValue(service({ name: "New service", duration_minutes: 50 }))
+    const user = await openRow()
+
+    await user.click(screen.getByRole("button", { name: "Add a service" }))
+    await waitFor(() =>
+      expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: "New service", user_ids: [OWNER.user_id] }))
+    )
   })
 
   it("keeps a practice of one clinician on the caller's own services", async () => {

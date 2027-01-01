@@ -111,7 +111,7 @@ export function AppointmentTypeRow({
             </div>
             {showOffering && windowVaries && (
               <small className="mt-0.5 block text-[12.5px] text-muted-foreground" data-testid="appointment-type-offering">
-                How far ahead it can be booked varies by clinician
+                Bookable dates vary by clinician
               </small>
             )}
             {showOffering && !windowVaries && (
