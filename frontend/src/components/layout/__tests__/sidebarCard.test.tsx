@@ -19,7 +19,7 @@ vi.mock("@/hooks/usePeopleTerm", () => ({
   usePeopleTerm: () => ({ one: "client", many: "clients", One: "Client", Many: "Clients" }),
 }))
 vi.mock("../sidebarVisibility", () => ({ useNavVisibility: () => () => true }))
-vi.mock("../useIsStaff", () => ({ useIsStaff: () => false, useIsStaffBiller: () => false }))
+vi.mock("../useIsStaff", () => ({ useIsStaff: () => false, useStaffNavItems: () => [] }))
 vi.mock("@/hooks/useShowsClaimsWork", () => ({ useShowsClaimsWork: () => true }))
 vi.mock("../HelpNavItem", () => ({ HelpNavItem: () => null }))
 vi.mock("../NavBadge", () => ({ NavBadge: () => null }))

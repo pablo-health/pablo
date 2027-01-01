@@ -4,11 +4,15 @@
 
 import type { NavItem } from "./sidebarExtensions"
 import { useFeaturePredicate } from "@/lib/featureGates"
+import { useAccountFeatures } from "@/lib/featureGates.extensions"
 
 /**
  * Nav-item visibility slot.
  *
- * Returns a predicate `Sidebar.tsx` uses to filter nav items.
+ * Returns a predicate `Sidebar.tsx` uses to filter nav items: true to show,
+ * false to hide, undefined while the answer is still loading (hidden for now).
+ * A staff member's landing waits on undefined, so an implementation that
+ * answers false while loading sends them past an item they do have.
  *
  * The base build answers `requiresFlag` from the deployment's own feature list
  * (`FEATURES_ENABLED`, via `useFeature`) — the same source the settings nav
@@ -17,7 +21,8 @@ import { useFeaturePredicate } from "@/lib/featureGates"
  * overwrites *this file only* to add that, and may call its own hooks here
  * since this runs inside the client `Sidebar` render.
  */
-export function useNavVisibility(): (item: NavItem) => boolean {
+export function useNavVisibility(): (item: NavItem) => boolean | undefined {
   const isOn = useFeaturePredicate()
-  return (item: NavItem) => isOn(item.requiresFlag)
+  const { resolved } = useAccountFeatures()
+  return (item: NavItem) => (resolved || !item.requiresFlag ? isOn(item.requiresFlag) : undefined)
 }

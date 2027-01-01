@@ -37,6 +37,11 @@ export interface NavItem {
    */
   requiresCapability?: string
   requiresFlag?: string
+  /**
+   * The practice roles whose staff holders see this item. A staff member's
+   * nav has only the items naming a role they hold, then Settings.
+   */
+  staffRoles?: string[]
   /** A count to show beside the label, by name (see `NavBadge`). */
   badge?: "inbox"
 }
@@ -83,7 +88,7 @@ const baseClinicianNavigation: NavItem[] = [
   // insurer's remittance, so it is one item. Credentialing lives under here
   // rather than beside it: splitting them would ask a therapist to know which
   // half of the product her question belonged to before she could ask it.
-  { name: "Billing", href: "/dashboard/billing", icon: CreditCard },
+  { name: "Billing", href: "/dashboard/billing", icon: CreditCard, staffRoles: ["biller"] },
 ]
 
 /** Apply the slot's per-href patches (relabel / re-icon) to the base items. */
@@ -112,6 +117,11 @@ function mergeAppended(base: NavItem[]): NavItem[] {
 }
 
 export const clinicianNavigation: NavItem[] = mergeAppended(applyOverrides(baseClinicianNavigation))
+
+/** The items a staff member holding `roles` sees before Settings, in nav order. */
+export function staffNavItems(roles: readonly string[] | undefined): NavItem[] {
+  return clinicianNavigation.filter((item) => item.staffRoles?.some((role) => roles?.includes(role)))
+}
 
 export const settingsItem: NavItem = {
   name: "Settings",
