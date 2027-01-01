@@ -8,9 +8,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from app.jobs import hipaa_attestation, hipaa_log_review
 from app.jobs.attestation_services import (
+    CREDENTIALS,
     NOT_A_RECIPIENT,
     SERVICES,
     configured_services,
+    named_services,
     other_model_prefixes,
     provider_shaped,
 )
@@ -51,6 +53,8 @@ def _evidence(**overrides) -> Evidence:  # type: ignore[no-untyped-def]
         "compliance_bucket": "pablohealth-test-compliance-reports",
         "bucket_retention_days": 2555,
         "bucket_retention_locked": True,
+        "service_settings_given": True,
+        "named_services": [],
         "require_mfa": True,
         "mfa_skipped_in_development": False,
         "mfa_exempt_accounts": 0,
@@ -362,25 +366,19 @@ class TestOutsideServices:
             "AI models on Google Cloud Vertex AI",
             "Text recognition by Google Document AI",
             "File storage on Google Cloud Storage",
+            "Claims clearinghouse, once the deployment or a practice connects an account",
         ]
 
     @pytest.mark.parametrize(
         ("overrides", "service"),
         [
             ({"ai_fallbacks": {"note_generation": "bedrock:some-model"}}, "Amazon Bedrock"),
-            (
-                {
-                    "ai_models": {"chat": "anthropic-direct:some-model"},
-                    "anthropic_direct_api_key": "k",
-                },
-                "Anthropic's API",
-            ),
+            ({"ai_models": {"chat": "anthropic-direct:some-model"}}, "Anthropic's API"),
             ({"transcription_enabled": True}, "Transcription by AssemblyAI"),
             ({"file_storage_provider": "s3"}, "Amazon S3"),
             ({"email_backend": "smtp"}, "Email through an SMTP server"),
             ({"portal_invite_delivery": "smtp"}, "Email through an SMTP server"),
-            ({"stripe_secret_key": "sk"}, "Card payments by Stripe"),
-            ({"clearinghouse_api_key": "key"}, "Claims clearinghouse"),
+            ({"stripe_patient_billing_publishable_key": "pk"}, "Card payments by Stripe"),
             ({"google_calendar_client_id": "id"}, "Google Calendar"),
             ({"google_drive_client_id": "id"}, "Google Drive"),
             ({"telehealth_providers_enabled": "manual,zoom"}, "Video meetings"),
@@ -393,9 +391,21 @@ class TestOutsideServices:
         assert not [name for name in _switched_on() if service in name]
         assert [name for name in _switched_on(**overrides) if service in name]
 
-    def test_a_direct_model_with_no_key_is_not_listed(self) -> None:
-        names = _switched_on(ai_models={"chat": "anthropic-direct:some-model"})
-        assert not [name for name in names if "Anthropic's API" in name]
+    def test_no_row_waits_for_a_key_the_job_is_not_given(self) -> None:
+        """A job carries no vendor secrets, so a secret's absence must hide nothing."""
+        settings = _settings(
+            ai_models={"chat": "anthropic-direct:some-model"},
+            transcription_enabled=True,
+            stripe_patient_billing_publishable_key="pk",
+        )
+        assert not [key for key in CREDENTIALS if getattr(settings, key)]
+
+        names = [service.name for service in configured_services(settings)]
+
+        for service in ("Anthropic's API", "AssemblyAI", "Stripe", "Claims clearinghouse"):
+            assert [name for name in names if service in name], service
+        for row in SERVICES:
+            assert not set(row.reads) & set(CREDENTIALS), row.name
 
     def test_self_hosted_transcription_sends_nothing_out(self) -> None:
         names = _switched_on(transcription_enabled=True, transcription_provider="whisper")
@@ -418,31 +428,137 @@ class TestOutsideServices:
         read = {name for service in SERVICES for name in service.reads}
         shaped = {name for name in Settings.model_fields if provider_shaped(name)}
 
-        assert shaped - read - set(NOT_A_RECIPIENT) == set()
+        assert shaped - read - set(CREDENTIALS) - set(NOT_A_RECIPIENT) == set()
 
     def test_no_row_or_reason_names_a_setting_that_is_gone(self) -> None:
         read = {name for service in SERVICES for name in service.reads}
 
-        assert (read | set(NOT_A_RECIPIENT)) - set(Settings.model_fields) == set()
+        listed = read | set(NOT_A_RECIPIENT) | set(CREDENTIALS)
+        assert listed - set(Settings.model_fields) == set()
         assert read & set(NOT_A_RECIPIENT) == set()
+        assert set(CREDENTIALS) & (read | set(NOT_A_RECIPIENT)) == set()
+        rows = [service.name for service in SERVICES]
+        for key, unlocks in CREDENTIALS.items():
+            assert [name for name in rows if name.startswith(unlocks)], key
 
     def test_the_table_names_what_each_row_read(self) -> None:
         report = hipaa_attestation._render_markdown(
             _evidence(
                 outside_services=[
-                    ("Claims clearinghouse", "Claims and eligibility", ("clearinghouse_api_key",))
+                    ("Email through an SMTP server", "Messages", ("email_backend",)),
+                    ("Claims clearinghouse", "Claims and eligibility", ()),
                 ]
             )
         )
-        assert (
-            "| Claims clearinghouse | Claims and eligibility | `CLEARINGHOUSE_API_KEY` |" in report
-        )
+        assert "| Service | May receive | How it is known |" in report
+        assert "| Email through an SMTP server | Messages | `EMAIL_BACKEND` |" in report
+        assert "| Claims clearinghouse | Claims and eligibility | always listed |" in report
         assert "Sign a BAA with each provider named above" in report
 
     def test_nothing_switched_on_says_so(self) -> None:
         report = hipaa_attestation._render_markdown(_evidence(outside_services=[]))
         assert "None configured." in report
         assert "| Service | May receive |" not in report
+
+    def test_a_job_without_the_services_settings_says_so_and_builds_no_table(self) -> None:
+        report = hipaa_attestation._render_markdown(
+            _evidence(service_settings_given=False, outside_services=[])
+        )
+
+        assert report.count(hipaa_attestation.NOT_GIVEN) == 2
+        assert "| Service | May receive |" not in report
+        assert "None configured." not in report
+        assert "A second factor is required" not in report
+        assert (
+            "- GAP: this job was not given the service's settings, so the outside services "
+            "and the second-factor setting could not be checked."
+        ) in _summary_lines(report)
+        assert len(_summary_lines(report)) <= 10
+
+    def test_the_job_reads_the_services_only_when_it_says_it_has_them(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(hipaa_attestation, "_audit_stats", lambda: (0, 0, None, None))
+        monkeypatch.delenv(hipaa_attestation.SETTINGS_GIVEN_ENV, raising=False)
+        monkeypatch.delenv(hipaa_attestation.NAMED_SERVICES_ENV, raising=False)
+
+        without = hipaa_attestation._gather_evidence(gcs_bucket=None, project_id="p")
+
+        assert without.service_settings_given is False
+        assert without.outside_services == []
+        assert hipaa_attestation.NOT_GIVEN in hipaa_attestation._render_markdown(without)
+
+        monkeypatch.setenv(hipaa_attestation.SETTINGS_GIVEN_ENV, "true")
+        monkeypatch.setenv(
+            hipaa_attestation.NAMED_SERVICES_ENV, '[{"name": "A mail gateway", "receives": "Mail"}]'
+        )
+        given = hipaa_attestation._gather_evidence(gcs_bucket=None, project_id="p")
+
+        assert given.service_settings_given is True
+        assert "AI models on Google Cloud Vertex AI" in [n for n, _, _ in given.outside_services]
+        assert given.named_services == [("A mail gateway", "Mail")]
+
+    def test_services_the_deployment_names_are_printed_as_named(self) -> None:
+        named = named_services(
+            '[{"name": "A mail gateway", "receives": "Addresses and\\n message text | more"}]'
+        )
+        assert named == [("A mail gateway", "Addresses and message text / more")]
+
+        evidence = _evidence(named_services=named)
+        report = hipaa_attestation._render_markdown(evidence)
+
+        assert (
+            "| A mail gateway | Addresses and message text / more | "
+            "named by the deployment, not detected |" in report
+        )
+        total = len(evidence.outside_services) + 1
+        assert f"Outside services that may receive client data: {total}," in report
+
+    def test_named_services_still_print_when_the_settings_were_not_given(self) -> None:
+        report = hipaa_attestation._render_markdown(
+            _evidence(
+                service_settings_given=False,
+                outside_services=[],
+                named_services=[("A mail gateway", "Addresses")],
+            )
+        )
+
+        assert "| A mail gateway | Addresses | named by the deployment, not detected |" in report
+        assert "- Outside services named by the deployment: 1." in report
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "not json",
+            '{"name": "x", "receives": "y"}',
+            '[{"name": "x"}]',
+            '[{"name": "", "receives": "y"}]',
+            '["x"]',
+            '[{"name": "x", "receives": 3}]',
+        ],
+    )
+    def test_a_malformed_list_is_a_gap_and_never_breaks_the_run(self, raw: str) -> None:
+        assert named_services(raw) is None
+
+        report = hipaa_attestation._render_markdown(_evidence(named_services=None))
+
+        assert "could not be read:** `ATTESTATION_NAMED_SERVICES`" in report
+        assert "- GAP: the deployment's own list of outside services could not be read." in (
+            _summary_lines(report)
+        )
+        assert "None configured." not in report
+
+    def test_no_named_services_is_an_empty_list(self) -> None:
+        assert named_services("") == []
+        assert named_services("  ") == []
+        assert named_services("[]") == []
+
+    def test_both_gaps_together_still_fit_the_summary(self) -> None:
+        report = hipaa_attestation._render_markdown(
+            _evidence(service_settings_given=False, outside_services=[], named_services=None)
+        )
+
+        assert len(_summary_lines(report)) == 10
 
 
 def _summary_lines(report: str) -> list[str]:

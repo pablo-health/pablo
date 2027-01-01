@@ -8,18 +8,23 @@ the code: a deployment can switch on a transcription provider, a second model
 provider, a clearinghouse, a mail server. So the report builds the list from the
 settings of the process that generates it.
 
-Each row names the settings it reads. ``NOT_A_RECIPIENT`` lists the settings
-that look like they name a provider and do not put client data anywhere, with
-the reason. A test walks ``Settings`` and fails when a provider-shaped setting
-is in neither, so a new integration cannot ship without a row or a reason.
+Each row names the settings it reads, and reads the deployment's choice of
+provider, never whether a key is present: the job that writes the report is
+not given vendor secrets. ``CREDENTIALS`` lists the keys, each against the row
+whose service it unlocks. ``NOT_A_RECIPIENT`` lists the settings that look like
+they name a provider and do not put client data anywhere, with the reason. A
+test walks ``Settings`` and fails when a provider-shaped setting is in none of
+the three, so a new integration cannot ship without a row or a reason.
 
-What this cannot see: an adapter a deployment adds in code (its own mail or
-text-message gateway, a model provider registered by an extension). The report
-says so next to the table.
+What settings cannot show is an adapter a deployment adds in code (its own mail
+or text-message gateway, a model provider registered by an extension). A
+deployment names those itself, in ``ATTESTATION_NAMED_SERVICES``, and they are
+printed as named, not detected.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -105,13 +110,6 @@ def other_model_prefixes(settings: Settings) -> list[str]:
     return sorted({_prefix(m) for m in model_ids(settings)} - known - {""})
 
 
-def _anthropic_direct(settings: Settings) -> bool:
-    # Without the key the route is not configured and the call fails before it is sent.
-    return _names(LLMProvider.ANTHROPIC_DIRECT)(settings) and bool(
-        settings.anthropic_direct_api_key.get_secret_value()
-    )
-
-
 def _transcription(settings: Settings) -> bool:
     return settings.transcription_enabled and settings.transcription_provider == "assemblyai"
 
@@ -135,19 +133,19 @@ SERVICES: tuple[OutsideService, ...] = (
     OutsideService(
         name="AI models on Amazon Bedrock",
         receives=_MODEL_TEXT,
-        reads=(*_MODEL_SETTINGS, "aws_bedrock_role_arn"),
+        reads=_MODEL_SETTINGS,
         switched_on=_names(LLMProvider.BEDROCK),
     ),
     OutsideService(
         name="AI models on Anthropic's API",
         receives=_MODEL_TEXT,
-        reads=(*_MODEL_SETTINGS, "anthropic_direct_api_key"),
-        switched_on=_anthropic_direct,
+        reads=_MODEL_SETTINGS,
+        switched_on=_names(LLMProvider.ANTHROPIC_DIRECT),
     ),
     OutsideService(
         name="Transcription by AssemblyAI",
         receives="Session audio and dictated clips",
-        reads=("transcription_enabled", "transcription_provider", "assemblyai_api_key"),
+        reads=("transcription_enabled", "transcription_provider"),
         switched_on=_transcription,
     ),
     OutsideService(
@@ -171,7 +169,7 @@ SERVICES: tuple[OutsideService, ...] = (
     OutsideService(
         name="Email through an SMTP server",
         receives="Email addresses of clients and clinicians, and the messages sent to them",
-        reads=("email_backend", "portal_invite_delivery", "smtp_host"),
+        reads=("email_backend", "portal_invite_delivery"),
         switched_on=lambda settings: (
             "smtp" in (settings.email_backend, settings.portal_invite_delivery)
         ),
@@ -179,14 +177,18 @@ SERVICES: tuple[OutsideService, ...] = (
     OutsideService(
         name="Card payments by Stripe",
         receives="What a card payment needs: the payer's card and contact details, and amounts",
-        reads=("stripe_secret_key",),
-        switched_on=lambda settings: bool(settings.stripe_secret_key.get_secret_value()),
+        # The publishable key is public by design and sits in the browser; it is
+        # the deployment's choice to take cards, not a secret.
+        reads=("stripe_patient_billing_publishable_key",),
+        switched_on=lambda settings: bool(settings.stripe_patient_billing_publishable_key),
     ),
     OutsideService(
-        name="Claims clearinghouse",
+        # No setting but the account's key says a clearinghouse is in use, and a
+        # practice can hold an account of its own. So the row is always shown.
+        name="Claims clearinghouse, once the deployment or a practice connects an account",
         receives="Claims and eligibility checks: identity, insurance, diagnoses and services",
-        reads=("clearinghouse_api_key",),
-        switched_on=lambda settings: bool(settings.clearinghouse_api_key),
+        reads=(),
+        switched_on=lambda _settings: True,
     ),
     OutsideService(
         name="Google Calendar",
@@ -203,7 +205,7 @@ SERVICES: tuple[OutsideService, ...] = (
     OutsideService(
         name="Video meetings (Google Meet, Zoom, Doxy.me)",
         receives="Meeting times, and the session itself is held there",
-        reads=("telehealth_providers_enabled", "zoom_client_id"),
+        reads=("telehealth_providers_enabled",),
         switched_on=_meetings,
     ),
     OutsideService(
@@ -213,6 +215,18 @@ SERVICES: tuple[OutsideService, ...] = (
         switched_on=_stand_in,
     ),
 )
+
+#: Keys and identities, each against the row whose service it unlocks. No row
+#: reads one: a job is not given vendor secrets, so their absence says nothing.
+CREDENTIALS: dict[str, str] = {
+    "aws_bedrock_role_arn": "AI models on Amazon Bedrock",
+    "anthropic_direct_api_key": "AI models on Anthropic's API",
+    "assemblyai_api_key": "Transcription by AssemblyAI",
+    "stripe_secret_key": "Card payments by Stripe",
+    "clearinghouse_api_key": "Claims clearinghouse",
+    "zoom_client_id": "Video meetings (Google Meet, Zoom, Doxy.me)",
+    "smtp_host": "Email through an SMTP server",
+}
 
 #: Settings that look like they name a provider and send no client data, and why.
 NOT_A_RECIPIENT: dict[str, str] = {
@@ -252,3 +266,36 @@ def provider_shaped(name: str) -> bool:
 def configured_services(settings: Settings) -> list[OutsideService]:
     """The rows that are switched on, in the order they are declared."""
     return [service for service in SERVICES if service.switched_on(settings)]
+
+
+def _named(entry: object) -> tuple[str, str] | None:
+    """One named service as (name, what it receives), or None when it is not one."""
+    if not isinstance(entry, dict):
+        return None
+    name, receives = entry.get("name"), entry.get("receives")
+    if not (isinstance(name, str) and name.strip()):
+        return None
+    if not (isinstance(receives, str) and receives.strip()):
+        return None
+    # One line each, and no cell separator: they are printed in a table row.
+    return (" ".join(name.replace("|", "/").split()), " ".join(receives.replace("|", "/").split()))
+
+
+def named_services(raw: str) -> list[tuple[str, str]] | None:
+    """The services a deployment names for itself, or None when the value is unusable.
+
+    ``raw`` is ``ATTESTATION_NAMED_SERVICES``: a JSON list of objects with a
+    ``name`` and what it ``receives``. Empty means none are named. Anything
+    that is not that shape answers None, and the report prints it as a gap; a
+    bad value must never stop the report being written.
+    """
+    if not raw.strip():
+        return []
+    try:
+        entries = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(entries, list):
+        return None
+    named = [_named(entry) for entry in entries]
+    return None if None in named else [n for n in named if n is not None]

@@ -30,7 +30,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ..logging_config import configure_job_logging
-from .attestation_services import configured_services, other_model_prefixes
+from .attestation_services import configured_services, named_services, other_model_prefixes
 from .review_report_paths import DAILY, MONTHLY, REVIEW_PREFIX, parse_review_report_name
 
 logger = logging.getLogger("hipaa_attestation")
@@ -42,6 +42,12 @@ MONTHLY_WINDOW_DAYS = 365
 PENTEST_WINDOW_DAYS = 90
 HIPAA_RETENTION_FLOOR_DAYS = 2190  # six years, § 164.316(b)(2)(i)
 UNREADABLE = "could not be read"
+NOT_GIVEN = "This job was not given the service's settings, so this could not be checked."
+NAMED = "named by the deployment, not detected"
+# The job says so itself when it runs with the service's own settings. Without
+# this a report built from defaults would look complete and name nothing.
+SETTINGS_GIVEN_ENV = "ATTESTATION_HAS_SERVICE_SETTINGS"
+NAMED_SERVICES_ENV = "ATTESTATION_NAMED_SERVICES"
 MEASURED = "*Measured by this run.*"
 STATED = "*Stated by policy, not checked by this run.*"
 # The plain summary names the missing days itself up to this many, then counts them.
@@ -84,7 +90,13 @@ class Evidence:
     bucket_retention_days: int | None
     bucket_retention_locked: bool | None
 
-    # Read from the settings of the process that generates the report.
+    # Read from the settings of the process that generates the report, and only
+    # when the job says it was given the service's settings. Otherwise the two
+    # sections that depend on them say they could not be checked.
+    service_settings_given: bool
+    # Services the deployment names itself: (name, what it may receive). None
+    # when its list could not be read.
+    named_services: list[tuple[str, str]] | None
     require_mfa: bool
     mfa_skipped_in_development: bool
     mfa_exempt_accounts: int
@@ -119,6 +131,8 @@ def _gather_evidence(gcs_bucket: str | None, project_id: str) -> Evidence:
 
     settings = get_settings()
     exempt = 0 if settings.is_prod_project else len(settings.e2e_test_emails)
+    given = os.environ.get(SETTINGS_GIVEN_ENV, "").strip().lower() in ("1", "true", "yes")
+    detected = configured_services(settings) if given else []
 
     return Evidence(
         generated_at=now.isoformat().replace("+00:00", "Z"),
@@ -143,11 +157,13 @@ def _gather_evidence(gcs_bucket: str | None, project_id: str) -> Evidence:
         compliance_bucket=gcs_bucket,
         bucket_retention_days=retention_days,
         bucket_retention_locked=retention_locked,
+        service_settings_given=given,
+        named_services=named_services(os.environ.get(NAMED_SERVICES_ENV, "")),
         require_mfa=settings.require_mfa,
         mfa_skipped_in_development=settings.is_development,
         mfa_exempt_accounts=exempt,
-        outside_services=[(s.name, s.receives, s.reads) for s in configured_services(settings)],
-        other_model_prefixes=other_model_prefixes(settings),
+        outside_services=[(s.name, s.receives, s.reads) for s in detected],
+        other_model_prefixes=other_model_prefixes(settings) if given else [],
     )
 
 
@@ -363,14 +379,47 @@ def _yes_no(value: bool) -> str:
 
 
 def _services_table(e: Evidence) -> str:
-    """The outside services switched on, or the words for none."""
-    if not e.outside_services:
-        return "None configured."
-    rows = "\n".join(
-        f"| {name} | {receives} | {', '.join(f'`{s.upper()}`' for s in reads)} |"
+    """The outside services: the ones detected from settings, then the ones named."""
+    rows = [
+        f"| {name} | {receives} | {', '.join(f'`{s.upper()}`' for s in reads) or 'always listed'} |"
         for name, receives, reads in e.outside_services
-    )
-    return f"| Service | May receive | Settings read |\n|---|---|---|\n{rows}"
+    ]
+    rows += [f"| {name} | {receives} | {NAMED} |" for name, receives in e.named_services or []]
+    parts = []
+    if not e.service_settings_given:
+        parts.append(
+            f"**{NOT_GIVEN}** Set `{SETTINGS_GIVEN_ENV}=true` on a job that runs with them."
+        )
+    if e.named_services is None:
+        parts.append(
+            f"**The deployment's own list could not be read:** `{NAMED_SERVICES_ENV}` is not "
+            "a JSON list of objects with a `name` and what it `receives`."
+        )
+    if rows:
+        parts.append(
+            "| Service | May receive | How it is known |\n|---|---|---|\n" + "\n".join(rows)
+        )
+    elif e.service_settings_given and e.named_services is not None:
+        parts.append("None configured.")
+    return "\n\n".join(parts)
+
+
+def _second_factor(e: Evidence) -> str:
+    if not e.service_settings_given:
+        return f"**{NOT_GIVEN}**"
+    return f"""| Setting | Value |
+|---|---|
+| A second factor is required (`REQUIRE_MFA`) | {_yes_no(e.require_mfa)} |
+| The check is skipped because this is a development environment | {
+        _yes_no(e.mfa_skipped_in_development)
+    } |
+| Accounts exempt from it (`E2E_TEST_EMAILS`, never in a production project) | {
+        e.mfa_exempt_accounts
+    } |
+
+When it is required, the backend refuses a signed-in request whose sign-in
+carried no second factor, on every route that asks for one. This run reads
+the setting; it does not walk the routes."""
 
 
 def _summary(e: Evidence) -> str:
@@ -394,7 +443,23 @@ def _summary(e: Evidence) -> str:
         pentests = (
             f"Security test reports in the last {PENTEST_WINDOW_DAYS} days: {e.pentest_count_90d}."
         )
-    services = len(e.outside_services)
+    services = len(e.outside_services) + len(e.named_services or [])
+    services_line = (
+        f"- Outside services that may receive client data: {services}, listed under "
+        "§ 164.314(a). Each needs a signed agreement (a BAA) before it is used."
+    )
+    lines = []
+    if not e.service_settings_given:
+        services_line = (
+            f"- Outside services named by the deployment: {services}. The ones its "
+            "settings switch on are not listed (see the gap below)."
+        )
+        lines.append(
+            "- GAP: this job was not given the service's settings, so the outside services "
+            "and the second-factor setting could not be checked."
+        )
+    if e.named_services is None:
+        lines.append("- GAP: the deployment's own list of outside services could not be read.")
     return "\n".join(
         [
             "- This counts the evidence this installation kept. It is not an audit.",
@@ -403,12 +468,12 @@ def _summary(e: Evidence) -> str:
             f"- {reviews}",
             f"- Monthly log reviews in the last year: {_figure(e.monthly_review_months)}.",
             f"- {pentests}",
-            f"- Outside services that may receive client data: {services}, listed under "
-            "§ 164.314(a). Each needs a signed agreement (a BAA) before it is used.",
+            services_line,
             "- This report does not say whether the reviews found anything. Read the "
             "review reports for that.",
             '- Sections marked "stated by policy" describe how Pablo is meant to be set '
             "up. This run did not check them.",
+            *lines,
         ]
     )
 
@@ -547,19 +612,7 @@ identity provider.
 
 {MEASURED}
 
-| Setting | Value |
-|---|---|
-| A second factor is required (`REQUIRE_MFA`) | {_yes_no(e.require_mfa)} |
-| The check is skipped because this is a development environment | {
-        _yes_no(e.mfa_skipped_in_development)
-    } |
-| Accounts exempt from it (`E2E_TEST_EMAILS`, never in a production project) | {
-        e.mfa_exempt_accounts
-    } |
-
-When it is required, the backend refuses a signed-in request whose sign-in
-carried no second factor, on every route that asks for one. This run reads
-the setting; it does not walk the routes.
+{_second_factor(e)}
 
 {STATED} Which second factors are offered (an authenticator-app code, a
 passkey) and the password rules are set in the identity provider. The
@@ -589,8 +642,9 @@ and with whose keys, is a setting of the hosting account.
 
 {MEASURED}
 
-The services outside the database that are switched on in this process's
-settings and may receive client data:
+The services outside the database that may receive client data: the ones
+switched on in this process's settings, and the ones the deployment names
+itself.
 
 {_services_table(e)}{other_models}
 
@@ -598,9 +652,10 @@ settings and may receive client data:
 data.** This run reads settings; it cannot tell whether an agreement is
 signed.
 
-Not in the table: anything a deployment adds in code rather than in
-settings (its own email or text-message gateway, a model provider of its
-own), and services that hold no client data.
+Settings cannot show what a deployment adds in code (its own email or
+text-message gateway, a model provider of its own). A deployment names
+those itself in `{NAMED_SERVICES_ENV}`; this run prints them as given and
+does not detect them. Services that hold no client data are not listed.
 
 ---
 

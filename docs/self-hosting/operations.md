@@ -116,7 +116,7 @@ JSON line in the system log, tagged `pablo-job`:
 | `good_faith_estimate_drafts` | Daily 10:30 | Drafts a Good Faith Estimate for each self-pay booking with none, on the day one is due (at once when the practice has no fee for the service), and a re-issue when the fee or schedule has moved away from an issued one or its period is ending. 10:30 UTC is past midnight in every US time zone. Each clinician sees the drafts in their Inbox | The clinician's Inbox, system log |
 | `practice_drive_copy` | Sundays 05:00 | Copies each practice with a connected Google Drive into it: the same archive Settings > Export downloads. After repeated failures, or one that needs the Drive connected again, the practice's administrators get one email. Exits 1 when any practice's copy failed. Does nothing when Google Drive is not set up | The practice's Google Drive, system log |
 | `pipeline_heartbeat` | Mondays 09:00 | Logs an `ERROR` line with `alert_type=pipeline_heartbeat` and writes `heartbeat/<time>.txt` to the compliance bucket. Proves the job, the bucket and the log path work | Compliance bucket, system log |
-| `hipaa_attestation` | 1st of January, April, July, October, 05:00 | A deterministic evidence snapshot: audit row counts and span, retention settings, bucket retention and whether it is locked, compliance bucket inventory. No model involved | `gs://<project>-pablo-compliance/attestations/<date>.md` |
+| `hipaa_attestation` | 1st of January, April, July, October, 05:00 | A deterministic evidence snapshot: audit row counts and span, retention settings, bucket retention and whether it is locked, compliance bucket inventory, and the outside services the settings switch on. No model involved | `gs://<project>-pablo-compliance/attestations/<date>.md` |
 
 Run any of them now with `sudo pablo-job <name>`, for example
 `sudo pablo-job hipaa_log_review REVIEW_WINDOW_HOURS=24`.
@@ -129,6 +129,13 @@ Run any of them now with `sudo pablo-job <name>`, for example
   activity review.
 - Keep the quarterly attestation with your compliance file. It is written
   so an auditor can check each line against the project.
+  Its list of outside services is read from the backend's settings, which
+  this install's job runs with (`ATTESTATION_HAS_SERVICE_SETTINGS=true` in
+  the crontab says so). A job run without them prints that it could not
+  check, never an empty list. If you added a service in code, settings
+  cannot show it: name it when you run the job, and the report prints it
+  as named by you, not detected:
+  `sudo pablo-job hipaa_attestation ATTESTATION_HAS_SERVICE_SETTINGS=true 'ATTESTATION_NAMED_SERVICES=[{"name": "…", "receives": "…"}]'`.
 - The heartbeat is for an alert to catch. Until you have one, it only
   confirms in the bucket that the job ran.
 
