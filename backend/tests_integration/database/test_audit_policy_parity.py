@@ -86,7 +86,7 @@ def migrated_schema(engine: Engine) -> Iterator[str]:
     from app.db.provisioning import create_practice_schema
 
     module = _load_migration("b2d6f83a4c19_audit_logs_actor_split_policy.py")
-    owner_read = _load_migration("a7e3c5d19b42_audit_logs_owner_reads_client_activity.py")
+    owner_read = _load_migration("1a50b635d57f_practice_owner_check_answers_no.py")
     coverage_read = _load_migration("e7b3d9a2c4f1_coverage_grants.py")
 
     with engine.connect() as conn:

@@ -11,6 +11,7 @@ from .client_merge import MERGES, MOVES, ledger_policy_statements, move_arm_stat
 from .covering_link import covering_link_policy_statements
 from .owner import OWNER_POLICY_NAME, _owner_policy_statement
 from .patient import _patient_principal_policy_statements
+from .practice_owner import practice_owner_sql
 from .purge import _patient_purge_policy_statements
 
 if TYPE_CHECKING:
@@ -47,17 +48,11 @@ _ARMED = "current_setting('app.current_user_id', true)"
 
 
 def practice_admin_sql(schema_name: str, table_name: str) -> str:
-    """True when the armed user is the practice's owner or an admin.
-
-    The owner is found through the policy's own table, as the audit owner read does:
-    the template rewrites a qualified regclass, not a schema name in a string.
-    """
+    """True when the armed user is the practice's owner or an admin."""
     return (
         f"EXISTS (SELECT 1 FROM {schema_name}.practice_admins pa "  # noqa: S608
         f"WHERE pa.user_id::text = {_ARMED}) "
-        f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {_ARMED} "
-        f"AND to_regclass(p.schema_name || '.{table_name}') = "
-        f"'{schema_name}.{table_name}'::regclass)"
+        f"OR {practice_owner_sql(f'{schema_name}.{table_name}')}"
     )
 
 
@@ -359,11 +354,7 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
         # from audit rows would make the compliance record load-bearing
         # for product behaviour.
         select_using = "user_id::text = current_setting('app.current_user_id', true)"
-        # The practice is found through this table's own schema, not a
-        # schema name written into the policy: the tenant template is
-        # captured from ``practice`` and rewrites only ``practice.``-
-        # qualified names, which a regclass literal is and a string
-        # literal is not. Same text as migration ``a7e3c5d19b42``;
+        # Same text as migration ``1a50b635d57f``;
         # ``test_audit_policy_parity`` holds the two together.
         #
         # No name it reaches may depend on the caller's search_path: it is
@@ -376,12 +367,10 @@ def _plan_row_scoped_table(  # noqa: PLR0912, PLR0915 — one policy arm per ten
         # ``qualified`` is built from the validated schema name and a
         # fixed table name; not user input.
         owner_client_read = (
-            "patient_id IS NOT NULL "  # noqa: S608
+            "patient_id IS NOT NULL "
             f"AND {schema_name}.has_patient_access("
             "patient_id, current_setting('app.current_user_id', true)) "
-            "AND EXISTS (SELECT 1 FROM platform.practices p "
-            "WHERE p.owner_user_id::text = current_setting('app.current_user_id', true) "
-            f"AND to_regclass(p.schema_name || '.audit_logs') = '{qualified}'::regclass)"
+            f"AND {practice_owner_sql(qualified)}"
         )
         # The second widening: a clinician back from an away period reads
         # what the colleague who covered it did on their clients, and

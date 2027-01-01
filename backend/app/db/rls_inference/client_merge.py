@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from .practice_owner import practice_owner_sql
+
 MERGES = "client_merges"
 MOVES = "client_merge_moves"
 
@@ -58,8 +60,7 @@ def _owner_or_admin(schema_name: str) -> str:
     return (
         f"(EXISTS (SELECT 1 FROM {schema_name}.practice_admins pa "  # noqa: S608
         f"WHERE pa.user_id::text = {_ME}) "
-        f"OR EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = {_ME} "
-        f"AND to_regclass(p.schema_name || '.{MERGES}') = '{merges}'::regclass))"
+        f"OR {practice_owner_sql(merges)})"
     )
 
 
