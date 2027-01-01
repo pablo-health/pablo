@@ -11,6 +11,7 @@ import { BookingWindowAmount, formatAmount, HORIZON_UNITS, NOTICE_UNITS } from "
 import { SchedulingTypeExtras } from "@/components/settings/settingsSlots.extensions"
 import { ServiceBasics } from "@/components/settings/services/ServiceBasics"
 import { ServiceWhere } from "@/components/settings/services/ServiceWhere"
+import { Varies } from "@/components/settings/services/Varies"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { type PeopleWords } from "@/lib/peopleTerm"
 import { cn } from "@/lib/utils"
@@ -48,6 +49,7 @@ export function AppointmentTypeRow({
   showSelfBook,
   showOffering,
   defaultNoticeHours,
+  varies = [],
   children,
 }: {
   appointmentType: AppointmentTypeResponse
@@ -61,6 +63,8 @@ export function AppointmentTypeRow({
   /** When Pablo may offer this type, and how much warning it needs. */
   showOffering: boolean
   defaultNoticeHours: number
+  /** Fields whose copies differ across the clinicians who offer it: none is shown as chosen. */
+  varies?: readonly string[]
   /** More of the service, shown under where it happens. */
   children?: ReactNode
 }) {
@@ -68,6 +72,8 @@ export function AppointmentTypeRow({
   const isNewPatientType = appointmentType.audience === "new"
   const notice = appointmentType.min_notice_hours ?? defaultNoticeHours
   const fee = appointmentType.default_fee_cents
+  const v = (field: keyof AppointmentTypeResponse) => varies.includes(field)
+  const windowVaries = v("min_notice_hours") || v("horizon") || v("horizon_unit")
 
   return (
     <li className="block p-0">
@@ -91,13 +97,24 @@ export function AppointmentTypeRow({
               <span>{appointmentType.name}</span>
               <span className="font-medium text-muted-foreground">
                 {appointmentType.duration_minutes} min
-                {fee != null && <> &middot; {fee === 0 ? "Free" : `$${fee / 100}`}</>}
+                {v("default_fee_cents") ? (
+                  <> &middot; Fee varies by clinician</>
+                ) : (
+                  fee != null && <> &middot; {fee === 0 ? "Free" : `$${fee / 100}`}</>
+                )}
               </span>
+              {!v("audience") && (
               <SettingsBadge tone={appointmentType.audience === "new" ? "sky" : appointmentType.audience === "both" ? "mute" : "honey"}>
                 {audienceLabels(people)[appointmentType.audience]}
               </SettingsBadge>
+              )}
             </div>
-            {showOffering && (
+            {showOffering && windowVaries && (
+              <small className="mt-0.5 block text-[12.5px] text-muted-foreground" data-testid="appointment-type-offering">
+                How far ahead it can be booked varies by clinician
+              </small>
+            )}
+            {showOffering && !windowVaries && (
               <small className="mt-0.5 block text-[12.5px] text-muted-foreground" data-testid="appointment-type-offering">
                 Bookable from {formatAmount(notice, NOTICE_UNITS)}
                 {appointmentType.min_notice_hours == null ? " (default)" : ""} to{" "}
@@ -112,10 +129,11 @@ export function AppointmentTypeRow({
             <label className="grid justify-items-center gap-1 text-[10.5px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
               Self-book
               <Toggle
-                checked={appointmentType.self_bookable}
+                checked={appointmentType.self_bookable && !v("self_bookable")}
                 onChange={(v) => onChange({ self_bookable: v })}
                 label={`${appointmentType.name} self-book`}
               />
+              {v("self_bookable") && <span className="font-normal normal-case tracking-normal">Varies</span>}
             </label>
           )}
           <Button type="button" variant="ghost" size="icon-sm" onClick={onToggle} aria-label={open ? "Collapse" : "Expand"}>
@@ -126,19 +144,21 @@ export function AppointmentTypeRow({
 
       {open && (
         <div className="ml-11 mb-3 grid gap-3.5 rounded-xl border border-border bg-foreground/[0.04] p-[18px]">
-          <ServiceBasics appointmentType={appointmentType} onChange={onChange} />
+          <ServiceBasics appointmentType={appointmentType} onChange={onChange} varies={varies} />
 
           <div className="grid gap-1">
-            <span className="text-[12.5px] font-semibold text-foreground">Who is this for?</span>
+            <span className="text-[12.5px] font-semibold text-foreground">
+              Who is this for?{v("audience") && <Varies />}
+            </span>
             <SegmentedControl
               label="Who is this for?"
-              value={appointmentType.audience}
+              value={v("audience") ? null : appointmentType.audience}
               onChange={(value) => onChange({ audience: value })}
               options={audienceOptions(people)}
             />
           </div>
 
-          <ServiceWhere saved={appointmentType.where_offered} onChange={onChange} />
+          <ServiceWhere saved={v("where_offered") ? null : appointmentType.where_offered} onChange={onChange} />
           {children}
 
           {showOffering && (
@@ -151,9 +171,10 @@ export function AppointmentTypeRow({
                 units={NOTICE_UNITS}
                 min={0}
                 defaultTotal={defaultNoticeHours}
+                varies={v("min_notice_hours")}
                 onChange={(hours) => onChange({ min_notice_hours: hours })}
               />
-              {appointmentType.min_notice_hours != null && "from now"}
+              {appointmentType.min_notice_hours != null && !v("min_notice_hours") && "from now"}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               and as far ahead as
@@ -162,6 +183,7 @@ export function AppointmentTypeRow({
                 value={appointmentType.horizon}
                 units={HORIZON_UNITS}
                 min={1}
+                varies={v("horizon") || v("horizon_unit")}
                 onChange={(days) => onChange({ horizon: days ?? appointmentType.horizon, horizon_unit: "days" })}
               />
             </div>

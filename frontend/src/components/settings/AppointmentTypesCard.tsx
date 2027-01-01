@@ -18,9 +18,12 @@ import { SettingsCard, SettingsRow } from "@/components/settings/ui"
 import { AppointmentTypeRow } from "./AppointmentTypeRow"
 import { ServiceOwnLimits } from "./services/ServiceOwnLimits"
 import { ServiceWhen } from "./services/ServiceWhen"
+import { PracticeServiceList, serviceId, serviceKey, upcomingCount, upcomingLine } from "./services/ServiceWho"
 import { BookingWindowAmount, NOTICE_UNITS } from "./BookingWindowAmount"
 import { PracticeAdminAccessNote, usePracticeAdminAccess } from "./practiceAdminAccess"
+import { useSettingsUserStatus } from "./useSettingsPreferences"
 import { ApiError } from "@/lib/api/client"
+import { createPracticeService, deletePracticeService } from "@/lib/api/practiceServices"
 import {
   useAppointmentTypes,
   useCreateAppointmentType,
@@ -28,8 +31,9 @@ import {
   useUpdateAppointmentType,
 } from "@/hooks/useAppointmentTypes"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { usePracticeServices, usePracticeServiceWrite } from "@/hooks/usePracticeServices"
 import { useSchedulingPolicy, useUpdateSchedulingPolicy } from "@/hooks/useSchedulingPolicy"
-import type { AppointmentTypeResponse, UpdateAppointmentTypeRequest } from "@/types/scheduling"
+import type { PracticeService, UpdateAppointmentTypeRequest } from "@/types/scheduling"
 
 const CANCEL_OPTIONS = [
   { value: "24", label: "A day before" },
@@ -61,8 +65,8 @@ function saveErrorMessage(err: unknown): string {
 }
 
 /** "New service", or "New service 2", 3, ... so a second click does not collide. */
-function unusedNewTypeName(types: AppointmentTypeResponse[]): string {
-  const taken = new Set(types.map((t) => t.name))
+function unusedNewTypeName(names: string[]): string {
+  const taken = new Set(names)
   let name = NEW_TYPE_DEFAULTS.name
   for (let n = 2; taken.has(name); n++) name = `${NEW_TYPE_DEFAULTS.name} ${n}`
   return name
@@ -94,21 +98,42 @@ export function AppointmentTypesCard({
   const updatePolicy = useUpdateSchedulingPolicy()
   // The defaults are the practice's scheduling policy: owner or admin only.
   const { canEdit, note } = usePracticeAdminAccess()
+  const forScheduling = purpose === "scheduling"
+  // An owner or admin in a practice of two or more clinicians edits the practice's
+  // services; everyone else edits their own.
+  const status = useSettingsUserStatus()
+  const practice = usePracticeServices(forScheduling && canEdit)
+  const practiceData = practice.data && practice.data.clinicians.length > 1 ? practice.data : null
+  const deciding = forScheduling && (status.isPending || (canEdit && practice.isPending))
+  const writePractice = usePracticeServiceWrite()
 
   const [openId, setOpenId] = useState<string | null>(null)
   const [defaultsOpen, setDefaultsOpen] = useState(false)
-  const [deleteTarget, setDeleteTarget] = useState<AppointmentTypeResponse | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; service?: PracticeService } | null>(null)
+  // Set when the practice's service has upcoming appointments: the dialog says how many.
+  const [deleteUpcoming, setDeleteUpcoming] = useState<number | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const types = typesData?.data ?? []
   const selfBookOn = Boolean(policy?.self_book_existing || policy?.self_book_new)
-  const forScheduling = purpose === "scheduling"
   const defaultNoticeHours = policy?.min_notice_hours ?? 24
 
   function handleAdd() {
     setSaveError(null)
+    if (practiceData) {
+      const name = unusedNewTypeName(practiceData.data.map((s) => s.name))
+      // Offered by the caller, listed first; the chips add colleagues.
+      const user_ids = [practiceData.clinicians[0].user_id]
+      writePractice
+        .mutateAsync(() => createPracticeService({ ...NEW_TYPE_DEFAULTS, name, user_ids }))
+        .then(
+          (created) => setOpenId(serviceId(created as PracticeService)),
+          (err: unknown) => setSaveError(saveErrorMessage(err))
+        )
+      return
+    }
     createType.mutate(
-      { ...NEW_TYPE_DEFAULTS, name: unusedNewTypeName(types) },
+      { ...NEW_TYPE_DEFAULTS, name: unusedNewTypeName(types.map((t) => t.name)) },
       {
         onSuccess: (created) => setOpenId(created.id),
         onError: (err) => setSaveError(saveErrorMessage(err)),
@@ -127,15 +152,28 @@ export function AppointmentTypesCard({
     )
   }
 
+  function closeDelete() {
+    setDeleteTarget(null)
+    setDeleteUpcoming(null)
+  }
+
   function handleConfirmDelete() {
     if (!deleteTarget) return
-    deleteType.mutate(deleteTarget.id, {
-      onSuccess: () => {
-        if (openId === deleteTarget.id) setOpenId(null)
-        setDeleteTarget(null)
-      },
+    const deleted = () => {
+      if (openId === deleteTarget.id) setOpenId(null)
+      closeDelete()
+    }
+    const { service } = deleteTarget
+    if (!service) return deleteType.mutate(deleteTarget.id, { onSuccess: deleted })
+    const keep = deleteUpcoming === null ? undefined : "keep"
+    writePractice.mutateAsync(() => deletePracticeService(serviceKey(service), keep)).then(deleted, (err: unknown) => {
+      const count = upcomingCount(err)
+      if (count !== null) return setDeleteUpcoming(count)
+      closeDelete()
+      setSaveError(SAVE_FAILED)
     })
   }
+  const deleting = deleteType.isPending || writePractice.isPending
 
   return (
     <>
@@ -145,6 +183,19 @@ export function AppointmentTypesCard({
         flush
       >
         <div className="px-[22px] pt-1.5 pb-5">
+          {practiceData && (
+            <PracticeServiceList
+              practice={practiceData}
+              ownTypeIds={new Set(types.map((t) => t.id))}
+              openId={openId}
+              setOpenId={setOpenId}
+              onDelete={(s) => setDeleteTarget({ id: serviceId(s), name: s.name, service: s })}
+              onError={(err) => setSaveError(saveErrorMessage(err))}
+              showSelfBook={selfBookOn}
+              defaultNoticeHours={defaultNoticeHours}
+            />
+          )}
+          {!practiceData && !deciding && (
           <ul className="m-0 list-none p-0">
             {types.map((t) => (
               <AppointmentTypeRow
@@ -167,13 +218,14 @@ export function AppointmentTypesCard({
               </AppointmentTypeRow>
             ))}
           </ul>
+          )}
           {saveError && (
             <p role="alert" className="mt-2 text-sm text-red-600">
               {saveError}
             </p>
           )}
           <div className="mt-2 flex items-center justify-between gap-3">
-            <Button type="button" size="sm" onClick={handleAdd} disabled={createType.isPending}>
+            <Button type="button" size="sm" onClick={handleAdd} disabled={deciding || createType.isPending || writePractice.isPending}>
               <Plus className="h-4 w-4" />
               Add a service
             </Button>
@@ -261,20 +313,21 @@ export function AppointmentTypesCard({
         )}
       </SettingsCard>
 
-      <Dialog open={deleteTarget != null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+      <Dialog open={deleteTarget != null} onOpenChange={(open) => !open && closeDelete()}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete {deleteTarget?.name}?</DialogTitle>
             <DialogDescription>
-              Appointments already booked as this service keep their time and label. New ones can no longer be
-              offered or booked as it.
+              {deleteUpcoming === null
+                ? "Appointments already booked as this service keep their time and label. New ones can no longer be offered or booked as it."
+                : upcomingLine(deleteUpcoming)}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleteType.isPending}>
+            <Button type="button" variant="outline" onClick={closeDelete} disabled={deleting}>
               Cancel
             </Button>
-            <Button type="button" variant="destructive" onClick={handleConfirmDelete} disabled={deleteType.isPending}>
+            <Button type="button" variant="destructive" onClick={handleConfirmDelete} disabled={deleting}>
               Delete service
             </Button>
           </DialogFooter>

@@ -303,6 +303,35 @@ export interface ServiceWhenResponse {
   warnings: string[]
 }
 
+/** One service across the practice: every clinician's copy of that name and length. */
+export interface PracticeService {
+  name: string
+  duration_minutes: number
+  offered_by: string[]
+  type_ids: Record<string, string>
+  default_fee_cents: number | null
+  cpt: string | null
+  audience: AppointmentAudience | null
+  min_notice_hours: number | null
+  earliest_offer_business_days: number | null
+  horizon: number | null
+  horizon_unit: HorizonUnit | null
+  self_bookable: boolean | null
+  offerable: boolean | null
+  where_offered: WhereOffered | null
+  /** The fields whose copies disagree; each is null above. */
+  varies: string[]
+  /** Null, with `when_varies`, when the clinicians' weeks for it differ. */
+  when: WhenDay[] | null
+  when_varies: boolean
+}
+
+export interface PracticeServicesResponse {
+  /** The caller first, then by name. */
+  clinicians: { user_id: string; name: string }[]
+  data: PracticeService[]
+}
+
 // --- Scheduling policy models -------------------------------------------------
 
 export interface SchedulingPolicyResponse {

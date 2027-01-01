@@ -82,10 +82,13 @@ function blurOnEnter(e: KeyboardEvent<HTMLInputElement>) {
 export function ServiceBasics({
   appointmentType,
   onChange,
+  varies = [],
 }: {
   appointmentType: AppointmentTypeResponse
   /** Resolves false when the save failed. */
   onChange: (patch: UpdateAppointmentTypeRequest) => Promise<boolean>
+  /** Fields whose copies differ across clinicians: shown empty, with "Varies". */
+  varies?: readonly string[]
 }) {
   const name = useSavedDraft(appointmentType.name, String)
   const cpt = useSavedDraft(appointmentType.cpt, cptInputValue)
@@ -133,6 +136,7 @@ export function ServiceBasics({
           <Input
             type="number"
             min={0}
+            placeholder={varies.includes("default_fee_cents") ? "Varies" : undefined}
             value={feeDraft.text}
             onChange={(e) => feeDraft.edit(e.target.value)}
             onKeyDown={blurOnEnter}
@@ -149,7 +153,7 @@ export function ServiceBasics({
         <Input
           list={serviceCodeListId}
           value={cpt.text}
-          placeholder="Optional"
+          placeholder={varies.includes("cpt") ? "Varies" : "Optional"}
           maxLength={10}
           onChange={(e) => cpt.edit(e.target.value)}
           onBlur={() => {

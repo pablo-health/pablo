@@ -53,18 +53,46 @@ function TimeSelect({ label, value, onChange }: { label: string; value: string; 
   )
 }
 
-/** "When it's offered" on a service: the whole week, saved on each change. */
+/** "When it's offered" on one of the caller's own services. */
 export function ServiceWhen({ appointmentTypeId, serviceName }: { appointmentTypeId: string; serviceName: string }) {
   const { data, isError } = useServiceWhen(appointmentTypeId)
   const save = useSaveServiceWhen(appointmentTypeId)
-  const [draft, setDraft] = useState<WhenDay[] | null>(null)
-  const [certain, setCertain] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-
   if (!data) {
     return isError ? <p className="text-sm text-red-600">When this service is offered could not be loaded.</p> : null
   }
-  const days = draft ?? data.days
+  return (
+    <WhenEditor
+      saved={data.days}
+      oneClinician={data.one_clinician}
+      serviceName={serviceName}
+      save={(days) => save.mutateAsync(days).then((r) => r.warnings)}
+    />
+  )
+}
+
+/**
+ * The week editor, saved on each change. `save` resolves to the warnings to show.
+ * With `unsaved`, the week shown is a starting point, so choosing "whenever" saves too.
+ */
+export function WhenEditor({
+  saved,
+  oneClinician,
+  serviceName,
+  save,
+  unsaved = false,
+}: {
+  saved: WhenDay[]
+  oneClinician: boolean
+  serviceName: string
+  save: (days: WhenDay[]) => Promise<string[]>
+  unsaved?: boolean
+}) {
+  const [draft, setDraft] = useState<WhenDay[] | null>(null)
+  const [certain, setCertain] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [warnings, setWarnings] = useState<string[]>([])
+
+  const days = draft ?? saved
   const onlyCertain = certain || days.some((d) => d.offered !== "any")
 
   function commit(next: WhenDay[]) {
@@ -75,8 +103,11 @@ export function ServiceWhen({ appointmentTypeId, serviceName }: { appointmentTyp
       return
     }
     setProblem(null)
-    save.mutateAsync(next).then(
-      () => setDraft((cur) => (cur === next ? null : cur)),
+    save(next).then(
+      (returned) => {
+        setWarnings(returned)
+        setDraft((cur) => (cur === next ? null : cur))
+      },
       () => {
         setDraft((cur) => (cur === next ? null : cur))
         setProblem("That change could not be saved. Try again.")
@@ -111,12 +142,12 @@ export function ServiceWhen({ appointmentTypeId, serviceName }: { appointmentTyp
 
   function chooseWhenever(whenever: boolean) {
     setCertain(!whenever)
-    if (whenever && days.some((d) => d.offered !== "any")) {
+    if (whenever && (unsaved || days.some((d) => d.offered !== "any"))) {
       commit(days.map((d) => ({ day_of_week: d.day_of_week, offered: "any", ranges: [] })))
     }
   }
 
-  const whenever = data.one_clinician ? "Whenever you're working" : "Whenever the clinician is working"
+  const whenever = oneClinician ? "Whenever you're working" : "Whenever the clinician is working"
 
   return (
     <div className="grid gap-2" data-testid="service-when">
@@ -189,7 +220,7 @@ export function ServiceWhen({ appointmentTypeId, serviceName }: { appointmentTyp
         </p>
       )}
       {!draft &&
-        save.data?.warnings.map((warning) => (
+        warnings.map((warning) => (
           <p key={warning} role="status" className="text-[12.5px] text-amber-800">
             {warning}
           </p>
