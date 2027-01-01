@@ -26,20 +26,19 @@ import logging
 import os
 import sys
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime
 
 from ..logging_config import configure_job_logging
+from .attestation_inventory import (
+    DAILY_WINDOW_DAYS,
+    PENTEST_WINDOW_DAYS,
+)
+from .attestation_inventory import bucket_inventory as _bucket_inventory
+from .attestation_inventory import empty_inventory as _empty_inventory
 from .attestation_services import configured_services, named_services, other_model_prefixes
-from .review_report_paths import DAILY, MONTHLY, REVIEW_PREFIX, parse_review_report_name
 
 logger = logging.getLogger("hipaa_attestation")
 
-# The daily review is counted over this many whole UTC days before the day the
-# report is generated. That day is left out: its review may not have run yet.
-DAILY_WINDOW_DAYS = 30
-MONTHLY_WINDOW_DAYS = 365
-PENTEST_WINDOW_DAYS = 90
 HIPAA_RETENTION_FLOOR_DAYS = 2190  # six years, § 164.316(b)(2)(i)
 UNREADABLE = "could not be read"
 NOT_GIVEN = "This job was not given the service's settings, so this could not be checked."
@@ -72,12 +71,18 @@ class Evidence:
     # GCS inventory. A count that is None is a listing that failed: the report
     # says so, and never prints it as zero.
     #
-    # Reviews are counted as runs, not files: one run writes a file per practice.
+    # Reviews are counted by day and month, not by file, and a day or month
+    # counts only when its run records show every practice covered
+    # (attestation_inventory). The three lists beside the count say why a day
+    # did not: nothing ran, a practice was not covered, or no run record says.
     daily_window_start: str
     daily_window_end: str
     daily_review_days: int | None
     daily_review_missing: list[str] | None
+    daily_review_incomplete: list[tuple[str, str]] | None
+    daily_review_unconfirmed: list[tuple[str, str]] | None
     monthly_review_months: int | None
+    monthly_review_partial: list[tuple[str, str]] | None
     pentest_count_90d: int | None
     heartbeat_count_30d: int | None
     heartbeat_seen: bool
@@ -147,7 +152,10 @@ def _gather_evidence(gcs_bucket: str | None, project_id: str) -> Evidence:
         daily_window_end=inventory["daily_window_end"],
         daily_review_days=inventory["daily_days"],
         daily_review_missing=inventory["daily_missing"],
+        daily_review_incomplete=inventory["daily_incomplete"],
+        daily_review_unconfirmed=inventory["daily_unconfirmed"],
         monthly_review_months=inventory["monthly_months"],
+        monthly_review_partial=inventory["monthly_partial"],
         pentest_count_90d=inventory["pentest_count_90d"],
         heartbeat_count_30d=inventory["heartbeat_count_30d"],
         heartbeat_seen=inventory["heartbeat_seen"],
@@ -215,134 +223,6 @@ def _audit_stats() -> tuple[int, int, str | None, str | None]:
         return ts.isoformat().replace("+00:00", "Z") if ts else None
 
     return total, len(schemas), _iso(oldest), _iso(newest)
-
-
-def _daily_window(now: datetime) -> list[date]:
-    """The whole UTC days the daily review is counted over, oldest first."""
-    today = now.astimezone(UTC).date()
-    return [today - timedelta(days=n) for n in range(DAILY_WINDOW_DAYS, 0, -1)]
-
-
-def _review_inventory(names: list[str] | None, now: datetime) -> dict[str, Any]:
-    """Count review runs from the report names under the review prefix.
-
-    A run writes one file per practice, so files are not counted: the daily
-    figure is the UTC days that have a daily report, the monthly one the
-    calendar months that have a rollup. ``names`` is None when the listing
-    failed, and every figure is then None.
-    """
-    window = _daily_window(now)
-    inventory: dict[str, Any] = {
-        "daily_window_start": window[0].isoformat(),
-        "daily_window_end": window[-1].isoformat(),
-        "daily_days": None,
-        "daily_missing": None,
-        "monthly_months": None,
-        "last_daily": None,
-    }
-    if names is None:
-        return inventory
-
-    reports = [r for r in map(parse_review_report_name, names) if r is not None]
-    daily = [r for r in reports if r.mode == DAILY]
-    reviewed = {r.written_at.date() for r in daily}
-    missing = [d.isoformat() for d in window if d not in reviewed]
-    since = now - timedelta(days=MONTHLY_WINDOW_DAYS)
-    months = {
-        (r.written_at.year, r.written_at.month)
-        for r in reports
-        if r.mode == MONTHLY and r.written_at >= since
-    }
-    inventory["daily_days"] = len(window) - len(missing)
-    inventory["daily_missing"] = missing
-    inventory["monthly_months"] = len(months)
-    # Practices reviewed in one run share a timestamp; the name settles the tie.
-    latest = max(daily, key=lambda r: (r.written_at, r.name), default=None)
-    inventory["last_daily"] = latest.name if latest else None
-    return inventory
-
-
-def _empty_inventory(now: datetime) -> dict[str, Any]:
-    """What an installation with no compliance bucket has: nothing, and it is readable."""
-    return _review_inventory([], now) | {
-        "pentest_count_90d": 0,
-        "heartbeat_count_30d": 0,
-        "heartbeat_seen": False,
-        "last_pentest": None,
-        "last_heartbeat": None,
-    }
-
-
-def _unread_inventory(now: datetime) -> dict[str, Any]:
-    """Every figure unread: the bucket could not be listed at all."""
-    return _review_inventory(None, now) | {
-        "pentest_count_90d": None,
-        "heartbeat_count_30d": None,
-        "heartbeat_seen": False,
-        "last_pentest": None,
-        "last_heartbeat": None,
-    }
-
-
-def _bucket_inventory(gcs_bucket: str, now: datetime) -> dict[str, Any]:
-    """List evidence blobs under each routine's prefix and summarize."""
-    try:
-        # google.cloud is a namespace package that mypy cannot resolve
-        from google.cloud import storage  # type: ignore[attr-defined]  # noqa: PLC0415
-    except ImportError:
-        logger.exception("google-cloud-storage not installed: the bucket cannot be read")
-        return _unread_inventory(now)
-
-    client = storage.Client()
-    bucket = client.bucket(gcs_bucket)
-
-    # One listing for the reviews: the reports sit a folder per practice deep.
-    reviews = _list_blobs(bucket, REVIEW_PREFIX)
-    pentest = _list_blobs(bucket, "pentest/")
-    heartbeat = _list_blobs(bucket, "heartbeat/")
-
-    names = None if reviews is None else [b.name for b in reviews]
-    return _review_inventory(names, now) | {
-        "pentest_count_90d": (
-            None
-            if pentest is None
-            else _count_since(pentest, now - timedelta(days=PENTEST_WINDOW_DAYS))
-        ),
-        "heartbeat_count_30d": (
-            None if heartbeat is None else _count_since(heartbeat, now - timedelta(days=30))
-        ),
-        "heartbeat_seen": bool(heartbeat),
-        "last_pentest": _latest_name(pentest or []),
-        "last_heartbeat": _latest_name(heartbeat or []),
-    }
-
-
-def _list_blobs(bucket: Any, prefix: str) -> list[Any] | None:
-    """The blobs under ``prefix``, or None when the listing failed.
-
-    None and an empty list are different answers: the report prints a failed
-    listing as unread, never as a count of zero.
-    """
-    try:
-        return list(bucket.list_blobs(prefix=prefix))
-    except Exception:
-        logger.exception("Failed to list %s: reported as unread", prefix)
-        return None
-
-
-def _count_since(blobs: list[Any], cutoff: datetime) -> int:
-    return sum(1 for b in blobs if getattr(b, "time_created", None) and b.time_created >= cutoff)
-
-
-def _latest_name(blobs: list[Any]) -> str | None:
-    if not blobs:
-        return None
-    sorted_blobs = sorted(
-        (b for b in blobs if getattr(b, "time_created", None)),
-        key=lambda b: b.time_created,
-        reverse=True,
-    )
-    return sorted_blobs[0].name if sorted_blobs else None
 
 
 def _bucket_retention(gcs_bucket: str | None) -> tuple[int | None, bool | None]:
@@ -422,19 +302,54 @@ carried no second factor, on every route that asks for one. This run reads
 the setting; it does not walk the routes."""
 
 
+def _dated(items: list[tuple[str, str]] | None) -> str:
+    """Days or months with the reason each is listed, grouped by reason."""
+    if items is None:
+        return UNREADABLE
+    by_reason: dict[str, list[str]] = {}
+    for when, why in items:
+        by_reason.setdefault(why, []).append(when)
+    return "; ".join(f"{', '.join(days)} ({why})" for why, days in by_reason.items()) or "none"
+
+
+def _review_line(e: Evidence) -> str:
+    """The daily reviews in one sentence: the gaps, then what could not be confirmed."""
+    if e.daily_review_missing is None:
+        return f"Daily log reviews {UNREADABLE}: the report folder could not be listed."
+    unconfirmed = e.daily_review_unconfirmed or []
+    gaps = sorted([*e.daily_review_missing, *(day for day, _ in e.daily_review_incomplete or [])])
+    why = ", ".join(sorted({reason for _, reason in unconfirmed}))
+    if gaps:
+        days = ", ".join(gaps) if len(gaps) <= _SUMMARY_DATES else "listed below"
+        line = (
+            f"GAP: {len(gaps)} of the last {DAILY_WINDOW_DAYS} days had no daily log review "
+            f"of every practice ({days})."
+        )
+        if unconfirmed:
+            line += (
+                f" On {len(unconfirmed)} more, a review ran but this run cannot confirm "
+                f"every practice was covered ({why})."
+            )
+        return line
+    if unconfirmed:
+        return (
+            f"A daily log review ran on each of the last {DAILY_WINDOW_DAYS} days, but on "
+            f"{len(unconfirmed)} of them this run cannot confirm every practice was covered "
+            f"({why})."
+        )
+    return (
+        f"A daily log review covered every practice on each of the last {DAILY_WINDOW_DAYS} days."
+    )
+
+
 def _summary(e: Evidence) -> str:
     """Ten lines at most, for an owner who is not an engineer."""
-    if e.daily_review_missing is None:
-        reviews = f"Daily log reviews {UNREADABLE}: the report folder could not be listed."
-    elif not e.daily_review_missing:
-        reviews = f"A daily log review ran on each of the last {DAILY_WINDOW_DAYS} days."
-    else:
-        missing = e.daily_review_missing
-        days = ", ".join(missing) if len(missing) <= _SUMMARY_DATES else "listed below"
-        reviews = (
-            f"GAP: {len(missing)} of the last {DAILY_WINDOW_DAYS} days had no daily log "
-            f"review ({days})."
-        )
+    reviews = _review_line(e)
+    monthly = f"Months in the last year with a monthly log review of every practice: {
+        _figure(e.monthly_review_months)
+    }."
+    if e.monthly_review_partial:
+        monthly += f" {len(e.monthly_review_partial)} more are not shown complete (listed below)."
     if e.pentest_count_90d is None:
         pentests = f"Security tests {UNREADABLE}."
     elif e.pentest_count_90d == 0:
@@ -466,7 +381,7 @@ def _summary(e: Evidence) -> str:
             f"- Audit log: {e.audit_row_count:,} entries across "
             f"{e.audit_practice_count} practices.",
             f"- {reviews}",
-            f"- Monthly log reviews in the last year: {_figure(e.monthly_review_months)}.",
+            f"- {monthly}",
             f"- {pentests}",
             services_line,
             "- This report does not say whether the reviews found anything. Read the "
@@ -544,31 +459,51 @@ of two ways:
 The log review job reads each practice's audit log, over a 24-hour window
 (daily) and over a calendar month (monthly), and writes one report for
 each practice under `gs://{bucket}/hipaa-log-review/`. How often it runs
-is set by the deployment's scheduler. This run counts the reports it finds.
+is set by the deployment's scheduler. Each run also writes a run record
+under `hipaa-log-review/runs/`: the practices it reviewed, the ones whose
+review failed and the ones whose log it could not read. This run counts
+from both.
 
 | Metric | Value |
 |---|---|
-| Days with a daily review, {e.daily_window_start} to {e.daily_window_end} | {daily_days} |
+| Days with a daily review of every practice, {e.daily_window_start} to {e.daily_window_end} | {
+        daily_days
+    } |
 | Days in that window with no daily review | {daily_missing} |
-| Months with a monthly rollup in last 365 days | {_figure(e.monthly_review_months)} |
+| Days a review ran and did not cover every practice | {_dated(e.daily_review_incomplete)} |
+| Days a review ran that cannot be confirmed to cover every practice | {
+        _dated(e.daily_review_unconfirmed)
+    } |
+| Months with a monthly rollup of every practice in last 365 days | {
+        _figure(e.monthly_review_months)
+    } |
+| Months a rollup ran and is not shown to cover every practice | {
+        _dated(e.monthly_review_partial)
+    } |
 | Most recent daily review | {_name(e.last_daily_review, read=reviews_read)} |
 
-A review run writes one report for each practice, so days and months are
-counted, not files. The window is the {DAILY_WINDOW_DAYS} whole UTC days before the
-day this document was generated; that day's review may not have run yet.
-These counts say that a review ran, not what it found.
+A review run writes one report for each practice it reviewed, so days and
+months are counted, not files, and a day or month counts only when its run
+records show every practice covered. Where a review ran and no run record
+can be read, this run cannot tell whether every practice was covered: the
+day is not counted, and it is not called a failure either. Run records
+were first written in version 2.0.0, so a review by an older version has
+none. The window is the {DAILY_WINDOW_DAYS} whole UTC days before the day this document
+was generated; that day's review may not have run yet. These counts say
+that a review ran, not what it found.
 
 ### § 164.308(a)(8) — Evaluation (Pentest)
 
 {MEASURED}
 
-The penetration test job writes its reports under `gs://{bucket}/pentest/`.
-How often it runs is set by the deployment. This run counts the reports
-from the last {PENTEST_WINDOW_DAYS} days.
+The penetration test job writes one report for each run under
+`gs://{bucket}/pentest/`. How often it runs is set by the deployment. This
+run counts the reports from the last {PENTEST_WINDOW_DAYS} days, by the time in each
+report's name; other files under that prefix are not counted.
 
 | Metric | Value |
 |---|---|
-| Pentests in last {PENTEST_WINDOW_DAYS} days | {_figure(e.pentest_count_90d)} |
+| Pentest reports in last {PENTEST_WINDOW_DAYS} days | {_figure(e.pentest_count_90d)} |
 | Most recent pentest | {_name(e.last_pentest, read=e.pentest_count_90d is not None)} |
 
 Maps to **NIST SP 800-53 CA-8 (Penetration Testing)**.

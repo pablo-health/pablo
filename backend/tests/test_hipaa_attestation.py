@@ -2,11 +2,10 @@
 
 """Tests for HIPAA attestation document generator."""
 
-from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
-from app.jobs import hipaa_attestation, hipaa_log_review
+from app.jobs import hipaa_attestation
 from app.jobs.attestation_services import (
     CREDENTIALS,
     NOT_A_RECIPIENT,
@@ -16,59 +15,11 @@ from app.jobs.attestation_services import (
     other_model_prefixes,
     provider_shaped,
 )
-from app.jobs.hipaa_attestation import Evidence
-from app.jobs.review_report_paths import (
-    DAILY,
-    MONTHLY,
-    parse_review_report_name,
-    review_report_name,
-)
 from app.settings import Settings
 
-# A Thursday noon, so "the 30 whole UTC days before today" is 2026-03-17 to 2026-04-15.
-NOW = datetime(2026, 4, 16, 12, 0, tzinfo=UTC)
-
-
-def _evidence(**overrides) -> Evidence:  # type: ignore[no-untyped-def]
-    defaults = {
-        "generated_at": "2026-04-17T12:00:00Z",
-        "project_id": "pablohealth-test",
-        "pablo_version": "v1.2.3",
-        "audit_row_count": 1234,
-        "audit_practice_count": 3,
-        "audit_oldest_ts": "2025-10-01T00:00:00Z",
-        "audit_newest_ts": "2026-04-17T11:59:00Z",
-        "audit_retention_days": 2555,
-        "daily_window_start": "2026-03-17",
-        "daily_window_end": "2026-04-15",
-        "daily_review_days": 29,
-        "daily_review_missing": ["2026-04-02"],
-        "monthly_review_months": 6,
-        "pentest_count_90d": 12,
-        "heartbeat_count_30d": 4,
-        "heartbeat_seen": True,
-        "last_daily_review": "hipaa-log-review/practice_a/daily/2026-04-17T07-00-00Z.md",
-        "last_pentest": "pentest/2026-04-14T02-00-00Z.md",
-        "last_heartbeat": "heartbeat/2026-04-14T09-00-00Z.txt",
-        "compliance_bucket": "pablohealth-test-compliance-reports",
-        "bucket_retention_days": 2555,
-        "bucket_retention_locked": True,
-        "service_settings_given": True,
-        "named_services": [],
-        "require_mfa": True,
-        "mfa_skipped_in_development": False,
-        "mfa_exempt_accounts": 0,
-        "outside_services": [
-            (
-                "AI models on Google Cloud Vertex AI",
-                "The text a model is asked about",
-                ("ai_model",),
-            )
-        ],
-        "other_model_prefixes": [],
-    }
-    defaults.update(overrides)
-    return Evidence(**defaults)
+from tests.attestation_fakes import evidence as _evidence
+from tests.attestation_fakes import row as _row
+from tests.attestation_fakes import summary_lines as _summary_lines
 
 
 class TestRenderMarkdown:
@@ -121,235 +72,6 @@ class TestRenderMarkdown:
         assert "2190" in md
 
 
-class TestBucketInventory:
-    def test_counts_blobs_within_window(self) -> None:
-        now = datetime.now(UTC)
-        blobs = [
-            _fake_blob("heartbeat/a.txt", now - timedelta(days=5)),
-            _fake_blob("heartbeat/b.txt", now - timedelta(days=20)),
-            _fake_blob("heartbeat/c.txt", now - timedelta(days=45)),
-        ]
-        assert hipaa_attestation._count_since(blobs, now - timedelta(days=30)) == 2
-
-    def test_latest_name_by_time_created(self) -> None:
-        now = datetime.now(UTC)
-        blobs = [
-            _fake_blob("old.txt", now - timedelta(days=30)),
-            _fake_blob("newer.txt", now - timedelta(days=2)),
-            _fake_blob("newest.txt", now - timedelta(hours=1)),
-        ]
-        assert hipaa_attestation._latest_name(blobs) == "newest.txt"
-
-    def test_latest_name_empty(self) -> None:
-        assert hipaa_attestation._latest_name([]) is None
-
-
-class _Bucket:
-    """A bucket that lists the given names, or fails for the prefixes in ``broken``."""
-
-    def __init__(self, names: list[str], broken: tuple[str, ...] = ()) -> None:
-        self.names, self.broken = names, broken
-
-    def list_blobs(self, prefix: str) -> list[MagicMock]:
-        if prefix in self.broken:
-            raise RuntimeError("listing refused")
-        return [_fake_blob(n, NOW) for n in self.names if n.startswith(prefix)]
-
-
-def _report_for(names: list[str], broken: tuple[str, ...] = ()) -> str:
-    """The attestation an installation with these bucket objects gets."""
-    client = MagicMock()
-    client.bucket.return_value = _Bucket(names, broken)
-    with patch("google.cloud.storage.Client", return_value=client):
-        inventory = hipaa_attestation._bucket_inventory("b", NOW)
-    return hipaa_attestation._render_markdown(
-        _evidence(
-            daily_window_start=inventory["daily_window_start"],
-            daily_window_end=inventory["daily_window_end"],
-            daily_review_days=inventory["daily_days"],
-            daily_review_missing=inventory["daily_missing"],
-            monthly_review_months=inventory["monthly_months"],
-            pentest_count_90d=inventory["pentest_count_90d"],
-            heartbeat_count_30d=inventory["heartbeat_count_30d"],
-            heartbeat_seen=inventory["heartbeat_seen"],
-            last_daily_review=inventory["last_daily"],
-            last_pentest=inventory["last_pentest"],
-            last_heartbeat=inventory["last_heartbeat"],
-        )
-    )
-
-
-def _written_by_the_review_job(
-    monkeypatch: pytest.MonkeyPatch, mode: str, schema: str | None, when: datetime
-) -> str:
-    """The object name the review job itself gives a report written at ``when``."""
-
-    class _At(datetime):
-        @classmethod
-        def now(cls, tz=None):  # type: ignore[no-untyped-def,override]
-            return when.astimezone(tz)
-
-    monkeypatch.setattr(hipaa_log_review, "datetime", _At)
-    uri = hipaa_log_review._write_report("body", None, review_mode=mode, tenant_schema=schema)
-    return uri.removeprefix("stdout://")
-
-
-def _row(report: str, label: str) -> str:
-    """The value cell of the table row whose label starts with ``label``."""
-    [line] = [ln for ln in report.splitlines() if ln.startswith(f"| {label}")]
-    return line.split("|")[2].strip()
-
-
-class TestReviewCounts:
-    def test_two_practices_over_three_days_are_three_days(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        days = [NOW - timedelta(days=n, hours=5) for n in (1, 2, 3)]
-        names = [
-            _written_by_the_review_job(monkeypatch, DAILY, schema, day)
-            for day in days
-            for schema in ("practice_a", "practice_b")
-        ]
-        capsys.readouterr()
-        assert len(names) == 6
-
-        report = _report_for(names)
-
-        assert _row(report, "Days with a daily review") == "3 of 30"
-        assert "2026-03-17 to 2026-04-15" in report
-        assert _row(report, "Most recent daily review") == f"`{names[1]}`"
-
-    def test_the_days_with_no_review_are_listed_by_date(self) -> None:
-        reviewed = [NOW - timedelta(days=n) for n in range(1, 31) if n not in (4, 11)]
-        names = [review_report_name(DAILY, day, "practice_a") for day in reviewed]
-
-        report = _report_for(names)
-
-        assert _row(report, "Days with a daily review") == "28 of 30"
-        assert _row(report, "Days in that window with no daily review") == "2026-04-05, 2026-04-12"
-
-    def test_no_gap_prints_none(self) -> None:
-        names = [
-            review_report_name(DAILY, NOW - timedelta(days=n), "practice_a") for n in range(1, 31)
-        ]
-
-        report = _report_for(names)
-
-        assert _row(report, "Days with a daily review") == "30 of 30"
-        assert _row(report, "Days in that window with no daily review") == "none"
-
-    def test_the_day_is_the_utc_day_and_today_is_not_in_the_window(self) -> None:
-        late_yesterday = datetime(2026, 4, 15, 23, 59, 59, tzinfo=UTC)
-        early_today = datetime(2026, 4, 16, 0, 0, 1, tzinfo=UTC)
-        names = [
-            review_report_name(DAILY, late_yesterday, "practice_a"),
-            review_report_name(DAILY, early_today, "practice_a"),
-        ]
-
-        report = _report_for(names)
-
-        assert _row(report, "Days with a daily review") == "1 of 30"
-        assert "2026-04-15" not in _row(report, "Days in that window with no daily review")
-
-    def test_a_run_with_no_schema_still_counts(self) -> None:
-        day = NOW - timedelta(days=2)
-        flat = review_report_name(DAILY, day)
-        assert flat == "hipaa-log-review/daily/2026-04-14T12-00-00Z.md"
-
-        report = _report_for([flat, review_report_name(MONTHLY, day)])
-
-        assert _row(report, "Days with a daily review") == "1 of 30"
-        assert _row(report, "Months with a monthly rollup") == "1"
-
-    def test_monthly_rollups_count_months_not_practices(self) -> None:
-        names = [
-            review_report_name(MONTHLY, datetime(2026, month, 1, 6, tzinfo=UTC), schema)
-            for month in (2, 3, 4)
-            for schema in ("practice_a", "practice_b")
-        ] + [review_report_name(MONTHLY, datetime(2025, 3, 1, 6, tzinfo=UTC), "practice_a")]
-
-        assert _row(_report_for(names), "Months with a monthly rollup") == "3"
-
-    def test_run_records_and_invariant_reports_are_not_reviews(self) -> None:
-        day = NOW - timedelta(days=1)
-        names = [
-            "hipaa-log-review/runs/2026-04-15T07-00-00Z.json",
-            review_report_name("invariants", day),
-            "hipaa-log-review/practice_a/daily/notes.md",
-            "hipaa-log-review/practice_a/weekly/2026-04-15T07-00-00Z.md",
-            "hipaa-log-review/practice_a/daily/extra/2026-04-15T07-00-00Z.md",
-        ]
-
-        report = _report_for(names)
-
-        assert _row(report, "Days with a daily review") == "0 of 30"
-        assert _row(report, "Months with a monthly rollup") == "0"
-        assert _row(report, "Most recent daily review") == "`(none)`"
-
-    def test_a_listing_that_fails_is_unread_not_zero(self) -> None:
-        names = [review_report_name(DAILY, NOW - timedelta(days=1), "practice_a")]
-
-        report = _report_for(names, broken=("hipaa-log-review/", "pentest/", "heartbeat/"))
-
-        for label in (
-            "Days with a daily review",
-            "Days in that window with no daily review",
-            "Months with a monthly rollup",
-            "Most recent daily review",
-            "Pentests in last 90 days",
-            "Most recent pentest",
-            "Most recent heartbeat file",
-            "Heartbeat files in last 30 days",
-        ):
-            assert _row(report, label) == "could not be read", label
-
-    def test_one_failed_listing_leaves_the_others_as_read(self) -> None:
-        names = [review_report_name(DAILY, NOW - timedelta(days=1), "practice_a")]
-
-        report = _report_for(names, broken=("pentest/",))
-
-        assert _row(report, "Days with a daily review") == "1 of 30"
-        assert _row(report, "Pentests in last 90 days") == "could not be read"
-
-    def test_no_heartbeat_file_at_all_is_not_configured(self) -> None:
-        report = _report_for([])
-
-        assert _row(report, "Most recent heartbeat file") == "not configured"
-        assert _row(report, "Heartbeat files in last 30 days") == "not configured"
-
-    def test_a_heartbeat_file_is_reported(self) -> None:
-        report = _report_for(["heartbeat/2026-04-13T09-00-00Z.txt"])
-
-        assert _row(report, "Most recent heartbeat file") == "`heartbeat/2026-04-13T09-00-00Z.txt`"
-        assert _row(report, "Heartbeat files in last 30 days") == "1"
-
-
-class TestReviewReportNames:
-    @pytest.mark.parametrize("schema", ["practice_a", None])
-    @pytest.mark.parametrize("mode", [DAILY, MONTHLY])
-    def test_a_built_name_reads_back(self, mode: str, schema: str | None) -> None:
-        when = datetime(2026, 4, 15, 7, 0, 3, tzinfo=UTC)
-
-        parsed = parse_review_report_name(review_report_name(mode, when, schema))
-
-        assert parsed is not None
-        assert (parsed.mode, parsed.schema, parsed.written_at) == (mode, schema, when)
-
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "hipaa-log-review/runs/2026-04-15T07-00-00Z.json",
-            "hipaa-log-review/invariants/2026-04-15T07-00-00Z.md",
-            "hipaa-log-review//daily/2026-04-15T07-00-00Z.md",
-            "hipaa-log-review/practice_a/daily/2026-04-15.md",
-            "hipaa-log-review/practice_a/daily/2026-13-40T07-00-00Z.md",
-            "pentest/daily/2026-04-15T07-00-00Z.md",
-        ],
-    )
-    def test_anything_else_is_not_a_review(self, name: str) -> None:
-        assert parse_review_report_name(name) is None
-
-
 def _settings(**overrides: object) -> Settings:
     """Settings as a bare deployment has them, with ``overrides``."""
     fields: dict[str, object] = {"database_url": "postgresql://u:p@localhost/db", **overrides}
@@ -376,6 +98,10 @@ class TestOutsideServices:
             ({"ai_models": {"chat": "anthropic-direct:some-model"}}, "Anthropic's API"),
             ({"transcription_enabled": True}, "Transcription by AssemblyAI"),
             ({"file_storage_provider": "s3"}, "Amazon S3"),
+            (
+                {"malware_scanner": "http", "malware_scanner_url": "https://scanner.example"},
+                "Malware scanning of uploaded files",
+            ),
             ({"email_backend": "smtp"}, "Email through an SMTP server"),
             ({"portal_invite_delivery": "smtp"}, "Email through an SMTP server"),
             ({"stripe_patient_billing_publishable_key": "pk"}, "Card payments by Stripe"),
@@ -424,11 +150,34 @@ class TestOutsideServices:
         assert "not in the table" in report
 
     def test_every_provider_setting_has_a_row_or_a_reason(self) -> None:
-        """A new integration cannot ship without a line in the report."""
+        """A setting named like a provider, a key or an address needs a row or a reason.
+
+        This is a check on names. It cannot see an integration whose setting is
+        named some other way; the next test pins the shapes it does see.
+        """
         read = {name for service in SERVICES for name in service.reads}
         shaped = {name for name in Settings.model_fields if provider_shaped(name)}
 
         assert shaped - read - set(CREDENTIALS) - set(NOT_A_RECIPIENT) == set()
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "malware_scanner",
+            "malware_scanner_url",
+            "some_new_vendor_url",
+            "some_new_callback_uri",
+            "some_new_vendor_host",
+            "some_new_vendor_endpoint",
+            "some_new_vendor_api_key",
+            "some_new_provider",
+        ],
+    )
+    def test_a_setting_that_holds_an_address_is_one_the_guard_sees(self, name: str) -> None:
+        assert provider_shaped(name)
+
+    def test_the_scanner_with_no_address_sends_nothing(self) -> None:
+        assert "Malware scanning of uploaded files" not in _switched_on()
 
     def test_no_row_or_reason_names_a_setting_that_is_gone(self) -> None:
         read = {name for service in SERVICES for name in service.reads}
@@ -561,11 +310,6 @@ class TestOutsideServices:
         assert len(_summary_lines(report)) == 10
 
 
-def _summary_lines(report: str) -> list[str]:
-    body = report.split("## In plain words")[1].split("## How to read this", maxsplit=1)[0]
-    return [line for line in body.splitlines() if line.strip()]
-
-
 class TestPlainSummary:
     def test_it_is_ten_lines_at_most_and_says_what_it_does_not_cover(self) -> None:
         lines = _summary_lines(hipaa_attestation._render_markdown(_evidence()))
@@ -585,7 +329,8 @@ class TestPlainSummary:
         gaps = [line for line in _summary_lines(report) if "GAP" in line]
 
         assert gaps == [
-            "- GAP: 2 of the last 30 days had no daily log review (2026-04-05, 2026-04-12).",
+            "- GAP: 2 of the last 30 days had no daily log review of every practice "
+            "(2026-04-05, 2026-04-12).",
             "- GAP: no security test report in the last 90 days.",
         ]
 
@@ -595,7 +340,10 @@ class TestPlainSummary:
             _evidence(daily_review_days=22, daily_review_missing=missing)
         )
 
-        assert "- GAP: 8 of the last 30 days had no daily log review (listed below)." in report
+        assert (
+            "- GAP: 8 of the last 30 days had no daily log review of every practice "
+            "(listed below)." in report
+        )
         assert ", ".join(missing) in report
 
     def test_no_gap_says_every_day_had_a_review(self) -> None:
@@ -604,7 +352,71 @@ class TestPlainSummary:
         )
 
         assert not [line for line in _summary_lines(report) if "GAP" in line]
-        assert "- A daily log review ran on each of the last 30 days." in report
+        assert "- A daily log review covered every practice on each of the last 30 days." in report
+
+    def test_a_day_one_practice_was_not_covered_is_a_gap(self) -> None:
+        report = hipaa_attestation._render_markdown(
+            _evidence(
+                daily_review_days=29,
+                daily_review_missing=[],
+                daily_review_incomplete=[("2026-04-05", "the review failed for 1 practice")],
+            )
+        )
+
+        assert (
+            "- GAP: 1 of the last 30 days had no daily log review of every practice (2026-04-05)."
+            in _summary_lines(report)
+        )
+        assert (
+            _row(report, "Days a review ran and did not cover every practice")
+            == "2026-04-05 (the review failed for 1 practice)"
+        )
+
+    def test_a_day_that_cannot_be_confirmed_is_neither_reviewed_nor_a_gap(self) -> None:
+        unconfirmed = [("2026-04-05", "no run record"), ("2026-04-06", "no run record")]
+        report = hipaa_attestation._render_markdown(
+            _evidence(
+                daily_review_days=28, daily_review_missing=[], daily_review_unconfirmed=unconfirmed
+            )
+        )
+        [line] = [ln for ln in _summary_lines(report) if "daily log review" in ln]
+
+        assert "GAP" not in line
+        assert "covered every practice on each" not in line
+        assert line == (
+            "- A daily log review ran on each of the last 30 days, but on 2 of them this run "
+            "cannot confirm every practice was covered (no run record)."
+        )
+        assert _row(report, "Days with a daily review of every practice") == "28 of 30"
+        assert (
+            _row(report, "Days a review ran that cannot be confirmed to cover every practice")
+            == "2026-04-05, 2026-04-06 (no run record)"
+        )
+
+    def test_gaps_and_unconfirmed_days_share_one_line(self) -> None:
+        report = hipaa_attestation._render_markdown(
+            _evidence(
+                daily_review_days=27,
+                daily_review_missing=["2026-04-02"],
+                daily_review_incomplete=[("2026-04-05", "the review failed for 1 practice")],
+                daily_review_unconfirmed=[("2026-04-06", "run record could not be read")],
+                monthly_review_partial=[("2026-03", "no run record")],
+                service_settings_given=False,
+                named_services=None,
+            )
+        )
+        lines = _summary_lines(report)
+
+        assert len(lines) == 10
+        assert (
+            "- GAP: 2 of the last 30 days had no daily log review of every practice "
+            "(2026-04-02, 2026-04-05). On 1 more, a review ran but this run cannot confirm "
+            "every practice was covered (run record could not be read)." in lines
+        )
+        assert (
+            "- Months in the last year with a monthly log review of every practice: 6. "
+            "1 more are not shown complete (listed below)." in lines
+        )
 
     def test_an_unread_folder_is_not_reported_as_all_clear(self) -> None:
         report = hipaa_attestation._render_markdown(
@@ -662,10 +474,3 @@ class TestWriteReport:
             uri = hipaa_attestation._write_report("body", gcs_bucket="b")
         assert uri.startswith("gs://b/attestations/")
         mock_blob.upload_from_string.assert_called_once_with("body", content_type="text/markdown")
-
-
-def _fake_blob(name: str, time_created: datetime) -> MagicMock:
-    blob = MagicMock()
-    blob.name = name
-    blob.time_created = time_created
-    return blob

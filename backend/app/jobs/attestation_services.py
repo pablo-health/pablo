@@ -13,8 +13,11 @@ provider, never whether a key is present: the job that writes the report is
 not given vendor secrets. ``CREDENTIALS`` lists the keys, each against the row
 whose service it unlocks. ``NOT_A_RECIPIENT`` lists the settings that look like
 they name a provider and do not put client data anywhere, with the reason. A
-test walks ``Settings`` and fails when a provider-shaped setting is in none of
-the three, so a new integration cannot ship without a row or a reason.
+test walks ``Settings`` and fails when a setting whose name has one of the
+shapes in :func:`provider_shaped` is in none of the three. That is a check on
+names: it catches a new integration whose setting is named like the ones
+before it (a provider, a key, a client id, an address), and it cannot see one
+named some other way. A reviewer still has to ask where a new call goes.
 
 What settings cannot show is an adapter a deployment adds in code (its own mail
 or text-message gateway, a model provider registered by an extension). A
@@ -155,6 +158,12 @@ SERVICES: tuple[OutsideService, ...] = (
         switched_on=lambda settings: settings.allow_document_ai_ocr,
     ),
     OutsideService(
+        name="Malware scanning of uploaded files",
+        receives="Files clients and clinicians upload",
+        reads=("malware_scanner", "malware_scanner_url"),
+        switched_on=lambda settings: settings.malware_scanner == "http",
+    ),
+    OutsideService(
         name="File storage on Google Cloud Storage",
         receives="Uploaded files, documents and recordings",
         reads=("file_storage_provider",),
@@ -244,6 +253,21 @@ NOT_A_RECIPIENT: dict[str, str] = {
         "model call timings, token counts and ids; never the text sent or returned"
     ),
     "nppes_base_url": "public registry lookups about clinicians, not clients",
+    "malware_scanner_timeout_seconds": "a number of seconds",
+    "app_url": "this deployment's own web address",
+    "companion_launch_url": "this deployment's own address for hand-off links",
+    "marketing_site_url": "the deployment's public site; named as a token audience only",
+    "transcription_backend_callback_url": "this service's own address, for its worker to call",
+    "database_url": "the database itself; the table lists what is outside it",
+    "redis_host": (
+        "the deployment's own shared state: sign-in codes, rate limits and which "
+        "practice a user belongs to; no client record"
+    ),
+    "oidc_jwks_uri": "the sign-in provider's public keys are fetched; nothing is sent",
+    "firebase_wif_sa_impersonation_url": (
+        "the cloud account's token service; it is sent this service's identity"
+    ),
+    "practice_domain_connect_key_host": "a DNS label a public key is published under",
 }
 
 
@@ -258,9 +282,11 @@ def provider_shaped(name: str) -> bool:
         "collector",
         "role_arn",
         "delivery",
+        "scanner",
     )
-    endings = ("_backend", "_base_url", "_endpoint", "_endpoint_url", "capture_url")
-    return any(f in name for f in fragments) or name.endswith(endings) or name == "smtp_host"
+    # Any address: a setting that holds one is somewhere this service can send to.
+    endings = ("_backend", "_url", "_uri", "_endpoint", "_host")
+    return any(f in name for f in fragments) or name.endswith(endings)
 
 
 def configured_services(settings: Settings) -> list[OutsideService]:
