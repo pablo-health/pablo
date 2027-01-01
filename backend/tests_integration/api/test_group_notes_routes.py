@@ -792,11 +792,14 @@ class TestRecordActivity:
         _save(api, notes, first, _lines("First"))
         assert _reads(engine, tenant_schema, notes, first) == 0  # the save row records it
 
-        _save(api, notes, second, _lines("Second"))
+        assert _save(api, notes, second, _lines("Sat by Eli"))["names_found"] == ["Eli"]
         assert _reads(engine, tenant_schema, notes, first) == 1
         assert _reads(engine, tenant_schema, notes, second) == 0
         assert api.put(f"{notes}/summary", json=_SUMMARY).status_code == 200
         assert [_reads(engine, tenant_schema, notes, p) for p in (first, second)] == [2, 1]
+        resolve = {"name": "Eli", "resolution": "replace"}
+        assert api.post(f"{notes}/members/{second}/names", json=resolve).status_code == 200
+        assert [_reads(engine, tenant_schema, notes, p) for p in (first, second)] == [3, 1]
 
         assert _sign(api, notes, first).status_code == 200
-        assert [_reads(engine, tenant_schema, notes, p) for p in (first, second)] == [2, 2]
+        assert [_reads(engine, tenant_schema, notes, p) for p in (first, second)] == [3, 2]
