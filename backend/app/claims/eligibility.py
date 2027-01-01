@@ -792,13 +792,8 @@ def run_eligibility(coverage_id: str, user: User, deps: EligibilityDeps) -> Elig
     checked_at = utc_now()
     summary = summarize_271(response, checked_at=checked_at)
 
-    stored = deps.coverage.update(
-        coverage.model_copy(
-            update={
-                "last_271": response.model_dump(mode="json", exclude_none=True),
-                "verified_at": checked_at,
-            }
-        )
+    stored = deps.coverage.shift_answer(
+        coverage.id, response.model_dump(mode="json", exclude_none=True), checked_at
     )
     logger.info(
         "eligibility_checked coverage_id=%s payer_id=%s status=%s",

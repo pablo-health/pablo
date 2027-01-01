@@ -19,7 +19,13 @@ from typing import TYPE_CHECKING
 from ..utcnow import utc_now
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from ..models.coverage import PatientCoverage, Payer
+
+
+#: Written only by :meth:`PatientCoverageRepository.shift_answer`, never by ``update``.
+ANSWER_FIELDS = ("last_271", "verified_at", "previous_271", "previous_verified_at")
 
 
 class ActiveCoverageExistsError(Exception):
@@ -91,7 +97,18 @@ class PatientCoverageRepository(ABC):
 
     @abstractmethod
     def update(self, coverage: PatientCoverage) -> PatientCoverage:
-        """Write the coverage's current fields back. Flushed, not committed."""
+        """Write the coverage's fields back, the eligibility answers aside. Flushed."""
+
+    @abstractmethod
+    def shift_answer(
+        self, coverage_id: str, answer: dict | None, verified_at: datetime | None
+    ) -> PatientCoverage:
+        """Store a new eligibility answer, or clear it (``None``), keeping the one before.
+
+        The latest answer moves to previous when there is one; a clear keeps
+        the previous answer it already has, so a new card's first answer is
+        compared with the old card's. Flushed, not committed.
+        """
 
 
 class InMemoryPayerRepository(PayerRepository):
@@ -160,6 +177,28 @@ class InMemoryPatientCoverageRepository(PatientCoverageRepository):
         current = self.get_active(coverage.patient_id)
         if coverage.active and current is not None and current.id != coverage.id:
             raise ActiveCoverageExistsError(coverage.patient_id)
+        stored = self._rows.get(coverage.id)
+        if stored is not None:
+            coverage = coverage.model_copy(
+                update={name: getattr(stored, name) for name in ANSWER_FIELDS}
+            )
         coverage.updated_at = utc_now()
         self._rows[coverage.id] = coverage
         return coverage
+
+    def shift_answer(
+        self, coverage_id: str, answer: dict | None, verified_at: datetime | None
+    ) -> PatientCoverage:
+        row = self._rows[coverage_id]
+        kept = row if row.last_271 is not None else None
+        shifted = row.model_copy(
+            update={
+                "last_271": answer,
+                "verified_at": verified_at,
+                "previous_271": kept.last_271 if kept else row.previous_271,
+                "previous_verified_at": kept.verified_at if kept else row.previous_verified_at,
+                "updated_at": utc_now(),
+            }
+        )
+        self._rows[coverage_id] = shifted
+        return shifted

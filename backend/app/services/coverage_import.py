@@ -215,9 +215,8 @@ def _fill_blanks(
     if not blanks:
         return "unchanged"
     # A changed plan is a different question to the payer, as in the PATCH route.
-    updated = coverage.update(
-        active.model_copy(update=blanks | {"last_271": None, "verified_at": None})
-    )
+    coverage.update(active.model_copy(update=blanks))
+    updated = coverage.shift_answer(active.id, None, None)
     writes.append(_write(AuditAction.PATIENT_COVERAGE_UPDATED, updated))
     return "updated"
 

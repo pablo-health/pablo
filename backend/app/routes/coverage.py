@@ -112,6 +112,7 @@ from ..claims.eligibility import (
     run_eligibility,
     summary_for_coverage,
 )
+from ..claims.eligibility_changes import changes_for_coverage
 from ..claims.eligibility_schedule import has_upcoming_visit
 from ..claims.enrollment import (
     ONE_CLICK,
@@ -260,9 +261,14 @@ def _to_payer_response(payer: Payer) -> PayerResponse:
 
 
 def _to_coverage_response(coverage: PatientCoverage, payer: Payer) -> CoverageResponse:
-    fields = coverage.model_dump(exclude={"payer_id", "last_271"})
+    fields = coverage.model_dump(
+        exclude={"payer_id", "last_271", "previous_271", "previous_verified_at"}
+    )
     return CoverageResponse(
-        payer=_to_payer_response(payer), eligibility=summary_for_coverage(coverage), **fields
+        payer=_to_payer_response(payer),
+        eligibility=summary_for_coverage(coverage),
+        eligibility_changes=changes_for_coverage(coverage),
+        **fields,
     )
 
 
@@ -1039,9 +1045,9 @@ def update_coverage(
     if changes.get("payer_id") is not None:
         _require_payer(payers, changes["payer_id"])
     asks_again = bool(set(changes) - _ANSWER_KEEPING_FIELDS)
-    if asks_again:
-        changes |= {"last_271": None, "verified_at": None}
     updated = coverage.update(active.model_copy(update=changes))
+    if asks_again:
+        updated = coverage.shift_answer(updated.id, None, None)
     payer = _require_payer(payers, updated.payer_id)
 
     audit.log(

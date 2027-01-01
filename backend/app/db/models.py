@@ -4743,7 +4743,8 @@ class PatientCoverageRow(Base):
     they are required.
 
     ``last_271`` and ``verified_at`` are written by the eligibility check, never
-    the chart form; NULL until one has run.
+    the chart form; NULL until one has run. Each new answer, or a clear, moves
+    them into ``previous_271`` and ``previous_verified_at``.
     """
 
     __tablename__ = "patient_coverage"
@@ -4802,6 +4803,11 @@ class PatientCoverageRow(Base):
     copay_override_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_271: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The answer before ``last_271``, kept so the two can be compared.
+    previous_271: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    previous_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # When the claims pipeline last queued a scheduled check; holds a payer
     # that never answers to one try a week (``app.claims.eligibility_schedule``).
     scheduled_check_at: Mapped[datetime | None] = mapped_column(
