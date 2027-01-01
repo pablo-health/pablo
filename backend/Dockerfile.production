@@ -1,31 +1,43 @@
 # Backend Production Dockerfile
 #
-# Two-stage build on Chainguard Python images (Wolfi-based, daily patches,
-# typically zero known CVEs). The security.yml workflow already scans
-# these upstream bases — this Dockerfile is what makes that scan
-# meaningful by actually using them.
+# Two-stage build. On amd64, the architecture Cloud Run runs, both stages
+# use our own Python base images, built with apko from Wolfi packages
+# (images/python/README.md): the interpreter stays on one CPython minor
+# while every other package is rebuilt weekly with its security fixes.
+# Those images are x86_64 only, so an arm64 build uses the Chainguard
+# Python images, which carry the same CPython minor.
 #
 # psycopg2-binary bundles libpq statically, so the runtime stage needs
-# no OS packages — we use the distroless-style runtime variant.
+# no OS packages; the runtime base has no shell and no package manager.
 #
 # Base image digests below are bumped weekly by .github/workflows/base-image-bump.yml
-# (Trivy-gated PR with auto-merge). Do not edit manually unless rolling back.
+# (Trivy-gated PR). Do not edit manually unless rolling back.
 #
-# Both bases can be overridden at build time, e.g. to build on the apko
-# images described in images/python/README.md:
+# The amd64 bases can be overridden at build time, e.g. to build on
+# apko images built locally or on Chainguard's:
 #   docker build -f backend/Dockerfile.production \
 #     --build-arg BUILDER_IMAGE=<builder ref> --build-arg RUNTIME_IMAGE=<runtime ref> .
-# The two must carry the same CPython minor version: the builder's
+# Each pair must carry the same CPython minor version: the builder's
 # installed packages are copied into the runtime's site-packages.
 #
 # trivy:ignore:DS-0026 — Cloud Run uses HTTP startup/liveness probes, not Docker HEALTHCHECK
 
 # An ARG used by a FROM has to be declared before the first stage.
-ARG BUILDER_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:87729167739190d9309588120a8ac0ffbf2eb95dd895abb9bada6bb9ecbf5a04
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/python:latest@sha256:be59f7abb600892c78e6ff0fe1a8f39549da13302dc003c8a5eb1c14b03d995c
+ARG BUILDER_IMAGE=ghcr.io/pablo-health/python-base:3.14-builder-20261228@sha256:182107d1af226acf73d03455de0b65e20938416ec0c8ea6c4707e1b6017b2056
+ARG RUNTIME_IMAGE=ghcr.io/pablo-health/python-base:3.14-runtime-20261228@sha256:1b4a8fbfd55929b0acf0c6e467388f9a5ff571cd50c1998b1da5af2bccf94731
+ARG BUILDER_IMAGE_ARM64=cgr.dev/chainguard/python:latest-dev@sha256:87729167739190d9309588120a8ac0ffbf2eb95dd895abb9bada6bb9ecbf5a04
+ARG RUNTIME_IMAGE_ARM64=cgr.dev/chainguard/python:latest@sha256:be59f7abb600892c78e6ff0fe1a8f39549da13302dc003c8a5eb1c14b03d995c
+
+# BuildKit sets TARGETARCH and builds only the stages the target needs,
+# so an amd64 build never pulls the arm64 bases, and the reverse.
+FROM ${BUILDER_IMAGE} AS builder-amd64
+FROM ${BUILDER_IMAGE_ARM64} AS builder-arm64
+FROM ${RUNTIME_IMAGE} AS runtime-amd64
+FROM ${RUNTIME_IMAGE_ARM64} AS runtime-arm64
 
 # ---------- Stage 1: Builder ----------
-FROM ${BUILDER_IMAGE} AS builder
+# hadolint ignore=DL3006
+FROM builder-${TARGETARCH} AS builder
 
 WORKDIR /build
 
@@ -35,8 +47,8 @@ WORKDIR /build
 # hadolint ignore=DL3002
 USER root
 
-# pip-install Poetry into the system python (no virtualenv); Chainguard
-# :latest-dev already ships Python + pip. Upgrade pip first: the bundled
+# pip-install Poetry into the system python (no virtualenv); both builder
+# bases already ship Python + pip. Upgrade pip first: the bundled
 # line predates 26.1, which fixed the archive-interpretation and
 # deferred-import-during-self-check issues. The upgraded pip lands in the
 # site-packages copied into the runtime stage below. Poetry is pinned so
@@ -68,7 +80,8 @@ RUN set -eu; \
     cp -a /usr/bin/uvicorn /staging/usr/bin/uvicorn
 
 # ---------- Stage 2: Runtime ----------
-FROM ${RUNTIME_IMAGE}
+# hadolint ignore=DL3006
+FROM runtime-${TARGETARCH}
 
 WORKDIR /app
 
@@ -92,11 +105,11 @@ EXPOSE 8000
 ENV PYTHONUNBUFFERED=1
 ENV ENVIRONMENT=production
 
-# Chainguard :latest already runs as nonroot (uid 65532) by default, but
+# Both runtime bases already run as nonroot (uid 65532) by default, but
 # declare it explicitly so static scanners (Trivy DS-0002) don't flag it.
 USER nonroot
 
-# Chainguard runtime has ENTRYPOINT=["python"], so CMD is just args.
+# Both runtime bases have ENTRYPOINT python, so CMD is just args.
 # Single worker required: the in-memory auth code store (native app
 # code exchange) is process-local and cannot be shared across workers.
 # Move to Redis-backed store before scaling to multiple workers.
