@@ -394,6 +394,16 @@ _MOVED_TO_PLATFORM = frozenset(
 )
 
 
+#: Functions the chain adds to ``platform`` after the legacy snapshot was taken.
+#: Editing this set is how each one gets acknowledged.
+_ADDED_FUNCTIONS = frozenset(
+    {
+        # 957a137299af: the row policies' practice-owner test.
+        "armed_user_owns_practice",
+    }
+)
+
+
 def _is_credential_record(item: object) -> bool:
     """Does this schema object belong to a table that moved to platform?
 
@@ -464,6 +474,8 @@ def test_chain_matches_the_legacy_bootstrap(empty_db: str, legacy_db: str) -> No
 
             for item in sorted(chain - legacy, key=str):
                 if _is_credential_record(item):
+                    continue
+                if label == "functions" and item[0] in _ADDED_FUNCTIONS:
                     continue
                 unexpected.append(f"{label}: in chain, absent from legacy: {item}")
     finally:

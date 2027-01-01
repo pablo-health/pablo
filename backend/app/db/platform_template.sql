@@ -13,6 +13,22 @@
 -- Regenerate after any revision in backend/alembic_platform/ that touches DDL:
 --   poetry run python backend/scripts/regen_platform_schema.py
 
+CREATE FUNCTION platform.armed_user_owns_practice(rel regclass) RETURNS boolean
+    LANGUAGE sql STABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM platform.practices p
+        WHERE p.owner_user_id::text = nullif(current_setting('app.current_user_id', true), '')
+          AND p.schema_name::text = (
+              SELECT n.nspname::text
+              FROM pg_catalog.pg_class c
+              JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.oid = rel
+          )
+    )
+$$;
+
 CREATE FUNCTION platform.practices_pentest_immutable() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
