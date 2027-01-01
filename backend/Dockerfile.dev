@@ -6,12 +6,11 @@
 # ships a shell, pip, git and build tooling, which local hot-reload dev
 # needs. Production uses the distroless ``:latest`` runtime variant.
 #
-# Pinned by digest, to the same ``:latest-dev`` digest the production
-# builder stage uses. The tag alone floats across Python majors: it moved
-# to 3.15 on 2026-10-10 while the project required <3.15, and every
-# end-to-end stack build broke with no change on our side. The weekly
-# .github/workflows/base-image-bump.yml moves this digest with the
-# production ones, so dev and production track the same Python.
+# Pinned by digest, to the ``:latest-dev`` digest the production
+# Dockerfile's arm64 builder uses, because local stacks run on arm64 too
+# and our own Python base images are x86_64 only. The tag alone floats
+# across CPython minors, so this pin moves by hand, on the minor
+# production uses.
 
 FROM cgr.dev/chainguard/python:latest-dev@sha256:87729167739190d9309588120a8ac0ffbf2eb95dd895abb9bada6bb9ecbf5a04
 
