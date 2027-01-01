@@ -38,6 +38,7 @@ from .log_review_windows import (
     practice_schemas_for_review,
     window_for,
 )
+from .review_report_paths import review_report_name
 from .review_severity import hold_at_medium
 from .review_severity import parse_severity as _parse_severity
 
@@ -671,11 +672,7 @@ def _write_report(
     tenant_schema: str | None = None,
 ) -> str:
     """Write report to GCS if configured, else stdout. Returns the URI."""
-    ts = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
-    if tenant_schema:
-        filename = f"hipaa-log-review/{tenant_schema}/{review_mode}/{ts}.md"
-    else:
-        filename = f"hipaa-log-review/{review_mode}/{ts}.md"
+    filename = review_report_name(review_mode, datetime.now(UTC), tenant_schema)
 
     if not gcs_bucket:
         logger.warning("COMPLIANCE_REPORT_BUCKET unset — printing report to stdout")
