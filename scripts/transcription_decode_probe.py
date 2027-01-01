@@ -25,11 +25,17 @@ Run it from an environment holding exactly the lock:
         --only-binary :all: -r services/transcription/requirements.txt
     /tmp/tx/bin/python scripts/transcription_decode_probe.py
 
-Exits non-zero, naming the failing formats, if any format fails.
+Exits non-zero, naming the failing formats, if any format fails. The model is
+loaded once, before any format: if it cannot be downloaded, the probe says so,
+names the HTTP status and exits non-zero without blaming the formats; offline
+(``HF_HUB_OFFLINE=1``), it says the cache could not serve the model instead. CI
+sets ``WHISPER_MODEL_REVISION`` to pin the model and caches it; with a pinned
+revision the Hub client retries a 429 or 5xx itself, honouring ``Retry-After``.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import traceback
@@ -44,8 +50,10 @@ sys.path.insert(0, str(WORKER_DIR))
 import av  # noqa: E402
 from config import TranscriptionSettings  # noqa: E402
 from faster_whisper import decode_audio  # noqa: E402
+from faster_whisper.utils import download_model  # noqa: E402
 from worker import TranscriptionWorker  # noqa: E402
 
+MODEL_SIZE = "tiny"
 SAMPLE_RATE = 16000
 SECONDS = 3
 
@@ -94,6 +102,50 @@ def _write_clip(path: Path, container_format: str, codec: str) -> None:
         container.mux(stream.encode(None))
 
 
+def _http_status(exc: BaseException) -> int | None:
+    """The HTTP status behind ``exc``, read through its cause chain.
+
+    ``snapshot_download`` wraps a failed request: a 429 arrives as
+    ``LocalEntryNotFoundError`` with the ``HfHubHTTPError`` as its ``__cause__``.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        status = getattr(getattr(current, "response", None), "status_code", None)
+        if isinstance(status, int):
+            return status
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _fetch_model() -> str | None:
+    """Download (or, offline, find in the cache) the model; None after saying why not.
+
+    No retry here: with a pinned revision ``huggingface_hub`` already retries a
+    429 or 5xx itself, honouring ``Retry-After``.
+    """
+    revision = os.environ.get("WHISPER_MODEL_REVISION") or None
+    offline = os.environ.get("HF_HUB_OFFLINE") == "1"
+    try:
+        path: str = download_model(MODEL_SIZE, revision=revision)
+    except Exception as exc:
+        traceback.print_exc()
+        status = _http_status(exc)
+        reason = f"HTTP {status}" if status is not None else type(exc).__name__
+        if offline:
+            print(
+                "Decode probe could not run: the run was offline and the cached "
+                f"model could not be served ({reason}). No download was tried."
+            )
+        else:
+            print(f"Decode probe could not run: model download failed ({reason}).")
+        return None
+    source = "cache, offline" if offline else "Hugging Face Hub"
+    print(f"model {MODEL_SIZE} revision {revision or 'main'} from {source}: {path}")
+    return path
+
+
 def main() -> int:
     allowlist = set(TranscriptionWorker._ALLOWED_AUDIO_SUFFIXES)
     if allowlist != set(FORMATS):
@@ -101,10 +153,19 @@ def main() -> int:
         return 1
 
     print(f"av {av.__version__}")
+    model_path = _fetch_model()
+    if model_path is None:
+        return 1
     settings = TranscriptionSettings(
-        whisper_model_size="tiny", whisper_device="cpu", whisper_compute_type="int8"
+        whisper_model_size=model_path, whisper_device="cpu", whisper_compute_type="int8"
     )
     worker = TranscriptionWorker(settings)
+    try:
+        worker.model  # noqa: B018 - load once, before any format
+    except Exception:
+        traceback.print_exc()
+        print("Decode probe could not run: the model failed to load.")
+        return 1
 
     failed: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
