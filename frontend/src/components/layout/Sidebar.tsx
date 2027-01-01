@@ -5,9 +5,8 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
-import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { sayPeople } from "@/lib/peopleTerm"
-import { BILLING_HREF, billingSectionHref, isBillingRoute } from "@/components/billing/billingSections"
+import { isBillingRoute } from "@/components/billing/billingSections"
 import { chartPatientId } from "@/components/patients/chartSections"
 import { AdminNav } from "./AdminNav"
 import { BillingMenu } from "./BillingMenu"
@@ -20,7 +19,7 @@ import { SidebarFooter } from "./SidebarFooter"
 import type { MenuUser } from "./UserMenu"
 import { clinicianNavigation, settingsItem, type NavItem } from "./sidebarExtensions"
 import { useNavVisibility } from "./sidebarVisibility"
-import { useIsStaff, useIsStaffBiller } from "./useIsStaff"
+import { useIsStaff, useStaffNavItems } from "./useIsStaff"
 
 interface SidebarProps {
   isAdmin?: boolean
@@ -38,25 +37,19 @@ export function Sidebar({ isAdmin = false, hideClinicianMenus: hideProp = false,
   const pathname = usePathname()
   const isVisible = useNavVisibility()
   const isStaff = useIsStaff()
-  // A staff member sees no clinical items. A biller has Billing, opening on
-  // Claims, or on balances when the practice files no claims here.
-  const isBiller = useIsStaffBiller()
-  const showsClaims = useShowsClaimsWork()
-  const staffBills = isBiller && showsClaims !== undefined && !hideProp
+  // A staff member sees no clinical items, only those their roles name.
+  const roleItems = useStaffNavItems()
+  const staffItems = hideProp ? [] : (roleItems ?? [])
+  const staffBills = staffItems.some((item) => isBillingRoute(item.href))
   const hideClinicianMenus = hideProp || isStaff
 
   // Inside a client's chart, or in Billing, the sidebar is that area's menu, with a way back.
   const chartId = hideClinicianMenus ? null : chartPatientId(pathname)
   const inBilling = (!hideClinicianMenus || staffBills) && isBillingRoute(pathname)
   const inArea = chartId !== null || inBilling
-  const staffItems = staffBills
-    ? clinicianNavigation
-        .filter((item) => item.href === BILLING_HREF)
-        .map((item) => ({ ...item, href: billingSectionHref(showsClaims ? "claims" : "balances") }))
-    : []
   const items = (
     hideClinicianMenus ? [...staffItems, settingsItem] : [...clinicianNavigation, settingsItem]
-  ).filter(isVisible)
+  ).filter((item) => isVisible(item) === true)
 
   return (
     <div className="flex h-full w-64 flex-col bg-card border-r border-neutral-200">

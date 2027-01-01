@@ -30,7 +30,8 @@ vi.mock("@/hooks/usePeopleTerm", () => ({
 vi.mock("../sidebarVisibility", () => ({ useNavVisibility: () => () => true }))
 vi.mock("../useIsStaff", () => ({
   useIsStaff: () => me.staffBiller,
-  useIsStaffBiller: () => me.staffBiller,
+  useStaffNavItems: () =>
+    me.staffBiller ? [{ name: "Billing", href: "/dashboard/billing/claims", icon: () => null }] : [],
 }))
 vi.mock("../HelpNavItem", () => ({ HelpNavItem: () => null }))
 vi.mock("../NavBadge", () => ({ NavBadge: () => null }))

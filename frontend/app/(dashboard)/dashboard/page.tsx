@@ -10,17 +10,19 @@ import { AwaitingReviewPanel } from "@/components/dashboard/AwaitingReviewPanel"
 import { DashboardBanners } from "@/components/dashboard/DashboardBanners"
 import { DashboardGreeting } from "@/components/dashboard/DashboardGreeting"
 import { DashboardHomeSlot } from "@/components/dashboard/DashboardHomeSlot"
+import { StaffLanding } from "@/components/dashboard/StaffLanding"
 import { EstimatesDuePanel } from "@/components/dashboard/EstimatesDuePanel"
 import { OperationalPanels } from "@/components/dashboard/OperationalPanels"
 import { PracticeSection } from "@/components/dashboard/PracticeSection"
 import { TodayPanel } from "@/components/dashboard/TodayPanel"
 import { WeekPanel } from "@/components/dashboard/WeekPanel"
+import { settingsItem, staffNavItems } from "@/components/layout/sidebarExtensions"
 
 export default async function DashboardPage() {
   let user
   let isPlatformAdmin = false
   let isStaff = false
-  let staffBills = false
+  let staffRoles: string[] | undefined
 
   if (IS_DEV_MODE) {
     user = mockUser
@@ -37,7 +39,7 @@ export default async function DashboardPage() {
         const status = await getCachedUserStatus(session.token)
         isPlatformAdmin = status.is_platform_admin
         isStaff = status.member_kind === "staff"
-        staffBills = isStaff && status.practice_roles?.includes("biller") === true
+        staffRoles = status.practice_roles
         user = {
           name: status.name || user.name,
           email: status.email || user.email,
@@ -49,8 +51,11 @@ export default async function DashboardPage() {
     }
   }
 
-  // Home is clinical; a staff member lands on the first item their nav has.
-  if (isStaff) redirect(staffBills ? "/dashboard/billing" : "/dashboard/settings")
+  // Home is clinical; a staff member lands on the first item their nav shows.
+  if (isStaff) {
+    if (staffNavItems(staffRoles).length === 0) redirect(settingsItem.href)
+    return <StaffLanding />
+  }
 
   return (
     <div className="space-y-6">

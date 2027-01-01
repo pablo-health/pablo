@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * A staff member's sidebar has no clinical items, whatever roles they hold. One
- * who holds the biller role has Billing, opening on Claims (or on balances when
- * the practice files no claims here), and its menu on a Billing page.
+ * A staff member's sidebar has no clinical items, whatever roles they hold:
+ * only the items naming one of their roles, then Settings. One who holds the
+ * biller role has Billing, opening on Claims (or on balances when the practice
+ * files no claims here), and its menu on a Billing page.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -13,6 +14,7 @@ import { Sidebar } from "../Sidebar"
 const route = vi.hoisted(() => ({ pathname: "/dashboard" }))
 const status = vi.hoisted(() => ({ data: undefined as Record<string, unknown> | undefined }))
 const claims = vi.hoisted(() => ({ shows: true as boolean | undefined }))
+const gate = vi.hoisted(() => ({ ledger: true as boolean | undefined }))
 
 vi.mock("next/navigation", () => ({ usePathname: () => route.pathname }))
 vi.mock("@/components/settings/useSettingsPreferences", () => ({
@@ -22,7 +24,18 @@ vi.mock("@/hooks/useShowsClaimsWork", () => ({ useShowsClaimsWork: () => claims.
 vi.mock("@/hooks/usePeopleTerm", () => ({
   usePeopleTerm: () => ({ one: "client", many: "clients", One: "Client", Many: "Clients" }),
 }))
-vi.mock("../sidebarVisibility", () => ({ useNavVisibility: () => () => true }))
+vi.mock("../sidebarVisibility", () => ({
+  useNavVisibility: () => (item: { href: string }) => (item.href === "/dashboard/ledger" ? gate.ledger : true),
+}))
+// A deployment registers its own staff role's item through the merge slot.
+vi.mock("../sidebarExtensions.extensions", () => ({
+  navExtensions: {
+    overrides: {},
+    append: [
+      { name: "Ledger", href: "/dashboard/ledger", icon: () => null, staffRoles: ["bookkeeper"], insertAfter: "/dashboard/billing" },
+    ],
+  },
+}))
 vi.mock("../HelpNavItem", () => ({ HelpNavItem: () => null }))
 vi.mock("../NavBadge", () => ({ NavBadge: () => null }))
 vi.mock("../SidebarFooter", () => ({ SidebarFooter: () => null }))
@@ -41,6 +54,7 @@ const links = () =>
 beforeEach(() => {
   route.pathname = "/dashboard"
   claims.shows = true
+  gate.ledger = true
 })
 
 describe("the sidebar by kind and role", () => {
@@ -48,6 +62,7 @@ describe("the sidebar by kind and role", () => {
     ["owner", { member_kind: "clinician", practice_roles: [], is_practice_owner: true }],
     ["clinician", { member_kind: "clinician", practice_roles: [] }],
     ["clinician who bills", { member_kind: "clinician", practice_roles: ["biller"] }],
+    ["clinician who keeps the books", { member_kind: "clinician", practice_roles: ["bookkeeper"] }],
   ])("keeps the clinical items for the %s", (_who, me) => {
     status.data = me
     render(<Sidebar />)
@@ -59,10 +74,22 @@ describe("the sidebar by kind and role", () => {
     ["the Front desk role", ["front_desk"], ["Settings"]],
     ["the Biller role", ["biller"], ["Billing", "Settings"]],
     ["several roles", ["biller", "front_desk"], ["Billing", "Settings"]],
+    ["a role the deployment registered", ["bookkeeper"], ["Ledger", "Settings"]],
+    ["two roles with items", ["bookkeeper", "biller"], ["Billing", "Ledger", "Settings"]],
   ])("shows a staff member with %s no clinical item", (_who, roles, expected) => {
     status.data = { member_kind: "staff", practice_roles: roles }
     render(<Sidebar />)
     expect(links()).toEqual(expected)
+  })
+
+  it.each([
+    ["is off for the practice", false],
+    ["is still loading", undefined],
+  ])("leaves out a role's item while it %s", (_state, visible) => {
+    gate.ledger = visible
+    status.data = { member_kind: "staff", practice_roles: ["bookkeeper"] }
+    render(<Sidebar />)
+    expect(links()).toEqual(["Settings"])
   })
 
   it("opens a staff biller's Billing on Claims", () => {
