@@ -13,8 +13,11 @@ reader cannot use, and ran once for every practice. This one reads the table's
 schema from the catalog, which needs no USAGE, and finds that one practice by
 its unique schema name.
 
-SQL-standard body, so the names it reads are bound when it is created and do not
-depend on the caller's search_path. SECURITY INVOKER: every role that evaluates
+Its search_path is pinned to ``pg_catalog, pg_temp`` and it names its table in
+full, so nothing on the caller's path can stand in for an object or an operator it
+uses. A quoted body rather than a SQL-standard one: a standard body records a
+dependency on ``practices.owner_user_id``, and an older tenant revision's
+downgrade changes that column's type. SECURITY INVOKER: every role that evaluates
 the policies already reads ``platform.practices``.
 
 Downgrade drops it, so the tenant chain must be downgraded first.
@@ -44,16 +47,19 @@ CREATE_SQL = """
 CREATE OR REPLACE FUNCTION platform.armed_user_owns_practice(rel regclass)
 RETURNS boolean
 LANGUAGE sql STABLE PARALLEL SAFE
-RETURN EXISTS (
-    SELECT 1 FROM platform.practices p
-    WHERE p.owner_user_id::text = nullif(current_setting('app.current_user_id', true), '')
-      AND p.schema_name::text = (
-          SELECT n.nspname::text
-          FROM pg_catalog.pg_class c
-          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-          WHERE c.oid = rel
-      )
-)
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM platform.practices p
+        WHERE p.owner_user_id::text = nullif(current_setting('app.current_user_id', true), '')
+          AND p.schema_name::text = (
+              SELECT n.nspname::text
+              FROM pg_catalog.pg_class c
+              JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+              WHERE c.oid = rel
+          )
+    )
+$$
 """
 
 
