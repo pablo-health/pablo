@@ -8,7 +8,7 @@ before. No backfill: existing rows start with no previous answer.
 Idempotent, so it replays over a schema built from the template.
 
 Revision ID: f4da99702a7c
-Revises: d4e1b7a93c52
+Revises: 1a50b635d57f
 Create Date: 2027-01-01
 """
 
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "f4da99702a7c"
-down_revision: str | Sequence[str] | None = "d4e1b7a93c52"
+down_revision: str | Sequence[str] | None = "1a50b635d57f"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
