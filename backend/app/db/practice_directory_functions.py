@@ -8,10 +8,13 @@ from typing import TYPE_CHECKING
 from sqlalchemy import text
 
 from .practice_directory_definitions import (
+    _BILL_VISIT_CODES,
     _BILLING_CLIENT,
     _CALENDAR,
+    _CALLER_BILLS,
     _CLAIM_SOURCE,
     _CODE_VISIT,
+    _CODERS,
     _DEFINERS,
     _DIRECTORY,
     _ENROLLMENT,
@@ -19,6 +22,7 @@ from .practice_directory_definitions import (
     _SCHEMA,
     _STAFF_GUARD,
     _SUMMARY,
+    _VISIT_CODES,
     DIRECTORY_FUNCTION,
     DIRECTORY_ROLE,
     DIRECTORY_ROLE_DOC,
@@ -122,6 +126,16 @@ def create_code_visit_function(db: Session | Connection, schema: str) -> None:
     _create(db, schema, _CODE_VISIT)
 
 
+#: Someone who bills setting a colleague's visit codes: the bills check first, the writer last.
+_BILLED_CODES = (_CALLER_BILLS, _VISIT_CODES, _BILL_VISIT_CODES)
+
+
+def create_billed_codes_functions(db: Session | Connection, schema: str) -> None:
+    """Create this schema's bills check, biller read and biller writer; the same rules."""
+    for definer in _BILLED_CODES:
+        _create(db, schema, definer)
+
+
 def _create(db: Session | Connection, schema: str, definer: _Definer) -> None:
     if directory_function_owner(db, schema, definer.name) == definer.owner:
         return
@@ -174,6 +188,12 @@ def drop_code_visit_function(db: Session | Connection, schema: str) -> None:
     _drop(db, schema, _CODE_VISIT)
 
 
+def drop_billed_codes_functions(db: Session | Connection, schema: str) -> None:
+    """Drop this schema's biller writer, biller read and bills check, each as its owner."""
+    for definer in reversed(_BILLED_CODES):
+        _drop(db, schema, definer)
+
+
 def _drop(db: Session | Connection, schema: str, definer: _Definer) -> None:
     statement = text(f"DROP FUNCTION IF EXISTS {definer.regprocedure(schema)}")
     if directory_function_owner(db, schema, definer.name) != definer.owner:
@@ -224,4 +244,4 @@ def require_directory_role(db: Session | Connection, role: str = DIRECTORY_ROLE)
 
 
 def _definer(function: str) -> _Definer:
-    return next(d for d in (*_DEFINERS, _CODE_VISIT) if d.name == function)
+    return next(d for d in (*_DEFINERS, *_CODERS) if d.name == function)

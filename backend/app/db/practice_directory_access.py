@@ -8,14 +8,17 @@ from sqlalchemy import text
 
 from .practice_directory_definitions import (
     _ARMED,
-    _BILLING_CLIENT,
     _CODE_VISIT,
+    _CODERS,
     _DEFINERS,
     _GRANTED,
     _POLICY,
+    CALLER_BILLS_FUNCTION,
     DIRECTORY_ROLE,
     POLICY_READS,
     VISIT_CODER_POLICY,
+    VISIT_CODER_READ_POLICY,
+    VISIT_CODER_ROLE,
     _Definer,
 )
 
@@ -81,22 +84,36 @@ def _apply_directory_definer_access(
 
     for definer, owner in present:
         _own(db, schema, definer, owner)
-        if definer is _BILLING_CLIENT:
-            db.execute(text(_execute_for_caller_sql(schema, _BILLING_CLIENT)))
+        if definer.execute is not None:
+            db.execute(text(_execute_for_caller_sql(schema, definer)))
 
 
 def _apply_visit_coder_access(db: Session | Connection, schema: str) -> None:
-    """The visit coder's grants and write policy. Its reads need no policy of their own."""
-    owner = directory_function_owner(db, schema, _CODE_VISIT.name)
-    if owner is None:
+    """The visit coder's grants and policies. Its reads need no policy but a biller's."""
+    present = [
+        (definer, owner)
+        for definer in _CODERS
+        if (owner := directory_function_owner(db, schema, definer.name)) is not None
+    ]
+    if not present:
         return
-    role = _CODE_VISIT.owner
+    role = VISIT_CODER_ROLE
     require_directory_role(db, role)
     db.execute(text(f"GRANT USAGE ON SCHEMA {schema} TO {role}"))
-    for table, columns in _CODE_VISIT.reads:
+    for table, columns in _reads(definer for definer, _ in present).items():
         granted = _existing_columns(db, schema, table, columns)
         db.execute(text(f"GRANT SELECT ({', '.join(granted)}) ON {schema}.{table} TO {role}"))
     allowed = f"{_ARMED} AND {_GRANTED.format(schema=schema)}"
+    db.execute(text(f"DROP POLICY IF EXISTS {VISIT_CODER_READ_POLICY} ON {schema}.appointments"))
+    if directory_function_owner(db, schema, CALLER_BILLS_FUNCTION) is not None:
+        bills = f"(SELECT {schema}.{CALLER_BILLS_FUNCTION}())"
+        allowed = f"{_ARMED} AND ({_GRANTED.format(schema=schema)} OR {bills})"
+        db.execute(
+            text(
+                f"CREATE POLICY {VISIT_CODER_READ_POLICY} ON {schema}.appointments FOR SELECT "
+                f"TO {role} USING ({_ARMED} AND {bills})"
+            )
+        )
     for table, columns in _CODE_VISIT.writes:
         granted = _existing_columns(db, schema, table, columns)
         db.execute(text(f"GRANT UPDATE ({', '.join(granted)}) ON {schema}.{table} TO {role}"))
@@ -107,8 +124,9 @@ def _apply_visit_coder_access(db: Session | Connection, schema: str) -> None:
                 f"TO {role} USING ({allowed}) WITH CHECK ({allowed})"
             )
         )
-    _own(db, schema, _CODE_VISIT, owner)
-    db.execute(text(_execute_for_caller_sql(schema, _CODE_VISIT)))
+    for definer, owner in present:
+        _own(db, schema, definer, owner)
+        db.execute(text(_execute_for_caller_sql(schema, definer)))
 
 
 def _own(db: Session | Connection, schema: str, definer: _Definer, owner: str) -> None:
@@ -141,17 +159,17 @@ def directory_access_sql(schema: str) -> str:
         f"GRANT SELECT ({', '.join(columns)}) ON {schema}.{table} TO {DIRECTORY_ROLE};"
         for table, columns in (*_reads(_DEFINERS).items(), *POLICY_READS)
     )
-    coder = _CODE_VISIT.owner
+    coder = VISIT_CODER_ROLE
     statements.append(f"GRANT USAGE ON SCHEMA {schema} TO {coder};")
     statements.extend(
         f"GRANT SELECT ({', '.join(columns)}) ON {schema}.{table} TO {coder};"
-        for table, columns in _CODE_VISIT.reads
+        for table, columns in _reads(_CODERS).items()
     )
     statements.extend(
         f"GRANT UPDATE ({', '.join(columns)}) ON {schema}.{table} TO {coder};"
         for table, columns in _CODE_VISIT.writes
     )
-    for definer in (*_DEFINERS, _CODE_VISIT):
+    for definer in (*_DEFINERS, *_CODERS):
         function = definer.regprocedure(schema)
         statements.extend(
             [
@@ -161,8 +179,11 @@ def directory_access_sql(schema: str) -> str:
                 f"REVOKE CREATE ON SCHEMA {schema} FROM {definer.owner};",
             ]
         )
-    statements.append(_execute_for_caller_sql(schema, _BILLING_CLIENT))
-    statements.append(_execute_for_caller_sql(schema, _CODE_VISIT))
+    statements.extend(
+        _execute_for_caller_sql(schema, definer)
+        for definer in (*_DEFINERS, *_CODERS)
+        if definer.execute is not None
+    )
     return "\n\n".join(statements) + "\n"
 
 
@@ -175,11 +196,15 @@ def _execute_for_caller_sql(schema: str, definer: _Definer) -> str:
     that role without inheriting it, so the grant is made as the owner.
     """
     function = definer.regprocedure(schema)
+    also = "".join(
+        f"    GRANT EXECUTE ON FUNCTION {function} TO {role};\n" for role in definer.execute or ()
+    )
     return (
         "DO $$\nDECLARE caller text := current_user;\nBEGIN\n"
         f"    SET LOCAL ROLE {definer.owner};\n"
         f"    REVOKE ALL ON FUNCTION {function} FROM PUBLIC;\n"
         f"    EXECUTE 'GRANT EXECUTE ON FUNCTION {function} TO ' || quote_ident(caller);\n"
+        f"{also}"
         # Back to the caller, not RESET: a caller already under SET ROLE keeps it.
         "    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);\n"
         "END\n$$;"

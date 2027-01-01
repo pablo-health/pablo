@@ -12,7 +12,7 @@ What each test would catch: a biller who cannot list, build, correct or void
 a colleague's claim (``billing_access.can_bill`` or the claim tables'
 ``rls_practice_billing`` missing the role); a member without the role who
 can; a biller reading the client's chart, notes, documents or diagnoses, or
-changing the client's rate or the visit's codes; and a role still honoured
+changing the client's rate; and a role still honoured
 after it is revoked.
 
 Run: ``make test-integration``.
@@ -374,7 +374,7 @@ class TestTheChartStaysClosed:
             assert billed.session not in _session_ids(client)
 
     @_BILLERS
-    def test_a_biller_changes_neither_the_rate_nor_the_visit_codes(
+    def test_a_biller_does_not_change_the_clients_rate(
         self,
         api: TestClient,
         acting: dict[str, str],
@@ -383,33 +383,27 @@ class TestTheChartStaysClosed:
         practice: tuple[str, str],
         who: str,
     ) -> None:
+        """Setting the visit's codes is theirs: ``test_biller_visit_codes_routes``."""
         client = _as(api, acting, who)
         rate = client.patch(f"/api/patients/{billed.client}", json={"rate_cents": 1})
-        codes = client.put(
-            f"/api/appointments/{billed.visit}/billing-codes", json={"service_code": "90837"}
-        )
-        assert (rate.status_code, codes.status_code) == (404, 404), (rate.text, codes.text)
+        assert rate.status_code == 404, rate.text
         with engine.begin() as conn:
             _scoped(conn, practice[1], _C)
             held = conn.execute(
-                text(
-                    "SELECT p.rate_cents, a.service_code FROM patients p, appointments a"
-                    " WHERE p.id = CAST(:p AS uuid) AND a.id = CAST(:a AS uuid)"
-                ),
-                {"p": billed.client, "a": billed.visit},
-            ).one()
-        assert tuple(held) == (_RATE_CENTS, "90834")
+                text("SELECT rate_cents FROM patients WHERE id = CAST(:p AS uuid)"),
+                {"p": billed.client},
+            ).scalar_one()
+        assert held == _RATE_CENTS
 
 
 def _chart_paths(billed: _Billed) -> tuple[str, ...]:
-    """The client's chart, notes, session, documents and diagnoses, and the visit's codes."""
+    """The client's chart, notes, session, documents and diagnoses."""
     return (
         f"/api/patients/{billed.client}",
         f"/api/patients/{billed.client}/notes",
         f"/api/sessions/{billed.session}",
         f"/api/patients/{billed.client}/documents",
         f"/api/patients/{billed.client}/problems",
-        f"/api/appointments/{billed.visit}/billing-codes",
     )
 
 

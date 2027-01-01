@@ -60,6 +60,14 @@ table's own policies. A write policy naming the role admits a client the caller
 holds a live grant on; the visit's own clinician gets through
 ``rls_user_isolation``, even once their grant has ended.
 
+Someone who bills for the practice sets a colleague's visit codes without a grant.
+``practice_caller_bills()`` is ``billing_access.can_bill`` in SQL: the armed caller
+is the owner, an admin or a member holding the biller role. ``practice_visit_codes``
+reads one visit's codes and whose it is, gated in the app like the claim source. The
+visit coder also owns ``practice_bill_visit_codes``, which refuses a caller who does
+not bill and writes the codes as hand-set; a read policy on appointments and the
+write policy admit that caller.
+
 **Why they need a role of their own.** The app's role owns the tenant tables
 and they are ``FORCE ROW LEVEL SECURITY``, so a ``SECURITY DEFINER`` function
 owned by that role runs under the very policies it is meant to see past.
@@ -123,6 +131,7 @@ from .practice_directory_definitions import (
     PATIENT_COLUMNS,
     SUMMARY_FUNCTION,
     VISIT_CODER_POLICY,
+    VISIT_CODER_READ_POLICY,
     VISIT_CODER_ROLE,
 )
 from .practice_directory_functions import (
@@ -160,6 +169,7 @@ __all__ = [
     "PATIENT_COLUMNS",
     "SUMMARY_FUNCTION",
     "VISIT_CODER_POLICY",
+    "VISIT_CODER_READ_POLICY",
     "VISIT_CODER_ROLE",
     "apply_practice_directory_access",
     "as_directory_owner",

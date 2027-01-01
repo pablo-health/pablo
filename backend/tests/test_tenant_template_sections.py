@@ -26,6 +26,7 @@ from app.db.practice_directory import (
     DIRECTORY_POLICY,
     DIRECTORY_ROLE,
     VISIT_CODER_POLICY,
+    VISIT_CODER_READ_POLICY,
     VISIT_CODER_ROLE,
     directory_access_sql,
 )
@@ -90,10 +91,16 @@ def test_every_policy_in_the_section_is_forced_and_fingerprinted() -> None:
     assert created, "the section carries no policies"
     # The definer roles' policies are the exception: the reconcile
     # does not manage them, so it wrote no fingerprint to capture.
-    written = {(name, table) for name, table in created if name == VISIT_CODER_POLICY}
-    assert written == {(VISIT_CODER_POLICY, "__TENANT_SCHEMA__.appointments")}
+    coder = (VISIT_CODER_POLICY, VISIT_CODER_READ_POLICY)
+    written = {(name, table) for name, table in created if name in coder}
+    assert written == {(name, "__TENANT_SCHEMA__.appointments") for name in coder}
     assert re.search(
         rf"^CREATE POLICY {VISIT_CODER_POLICY} ON \S+ FOR UPDATE TO {VISIT_CODER_ROLE} USING",
+        row_security,
+        re.MULTILINE,
+    )
+    assert re.search(
+        rf"^CREATE POLICY {VISIT_CODER_READ_POLICY} ON \S+ FOR SELECT TO {VISIT_CODER_ROLE} USING",
         row_security,
         re.MULTILINE,
     )
@@ -173,6 +180,8 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "timestamp with time zone)",
         "practice_staff_guard()",
         "practice_billing_client(uuid)",
+        "practice_caller_bills()",
+        "practice_visit_codes(uuid)",
     ):
         assert f"ALTER FUNCTION practice_x.{function} OWNER TO {DIRECTORY_ROLE};" in sql
         assert (
@@ -184,19 +193,30 @@ def test_the_directory_access_names_every_table_and_function_once() -> None:
         "character varying, character varying, character varying, character varying, jsonb, "
         "boolean, timestamp with time zone)"
     )
-    assert f"ALTER FUNCTION practice_x.{code_visit} OWNER TO {VISIT_CODER_ROLE};" in sql
+    bill_visit = (
+        "practice_bill_visit_codes(uuid, character varying, character varying, "
+        "timestamp with time zone)"
+    )
+    for function in (code_visit, bill_visit):
+        assert f"ALTER FUNCTION practice_x.{function} OWNER TO {VISIT_CODER_ROLE};" in sql
     # Each role may create in the schema only while it is being made an owner.
-    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 9
-    # As each new owner: only the app's role may call the billing read or the one that writes.
-    assert sql.count("FROM PUBLIC;") == 2
+    assert sql.count("GRANT CREATE ON SCHEMA") == sql.count("REVOKE CREATE ON SCHEMA") == 12
+    # As each new owner: only the app's role may call the billing reads and the writers,
+    # and the visit coder the bills check its policies and writer call.
+    assert sql.count("FROM PUBLIC;") == 5
+    for function in ("practice_billing_client(uuid)", "practice_visit_codes(uuid)"):
+        assert (
+            f"SET LOCAL ROLE {DIRECTORY_ROLE};\n"
+            f"    REVOKE ALL ON FUNCTION practice_x.{function} FROM PUBLIC;\n"
+        ) in sql
     assert (
-        f"SET LOCAL ROLE {DIRECTORY_ROLE};\n"
-        "    REVOKE ALL ON FUNCTION practice_x.practice_billing_client(uuid) FROM PUBLIC;\n"
+        f"    GRANT EXECUTE ON FUNCTION practice_x.practice_caller_bills() TO {VISIT_CODER_ROLE};\n"
     ) in sql
+    assert sql.count("GRANT EXECUTE ON FUNCTION practice_x.") == 6
     assert sql.rstrip().endswith(
         f"SET LOCAL ROLE {VISIT_CODER_ROLE};\n"
-        f"    REVOKE ALL ON FUNCTION practice_x.{code_visit} FROM PUBLIC;\n"
-        f"    EXECUTE 'GRANT EXECUTE ON FUNCTION practice_x.{code_visit} TO ' "
+        f"    REVOKE ALL ON FUNCTION practice_x.{bill_visit} FROM PUBLIC;\n"
+        f"    EXECUTE 'GRANT EXECUTE ON FUNCTION practice_x.{bill_visit} TO ' "
         "|| quote_ident(caller);\n"
         "    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);\n"
         "END\n$$;"
@@ -222,7 +242,8 @@ def test_the_directory_role_writes_nothing_and_the_visit_coder_only_the_codes() 
             f"ON practice_x.patient_clinicians TO {VISIT_CODER_ROLE};",
             f"GRANT SELECT (id, deleted_at) ON practice_x.patients TO {VISIT_CODER_ROLE};",
             write,
-            f"GRANT CREATE ON SCHEMA practice_x TO {VISIT_CODER_ROLE};",
+            # Once for each function it is made owner of.
+            *[f"GRANT CREATE ON SCHEMA practice_x TO {VISIT_CODER_ROLE};"] * 2,
         ]
     )
 

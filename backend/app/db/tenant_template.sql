@@ -121,6 +121,41 @@ CREATE FUNCTION __TENANT_SCHEMA__.has_patient_access(p_patient_id uuid, p_user_i
 
 
 
+CREATE FUNCTION __TENANT_SCHEMA__.practice_bill_visit_codes(p_appointment_id uuid, p_service_code character varying, p_add_on_code character varying, p_changed_at timestamp with time zone) RETURNS TABLE(id uuid, user_id uuid, patient_id uuid, service_code character varying, add_on_code character varying, codes_source character varying, note_em_code character varying, note_add_on_code character varying, billing_question character varying, billing_question_codes jsonb, codes_reopened boolean)
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+    #variable_conflict use_column
+    BEGIN
+        IF NOT coalesce(__TENANT_SCHEMA__.practice_caller_bills(), false) THEN
+            RAISE EXCEPTION USING
+                MESSAGE = 'practice_bill_visit_codes: no caller armed who bills for the practice',
+                ERRCODE = 'insufficient_privilege';
+        END IF;
+        RETURN QUERY
+        WITH w AS (
+            UPDATE __TENANT_SCHEMA__.appointments a SET
+                service_code = p_service_code,
+                add_on_code = p_add_on_code,
+                codes_source = 'hand',
+                billing_question = NULL,
+                billing_question_codes = NULL,
+                codes_changed_at = CASE
+                    WHEN a.service_code IS DISTINCT FROM p_service_code
+                         OR a.add_on_code IS DISTINCT FROM p_add_on_code
+                    THEN p_changed_at ELSE a.codes_changed_at END
+            WHERE a.id = p_appointment_id
+              AND NOT a.codes_reopened
+            RETURNING a.id, a.user_id, a.patient_id, a.service_code, a.add_on_code,
+                      a.codes_source, a.note_em_code, a.note_add_on_code,
+                      a.billing_question, a.billing_question_codes, a.codes_reopened
+        )
+        SELECT * FROM w;
+    END;
+    $$;
+
+
+
 CREATE FUNCTION __TENANT_SCHEMA__.practice_billing_client(p_patient_id uuid) RETURNS TABLE(id uuid, first_name character varying, last_name character varying, rate_cents integer)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
@@ -155,6 +190,15 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_calendar(p_start timestamp with time 
           AND a.status <> 'cancelled'
           AND coalesce(current_setting('app.current_user_id', true), '') <> ''
         ORDER BY a.start_at, a.id
+    $$;
+
+
+
+CREATE FUNCTION __TENANT_SCHEMA__.practice_caller_bills() RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+        SELECT coalesce(current_setting('app.current_user_id', true), '') <> '' AND (EXISTS (SELECT 1 FROM __TENANT_SCHEMA__.practice_admins pa WHERE pa.user_id::text = current_setting('app.current_user_id', true)) OR (SELECT platform.armed_user_owns_practice('__TENANT_SCHEMA__.appointments'::regclass)) OR EXISTS (SELECT 1 FROM __TENANT_SCHEMA__.practice_member_roles r WHERE r.user_id::text = current_setting('app.current_user_id', true) AND r.role = 'biller'))
     $$;
 
 
@@ -411,6 +455,22 @@ CREATE FUNCTION __TENANT_SCHEMA__.practice_staff_guard() RETURNS trigger
         END IF;
         RETURN NEW;
     END;
+    $$;
+
+
+
+CREATE FUNCTION __TENANT_SCHEMA__.practice_visit_codes(p_appointment_id uuid) RETURNS TABLE(id uuid, user_id uuid, patient_id uuid, service_code character varying, add_on_code character varying, codes_source character varying, note_em_code character varying, note_add_on_code character varying, billing_question character varying, billing_question_codes jsonb, codes_reopened boolean)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+        SELECT a.id, a.user_id, a.patient_id, a.service_code, a.add_on_code,
+               a.codes_source, a.note_em_code, a.note_add_on_code, a.billing_question,
+               a.billing_question_codes, a.codes_reopened
+        FROM __TENANT_SCHEMA__.appointments a
+        JOIN __TENANT_SCHEMA__.patients p
+          ON p.id = a.patient_id AND p.deleted_at IS NULL
+        WHERE a.id = p_appointment_id
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
     $$;
 
 
@@ -6643,7 +6703,9 @@ CREATE POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries USING (((
 
 COMMENT ON POLICY rls_user_isolation ON __TENANT_SCHEMA__.waitlist_entries IS 'rls-fingerprint-v1-15d381ab7711336c96bd345977f928db01288ce7ce18c31f9cef10f34774425d';
 
-CREATE POLICY rls_visit_coder_write ON __TENANT_SCHEMA__.appointments FOR UPDATE TO pablo_visit_coder USING (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying))) WITH CHECK (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND __TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying)));
+CREATE POLICY rls_visit_coder_read ON __TENANT_SCHEMA__.appointments FOR SELECT TO pablo_visit_coder USING (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND ( SELECT __TENANT_SCHEMA__.practice_caller_bills() AS practice_caller_bills)));
+
+CREATE POLICY rls_visit_coder_write ON __TENANT_SCHEMA__.appointments FOR UPDATE TO pablo_visit_coder USING (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying) OR ( SELECT __TENANT_SCHEMA__.practice_caller_bills() AS practice_caller_bills)))) WITH CHECK (((COALESCE(current_setting('app.current_user_id'::text, true), ''::text) <> ''::text) AND (__TENANT_SCHEMA__.has_patient_access(patient_id, (current_setting('app.current_user_id'::text, true))::character varying) OR ( SELECT __TENANT_SCHEMA__.practice_caller_bills() AS practice_caller_bills))));
 
 -- Practice directory access: grants, pinned search paths and function ownership.
 
@@ -6749,11 +6811,35 @@ ALTER FUNCTION __TENANT_SCHEMA__.practice_billing_client(uuid) OWNER TO pablo_pr
 
 REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
 
+ALTER FUNCTION __TENANT_SCHEMA__.practice_caller_bills() SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_caller_bills() OWNER TO pablo_practice_directory;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_visit_codes(uuid) SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_practice_directory;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_visit_codes(uuid) OWNER TO pablo_practice_directory;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_practice_directory;
+
 ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
 
 GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_visit_coder;
 
 ALTER FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) OWNER TO pablo_visit_coder;
+
+REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_visit_coder;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_bill_visit_codes(uuid, character varying, character varying, timestamp with time zone) SET search_path = pg_catalog, __TENANT_SCHEMA__, pg_temp;
+
+GRANT CREATE ON SCHEMA __TENANT_SCHEMA__ TO pablo_visit_coder;
+
+ALTER FUNCTION __TENANT_SCHEMA__.practice_bill_visit_codes(uuid, character varying, character varying, timestamp with time zone) OWNER TO pablo_visit_coder;
 
 REVOKE CREATE ON SCHEMA __TENANT_SCHEMA__ FROM pablo_visit_coder;
 
@@ -6770,9 +6856,40 @@ $$;
 DO $$
 DECLARE caller text := current_user;
 BEGIN
+    SET LOCAL ROLE pablo_practice_directory;
+    REVOKE ALL ON FUNCTION __TENANT_SCHEMA__.practice_caller_bills() FROM PUBLIC;
+    EXECUTE 'GRANT EXECUTE ON FUNCTION __TENANT_SCHEMA__.practice_caller_bills() TO ' || quote_ident(caller);
+    GRANT EXECUTE ON FUNCTION __TENANT_SCHEMA__.practice_caller_bills() TO pablo_visit_coder;
+    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);
+END
+$$;
+
+DO $$
+DECLARE caller text := current_user;
+BEGIN
+    SET LOCAL ROLE pablo_practice_directory;
+    REVOKE ALL ON FUNCTION __TENANT_SCHEMA__.practice_visit_codes(uuid) FROM PUBLIC;
+    EXECUTE 'GRANT EXECUTE ON FUNCTION __TENANT_SCHEMA__.practice_visit_codes(uuid) TO ' || quote_ident(caller);
+    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);
+END
+$$;
+
+DO $$
+DECLARE caller text := current_user;
+BEGIN
     SET LOCAL ROLE pablo_visit_coder;
     REVOKE ALL ON FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) FROM PUBLIC;
     EXECUTE 'GRANT EXECUTE ON FUNCTION __TENANT_SCHEMA__.practice_code_visit(uuid, uuid, text, character varying, character varying, character varying, character varying, character varying, character varying, jsonb, boolean, timestamp with time zone) TO ' || quote_ident(caller);
+    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);
+END
+$$;
+
+DO $$
+DECLARE caller text := current_user;
+BEGIN
+    SET LOCAL ROLE pablo_visit_coder;
+    REVOKE ALL ON FUNCTION __TENANT_SCHEMA__.practice_bill_visit_codes(uuid, character varying, character varying, timestamp with time zone) FROM PUBLIC;
+    EXECUTE 'GRANT EXECUTE ON FUNCTION __TENANT_SCHEMA__.practice_bill_visit_codes(uuid, character varying, character varying, timestamp with time zone) TO ' || quote_ident(caller);
     EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);
 END
 $$;

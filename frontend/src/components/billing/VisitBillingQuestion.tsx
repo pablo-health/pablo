@@ -3,9 +3,9 @@
 "use client"
 
 /**
- * The billing question signing left open on a visit, in plain words. Read-only
- * until claims bill the visit's codes instead of the note's review: offered
- * sooner, a choice here would not be what gets billed.
+ * The billing question signing left open on a visit, in plain words, with its
+ * answers for whoever may set the visit's codes: its own clinician, or someone
+ * who bills for the practice.
  */
 
 import { useSetVisitCodes, useVisitCodes } from "@/hooks/useVisitCodes"
@@ -53,11 +53,9 @@ export function openQuestion(codes: VisitCodes): { text: string; choices: Choice
 
 interface Props {
   appointmentId: string
-  /** Offer the visit's own clinician the answers. Off until claims bill the visit's codes. */
-  choicesOpen?: boolean
 }
 
-export function VisitBillingQuestion({ appointmentId, choicesOpen = false }: Props) {
+export function VisitBillingQuestion({ appointmentId }: Props) {
   const { data } = useVisitCodes(appointmentId)
   const answer = useSetVisitCodes(appointmentId)
   const question = data ? openQuestion(data) : null
@@ -66,9 +64,8 @@ export function VisitBillingQuestion({ appointmentId, choicesOpen = false }: Pro
     <div className="grid gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm">
       <p className="text-neutral-900">{question.text}</p>
       {data.codes_reopened ? (
-        <p className="text-neutral-600">The note is unlocked; sign it again first.</p>
+        <p className="text-neutral-600">The note is unlocked; its codes can be set once it is signed again.</p>
       ) : (
-        choicesOpen &&
         data.may_choose && (
           <div className="flex flex-wrap gap-2">
             {question.choices.map((choice) => (

@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from .practice_directory import DIRECTORY_POLICY, VISIT_CODER_POLICY
+from .practice_directory import DIRECTORY_POLICY, VISIT_CODER_POLICY, VISIT_CODER_READ_POLICY
 from .rls_state import FINGERPRINT_PREFIX, SCHEMA_PLACEHOLDER
 
 if TYPE_CHECKING:
@@ -33,6 +33,8 @@ __all__ = ["row_security_section"]
 _RLS_FLAG = re.compile(r"^ALTER TABLE (?:ONLY )?(\S+) (?:ENABLE|FORCE) ROW LEVEL SECURITY;$")
 _POLICY_START = re.compile(r"^CREATE POLICY (\w+) ON (\S+) ")
 _POLICY_COMMENT = re.compile(r"^COMMENT ON POLICY (\w+) ON (\S+) IS '([^']*)';$")
+#: Policies the definer access pass writes, not the row-security pass: captured with no fingerprint.
+_UNMANAGED = (DIRECTORY_POLICY, VISIT_CODER_POLICY, VISIT_CODER_READ_POLICY)
 
 
 def _policies(sql: str) -> dict[tuple[str, str], str]:
@@ -115,7 +117,7 @@ def row_security_section(
         if not wanted(key[1]):
             continue
         fingerprint = fingerprinted.pop(key, None)
-        if fingerprint is None and name not in (DIRECTORY_POLICY, VISIT_CODER_POLICY):
+        if fingerprint is None and name not in _UNMANAGED:
             continue
         create = neutral(captured)
         if key not in existing:

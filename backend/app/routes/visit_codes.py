@@ -2,11 +2,10 @@
 
 """A visit's billing codes and any open billing question signing left on it.
 
-Only the visit's own clinician sets them: answering the question, or choosing
-other codes by hand. Neither unlocks the note, and both carry codes, never note text.
+The visit's own clinician sets them, answering the question or choosing other codes
+by hand, and so does anyone who bills for the practice (``visit_codes_billed``).
+Neither unlocks the note, and both carry codes, never note text.
 """
-
-from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -30,6 +29,7 @@ from ..scheduling_engine.services.scheduling import AppointmentNotFoundError, Sc
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
 from .scheduling import get_scheduling_service
+from .visit_codes_billed import VisitCodesResponse, colleague_visit_billed, set_billed_codes
 
 router = APIRouter(tags=["scheduling"], dependencies=[Depends(require_active_subscription)])
 
@@ -58,28 +58,17 @@ class VisitCodesRequest(BaseModel):
         return self
 
 
-class VisitCodesResponse(BaseModel):
-    service_code: str | None
-    add_on_code: str | None
-    codes_source: str
-    note_em_code: str | None
-    note_add_on_code: str | None
-    billing_question: str | None
-    billing_question_codes: list[str] | None
-    codes_reopened: bool
-    may_choose: bool
-    """Whether the caller may answer the question or set the codes."""
-
-    @classmethod
-    def of(cls, codes: VisitCodes, *, may_choose: bool) -> "VisitCodesResponse":
-        return cls(**asdict(codes), may_choose=may_choose)
-
-
-def _visit(appointment_id: str, user: User, service: SchedulingService) -> Appointment:
+def _seen(appointment_id: str, user: User, service: SchedulingService) -> Appointment | None:
     try:
         return service.get_appointment(appointment_id, user.id)
-    except AppointmentNotFoundError as e:
-        raise NotFoundError(str(e)) from e
+    except AppointmentNotFoundError:
+        return None
+
+
+def _visit(appointment_id: str, visit: Appointment | None) -> Appointment:
+    if visit is None:
+        raise NotFoundError(f"Appointment not found: {appointment_id}")
+    return visit
 
 
 def _codes(appointment_id: str) -> VisitCodes:
@@ -97,8 +86,16 @@ def get_visit_codes(
     service: SchedulingService = Depends(get_scheduling_service),
     audit: AuditService = Depends(get_audit_service),
 ) -> VisitCodesResponse:
-    """The visit's codes and open question, for anyone who can see the visit."""
-    visit = _visit(appointment_id, user, service)
+    """The visit's codes and open question, for anyone who can see the visit or bills."""
+    seen = _seen(appointment_id, user, service)
+    if (seen is None or seen.user_id != user.id) and (
+        billed := colleague_visit_billed(appointment_id, user)
+    ):
+        audit.log_appointment_action(
+            AuditAction.APPOINTMENT_VIEWED, user, request, billed.id, patient_id=billed.patient_id
+        )
+        return VisitCodesResponse.of(billed.codes, may_choose=True)
+    visit = _visit(appointment_id, seen)
     codes = _codes(appointment_id)
     audit.log_appointment_action(
         AuditAction.APPOINTMENT_VIEWED, user, request, visit.id, patient_id=visit.patient_id
@@ -119,7 +116,12 @@ def set_visit_codes(
     audit: AuditService = Depends(get_audit_service),
 ) -> VisitCodesResponse:
     """Set the visit's codes, closing any open question. Two saves at once: the last one wins."""
-    visit = _visit(appointment_id, user, service)
+    seen = _seen(appointment_id, user, service)
+    if (seen is None or seen.user_id != user.id) and (
+        billed := colleague_visit_billed(appointment_id, user)
+    ):
+        return set_billed_codes(billed, body.service_code, body.add_on_code, user, request, audit)
+    visit = _visit(appointment_id, seen)
     require_visit_coding(user, visit, {"service_code"})
     codes = visit_coding.write_chosen(visit.id, body.service_code, body.add_on_code, utc_now())
     if codes is None:

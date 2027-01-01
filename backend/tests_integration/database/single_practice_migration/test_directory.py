@@ -79,8 +79,10 @@ def test_the_practice_directory_reaches_the_renamed_schema(old_shape: Engine) ->
         ]
     path = [f"search_path=pg_catalog, {DEFAULT_PRACTICE_OWN_SCHEMA}, pg_temp"]
     assert [tuple(row) for row in functions] == [
+        ("practice_bill_visit_codes", "pablo_visit_coder", path),
         ("practice_billing_client", "pablo_practice_directory", path),
         ("practice_calendar", "pablo_practice_directory", path),
+        ("practice_caller_bills", "pablo_practice_directory", path),
         ("practice_claim_source", "pablo_practice_directory", path),
         ("practice_client_directory", "pablo_practice_directory", path),
         ("practice_clinician_summary", "pablo_practice_directory", path),
@@ -88,4 +90,5 @@ def test_the_practice_directory_reaches_the_renamed_schema(old_shape: Engine) ->
         ("practice_enrollment_status", "pablo_practice_directory", path),
         ("practice_outside_appointment", "pablo_practice_directory", path),
         ("practice_staff_guard", "pablo_practice_directory", path),
+        ("practice_visit_codes", "pablo_practice_directory", path),
     ]
