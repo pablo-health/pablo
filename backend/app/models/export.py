@@ -131,6 +131,20 @@ class ExportDocument(BaseModel):
     archive_path: str = Field(description="Where the file is in this archive.")
 
 
+class WithheldDocument(BaseModel):
+    """An uploaded file on the chart whose bytes are not in this archive."""
+
+    id: str
+    category: ExportDocumentCategory
+    filename: str
+    uploaded_at: Timestamp
+    uploaded_by: Literal["clinician", "patient"]
+    reason: Literal["scan_blocked", "scan_pending"] = Field(
+        description="scan_blocked: the malware scanner flagged it. "
+        "scan_pending: the practice serves a patient's file only once it is scanned clean."
+    )
+
+
 class ExportAppointment(BaseModel):
     """One appointment on the schedule, whatever became of it."""
 
@@ -367,6 +381,9 @@ class PatientExportDocument(BaseModel):
     )
     documents: list[ExportDocument] = Field(
         description="Files uploaded to the chart, each carried under documents/ in the archive."
+    )
+    withheld_documents: list[WithheldDocument] = Field(
+        default_factory=list, description="Files on the chart left out of this archive, and why."
     )
     appointments: list[ExportAppointment] = Field(description="Oldest first.")
     outcome_measures: list[Observation] = Field(description="Oldest first.")

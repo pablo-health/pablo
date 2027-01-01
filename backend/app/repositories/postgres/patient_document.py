@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import String, Uuid, bindparam, or_, select, text
+from sqlalchemy import String, Uuid, bindparam, or_, select, text, update
 
 from ...db.models import PatientClinicianRow, PatientDocumentRow
 from ...models import (
@@ -266,6 +266,7 @@ class PostgresPatientDocumentRepository(PatientDocumentRepository):
         *,
         size_bytes: int,
         finalized_at: datetime,
+        scan_status: str | None = None,
     ) -> PatientDocument | None:
         row = self._session.execute(
             select(PatientDocumentRow).where(
@@ -278,6 +279,7 @@ class PostgresPatientDocumentRepository(PatientDocumentRepository):
             return None
         row.size_bytes = size_bytes
         row.finalized_at = finalized_at
+        row.scan_status = scan_status
         self._session.flush()
         return _row_to_document(row)
 
@@ -327,6 +329,23 @@ class PostgresPatientDocumentRepository(PatientDocumentRepository):
         self._session.flush()
         return True
 
+    def record_scan_verdict(
+        self, document_id: str, patient_id: str, verdict: str, *, gcs_path: str | None
+    ) -> bool:
+        values: dict[str, str] = {"scan_status": verdict}
+        if gcs_path is not None:
+            values["gcs_path"] = gcs_path
+        result = self._session.execute(
+            update(PatientDocumentRow)
+            .where(
+                PatientDocumentRow.id == document_id,
+                PatientDocumentRow.uploaded_by_patient_id == patient_id,
+                PatientDocumentRow.scan_status == "pending",
+            )
+            .values(**values)
+        )
+        return bool(result.rowcount)  # type: ignore[attr-defined]  # an UPDATE's Result has one
+
 
 def _row_to_document(row: PatientDocumentRow) -> PatientDocument:
     finalized_at: datetime | None = row.finalized_at
@@ -347,6 +366,7 @@ def _row_to_document(row: PatientDocumentRow) -> PatientDocument:
         finalized_at=finalized_at,
         deleted_at=deleted_at,
         uploaded_by_patient_id=row.uploaded_by_patient_id,
+        scan_status=row.scan_status,
         # NULL = extracted synchronously pre-worker-offload — read as COMPLETE.
         extraction_status=(
             ExtractionStatus(row.extraction_status)

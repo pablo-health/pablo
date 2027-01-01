@@ -44,6 +44,7 @@ from ..models import DocumentCategory, ExtractionStatus, PatientDocument
 from ..repositories.patient_document import FinalizedExtraction
 from ..utcnow import utc_now
 from .document_ocr_policy import get_document_ocr_policy
+from .malware_scan import SCAN_PENDING, require_servable
 
 if TYPE_CHECKING:
     from ..repositories import PatientDocumentRepository
@@ -475,9 +476,8 @@ class PatientDocumentsService:
         uploading from their own machine is inside the trust boundary the
         rest of the system already draws.
 
-        Deliberately not a scanner and no seam pretending to be one: what
-        this catches is a file that is not the kind of file it says it is,
-        which is a different question from whether its contents are safe.
+        Not a malware scan: that runs after finalize (``malware_scan``) and
+        asks whether the contents are safe, not what kind of file this is.
         """
         head = self._storage().download_head(
             bucket=self._bucket(),
@@ -498,10 +498,9 @@ class PatientDocumentsService:
 
         The same blob validation the clinician path runs, plus one the
         clinician path does not: the stored bytes have to begin the way the
-        declared type begins (see :meth:`_verify_uploaded_bytes`). Then the
-        row is done — where the clinician path enqueues a Cloud Tasks job to
-        pull text out of the PDF, this one does not. Two reasons, and the
-        second is the load-bearing one:
+        declared type begins (see :meth:`_verify_uploaded_bytes`). With a
+        scanner configured the row lands ``scan_status='pending'`` and the
+        route schedules the scan. No text extraction job is queued:
 
         * Nothing reads it. An insurance card and a message attachment are
           shown to a person, not fed to the chat bundler, so the text would
@@ -513,10 +512,8 @@ class PatientDocumentsService:
           a file from outside the practice, which is a larger change than
           extraction is worth here.
 
-        So the row lands ``extraction_status='complete'`` with no text:
-        the same state a scanned PDF reaches when OCR is unavailable, which
-        every reader already handles. A clinician who needs the text can
-        run the extraction from their own side.
+        So the row lands ``extraction_status='complete'`` with no text, the
+        state a scanned PDF reaches when OCR is unavailable.
 
         Idempotent: re-calling on an already-finalized row returns it
         unchanged, so a retry after a flaky network is not a second upload.
@@ -534,6 +531,7 @@ class PatientDocumentsService:
             patient_id=patient_id,
             size_bytes=size_bytes,
             finalized_at=utc_now(),
+            scan_status=SCAN_PENDING if self._settings.malware_scanner != "none" else None,
         )
         if updated is None:
             return _raise_not_found()
@@ -554,11 +552,12 @@ class PatientDocumentsService:
 
         ``None`` when there is no such document on this patient's own
         surface — the caller turns that into the same 404 an id that never
-        existed gets.
+        existed gets. A file the scan rule holds back raises (``require_servable``).
         """
         document = self._repo.get_for_patient_principal(document_id, patient_id)
         if document is None or document.finalized_at is None:
             return None
+        require_servable(document, self._settings)
         return document, self._download_url(document, disposition)
 
     def run_finalize_extraction(
@@ -719,6 +718,7 @@ class PatientDocumentsService:
         document = self.get(document_id, user_id)
         if document is None:
             return None
+        require_servable(document, self._settings)
         return document, self._download_url(document, disposition)
 
     def _download_url(

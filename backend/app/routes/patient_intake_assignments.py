@@ -793,9 +793,8 @@ def _clinician_artifact_response(
 ) -> ClinicianIntakeArtifactResponse:
     """One artifact as the chart lists it, with its file's own facts.
 
-    ``scan_status`` is ``None`` because no deployment scans yet. It is
-    filled from the document row when one does; until then the chart shows
-    nothing rather than an all-clear nobody checked.
+    ``scan_status`` is the document row's: ``None`` where no scanner looked,
+    so the chart shows nothing rather than an all-clear nobody checked.
     """
     side = row.get("side")
     item_id = str(row["item_id"])
@@ -808,7 +807,7 @@ def _clinician_artifact_response(
         filename=document.filename,
         content_type=document.mime_type,
         size_bytes=document.size_bytes,
-        scan_status=None,
+        scan_status=document.scan_status,
         created_at=row["created_at"],
     )
 

@@ -705,6 +705,186 @@ class TestIntegrityConstraints:
             conn.close()
 
 
+class _Storage:
+    """The reads and writes the scan task makes, on a dict of object name to bytes."""
+
+    def __init__(self, objects: dict[str, bytes]) -> None:
+        self.objects = objects
+        self.reads: list[tuple[str, str]] = []
+
+    def download_bytes(self, *, bucket: str, object_name: str) -> bytes:
+        self.reads.append((bucket, object_name))
+        return self.objects[object_name]
+
+    def upload_bytes(self, *, bucket: str, object_name: str, data: bytes, **_kw: object) -> None:
+        self.objects[object_name] = data
+
+    def delete_all_versions(self, *, bucket: str, object_name: str) -> None:
+        self.objects.pop(object_name, None)
+
+
+class TestTheScanWritesAsThePatient:
+    """The off-request scan opens its own session armed as the uploading patient.
+
+    Both of its writes, the verdict and the audit row, have to pass the
+    patient arm of the row policies; only a real database can say they do.
+    """
+
+    @pytest.fixture
+    def pending_upload(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        two_patients: tuple[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> tuple[str, _Storage]:
+        """A patient's upload waiting on its scan, with its bytes in a fake store."""
+        from app.services import patient_upload_scan
+        from app.settings import Settings
+
+        patient_a, _ = two_patients
+        conn = _as_patient(engine, tenant_schema, patient_a)
+        try:
+            document_id = _upload_as_patient(conn, patient_a)
+            conn.execute(
+                text(f"UPDATE {_DOCUMENTS} SET scan_status = 'pending' WHERE id = :id"),  # noqa: S608
+                {"id": document_id},
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        storage = _Storage({f"schema/intake_artifact/{document_id}": b"%PDF-1.7 upload"})
+        settings = Settings(
+            database_url=_DB_URL,
+            patient_documents_gcs_bucket="bucket",
+            malware_scanner="http",
+            malware_scanner_url="http://scanner.internal/scan",
+        )
+        monkeypatch.setattr(patient_upload_scan, "get_settings", lambda: settings)
+        monkeypatch.setattr(patient_upload_scan, "file_storage_from_settings", lambda _s: storage)
+        return document_id, storage
+
+    def _settled(
+        self, engine: Engine, tenant_schema: str, patient_id: str, document_id: str
+    ) -> tuple[tuple[str, str], list[tuple[object, ...]]]:
+        """The row's scan state and object name, and the scan's audit rows, as the patient."""
+        conn = _as_patient(engine, tenant_schema, patient_id)
+        try:
+            row = conn.execute(
+                text(f"SELECT scan_status, gcs_path FROM {_DOCUMENTS} WHERE id = :id"),  # noqa: S608
+                {"id": document_id},
+            ).one()
+            # The audit row is scoped to its actor, the patient.
+            conn.execute(
+                text("SELECT set_config('app.current_user_id', :p, false)"), {"p": patient_id}
+            )
+            audit = conn.execute(
+                text(
+                    "SELECT resource_id, changes, actor_type FROM audit_logs "
+                    "WHERE action = 'document_scan_blocked' AND resource_id = :id"
+                ),
+                {"id": document_id},
+            ).all()
+        finally:
+            conn.close()
+        return (row[0], row[1]), [tuple(r) for r in audit]
+
+    def test_a_flagged_upload_records_its_verdict_and_one_audit_row(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        two_patients: tuple[str, str],
+        pending_upload: tuple[str, _Storage],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from app.services import patient_upload_scan
+        from app.services.malware_scan import ScanVerdict
+
+        patient_a, _ = two_patients
+        document_id, storage = pending_upload
+        scanned: list[bytes] = []
+
+        class _Infected:
+            def scan(self, data: bytes) -> ScanVerdict:
+                scanned.append(data)
+                return ScanVerdict.INFECTED
+
+        monkeypatch.setattr(patient_upload_scan, "scanner_from_settings", lambda _s: _Infected())
+
+        patient_upload_scan.scan_patient_upload(
+            document_id=document_id, patient_id=patient_a, practice_schema=tenant_schema
+        )
+        # A second delivery finds nothing pending and writes nothing.
+        patient_upload_scan.scan_patient_upload(
+            document_id=document_id, patient_id=patient_a, practice_schema=tenant_schema
+        )
+
+        (status, gcs_path), audit = self._settled(engine, tenant_schema, patient_a, document_id)
+        # One read: the bytes scanned are the bytes copied, not a second fetch of the upload.
+        assert storage.reads == [("bucket", f"schema/intake_artifact/{document_id}")]
+        assert scanned == [b"%PDF-1.7 upload"]
+        assert status == "infected"
+        assert gcs_path.startswith(f"schema/intake_artifact/{document_id}.scanned-")
+        assert storage.objects == {gcs_path: b"%PDF-1.7 upload"}
+        assert audit == [(document_id, None, "patient")]
+
+    def test_a_scan_that_finishes_inside_another_wins_alone(
+        self,
+        engine: Engine,
+        tenant_schema: str,
+        two_patients: tuple[str, str],
+        pending_upload: tuple[str, _Storage],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Both tasks read 'pending'; the one that commits second must write nothing."""
+        from app.services import patient_upload_scan
+        from app.services.malware_scan import ScanVerdict
+
+        patient_a, _ = two_patients
+        document_id, storage = pending_upload
+        job = {
+            "document_id": document_id,
+            "patient_id": patient_a,
+            "practice_schema": tenant_schema,
+        }
+        copies_at_scan: list[set[str]] = []
+
+        class _Reentrant:
+            def scan(self, data: bytes) -> ScanVerdict:
+                copies_at_scan.append(set(storage.objects))
+                if len(copies_at_scan) == 1:
+                    patient_upload_scan.scan_patient_upload(**job)
+                return ScanVerdict.INFECTED
+
+        monkeypatch.setattr(patient_upload_scan, "scanner_from_settings", lambda _s: _Reentrant())
+        patient_upload_scan.scan_patient_upload(**job)
+
+        (status, gcs_path), audit = self._settled(engine, tenant_schema, patient_a, document_id)
+        assert status == "infected"
+        # The inner task's copy is the one that appeared between the two scans.
+        assert {gcs_path} == copies_at_scan[1] - copies_at_scan[0]
+        assert set(storage.objects) == {gcs_path}
+        assert audit == [(document_id, None, "patient")]
+
+    def test_an_unknown_scan_state_is_refused(
+        self, engine: Engine, tenant_schema: str, two_patients: tuple[str, str]
+    ) -> None:
+        patient_a, _ = two_patients
+        conn = _as_patient(engine, tenant_schema, patient_a)
+        try:
+            document_id = _upload_as_patient(conn, patient_a)
+            with pytest.raises(IntegrityError) as exc:
+                conn.execute(
+                    text(f"UPDATE {_DOCUMENTS} SET scan_status = 'probably' WHERE id = :id"),  # noqa: S608
+                    {"id": document_id},
+                )
+            assert "ck_patient_documents_scan_status" in str(exc.value)
+            conn.rollback()
+        finally:
+            conn.close()
+
+
 def _shape(engine: Engine, schema: str) -> dict[str, list[str]]:
     """Columns, constraint names and kinds, and policy names for *schema*'s table.
 

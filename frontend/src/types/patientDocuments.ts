@@ -78,6 +78,8 @@ export interface PatientDocumentResponse {
    * category, and on any surface that did not look the link up.
    */
   message_thread_id?: string | null
+  /** The malware scan of a client's upload; null when no scanner looked. */
+  scan_status?: string | null
 }
 
 export interface PatientDocumentListResponse {

@@ -141,6 +141,37 @@ describe("PatientDocuments", () => {
     })
   })
 
+  describe("the malware scan chip", () => {
+    it("shows what the scanner did on a client's upload", () => {
+      mockUsePatientDocuments.mockReturnValue({
+        data: {
+          data: [
+            makeDoc({ id: "doc-flagged", uploaded_by: "patient", scan_status: "infected" }),
+            makeDoc({ id: "doc-unscanned", uploaded_by: "patient", scan_status: "unavailable" }),
+          ],
+          total: 2,
+        },
+        isLoading: false,
+        error: null,
+      })
+      render(<PatientDocuments patientId="patient-1" />, { wrapper: createWrapper() })
+
+      expect(screen.getByTestId("patient-document-scan-doc-flagged")).toHaveTextContent(
+        "Flagged by the scanner",
+      )
+      expect(screen.getByTestId("patient-document-scan-doc-unscanned")).toHaveTextContent(
+        "Not scanned",
+      )
+    })
+
+    it("shows nothing where no scanner looked", () => {
+      render(<PatientDocuments patientId="patient-1" />, { wrapper: createWrapper() })
+
+      expect(screen.getByText("intake.pdf")).toBeInTheDocument()
+      expect(screen.queryByTestId("patient-document-scan-doc-1")).not.toBeInTheDocument()
+    })
+  })
+
   describe("what the padlock means", () => {
     it("marks a file sent on a message, and does not call it private", () => {
       mockUsePatientDocuments.mockReturnValue({

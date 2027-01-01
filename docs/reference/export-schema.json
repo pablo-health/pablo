@@ -1668,6 +1668,62 @@
       },
       "title": "Practitioner",
       "type": "object"
+    },
+    "WithheldDocument": {
+      "description": "An uploaded file on the chart whose bytes are not in this archive.",
+      "properties": {
+        "category": {
+          "enum": [
+            "chart",
+            "consent",
+            "intake_artifact",
+            "message",
+            "psychotherapy_notes"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "reason": {
+          "description": "scan_blocked: the malware scanner flagged it. scan_pending: the practice serves a patient's file only once it is scanned clean.",
+          "enum": [
+            "scan_blocked",
+            "scan_pending"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "uploaded_at": {
+          "format": "date-time",
+          "title": "Uploaded At",
+          "type": "string"
+        },
+        "uploaded_by": {
+          "enum": [
+            "clinician",
+            "patient"
+          ],
+          "title": "Uploaded By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "filename",
+        "uploaded_at",
+        "uploaded_by",
+        "reason"
+      ],
+      "title": "WithheldDocument",
+      "type": "object"
     }
   },
   "description": "One client's chart as structured data (``patient.json``).",
@@ -1783,6 +1839,14 @@
         "$ref": "#/$defs/DocumentReference"
       },
       "title": "Standalone Notes",
+      "type": "array"
+    },
+    "withheld_documents": {
+      "description": "Files on the chart left out of this archive, and why.",
+      "items": {
+        "$ref": "#/$defs/WithheldDocument"
+      },
+      "title": "Withheld Documents",
       "type": "array"
     }
   },

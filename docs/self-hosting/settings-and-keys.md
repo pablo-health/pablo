@@ -80,6 +80,8 @@ then `sudo pablo-update`.
 | `EMAIL_BACKEND`, `SMTP_*` | unset (`none`) | Outbound email with STARTTLS | Anything that needs email stays off. Your provider needs a BAA |
 | `GOOGLE_GENAI_USE_VERTEXAI`, `VERTEX_REGION` | `true`, `global` | Notes go to Gemini through Vertex AI in your project | Confirm global-endpoint coverage with Google, or set a US region |
 | `TRANSCRIPTION_ENABLED`, `ASSEMBLYAI_API_KEY` | from the installer's answer | Session audio to AssemblyAI | Needs your BAA with AssemblyAI |
+| `MALWARE_SCANNER`, `MALWARE_SCANNER_URL`, `MALWARE_SCANNER_TIMEOUT_SECONDS` | unset (default `none`, timeout `120`) | Scans each file a client uploads through the portal, after the upload finishes. `http` POSTs the file to the URL, which answers `{"verdict": "clean"}` or `{"verdict": "infected"}`. A flagged file stays in storage, is never served to anyone, and gets one audit row | `http` without a URL stops the app from starting. A scan that times out or errors is recorded as not scanned, never as clean |
+| `PATIENT_UPLOAD_SCAN_POLICY` | unset (default `allow_unscanned`) | Whether a client's file is served while its scan is pending or could not run. `require_clean` holds it back until the scanner calls it clean, and leaves it out of a chart export | With no scanner, files carry no scan state and are served under either policy |
 | `DEBUG` | unset (`false`) | Interactive tracebacks | Refused outside `development` |
 
 ## Frontend settings

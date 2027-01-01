@@ -10,25 +10,15 @@ import { usePatientCoverage } from "@/hooks/useCoverage"
 import type { IntakeArtifactGroup } from "@/hooks/useIntakeArtifacts"
 import type { IntakeChartArtifact } from "@/lib/api/intakeReview"
 import { getPatientDocumentDownloadUrl } from "@/lib/api/patientDocuments"
+import { ScanBadge } from "@/components/patients/ScanBadge"
 
-/**
- * Every sentence this section shows, in one block.
- *
- * The scan wording says what was done rather than what is true of the
- * file. "Scanned" is a fact about the scanner; "safe" would be a claim
- * about the contents that nothing here has checked.
- */
+/** Every sentence this section shows, in one block. */
 const COPY = {
   heading: "Files",
   coverage: "Coverage",
   memberId: (last4: string) => `Member ID ending ${last4}`,
   thumbnailFailed: "Preview unavailable",
   sides: { front: "Front", back: "Back" } as Record<string, string>,
-  scan: {
-    clean: "Scanned",
-    pending: "Scan in progress",
-    infected: "Flagged by the scanner",
-  } as Record<string, string>,
 }
 
 const UNITS = ["bytes", "KB", "MB", "GB"]
@@ -133,26 +123,6 @@ function ArtifactChip({ artifact }: { artifact: IntakeChartArtifact }) {
   )
 }
 
-/**
- * What a scanner found, when one has looked.
- *
- * Renders nothing at all while `scan_status` is null. No deployment scans
- * yet, so this is dark today — and an "unscanned" chip would be worse
- * than silence, because it would put a state in front of a clinician that
- * nothing is going to move them out of.
- */
-function ScanBadge({ status }: { status: string | null }) {
-  if (status === null) return null
-  return (
-    <span
-      data-testid="intake-artifact-scan"
-      className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs text-neutral-600"
-    >
-      {COPY.scan[status] ?? status}
-    </span>
-  )
-}
-
 function ArtifactRow({ artifact }: { artifact: IntakeChartArtifact }) {
   const isImage = artifact.content_type.startsWith("image/")
   const side = artifact.side ? COPY.sides[artifact.side] ?? artifact.side : null
@@ -167,7 +137,7 @@ function ArtifactRow({ artifact }: { artifact: IntakeChartArtifact }) {
           {artifact.filename}
         </p>
         <p className="text-xs text-neutral-500">{fileSize(artifact.size_bytes)}</p>
-        <ScanBadge status={artifact.scan_status} />
+        <ScanBadge status={artifact.scan_status} testId="intake-artifact-scan" />
       </div>
     </div>
   )

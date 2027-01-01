@@ -165,8 +165,9 @@ class PatientDocumentRepository(ABC):
         *,
         size_bytes: int,
         finalized_at: datetime,
+        scan_status: str | None = None,
     ) -> PatientDocument | None:
-        """Stamp size and ``finalized_at`` on the calling patient's own upload.
+        """Stamp size, ``finalized_at`` and ``scan_status`` on the patient's own upload.
 
         Scoped to ``uploaded_by_patient_id`` rather than to ``patient_id``,
         so finishing an upload reaches only a row this patient started —
@@ -215,6 +216,17 @@ class PatientDocumentRepository(ABC):
         and taking a photograph again means the first one goes.
 
         Returns whether a row was tombstoned.
+        """
+
+    @abstractmethod
+    def record_scan_verdict(
+        self, document_id: str, patient_id: str, verdict: str, *, gcs_path: str | None
+    ) -> bool:
+        """Replace ``pending`` with the scanner's verdict on the patient's own upload.
+
+        ``gcs_path``, when given, points the row at the copy that was scanned.
+        Returns whether a pending row was updated, so a second delivery of
+        the same scan writes nothing.
         """
 
 
@@ -331,12 +343,14 @@ class InMemoryPatientDocumentRepository(PatientDocumentRepository):
         *,
         size_bytes: int,
         finalized_at: datetime,
+        scan_status: str | None = None,
     ) -> PatientDocument | None:
         doc = self._by_id.get(document_id)
         if doc is None or doc.uploaded_by_patient_id != patient_id or doc.deleted_at is not None:
             return None
         doc.size_bytes = size_bytes
         doc.finalized_at = finalized_at
+        doc.scan_status = scan_status
         return doc
 
     def get_for_patient_principal(
@@ -363,6 +377,17 @@ class InMemoryPatientDocumentRepository(PatientDocumentRepository):
         if doc is None or doc.uploaded_by_patient_id != patient_id or doc.deleted_at is not None:
             return False
         doc.deleted_at = deleted_at
+        return True
+
+    def record_scan_verdict(
+        self, document_id: str, patient_id: str, verdict: str, *, gcs_path: str | None
+    ) -> bool:
+        doc = self._by_id.get(document_id)
+        if doc is None or doc.uploaded_by_patient_id != patient_id or doc.scan_status != "pending":
+            return False
+        doc.scan_status = verdict
+        if gcs_path is not None:
+            doc.gcs_path = gcs_path
         return True
 
     def _patient_can_read(self, doc: PatientDocument, patient_id: str) -> bool:

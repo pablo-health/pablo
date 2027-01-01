@@ -8,7 +8,7 @@ The clinician's surface:
   POST   /api/documents/{document_id}/finalize       -> verify + queue extraction (202)
   GET    /api/patients/{patient_id}/documents        -> list
   GET    /api/documents/{document_id}                -> metadata
-  GET    /api/documents/{document_id}/file           -> 302 to signed GET URL
+  GET    /api/documents/{document_id}/file           -> signed GET URL
   DELETE /api/documents/{document_id}                -> soft delete
   POST   /api/internal/jobs/finalize-document        -> Cloud Tasks worker: extract
 
@@ -19,19 +19,16 @@ The patient's own, added later and covered in full further down:
   GET    /api/patient/documents                      -> their own, newest first
   GET    /api/patient/documents/{document_id}/file   -> signed GET URL
 
-The signed-URL flow (THERAPY-ak6m.2's design departure from a
-multipart server-proxy) keeps Cloud Run bandwidth and memory flat at
-arbitrary client count — uploads go browser→GCS directly. Backend
-re-verifies size and mime type at finalize time as defense-in-depth.
-Both halves use it, unchanged.
+Both halves upload browser→storage on a signed URL, which keeps backend
+bandwidth flat, and finalize re-checks size and type. With a scanner
+configured, a patient's upload is malware-scanned after finalize
+(``services.malware_scan``), and both download routes refuse what it holds back.
 
-Access model: per CLAUDE.md guardrail #1, every endpoint that touches
-patient data injects ``audit: AuditService`` and emits a matching
-``PATIENT_DOCUMENT_*`` event. The clinician half is tenant-scoped by
-the ``get_tenant_context`` Depends chain; the patient half by
-``get_patient_context``, which arms the patient RLS GUC instead and
-carries no clinician reach. RLS at the DB level is the backstop in
-case an app-layer filter is dropped, for either principal.
+Access model: every endpoint that touches patient data emits a matching
+``PATIENT_DOCUMENT_*`` audit event (guardrail #1). The clinician half is
+tenant-scoped by ``get_tenant_context``; the patient half by
+``get_patient_context``, which arms the patient RLS GUC and carries no
+clinician reach. RLS is the backstop for either principal.
 """
 
 from __future__ import annotations
@@ -39,7 +36,7 @@ from __future__ import annotations
 import logging
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from ..api_errors import (
@@ -93,6 +90,8 @@ from ..services import (
 )
 from ..services.document_finalize_worker import UnknownTenantError, run_document_finalize_job
 from ..services.file_storage import UploadTarget  # noqa: TC001 — pydantic resolves at runtime
+from ..services.malware_scan import SCAN_PENDING
+from ..services.patient_upload_scan import scan_patient_upload
 from ..settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -253,23 +252,17 @@ class PatientDocumentResponse(BaseModel):
     # 'failed' once it's done. The frontend polls GET /api/documents/{id}
     # while this is 'pending'.
     extraction_status: ExtractionStatus = ExtractionStatus.COMPLETE
-    # Convenience flag for the UI's "OCR not yet supported" badge. True
-    # only once extraction has terminally failed — a 'pending' document,
-    # or a 'complete' one with no text (e.g. scanned PDF, OCR unavailable),
-    # is not a failure.
+    # True only once extraction has terminally failed; a 'complete' document
+    # with no text (a scanned PDF, OCR unavailable) is not a failure.
     text_extraction_failed: bool = False
-    # Who put this on the chart. A document that came from the patient was
-    # not reviewed by anyone before it arrived, and reading it is a
-    # different act from reading something a colleague filed — so the chart
-    # gets to say which without inferring it from a missing field.
+    # Who put this on the chart. A file from the patient was reviewed by
+    # nobody before it arrived, so the chart says so rather than inferring it.
     uploaded_by: Literal["patient", "clinician"] = "clinician"
-    # The conversation a ``message`` document arrived on, where the caller
-    # asked for it. A file sent as correspondence reads differently from
-    # one filed on its own, and the words it came with are the difference —
-    # so the chart can offer them rather than leaving a reader to go
-    # looking. NULL on every other category, and on a surface that did not
-    # look the link up.
+    # The conversation a ``message`` document arrived on, so the chart can
+    # offer the words it came with. NULL elsewhere, and where nobody looked.
     message_thread_id: str | None = None
+    # The malware scan of a patient's upload; NULL when nothing scans it.
+    scan_status: str | None = None
 
     @classmethod
     def from_document(
@@ -293,6 +286,7 @@ class PatientDocumentResponse(BaseModel):
             text_extraction_failed=(document.extraction_status == ExtractionStatus.FAILED),
             uploaded_by=("patient" if document.uploaded_by == "patient" else "clinician"),
             message_thread_id=message_thread_id,
+            scan_status=document.scan_status,
         )
 
 
@@ -812,18 +806,15 @@ def finalize_patient_document_upload(
     document_id: str,
     http_request: Request,
     patient: CurrentPatient,
+    background_tasks: BackgroundTasks,
     service: PatientDocumentsService = Depends(get_patient_documents_service_for_patient),
     audit: AuditService = Depends(get_audit_service),
     _: None = Depends(subscription_exempt),
 ) -> PatientDocumentResponse:
     """Confirm the upload finished, and put the document on the chart.
 
-    The stored object is checked against the same size and type rules the
-    signed URL carried, so a tampered constraint is caught here rather than
-    trusted. Until this succeeds the document is not on the chart.
-
-    Idempotent: calling it again on a finished upload returns the same
-    document, so a retry after a dropped connection is not a second one.
+    The stored object is checked against the rules the signed URL carried.
+    Idempotent; a file still waiting on its malware scan is scanned again.
     """
     require_stepped_up(patient)
 
@@ -873,6 +864,13 @@ def finalize_patient_document_upload(
             "size_bytes": document.size_bytes,
         },
     )
+    if document.scan_status == SCAN_PENDING:
+        background_tasks.add_task(
+            scan_patient_upload,
+            document_id=document.id,
+            patient_id=patient.patient_id,
+            practice_schema=patient.practice_schema,
+        )
     return PatientDocumentResponse.from_document(document)
 
 

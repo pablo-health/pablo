@@ -866,3 +866,87 @@ class TestAccessPredicate:
         actions = [entry.action for entry in audit_repo.list_for_user(mock_user_id)]
         assert "patient_document_viewed" in actions
         assert "patient_document_viewed_restricted" not in actions
+
+
+# ---- the malware-scan rule on the clinician's download ----------------
+
+
+def _seed_scanned(
+    repo: InMemoryPatientDocumentRepository,
+    *,
+    scan_status: str | None,
+    by_patient: bool,
+    category: DocumentCategory = DocumentCategory.INTAKE_ARTIFACT,
+) -> str:
+    """A finalized row on patient-1's chart with the given scan state."""
+    document_id = f"scanned-{scan_status}-{by_patient}-{category.value}"
+    repo.add(
+        PatientDocument(
+            id=document_id,
+            patient_id="patient-1",
+            user_id=None if by_patient else "test-user-123",
+            uploaded_by_patient_id="patient-1" if by_patient else None,
+            filename="card.pdf",
+            mime_type="application/pdf",
+            gcs_path=f"tenant-A/{category.value}/{document_id}",
+            size_bytes=10,
+            category=category,
+            created_at=datetime.now(UTC),
+            finalized_at=datetime.now(UTC),
+            scan_status=scan_status,
+        )
+    )
+    return document_id
+
+
+class TestScanRule:
+    def test_a_flagged_message_attachment_is_403_and_not_audited(
+        self,
+        documents_client: TestClient,
+        doc_repo: InMemoryPatientDocumentRepository,
+        audit_repo: InMemoryAuditRepository,
+    ) -> None:
+        document_id = _seed_scanned(
+            doc_repo, scan_status="infected", by_patient=True, category=DocumentCategory.MESSAGE
+        )
+        response = documents_client.get(f"/api/documents/{document_id}/file")
+        assert response.status_code == 403, response.text
+        assert response.json()["error"]["code"] == "DOCUMENT_SCAN_BLOCKED"
+        downloads = [
+            e
+            for e in audit_repo.list_for_user("test-user-123")
+            if e.action == AuditAction.PATIENT_DOCUMENT_DOWNLOADED.value
+        ]
+        assert downloads == []
+
+    @pytest.mark.parametrize(
+        ("scan_status", "by_patient", "expected"),
+        [
+            ("pending", True, 409),
+            ("unavailable", True, 409),
+            ("clean", True, 200),
+            (None, True, 200),
+            ("unavailable", False, 200),
+        ],
+    )
+    def test_under_require_clean(
+        self,
+        documents_client: TestClient,
+        doc_repo: InMemoryPatientDocumentRepository,
+        documents_settings: Settings,
+        scan_status: str | None,
+        by_patient: bool,
+        expected: int,
+    ) -> None:
+        documents_settings.patient_upload_scan_policy = "require_clean"
+        document_id = _seed_scanned(doc_repo, scan_status=scan_status, by_patient=by_patient)
+        response = documents_client.get(f"/api/documents/{document_id}/file")
+        assert response.status_code == expected, response.text
+
+    def test_the_list_carries_the_scan_state(
+        self, documents_client: TestClient, doc_repo: InMemoryPatientDocumentRepository
+    ) -> None:
+        _seed_scanned(doc_repo, scan_status="pending", by_patient=True)
+        _seed_scanned(doc_repo, scan_status=None, by_patient=False)
+        listed = documents_client.get("/api/patients/patient-1/documents").json()["data"]
+        assert sorted(d["scan_status"] or "" for d in listed) == ["", "pending"]

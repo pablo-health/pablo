@@ -195,6 +195,9 @@ class PatientDocument:
     #: did. Always the chart's own patient — the row policy pins it to the
     #: calling principal, and no route takes it from a request body.
     uploaded_by_patient_id: str | None = None
+    #: pending, clean, infected or unavailable; NULL when no scanner was
+    #: configured as the file landed. See app.services.malware_scan.
+    scan_status: str | None = None
 
     @property
     def uploaded_by(self) -> str:

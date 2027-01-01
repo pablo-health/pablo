@@ -873,10 +873,25 @@ class TestTheChartsList:
             "filename": "card.png",
             "content_type": "image/png",
             "size_bytes": 1234,
-            # No deployment scans yet, and absent is not "found clean".
+            # No scanner looked, and absent is not "found clean".
             "scan_status": None,
             "created_at": body[0]["created_at"],
         }
+
+    def test_it_carries_the_files_scan_state(
+        self,
+        chart: TestClient,
+        portal: TestClient,
+        documents: InMemoryPatientDocumentRepository,
+        assignment: dict[str, object],
+        card_item: str,
+        granted: None,
+    ) -> None:
+        _attached(portal, documents, assignment, card_item, _DOC_FRONT, side="front")
+        documents._by_id[_DOC_FRONT].scan_status = "infected"
+
+        body = _chart_artifacts(chart, str(assignment["id"])).json()
+        assert [row["scan_status"] for row in body] == ["infected"]
 
     def test_files_come_back_oldest_first(
         self,

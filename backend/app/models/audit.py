@@ -325,10 +325,9 @@ class AuditAction(StrEnum):
     # Patient document upload (THERAPY-ak6m.2). UPLOAD_INITIATED fires
     # when a signed PUT URL is minted and the placeholder row inserted;
     # UPLOADED fires after the finalize step verifies the GCS object,
-    # validates size/mime, and runs PyMuPDF text extraction. VIEWED,
-    # DOWNLOADED, DELETED cover the read-side lifecycle. Payloads carry
-    # ids + size + mime + category only — never filename or
-    # extracted_text content.
+    # validates size/mime, and runs PyMuPDF text extraction. VIEWED, DOWNLOADED,
+    # DELETED cover the read side; SCAN_BLOCKED, a file the malware scanner
+    # flagged. Ids + size + mime + category only, never filename or text.
     #
     # *_RESTRICTED variants fire for documents in the therapist_private
     # or psychotherapy_notes categories — both uploader-only, both
@@ -344,6 +343,7 @@ class AuditAction(StrEnum):
     PATIENT_DOCUMENT_DOWNLOADED_RESTRICTED = "patient_document_downloaded_restricted"
     PATIENT_DOCUMENT_DELETED = "patient_document_deleted"
     PATIENT_DOCUMENT_OCR_INVOKED = "patient_document_ocr_invoked"
+    DOCUMENT_SCAN_BLOCKED = "document_scan_blocked"
 
     # Patient portal sign-in (``app.portal``). Two actors across three
     # events, which is why the names say what happened rather than who did

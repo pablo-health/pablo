@@ -3875,6 +3875,8 @@ class PatientDocumentRow(Base):
     # get an explicit value: 'pending' the moment the finalize worker job is
     # enqueued, then 'complete' or 'failed' once the worker finishes.
     extraction_status: Mapped[str | None] = mapped_column(String(16))
+    # Malware scan of a patient's upload. NULL when no scanner was configured.
+    scan_status: Mapped[str | None] = mapped_column(String(16))
 
     __table_args__ = (
         Index("ix_patient_documents_patient_deleted", "patient_id", "deleted_at"),
@@ -3894,6 +3896,10 @@ class PatientDocumentRow(Base):
         CheckConstraint(
             "extracted_via IS NULL OR extracted_via IN ('pymupdf', 'document_ai', 'unavailable')",
             name="ck_patient_documents_extracted_via",
+        ),
+        CheckConstraint(
+            "scan_status IS NULL OR scan_status IN ('pending', 'clean', 'infected', 'unavailable')",
+            name="ck_patient_documents_scan_status",
         ),
         # The target of the composite foreign key on
         # :class:`PatientMessageAttachmentRow`. Looks redundant beside the
