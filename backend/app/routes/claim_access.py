@@ -7,8 +7,10 @@ claim the ``rls_practice_billing`` policy shows them, whether or not they hold
 a grant on the client. Everyone else reaches a claim through the client, and
 only where ``client_amounts.claims_shown`` shows it: their role sees the
 client's amounts, or they ran the claim's visits. :class:`ClaimAccess` is that
-rule for every claim route. :data:`LastSeenLookup` is when the practice last
-saw a client, for the new-patient warning on claims and superbills.
+rule for every claim route. :data:`BillingClients` is the same split for a
+client's money: the client as their bills name them, never the chart.
+:data:`LastSeenLookup` is when the practice last saw a client, for the
+new-patient warning on claims and superbills.
 """
 
 from __future__ import annotations
@@ -21,12 +23,19 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Depends, HTTPException, status
 
 from ..auth.service import require_baa_acceptance
-from ..billing_access import ClaimSource, can_bill, read_claim_source
+from ..billing_access import (
+    BillingClient,
+    ClaimSource,
+    can_bill,
+    read_billing_client,
+    read_claim_source,
+)
 from ..claims.prior_visits import last_seen_before
 from ..db import get_db_session
 from ..models.claims_holds import RemittanceHoldResponse
 from ..payments.balance import visit_is_paid
 from ..people_term_lookup import practice_row_for
+from ..permissions import clinician_roles
 from ..permissions.client_amounts import claims_shown
 from ..permissions.clinician_roles import ClinicianAction, for_client, rate_visible
 from ..repositories import get_patient_repository, get_user_repository
@@ -87,6 +96,42 @@ def get_claim_source_reader(user: CurrentUser) -> Callable[[str], ClaimSource | 
 ClaimSourceReader = Annotated[
     "Callable[[str], ClaimSource | None] | None", Depends(get_claim_source_reader)
 ]
+
+
+def get_billing_client_reader(user: CurrentUser) -> Callable[[str], BillingClient | None]:
+    """The billing read of a client: any client to someone who may bill, else a granted one."""
+    practice = practice_row_for(user)
+    db = get_db_session()
+    return lambda patient_id: read_billing_client(db, practice, user, patient_id)
+
+
+BillingClients = Annotated[
+    "Callable[[str], BillingClient | None]", Depends(get_billing_client_reader)
+]
+
+
+def billed_client(
+    clients: Callable[[str], BillingClient | None],
+    patient_id: str,
+    not_found: Callable[[str], Exception],
+) -> BillingClient:
+    """The client the caller may bill, or ``not_found(patient_id)`` raised, as if unknown."""
+    client = clients(patient_id)
+    if client is None:
+        raise not_found(patient_id)
+    return client
+
+
+def client_names_for(
+    patients: PatientRepository, user: User, patient_ids: set[str]
+) -> dict[str, str | None]:
+    """Each client's name as ``user`` may read it: any live client to someone who bills."""
+    if clinician_roles.caller_bills(user):
+        names = {c.id: f"{c.first_name} {c.last_name}" for c in patients.practice_directory()}
+        return {pid: names.get(pid) for pid in patient_ids}
+    return {
+        pid: p.display_name if (p := patients.get(pid, user.id)) else None for pid in patient_ids
+    }
 
 
 class ClaimAccess:

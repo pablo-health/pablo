@@ -63,21 +63,21 @@ from ..repositories import (
     get_claim_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
-    get_patient_repository,
     get_payer_repository,
 )
 from ..repositories.patient_payment import WriteOffExceedsBalanceError
 from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
-from ._deps import client_not_found, visible_patient, visit_not_found, visit_on_client
+from ._deps import client_not_found, visit_not_found, visit_on_client
+from .claim_access import BillingClients, billed_client
 from .patient_payments import _effective_rate_cents, _to_charge_response
 
 if TYPE_CHECKING:
-    from ..models import Patient, User
+    from ..billing_access import BillingClient
+    from ..models import User
     from ..models.payments import PatientCharge
     from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
-    from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
@@ -85,7 +85,6 @@ if TYPE_CHECKING:
 router = APIRouter(prefix="/api/patients", tags=["patient-payments"])
 
 PaymentsRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_repository)]
-PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
 CoverageRepo = Annotated["PatientCoverageRepository", Depends(get_patient_coverage_repository)]
 PayersRepo = Annotated["PayerRepository", Depends(get_payer_repository)]
 CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
@@ -174,7 +173,7 @@ def create_write_off(
     request: Request,
     user: CurrentUser,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     policy: Policy,
     coverage: CoverageRepo,
     payers: PayersRepo,
@@ -207,7 +206,7 @@ def create_write_off(
     read under the client's ledger lock, so the figure this route saw a moment
     ago is not the one the write-off is held to.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
 
     if payload.reason not in WRITE_OFF_REASONS:
         raise HTTPException(
@@ -288,7 +287,7 @@ def record_payment(
     request: Request,
     user: CurrentUser,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     appointments: AppointmentsRepo,
     appointment_types: AppointmentTypesRepo,
     claims: ClaimsRepo,
@@ -314,7 +313,7 @@ def record_payment(
     ``other`` with no reference. With ``appointment_id``, see
     :func:`_check_visit_payment`.
     """
-    patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    patient = billed_client(clients, patient_id, client_not_found)
 
     if payload.method not in PAYMENT_METHODS:
         raise HTTPException(
@@ -380,7 +379,7 @@ def record_payment(
 
 def _check_visit_payment(
     payload: RecordPaymentRequest,
-    patient: Patient,
+    patient: BillingClient,
     user_id: str,
     appointments: AppointmentRepository,
     appointment_types: AppointmentTypeRepository,

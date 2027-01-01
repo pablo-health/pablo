@@ -36,6 +36,8 @@ class NoteSignature:
     unlocked_at: datetime | None = None
     unlocked_by: str | None = None
     unlock_reason: str | None = None
+    #: ``sign`` for the author's version, ``cosign`` for a supervisor's co-signature.
+    kind: str = "sign"
 
 
 @dataclass

@@ -8,8 +8,8 @@ import { useStaffBillingLanding } from "@/components/billing/useStaffBillingLand
 import { ReportsView } from "@/components/billing/ReportsView"
 
 export default function ReportsPage() {
-  // A staff member sees amounts for no client, so they are sent on before anything shows.
-  const staffLanding = useStaffBillingLanding()
+  // A biller sees every client's amounts; other staff see none, so are sent on.
+  const staffLanding = useStaffBillingLanding(true)
   if (staffLanding) redirect(staffLanding)
   if (staffLanding === undefined) return null
   return (

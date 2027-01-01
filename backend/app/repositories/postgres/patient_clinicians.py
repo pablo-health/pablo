@@ -133,7 +133,13 @@ def expire(session: Session, patient_id: str, user_id: str, at: datetime) -> boo
         .values(expires_at=at)
         .returning(PatientClinicianRow.patient_id)
     )
-    return bool(as_clinician(session, user_id, statement))
+    if not as_clinician(session, user_id, statement):
+        return False
+    # A cycle at import time: supervision writes its grants through this module.
+    from ...supervision import resync_supervisors_of  # noqa: PLC0415
+
+    resync_supervisors_of(session, user_id, now=at)
+    return True
 
 
 def live_grants(

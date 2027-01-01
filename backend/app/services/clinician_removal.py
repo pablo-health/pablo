@@ -37,6 +37,7 @@ from ..portal.clinicians import practice_clinicians, practice_members
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.allowlist import PostgresAllowlistRepository
 from ..repositories.postgres.patient_clinicians import acting_as, grant
+from ..supervision import resync_supervisors_of
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -282,4 +283,5 @@ def remove(
             .values(is_active=False, updated_at=now)
         )
         PostgresAllowlistRepository(session).remove(leaver.email)
+        resync_supervisors_of(session, leaver_id, now=now)
     return [str(row[0]) for row in ended]

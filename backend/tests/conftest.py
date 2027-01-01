@@ -266,7 +266,7 @@ def signed_in_as_practice_admin() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The caller is primary on every client and owns no practice.
+    """The caller is primary on every client, owns no practice and may not bill for it.
 
     The suite's one clinician owns every in-memory client, and the mock session
     holds no grants. The other roles are tested against Postgres in
@@ -281,6 +281,7 @@ def clinician_is_primary(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda _user_id, ids: dict.fromkeys(ids, ClinicianRole.PRIMARY),
     )
     monkeypatch.setattr(clinician_roles, "caller_is_owner_or_admin", lambda _user: False)
+    monkeypatch.setattr(clinician_roles, "caller_bills", lambda _user: False)
 
 
 @pytest.fixture(autouse=True)

@@ -71,6 +71,7 @@ from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.billing_client_fakes import billing_reader_over
 from tests.claims_fixtures import recording_last_seen
 from tests.test_patient_payments import (
     _PUBLISHABLE_KEY,
@@ -351,6 +352,9 @@ class TestBuild:
         """The session screen's charge, then a claim. A charge with no visit settles none."""
         app = harness["app"]
         app.include_router(patient_payments.router)
+        app.dependency_overrides[claim_access.get_billing_client_reader] = lambda: (
+            billing_reader_over(app.dependency_overrides[get_patient_repository](), _USER_ID)
+        )
         app.dependency_overrides[get_appointment_type_repository] = (
             InMemoryAppointmentTypeRepository
         )

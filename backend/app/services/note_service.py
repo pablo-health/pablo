@@ -522,6 +522,50 @@ class NoteService:
         note = self._notes.update(note, user_id)
         return note, self._notes.add_signature(signature, user_id)
 
+    def list_cosignatures(self, note: Note, user_id: str) -> list[NoteSignature]:
+        return self._notes.list_signatures(note, user_id, kind="cosign")
+
+    def cosign_note(
+        self,
+        note_id: str,
+        *,
+        signer_name: str,
+        signer_credentials: str | None,
+        user_id: str,
+        now: datetime | None = None,
+    ) -> tuple[Note, NoteSignature]:
+        """Co-sign the note's signed version and its addenda as the supervisor.
+
+        The co-signature is its own ``cosign`` row; the note's supervisor
+        fields are filled from it. Whether the caller may is the route's call.
+        """
+        from ..supervision import cosign_digest, stamp_supervisor_fields
+
+        name, credentials = clean_signer(signer_name, signer_credentials)
+        note, signatures, addenda = self.get_signing_record(note_id, user_id)
+        # A note finalized before signatures existed is co-signed as version 0.
+        signed = current_signature(note, signatures)
+        at = now or utc_now()
+        cosign = NoteSignature(
+            id=str(uuid.uuid4()),
+            note_id=note.id,
+            patient_id=note.patient_id,
+            version=signed.version if signed else 0,
+            note_type=note.note_type,
+            note_type_version=note.note_type_version,
+            digest="",
+            signed_by=user_id,
+            signer_name=name,
+            signer_credentials=credentials,
+            signed_at=at,
+            kind="cosign",
+        )
+        cosign.digest = cosign_digest(signed, addenda, cosign)
+        stamp_supervisor_fields(note, cosign)
+        note.updated_at = at
+        note = self._notes.update(note, user_id)
+        return note, self._notes.add_signature(cosign, user_id)
+
     def unlock_note(self, note_id: str, *, reason: str, user_id: str) -> tuple[Note, NoteSignature]:
         """Unlock a signed note to correct an error.
 

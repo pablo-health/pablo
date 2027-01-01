@@ -17,6 +17,7 @@ ENROLLMENT_FUNCTION = "practice_enrollment_status"
 CALENDAR_FUNCTION = "practice_calendar"
 SUMMARY_FUNCTION = "practice_clinician_summary"
 CODE_VISIT_FUNCTION = "practice_code_visit"
+BILLING_CLIENT_FUNCTION = "practice_billing_client"
 #: Where an operator finds how to create the role by hand.
 DIRECTORY_ROLE_DOC = "docs/SELF_HOSTING_HIPAA_GUIDE.md#database-roles"
 
@@ -27,6 +28,7 @@ PATIENT_COLUMNS = (
     "last_name",
     "date_of_birth",
     "email",
+    "phone",
     "status",
     "deleted_at",
 )
@@ -105,6 +107,8 @@ CLAIM_COVERAGE_COLUMNS = (
 CLAIM_APPOINTMENT_TYPE_COLUMNS = ("id", "user_id", "default_fee_cents")
 #: Enough of the client's charges to say whether one already paid the visit.
 CLAIM_CHARGE_COLUMNS = ("id", "appointment_id", "kind", "status", "settled_by_charge_id")
+#: What the billing read of one client returns: a name to bill and the client's own rate.
+BILLING_CLIENT_PATIENT_COLUMNS = ("id", "first_name", "last_name", "rate_cents", "deleted_at")
 #: What the enrollment lookup reads from the platform table. Its grant and
 #: policy are on the platform chain, not here: the table is not per practice.
 ENROLLMENT_COLUMNS = ("user_id", "practice_id", "payer_id", "status")
@@ -177,12 +181,13 @@ _DIRECTORY_SQL = """
         last_name character varying,
         date_of_birth date,
         email character varying,
+        phone character varying,
         clinician_ids uuid[]
     )
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = pg_catalog, pg_temp
     AS $$
-        SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.email,
+        SELECT p.id, p.first_name, p.last_name, p.date_of_birth, p.email, p.phone,
                coalesce(
                    array_agg(g.user_id ORDER BY g.user_id)
                        FILTER (WHERE g.user_id IS NOT NULL),
@@ -322,6 +327,28 @@ _CLAIM_SOURCE_SQL = """
         LEFT JOIN __SCHEMA__.clinician_profiles cp
           ON cp.user_id = a.user_id
         WHERE a.id = p_appointment_id
+          AND coalesce(current_setting('app.current_user_id', true), '') <> ''
+    $$
+"""
+
+
+# One live client as their bills name them, whoever holds them. Who may call it is
+# decided in the app (``app.billing_access.read_billing_client``).
+_BILLING_CLIENT_SQL = """
+    CREATE OR REPLACE FUNCTION __SCHEMA__.practice_billing_client(p_patient_id uuid)
+    RETURNS TABLE (
+        id uuid,
+        first_name character varying,
+        last_name character varying,
+        rate_cents integer
+    )
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path = pg_catalog, pg_temp
+    AS $$
+        SELECT p.id, p.first_name, p.last_name, p.rate_cents
+        FROM __SCHEMA__.patients p
+        WHERE p.id = p_patient_id
+          AND p.deleted_at IS NULL
           AND coalesce(current_setting('app.current_user_id', true), '') <> ''
     $$
 """
@@ -630,6 +657,12 @@ _ENROLLMENT = _Definer(
     _ENROLLMENT_SQL,
     (("appointments", ("id", "user_id")),),
 )
+_BILLING_CLIENT = _Definer(
+    BILLING_CLIENT_FUNCTION,
+    "(uuid)",
+    _BILLING_CLIENT_SQL,
+    (("patients", BILLING_CLIENT_PATIENT_COLUMNS),),
+)
 _CALENDAR = _Definer(
     CALENDAR_FUNCTION,
     "(timestamp with time zone, timestamp with time zone)",
@@ -689,6 +722,7 @@ _DEFINERS = (
     _CALENDAR,
     _SUMMARY,
     _STAFF_GUARD,
+    _BILLING_CLIENT,
 )
 
 #: Every table a directory function reads; a policy on one must name only what the role may read.

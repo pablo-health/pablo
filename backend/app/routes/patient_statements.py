@@ -13,8 +13,8 @@ cards at all still has clients who owe it money, and refusing to print the
 figure because there is no way to charge a card would be answering a
 question nobody asked.
 
-Access follows the other patient routes: the client must be one the caller
-can see, and an absent or ungranted client is **404, never 403**. The
+Access follows the payments routes: the client must be one the caller may
+bill or holds a grant on, and anyone else gets **404, never 403**. The
 download is audited as a disclosure with identifiers only — the ledger rows
 the document totalled and the balance it printed. No name reaches an audit
 payload, a log line or the filename.
@@ -37,21 +37,20 @@ from ..repositories import (
     get_claim_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
-    get_patient_repository,
     get_payer_repository,
     get_user_repository,
 )
 from ..services import AuditService, get_audit_service
 from ..services.practice_billing_profile import load_billing_profile
 from ..utcnow import utc_now
-from ._deps import client_not_found, visible_patient
+from ._deps import client_not_found
+from .claim_access import BillingClients, billed_client
 from .claims import _practice_timezone
 
 if TYPE_CHECKING:
     from ..models import User
     from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
-    from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..repositories.user import UserRepository
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
@@ -84,7 +83,6 @@ def _text(value: object) -> str | None:
 
 
 CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
-PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
 PaymentsRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_repository)]
 ClaimsRepo = Annotated["ClaimRepository", Depends(get_claim_repository)]
 AppointmentsRepo = Annotated["AppointmentRepository", Depends(get_appointment_repository)]
@@ -103,7 +101,7 @@ def generate_statement(
     patient_id: str,
     request: Request,
     user: CurrentUser,
-    patients: PatientsRepo,
+    clients: BillingClients,
     payments: PaymentsRepo,
     claims: ClaimsRepo,
     appointments: AppointmentsRepo,
@@ -114,13 +112,13 @@ def generate_statement(
     audit: AuditService = Depends(get_audit_service),
 ) -> Response:
     """The client's statement, as a PDF download."""
-    patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    patient = billed_client(clients, patient_id, client_not_found)
     for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
     charges = payments.list_charges(patient_id)
     active = coverage.get_active(patient_id)
     statement = build_statement(
         patient_id=patient_id,
-        client_name=patient.display_name,
+        client_name=f"{patient.first_name} {patient.last_name}",
         charges=charges,
         claims=claims.list_by_patient(patient_id),
         appointments=appointments.list_by_patient(user.id, patient_id),
@@ -137,7 +135,7 @@ def generate_statement(
         request,
         resource_type=ResourceType.PATIENT,
         resource_id=patient_id,
-        patient=patient,
+        patient_id=patient_id,
         changes={
             "charge_ids": list(statement.charge_ids),
             "balance_cents": statement.balance_cents,

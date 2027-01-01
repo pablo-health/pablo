@@ -58,12 +58,14 @@ from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.patient_payment import PaymentAlreadyInFlightError, VisitChargeInFlightError
 from app.routes import patient_payments
 from app.routes import patients as patient_routes
+from app.routes.claim_access import get_billing_client_reader
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.billing_client_fakes import billing_reader_over
 from tests.claims_fixtures import claim as claim_fixture
 from tests.claims_fixtures import line as line_fixture
 
@@ -407,6 +409,9 @@ def _client(
     )
     app.dependency_overrides[get_patient_payment_repository] = lambda: payments
     app.dependency_overrides[get_patient_repository] = lambda: patients
+    app.dependency_overrides[get_billing_client_reader] = lambda: billing_reader_over(
+        patients, _USER_ID
+    )
     app.dependency_overrides[get_appointment_repository] = lambda: (
         appointments or _FakeAppointments()
     )

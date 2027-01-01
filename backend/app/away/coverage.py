@@ -60,6 +60,7 @@ from ..models.enums import ClinicianRole
 from ..repositories.postgres._grants import grant_in_force
 from ..repositories.postgres.audit import COVERAGE_PERIOD_KEY
 from ..repositories.postgres.patient_clinicians import as_clinician, grant
+from ..supervision import resync_supervisors_of
 from .repository import (
     COVERAGE_ACCEPTED,
     COVERAGE_DECLINED,
@@ -153,7 +154,10 @@ def end_coverage(session: Session, period: AwayPeriod, now: datetime) -> list[st
         .values(expires_at=now)
         .returning(PatientClinicianRow.patient_id)
     )
-    return [str(row[0]) for row in as_clinician(session, period.covering_user_id, statement)]
+    ended = [str(row[0]) for row in as_clinician(session, period.covering_user_id, statement)]
+    if ended:
+        resync_supervisors_of(session, period.covering_user_id, now=now)
+    return ended
 
 
 def link_covered_visit(

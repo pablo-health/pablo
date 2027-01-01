@@ -168,6 +168,20 @@ def tenant_schema(engine: Engine) -> Iterator[str]:
         conn.commit()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _no_owner(engine: Engine, tenant_schema: str) -> None:
+    """Both clinicians sign in with the practice's email; neither may be its owner.
+
+    The owner may bill any client and so reach a statement. Modules that import
+    ``tenant_schema`` keep their owner: this fixture is local to this module.
+    """
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE platform.practices SET owner_email = '' WHERE schema_name = :s"),
+            {"s": tenant_schema},
+        )
+
+
 def _open_session(engine: Engine, schema: str, user_id: str) -> tuple[Session, tuple[Any, ...]]:
     """An ORM session on the practice schema, armed as ``user_id`` and nobody else.
 

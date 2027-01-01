@@ -10,7 +10,8 @@ What each test would catch: a client left with no primary or handed to the
 wrong colleague; a leaver grant left in force; the leaver still resolving to
 the practice; a refused removal that wrote anything; the membership hook
 missed, called twice or called on a refusal; anyone but the owner or an admin
-removing, an admin removing an admin, the owner removable; and names in audit.
+removing, an admin removing an admin, the owner removable; the leaver's
+supervisor still reading the clients handed over; and names in audit.
 Every test runs twice: with the owner's address on the practice, and blank, as
 the default practice of a self-hosted deployment has it.
 
@@ -446,6 +447,29 @@ class TestRemove:
         flat = repr(rows)
         for name in (*_CLIENT_NAMES, "Blair", "Bose"):
             assert name not in flat
+
+    def test_the_leavers_supervisor_loses_the_clients_handed_over(
+        self,
+        api: TestClient,
+        acting: dict[str, str],
+        practice: tuple[str, str],
+        leavers: dict[str, _Leaver],
+    ) -> None:
+        b = leavers["clinician"]
+        acting["id"] = _OWNER
+        paired = api.post(
+            "/api/practice/supervision",
+            json={
+                "supervisor_user_id": _D,
+                "supervisee_user_id": b.id,
+                "starts_on": (date.today() - timedelta(days=1)).isoformat(),
+            },
+        )
+        assert paired.status_code == 201, paired.text
+        assert _opens(api, acting, _D, b.clients[0])
+        removed = _remove(api, acting, _OWNER, b.id, {"default_receiver_id": _C})
+        assert removed.status_code == 200, removed.text
+        assert not _opens(api, acting, _D, b.clients[0])
 
     def test_a_client_without_a_receiver_refuses_and_changes_nothing(
         self,

@@ -44,6 +44,7 @@ class TestTheTemplateCarriesTheAccess:
             apply_practice_directory_access,
         )
         from app.db.practice_directory_definitions import (
+            BILLING_CLIENT_PATIENT_COLUMNS,
             CLAIM_APPOINTMENT_COLUMNS,
             CLAIM_APPOINTMENT_TYPE_COLUMNS,
             CLAIM_CHARGE_COLUMNS,
@@ -64,6 +65,7 @@ class TestTheTemplateCarriesTheAccess:
 
             path = [f"search_path=pg_catalog, {schema}, pg_temp"]
             assert provisioned["functions"] == [
+                ("practice_billing_client", _ROLE, path),
                 ("practice_calendar", _ROLE, path),
                 ("practice_claim_source", _ROLE, path),
                 ("practice_client_directory", _ROLE, path),
@@ -84,7 +86,14 @@ class TestTheTemplateCarriesTheAccess:
                             (*APPOINTMENT_COLUMNS, *CLAIM_APPOINTMENT_COLUMNS, "end_at"),
                         ),
                         ("patient_clinicians", SUMMARY_GRANT_COLUMNS),
-                        ("patients", PATIENT_COLUMNS + CLAIM_PATIENT_COLUMNS),
+                        (
+                            "patients",
+                            (
+                                *PATIENT_COLUMNS,
+                                *CLAIM_PATIENT_COLUMNS,
+                                *BILLING_CLIENT_PATIENT_COLUMNS,
+                            ),
+                        ),
                         ("notes", SUMMARY_NOTE_COLUMNS),
                         ("therapy_sessions", SUMMARY_SESSION_COLUMNS),
                         ("claims", SUMMARY_CLAIM_COLUMNS),
