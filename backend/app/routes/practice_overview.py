@@ -9,6 +9,8 @@
   they are covering for a colleague.
 * ``GET /api/practice/summary?start=&end=&note_days=``: counts and sums per
   clinician, with no client identifiers; the owner's and admins' alone.
+* ``GET /api/practice/clients``: every live client's name, date of birth,
+  email and phone, and who sees them, for whoever schedules for the practice.
 
 Staff and anyone outside the practice, a removed clinician included, get 403.
 A window is at most 62 days.
@@ -16,7 +18,7 @@ A window is at most 62 days.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -36,12 +38,15 @@ from ..db.platform_models import PracticeRow
 from ..db.practice_owner import is_owner_or_admin
 from ..models import User  # noqa: TC001 — fastapi resolves the annotation at runtime
 from ..models.audit import AuditAction, ResourceType
-from ..models.audit_via import VIA_CALENDAR
+from ..models.audit_via import VIA_CALENDAR, VIA_LIST
 from ..permissions.practice_roles import is_staff_here
 from ..portal.clinicians import practice_clinicians
 from ..practice_overview import CalendarBlock, clinician_names, read_calendar, read_summary
+from ..repositories import PatientRepository  # noqa: TC001 — fastapi resolves the annotation
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
+from ._calendar_of import scheduling_practice
+from .patients import get_patient_repository
 from .users import _resolve_practice_id_for
 
 if TYPE_CHECKING:
@@ -100,6 +105,21 @@ class ClinicianSummaryResponse(BaseModel):
 class PracticeSummaryResponse(BaseModel):
     clinicians: list[ClinicianSummaryResponse]
     unattributed_collected_cents: int
+
+
+class PracticeClientResponse(BaseModel):
+    id: str
+    first_name: str
+    last_name: str
+    date_of_birth: date | None
+    email: str | None
+    phone: str | None
+    #: The clinicians holding a grant on the client, so a booking names one of them.
+    clinician_ids: list[str]
+
+
+class PracticeClientsResponse(BaseModel):
+    clients: list[PracticeClientResponse]
 
 
 @router.get("/calendar")
@@ -161,6 +181,32 @@ def get_practice_summary(
         changes={"note_days": note_days},
     )
     return PracticeSummaryResponse.model_validate(summary, from_attributes=True)
+
+
+@router.get("/clients")
+def get_practice_clients(
+    request: Request,
+    user: User = Depends(require_baa_acceptance),
+    patients: PatientRepository = Depends(get_patient_repository),
+    audit: AuditService = Depends(get_audit_service),
+) -> PracticeClientsResponse:
+    """The practice's client directory, by last then first name; nothing from the chart."""
+    scheduling_practice(user)
+    clients = sorted(
+        patients.practice_directory(), key=lambda c: (c.last_name.lower(), c.first_name.lower())
+    )
+    audit.log_list_read(
+        AuditAction.PATIENT_LISTED,
+        user,
+        request,
+        screen="practice_client_directory",
+        via=VIA_LIST,
+        resource_type=ResourceType.PATIENT,
+        records=[(c.id, c.id) for c in clients],
+    )
+    return PracticeClientsResponse(
+        clients=[PracticeClientResponse.model_validate(c, from_attributes=True) for c in clients]
+    )
 
 
 def _viewer(user: User) -> tuple[Session, PracticeRow]:

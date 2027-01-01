@@ -14,6 +14,7 @@ import { Sidebar } from "../Sidebar"
 const route = vi.hoisted(() => ({ pathname: "/dashboard/billing" }))
 const claims = vi.hoisted(() => ({ shows: true as boolean | undefined }))
 const features = vi.hoisted(() => ({ off: [] as string[] }))
+const me = vi.hoisted(() => ({ staffBiller: false }))
 
 vi.mock("next/navigation", () => ({
   usePathname: () => route.pathname,
@@ -27,6 +28,10 @@ vi.mock("@/hooks/usePeopleTerm", () => ({
   usePeopleTerm: () => ({ one: "client", many: "clients", One: "Client", Many: "Clients" }),
 }))
 vi.mock("../sidebarVisibility", () => ({ useNavVisibility: () => () => true }))
+vi.mock("../useIsStaff", () => ({
+  useIsStaff: () => me.staffBiller,
+  useIsStaffBiller: () => me.staffBiller,
+}))
 vi.mock("../HelpNavItem", () => ({ HelpNavItem: () => null }))
 vi.mock("../NavBadge", () => ({ NavBadge: () => null }))
 vi.mock("../SidebarFooter", () => ({ SidebarFooter: () => null }))
@@ -62,6 +67,7 @@ beforeEach(() => {
   route.pathname = "/dashboard/billing"
   claims.shows = true
   features.off = []
+  me.staffBiller = false
 })
 
 describe("the sidebar in Billing", () => {
@@ -100,6 +106,16 @@ describe("the sidebar in Billing", () => {
       "/dashboard",
     )
   })
+
+  it("leads a staff biller back through Settings, since home returns them to Billing", () => {
+    me.staffBiller = true
+    render(<Sidebar />)
+
+    expect(within(billingMenu()).getByRole("link", { name: "Main menu" })).toHaveAttribute(
+      "href",
+      "/dashboard/settings",
+    )
+  })
 })
 
 describe("the Billing menu's items", () => {
@@ -122,6 +138,17 @@ describe("the Billing menu's items", () => {
       })
     },
   )
+
+  it("leave out Unbilled visits for a staff member, who signs no visits of their own", () => {
+    me.staffBiller = true
+    route.pathname = "/dashboard/billing/claims"
+    render(<Sidebar />)
+
+    expect(menuShape()).toEqual({
+      ...FULL_MENU,
+      "Get paid": FULL_MENU["Get paid"].filter((label) => label !== "Unbilled visits"),
+    })
+  })
 
   it("leave out Credentialing where the deployment does not offer it", () => {
     features.off = ["credentialing"]

@@ -32,10 +32,10 @@ its remittances elsewhere the figure is a floor rather than a total, and
 chasing a floor as though it were the whole debt is how a client gets asked
 for money twice.
 
-Access is the schema plus the ``has_patient_access`` row policy, exactly as
-the claims tracker does it: rows for a client the caller cannot see never
-arrive, and any that name an unreadable client are dropped rather than
-refused.
+Access is the schema plus the row policies, exactly as the claims tracker
+does it: someone who may bill sees every client's rows, named through the
+practice directory; anyone else sees the clients they hold a grant on and
+whose amounts their role shows. Rows naming an unreadable client are dropped.
 """
 
 from __future__ import annotations
@@ -50,6 +50,7 @@ from ..models import AuditAction, User
 from ..models.audit import ResourceType
 from ..models.payments import BalancesResponse, ClientBalanceItem
 from ..payments.balance import BalanceSummary, outcome_is_known, patient_balance
+from ..permissions import clinician_roles
 from ..permissions.clinician_roles import rate_visible
 from ..repositories import (
     PatientRepository,
@@ -59,6 +60,7 @@ from ..repositories import (
     get_payer_repository,
 )
 from ..services import AuditService, get_audit_service
+from .claim_access import client_names_for
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -85,9 +87,13 @@ def list_balances(
     for charge in payments.list_all_charges():
         by_patient[charge.patient_id].append(charge)
 
-    granted = patients.get_multiple(list(by_patient), user.id)
-    priced = rate_visible(user.id, granted)
-    visible = {pid: patient for pid, patient in granted.items() if pid in priced}
+    if clinician_roles.caller_bills(user):
+        names = client_names_for(patients, user, set(by_patient))
+        visible = {pid: name for pid, name in names.items() if name is not None}
+    else:
+        granted = patients.get_multiple(list(by_patient), user.id)
+        priced = rate_visible(user.id, granted)
+        visible = {pid: p.display_name for pid, p in granted.items() if pid in priced}
     # One read for every client on the list rather than one apiece, and one
     # payer lookup rather than one per client: the practice has a handful of
     # payers and this list can be long.
@@ -107,8 +113,8 @@ def list_balances(
     # are noise is a list nobody reads.
     elsewhere = 0
     for patient_id, charges in by_patient.items():
-        patient = visible.get(patient_id)
-        if patient is None:
+        name = visible.get(patient_id)
+        if name is None:
             continue
         summary = patient_balance(charges)
         if summary.balance_cents == 0:
@@ -118,7 +124,7 @@ def list_balances(
         items.append(
             ClientBalanceItem(
                 patient_id=patient_id,
-                patient_name=patient.display_name,
+                patient_name=name,
                 balance_cents=summary.balance_cents,
                 currency=charges[0].currency,
                 outstanding_since=_outstanding_since(charges, summary),

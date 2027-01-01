@@ -19,6 +19,7 @@ from sqlalchemy import select
 
 from ..api_errors import ForbiddenError, NotFoundError
 from ..auth.service import _resolve_practice
+from ..billing_access import can_bill
 from ..db import get_db_session
 from ..db.models import PatientClinicianRow
 from ..db.platform_models import PracticeRow
@@ -143,10 +144,20 @@ def only_rate_visible[T](
         yield from (item for item in batch if patient_id(item) in visible)
 
 
-def caller_is_owner_or_admin(user: User) -> bool:
+def _callers_practice(user: User) -> PracticeRow | None:
     resolved = _resolve_practice(user.id, user.email)
-    practice = get_db_session().get(PracticeRow, resolved[0]) if resolved else None
+    return get_db_session().get(PracticeRow, resolved[0]) if resolved else None
+
+
+def caller_is_owner_or_admin(user: User) -> bool:
+    practice = _callers_practice(user)
     return practice is not None and is_owner_or_admin(practice, user)
+
+
+def caller_bills(user: User) -> bool:
+    """Whether the caller may bill for their practice: they see every client's amounts."""
+    practice = _callers_practice(user)
+    return practice is not None and can_bill(practice, user)
 
 
 class ClientPermissions:
@@ -160,6 +171,10 @@ class ClientPermissions:
     @cached_property
     def owner_or_admin(self) -> bool:
         return caller_is_owner_or_admin(self.user)
+
+    @cached_property
+    def bills(self) -> bool:
+        return caller_bills(self.user)
 
     def may(
         self,
@@ -175,7 +190,7 @@ class ClientPermissions:
             is_owner_or_admin=owner,
             note_author_is_caller=note_author_is_caller,
             note_finalized=note_finalized,
-        )
+        ) or (action is ClinicianAction.VIEW_RATES and self.bills)
 
     def require(self, action: ClinicianAction, **note: bool | None) -> None:
         """403 when the role forbids *action*; 404 for a client the caller can't see."""

@@ -12,8 +12,8 @@ other read and wrong for this one.
 
 ``practice_client_directory()`` is that exception, and it is narrow: for
 each live chart in its own schema it returns the id, first and last name,
-date of birth, email, and the ids of the clinicians holding a grant. Nothing
-else — no notes, no other contact details, no diagnoses.
+date of birth, email, phone, and the ids of the clinicians holding a grant.
+Nothing else — no notes, no address, no diagnoses.
 
 ``practice_outside_appointment(source, calendar_id, event_id)`` is the
 second, narrower still: the id of the live appointment following one
@@ -40,11 +40,25 @@ their own rows. The role reads four columns of that table, through a policy
 that also requires the row's practice to be on the function's pinned path;
 the grant and policy are on the platform chain. Same gate as the claim source.
 
+``practice_billing_client(patient_id)`` is one live client's name and own
+rate, so someone who bills for the practice can bill them without a grant
+and without reading the chart. Same gate as the claim source, plus a caller
+holding a grant on the client.
+
 ``practice_calendar(start, end)`` is every clinician's visits in a window:
 times and status, with the client's id and name only where the caller holds
 a grant on them. ``practice_clinician_summary(start, end, stale_before)`` is
 counts and sums per clinician, with no client id. Who may call either is
 decided in the app (``app.practice_overview``): the owner and admins.
+
+``practice_code_visit(...)`` writes, so it has a role of its own,
+``pablo_visit_coder``, and the directory role stays read-only. It writes the
+billing codes of the client's visit holding a session, when its own clinician
+or a colleague with a live grant on the client signs or unlocks the note: those
+nine columns and no other. It reads only the rows the caller could, under the
+table's own policies. A write policy naming the role admits a client the caller
+holds a live grant on; the visit's own clinician gets through
+``rls_user_isolation``, even once their grant has ended.
 
 **Why they need a role of their own.** The app's role owns the tenant tables
 and they are ``FORCE ROW LEVEL SECURITY``, so a ``SECURITY DEFINER`` function
@@ -96,6 +110,7 @@ from .practice_directory_access import (
 )
 from .practice_directory_definitions import (
     APPOINTMENT_COLUMNS,
+    BILLING_CLIENT_FUNCTION,
     CALENDAR_FUNCTION,
     CLAIM_SOURCE_FUNCTION,
     DIRECTORY_FUNCTION,
@@ -107,9 +122,12 @@ from .practice_directory_definitions import (
     OUTSIDE_APPOINTMENT_FUNCTION,
     PATIENT_COLUMNS,
     SUMMARY_FUNCTION,
+    VISIT_CODER_POLICY,
+    VISIT_CODER_ROLE,
 )
 from .practice_directory_functions import (
     as_directory_owner,
+    create_billing_client_function,
     create_claim_source_function,
     create_directory_function,
     create_directory_function_sql,
@@ -117,6 +135,7 @@ from .practice_directory_functions import (
     create_outside_appointment_function,
     create_practice_overview_functions,
     directory_function_owner,
+    drop_billing_client_function,
     drop_claim_source_function,
     drop_directory_function,
     drop_enrollment_function,
@@ -128,6 +147,7 @@ from .practice_directory_functions import (
 
 __all__ = [
     "APPOINTMENT_COLUMNS",
+    "BILLING_CLIENT_FUNCTION",
     "CALENDAR_FUNCTION",
     "CLAIM_SOURCE_FUNCTION",
     "DIRECTORY_FUNCTION",
@@ -139,8 +159,11 @@ __all__ = [
     "OUTSIDE_APPOINTMENT_FUNCTION",
     "PATIENT_COLUMNS",
     "SUMMARY_FUNCTION",
+    "VISIT_CODER_POLICY",
+    "VISIT_CODER_ROLE",
     "apply_practice_directory_access",
     "as_directory_owner",
+    "create_billing_client_function",
     "create_claim_source_function",
     "create_directory_function",
     "create_directory_function_sql",
@@ -149,6 +172,7 @@ __all__ = [
     "create_practice_overview_functions",
     "directory_access_sql",
     "directory_function_owner",
+    "drop_billing_client_function",
     "drop_claim_source_function",
     "drop_directory_function",
     "drop_enrollment_function",

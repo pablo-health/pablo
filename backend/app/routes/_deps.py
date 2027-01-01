@@ -16,11 +16,13 @@ from fastapi import HTTPException, status
 
 from ..api_errors import BadRequestError, ConflictError, NotFoundError
 from ..auth.service import _resolve_practice
+from ..db import get_db_session
 from ..permissions.clinician_roles import for_client
 from ..services.imported_notes import refuse_imported_note
 from ..services.note_service import NoteNotFoundError
 from ..services.note_signing import current_signature, require_signer
 from ..settings import get_settings
+from ..supervision import refuse_while_supervised
 from .users import _resolve_practice_id_for
 
 if TYPE_CHECKING:
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
 
     from fastapi import UploadFile
 
+    from ..billing_access import BillingClient
     from ..models import Note, User
     from ..models.patient import Patient
     from ..repositories.note import NotesRepository
@@ -118,7 +121,10 @@ def visit_on_client(
 
 
 def fee_hidden(
-    patient: Patient, appointment_id: str | None, user_id: str, appointments: AppointmentRepository
+    patient: BillingClient,
+    appointment_id: str | None,
+    user_id: str,
+    appointments: AppointmentRepository,
 ) -> bool:
     """Whether the visit's rate falls to a type default ``user_id`` cannot read.
 
@@ -175,6 +181,7 @@ def require_unlock(
     refuse_imported_note(writable_note(note_id, user, note_service), sessions, user.id)
     note, versions, _ = note_service.get_signing_record(note_id, user.id)
     require_signer(current_signature(note, versions), user.id)
+    refuse_while_supervised(get_db_session(), note)
 
 
 def require_session_note_write(session_id: str, user: User, note_service: NoteService) -> None:

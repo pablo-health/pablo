@@ -16,7 +16,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 
 from .. import repositories
-from ..api_errors import BadRequestError, NotFoundError, ServerError
+from ..api_errors import BadRequestError, ForbiddenError, NotFoundError, ServerError
 from ..auth.service import TenantContext, get_tenant_context, require_baa_acceptance
 from ..db import get_db_session, release_db_connection
 from ..models import (
@@ -34,6 +34,7 @@ from ..models import (
 from ..models.audit import ResourceType
 from ..models.audit_via import VIA_LIST, VIA_SEARCH
 from ..models.export import Practitioner
+from ..permissions.client_amounts import sees_amounts
 from ..permissions.clinician_roles import (
     RATE_FIELDS,
     ClientPermissions,
@@ -41,12 +42,15 @@ from ..permissions.clinician_roles import (
     for_client,
     for_clients,
 )
+from ..permissions.practice_roles import require_clinician
 from ..problems.dependencies import get_problem_repository, refuse_diagnosis
 from ..repositories import (
     NotesRepository,
     PatientProblemRepository,
     PatientRepository,
     TherapySessionRepository,
+    UserRepository,
+    get_user_repository,
 )
 from ..repositories import (
     get_clinician_profile_repository as _clinician_profile_repo_factory,
@@ -73,6 +77,7 @@ from ..services.next_visit import NextVisit, get_next_visit
 from ..services.practice_billing_profile import load_billing_profile
 from ..undo_window import IncludeDeletedMode
 from ..utcnow import utc_now
+from ._calendar_of import calendar_of
 from .claims import _practice_timezone
 from .client_merge import not_found_details, refuse_restore_if_merged
 from .patient_documents import get_patient_documents_service
@@ -226,6 +231,7 @@ def create_patient(
     user: User = Depends(require_baa_acceptance),
     repo: PatientRepository = Depends(get_patient_repository),
     audit: AuditService = Depends(get_audit_service),
+    users: UserRepository = Depends(get_user_repository),
 ) -> PatientResponse:
     """
     Create a new patient.
@@ -240,6 +246,10 @@ def create_patient(
     - **sliding_scale_note**: Free-text note on a sliding-scale arrangement (optional)
     - **address_line1/address_line2/city/state/postal_code**: Mailing address (optional)
     - **sex**: Sex on insurance card, the X12 DMG03 code set - M, F, or U (optional)
+
+    With ``clinician_id``, someone who schedules for the practice creates the
+    chart for that colleague, who holds it as primary, and gets no grant on it
+    (403 for anyone else). The client's rate is the colleague's to set.
     """
     refuse_diagnosis(request.diagnosis)
     now = utc_now()
@@ -268,7 +278,13 @@ def create_patient(
         last_session_date=None,
     )
 
-    patient = repo.create(patient, user.id)
+    # Audited as the caller, after the write stops running as the clinician.
+    with calendar_of(request.clinician_id, user, users) as clinician:
+        require_clinician(clinician)
+        rate = request.rate_cents is not None or request.sliding_scale_note
+        if clinician is not user and (rate or request.pays_without_insurance):
+            raise ForbiddenError("A client's rate is set by their clinician", code="NOT_YOUR_RATE")
+        patient = repo.create(patient, clinician.id)
     audit.log_patient_action(AuditAction.PATIENT_CREATED, user, http_request, patient)
     return PatientResponse.from_patient(patient)
 
@@ -690,6 +706,7 @@ def export_patient_data(
             format,
             include_transcripts=include_transcripts,
             include_psychotherapy_notes=include_psychotherapy_notes,
+            include_billing=sees_amounts(user, patient_id),
         )
     except ValueError as e:
         logger.error("Patient export failed: %s", e)
@@ -708,6 +725,7 @@ def export_patient_data(
             "export_format": format,
             "include_transcripts": include_transcripts,
             "include_psychotherapy_notes": include_psychotherapy_notes,
+            "billing_included": export_data.get("billing_included", True),
         },
     )
     record_exported_files(audit, user, request, patient, export_data)

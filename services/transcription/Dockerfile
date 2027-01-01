@@ -25,9 +25,21 @@ RUN python3 -m venv /opt/venv && \
 
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Pre-download model at build time (baked into image for fast startup)
-RUN python3 -c "from faster_whisper import WhisperModel; WhisperModel('large-v3-turbo', device='cpu', compute_type='int8')" \
+# Bake the model into the image at a fixed path outside any home directory, so
+# the worker user finds it without network. The revision is pinned to a commit
+# of the model repo, so a rebuild bakes the same weights. The worker loads the
+# directory by path (WHISPER_MODEL_SIZE); a model name would make the Hub
+# client resolve a branch ref, which a pinned download does not record.
+ARG WHISPER_MODEL_REVISION=0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf
+ENV HF_HOME=/opt/models/huggingface
+ENV WHISPER_MODEL_SIZE=/opt/models/whisper-large-v3-turbo
+RUN python3 -c "import sys; from faster_whisper.utils import download_model; download_model('large-v3-turbo', output_dir=sys.argv[1], revision=sys.argv[2])" \
+        "$WHISPER_MODEL_SIZE" "$WHISPER_MODEL_REVISION" \
+    && chmod -R a+rX /opt/models \
     && echo "Model downloaded successfully"
+
+# The running container never reaches the Hub: a missing model fails loudly.
+ENV HF_HUB_OFFLINE=1
 
 # Copy app code
 COPY . .

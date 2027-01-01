@@ -147,6 +147,8 @@ from .routes import (
     practice_members,
     practice_overview,
     practice_roles,
+    practice_services,
+    practice_supervision,
     public_booking,
     refill_requests,
     scheduling,
@@ -404,6 +406,8 @@ app.include_router(practice_locations.router)
 app.include_router(practice_domains.router)
 app.include_router(practice_admins.router)
 app.include_router(calendar_visibility.router)
+app.include_router(practice_supervision.practice_router)
+app.include_router(practice_supervision.router)
 app.include_router(practice_members.router)
 app.include_router(practice_roles.router)
 app.include_router(practice_overview.router)
@@ -443,6 +447,7 @@ app.include_router(scheduling.router)
 app.include_router(availability_week.router)
 app.include_router(appointment_types.router)
 app.include_router(service_when.router)
+app.include_router(practice_services.router)
 
 
 def portal_module_routers(modules: Iterable[str]) -> list[APIRouter]:

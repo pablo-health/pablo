@@ -369,14 +369,15 @@ function AppointmentForm({
   const defaultSessionType =
     appointment?.session_type ?? preferences?.default_session_type ?? "individual"
 
+  const [openedAt] = useState(() => new Date())
   const start0 = useMemo(() => {
     if (appointment) return new Date(appointment.start_at)
     if (defaultStart) return new Date(defaultStart)
-    const d = new Date()
+    const d = new Date(openedAt)
     d.setMinutes(0, 0, 0)
     d.setHours(d.getHours() + 1)
     return d
-  }, [appointment, defaultStart])
+  }, [appointment, defaultStart, openedAt])
 
   const [patientId, setPatientId] = useState(appointment?.patient_id ?? "")
   const [dateStr, setDateStr] = useState(toDateInput(start0))

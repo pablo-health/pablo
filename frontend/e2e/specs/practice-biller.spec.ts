@@ -1,15 +1,17 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
 /**
- * @practice-biller: a staff member holding the biller role works the claims of
- * a clinician's visit without any access to that client's chart, and reads
- * none of the clinician's group meetings.
+ * @practice-biller: a staff member holding the biller role works the claims and
+ * the money of a clinician's client without any access to that client's chart,
+ * and reads none of the clinician's group meetings.
  *
  * What only the real stack can prove: the role written at redeem is what the
  * next request's billing check and the claim tables' row policy read, on the
- * real claim build from a finalized visit. Every caller and every refusal is
- * in tests_integration/api/test_biller_claims_routes.py; the row policies are
- * in tests_integration/database/test_claims_billing_rls.py.
+ * real claim build from a finalized visit, and the money tables' row policy on
+ * the client's ledger. Every caller and every refusal is in
+ * tests_integration/api/test_biller_claims_routes.py and
+ * test_biller_money_routes.py; this stack has no card processor, so saving and
+ * charging a card is proven there.
  *
  * Each run invites its own staff biller into the "invites" practice, whose
  * owner is the clinician who held the visit.
@@ -115,6 +117,35 @@ test.describe("@practice-biller a staff biller works claims, never the chart", (
         }),
       ),
     ).toBe(404)
+  })
+
+  test("a staff biller records a payment for the owner's client and reads their balance, never the chart", async ({}, testInfo) => {
+    const owner = await freshPracticeApi("invites")
+    const client = await giveInsurablePatient(owner)
+    await giveCoverage(owner, client.id)
+    const biller = await joinAsStaffBiller(owner, `${Date.now()}-${testInfo.retry}-m`)
+
+    const paid = await biller.post<{ amount_cents: number }>(`/api/patients/${client.id}/payments`, {
+      amount_cents: 4000,
+      method: "check",
+      reference: "1001",
+    })
+    expect(paid.amount_cents).toBe(4000)
+    const balance = await biller.get<{ balance_cents: number }>(`/api/patients/${client.id}/balance`)
+    expect(balance.balance_cents).toBe(-4000)
+    const ledger = await biller.get<{ amount_cents: number }[]>(`/api/patients/${client.id}/charges`)
+    expect(ledger.map((row) => row.amount_cents)).toEqual([4000])
+    expect(await statusOf(biller.get(`/api/patients/${client.id}/coverage`))).toBe(200)
+    const balances = await biller.get<{ items: { patient_id: string; balance_cents: number }[] }>(
+      "/api/billing/balances",
+    )
+    expect(balances.items.find((item) => item.patient_id === client.id)?.balance_cents).toBe(-4000)
+    // The owner sees the biller's payment on the same ledger.
+    expect((await owner.get<{ balance_cents: number }>(`/api/patients/${client.id}/balance`)).balance_cents).toBe(-4000)
+
+    for (const path of [`/api/patients/${client.id}`, `/api/patients/${client.id}/notes`]) {
+      expect([403, 404], path).toContain(await statusOf(biller.get(path)))
+    }
   })
 
   test("a staff biller reads none of the owner's group meetings", async ({}, testInfo) => {

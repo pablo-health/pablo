@@ -83,6 +83,7 @@ def test_export_patient_json_success(client, mock_export_service):
         "json",
         include_transcripts=False,
         include_psychotherapy_notes=False,
+        include_billing=True,
     )
 
 
@@ -129,6 +130,7 @@ def test_export_patient_json_default_format(client, mock_export_service):
         "json",
         include_transcripts=False,
         include_psychotherapy_notes=False,
+        include_billing=True,
     )
 
 
@@ -155,6 +157,7 @@ def test_export_patient_pdf_success(client, mock_export_service):
         "pdf",
         include_transcripts=False,
         include_psychotherapy_notes=False,
+        include_billing=True,
     )
 
 
@@ -228,6 +231,7 @@ def test_export_multi_tenant_security(client, mock_export_service):
         "json",
         include_transcripts=False,
         include_psychotherapy_notes=False,
+        include_billing=True,
     )
 
 
@@ -302,12 +306,14 @@ def test_export_options_reach_service_and_audit_row(
         fmt,
         include_transcripts=transcripts,
         include_psychotherapy_notes=psychotherapy,
+        include_billing=True,
     )
     audit.log_patient_action.assert_called_once()
     assert audit.log_patient_action.call_args.kwargs["changes"] == {
         "export_format": fmt,
         "include_transcripts": transcripts,
         "include_psychotherapy_notes": psychotherapy,
+        "billing_included": True,
     }
 
 

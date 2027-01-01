@@ -28,6 +28,7 @@ from ...models.claims import (
 )
 from ...utcnow import utc_now
 from ..claims import ClaimRepository
+from .patient import _is_uuid
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator
@@ -133,6 +134,14 @@ class PostgresClaimRepository(ClaimRepository):
         if row is None:
             return None
         return _to_claim(row, self._lines_for([row.id]).get(row.id, []))
+
+    def get_many(self, claim_ids: Collection[str]) -> list[Claim]:
+        ids = list(set(claim_ids))
+        if not ids:
+            return []
+        rows = self._session.execute(select(ClaimRow).where(ClaimRow.id.in_(ids))).scalars().all()
+        lines = self._lines_for([row.id for row in rows])
+        return [_to_claim(row, lines.get(row.id, [])) for row in rows]
 
     def get_by_control_number(self, control_number: str) -> Claim | None:
         row = self._session.execute(
@@ -255,6 +264,8 @@ class PostgresClaimRepository(ClaimRepository):
         )
 
     def latest_by_appointment(self, appointment_ids: list[str]) -> dict[str, Claim]:
+        # A malformed id names no visit; left in, Postgres's uuid cast fails the whole read.
+        appointment_ids = [visit for visit in appointment_ids if _is_uuid(visit)]
         if not appointment_ids:
             return {}
         pairs = self._session.execute(

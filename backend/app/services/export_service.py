@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from ..models import Patient, PatientResponse
 from ..models.export import Practitioner
 from ..notes import get_default_registry
+from ..permissions.clinician_roles import RATE_FIELDS
 from ..problems.models import Problem, derived_diagnosis
 from ..settings import get_settings
 from .export_archive import (
@@ -74,6 +75,7 @@ def _billing_ids(billing: BillingRecord) -> dict[str, Any]:
         "statement": billing.statement is not None,
         "superbill": billing.superbill is not None,
         "balance_cents": billing.balance_cents,
+        "billing_included": not billing.left_out,
     }
 
 
@@ -132,6 +134,7 @@ class ExportService:
         *,
         include_transcripts: bool = False,
         include_psychotherapy_notes: bool = False,
+        include_billing: bool = True,
     ) -> dict[str, Any]:
         """
         Export patient data for HIPAA Right to Access (§ 164.524).
@@ -142,6 +145,9 @@ class ExportService:
             export_format: "zip", "json" or "pdf"
             include_transcripts: Add each session's transcript
             include_psychotherapy_notes: Add the caller's restricted notes
+            include_billing: False for a caller who does not see the client's
+                amounts (``client_amounts.sees_amounts``): the billing record
+                and the rate fields are left out, and the copy says so
 
         Returns:
             The JSON object for ``json``; for ``pdf`` and ``zip``, the file
@@ -177,11 +183,16 @@ class ExportService:
                 standalone_notes,
                 exported_at_iso,
                 selector,
+                include_billing=include_billing,
             )
 
         stem = f"patient_{patient.id}_export_{exported_at_iso.split('T', maxsplit=1)[0]}"
         clinical = self._clinical_record(patient_id, user_id)
-        billing = self._billing_record(patient, user_id, exported_at)
+        billing = (
+            self._billing_record(patient, user_id, exported_at)
+            if include_billing
+            else BillingRecord(left_out=True)
+        )
         if export_format == "pdf":
             return {
                 "content": render_chart_pdf(
@@ -310,10 +321,13 @@ class ExportService:
         standalone_notes: list[Note],
         exported_at: str,
         selector: RecordSetSelector,
+        *,
+        include_billing: bool,
     ) -> dict[str, Any]:
-        """Export patient data as JSON."""
+        """Export patient data as JSON; without billing, the rate fields are absent, not null."""
         return {
-            "patient": patient.model_dump(),
+            "patient": patient.model_dump(exclude=None if include_billing else set(RATE_FIELDS)),
+            "billing_included": include_billing,
             "sessions": [
                 self._session_to_export_dict(
                     s, notes_by_session.get(s.id), transcript=selector.transcript_for(s)

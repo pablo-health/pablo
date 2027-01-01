@@ -47,6 +47,7 @@ from app.repositories.audit import InMemoryAuditRepository
 from app.repositories.coverage import InMemoryPatientCoverageRepository, InMemoryPayerRepository
 from app.repositories.postgres.coverage import PostgresPayerRepository
 from app.routes import coverage as coverage_routes
+from app.routes.claim_access import get_billing_client_reader
 from app.routes.users import require_practice_admin
 from app.services import AuditService, get_audit_service
 from app.services.coverage_intake import new_payer
@@ -56,6 +57,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
+from tests.billing_client_fakes import billing_reader_over
 from tests.enrollment_fakes import TEST_PAYER_ID, FakeClearinghouse
 
 if TYPE_CHECKING:
@@ -384,6 +386,9 @@ def coverage_harness() -> dict[str, Any]:
     app.dependency_overrides[get_payer_repository] = lambda: payers
     app.dependency_overrides[get_patient_coverage_repository] = lambda: coverage
     app.dependency_overrides[get_patient_repository] = _FakePatients
+    app.dependency_overrides[get_billing_client_reader] = lambda: billing_reader_over(
+        _FakePatients(), _USER_ID
+    )
     app.dependency_overrides[get_audit_service] = lambda: AuditService(InMemoryAuditRepository())
     app.dependency_overrides[coverage_routes.get_enrollment_trigger] = lambda: (
         lambda payer_row_id, user_id: triggered.append((payer_row_id, user_id))

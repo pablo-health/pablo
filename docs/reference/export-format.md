@@ -58,6 +58,15 @@ service on the client's claims, and it is left out for the same reasons that
 endpoint refuses: a visit in that span with no claim, or a provider or line
 field an insurer needs that is not on file.
 
+Billing is in a copy made by someone who sees the client's charges and
+balance: the client's primary and co-treating clinicians, and whoever bills
+for the practice. A copy made by anyone else leaves it out and says so:
+`billing_included` is `false` in `patient.json`, where `charges`, `coverage`
+and `claims` are then empty lists; the `billing/` folder is absent;
+`chart.pdf` and `README.txt` say billing is not in the copy. The `json`
+format leaves out the client's rate fields and carries the same
+`billing_included`.
+
 ## What `patient.json` holds
 
 | Key | Contents |
@@ -126,10 +135,11 @@ from the export models. CI fails when the two disagree, so it matches the
 ## Versioning
 
 `schema_version` in `patient.json` and `manifest.json` names the version an
-archive was written in. The current version is `1.4`.
+archive was written in. The current version is `1.5`.
 
 | Version | Change |
 | --- | --- |
+| `1.5` | Adds `billing_included`. |
 | `1.4` | Adds `clients.csv` and `appointments.csv`, and `service_code` on an appointment. |
 | `1.3` | Adds `charges`, `coverage` and `claims`, a Billing section in `chart.pdf`, and the `billing/` folder. |
 | `1.2` | Adds `appointments`, `outcome_measures`, `message_threads`, `medications` and `diagnoses`, and a `chart.pdf` section for each. |

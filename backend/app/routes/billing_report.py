@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from operator import attrgetter
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -62,9 +62,12 @@ from ..repositories import (
     get_user_repository,
 )
 from ..services import AuditService, get_audit_service
+from .claim_access import client_names_for
 from .claims import _practice_timezone
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from ..models import User
     from ..models.claims import Claim, ClaimReceipt
     from ..repositories.claim_receipts import ClaimReceiptRepository
@@ -75,6 +78,12 @@ if TYPE_CHECKING:
 
 _CLIENT = attrgetter("patient_id")
 
+
+class _HasClient(Protocol):
+    @property
+    def patient_id(self) -> str: ...
+
+
 router = APIRouter(prefix="/api/billing", tags=["billing"])
 
 CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
@@ -83,6 +92,11 @@ ClaimReceiptsRepo = Annotated["ClaimReceiptRepository", Depends(get_claim_receip
 PaymentsRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_repository)]
 UsersRepo = Annotated["UserRepository", Depends(get_user_repository)]
 PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
+
+
+def _only_rate_visible[T: _HasClient](user: User, bills: bool, items: Iterable[T]) -> Iterable[T]:
+    """*items* whose client's amounts ``user`` sees: all of them when ``bills``."""
+    return items if bills else only_rate_visible(user.id, items, _CLIENT)
 
 
 def require_admin_or_biller(user: CurrentUser) -> None:
@@ -115,23 +129,24 @@ def get_billing_report(
     timezone = _practice_timezone(users, user.id)
     window_end = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=timezone)
 
-    # Only the clients whose amounts this caller's role shows (VIEW_RATES).
+    # Only the clients whose amounts this caller sees (VIEW_RATES, or may bill).
+    bills = clinician_roles.caller_bills(user)
     claims_in_window: list[Claim] = list(
-        only_rate_visible(user.id, claims.iter_for_period(from_date, to_date), _CLIENT)
+        _only_rate_visible(user, bills, claims.iter_for_period(from_date, to_date))
     )
     receipts_by_claim: dict[str, list[ClaimReceipt]] = {
         claim.id: claim_receipts.list_for_claim(claim.id) for claim in claims_in_window
     }
     ledger_in_window = list(
-        only_rate_visible(
-            user.id,
+        _only_rate_visible(
+            user,
+            bills,
             payments.iter_ledger_for_period(
                 start=datetime.combine(from_date, time.min, tzinfo=timezone), end=window_end
             ),
-            _CLIENT,
         )
     )
-    all_charges = only_rate_visible(user.id, payments.list_all_charges(), _CLIENT)
+    all_charges = _only_rate_visible(user, bills, payments.list_all_charges())
 
     aging = aging_report(list(all_charges), as_of=window_end)
     payer_mix = payer_mix_report(claims_in_window)
@@ -219,20 +234,17 @@ def get_balance_adjustments(
     timezone = _practice_timezone(users, user.id)
     rows = [
         charge
-        for charge in only_rate_visible(
-            user.id,
+        for charge in _only_rate_visible(
+            user,
+            clinician_roles.caller_bills(user),
             payments.iter_ledger_for_period(
                 start=datetime.combine(start, time.min, tzinfo=timezone),
                 end=datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone),
             ),
-            _CLIENT,
         )
         if charge.kind == "write_off" and charge.insured_balance
     ]
-    client_names = {
-        pid: patient.display_name if (patient := patients.get(pid, user.id)) else None
-        for pid in {row.patient_id for row in rows}
-    }
+    client_names = client_names_for(patients, user, {row.patient_id for row in rows})
     approver_names = {
         uid: approver.name if uid and (approver := users.get(uid)) else None
         for uid in {row.approved_by for row in rows}

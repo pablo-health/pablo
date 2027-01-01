@@ -43,7 +43,7 @@ repos:
 
   # No prettier hook. The tree is not prettier-formatted (the TypeScript omits
   # semicolons, and no prettier config reproduces its style), CI never runs it,
-  # and ESLint in `make lint` owns frontend style. A prettier hook here rewrites
+  # and Oxlint (`npm run lint` in frontend/) owns frontend style. A prettier hook here rewrites
   # every file it touches.
 
   - repo: local

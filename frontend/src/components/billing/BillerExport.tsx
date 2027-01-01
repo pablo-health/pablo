@@ -29,9 +29,8 @@ function firstOfMonth(date: Date): string {
 }
 
 export function BillerExport() {
-  const today = new Date()
-  const [from, setFrom] = useState(firstOfMonth(today))
-  const [to, setTo] = useState(isoDate(today))
+  const [from, setFrom] = useState(() => firstOfMonth(new Date()))
+  const [to, setTo] = useState(() => isoDate(new Date()))
   const [exporting, setExporting] = useState(false)
   const [blocked, setBlocked] = useState<ClaimExportFinding[] | null>(null)
   const [failed, setFailed] = useState(false)

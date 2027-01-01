@@ -22,10 +22,7 @@ if TYPE_CHECKING:
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
 
 
-#: Names of the two seeded types every practice is supposed to have alongside
-#: whatever it already had, per the scheduling settings brief. Kept separate
-#: from ``SEED_APPOINTMENT_TYPES`` so a migrated practice can be
-#: recognized without hardcoding "Session" a second time.
+#: The seeded types the settings page names when a practice also has its own.
 _ALWAYS_SEEDED_NAMES = ("Consultation", "Intake")
 
 
@@ -37,41 +34,28 @@ _SEED_NAMES = frozenset(seed["name"] for seed in SEED_APPOINTMENT_TYPES)
 def ensure_default_appointment_types(
     type_repo: AppointmentTypeRepository, user_id: str
 ) -> tuple[list[AppointmentType], bool]:
-    """Seed the practice's appointment types on first read, and report whether
-    this was a join rather than a fresh creation.
+    """Seed a clinician's appointment types on their first read; report whether
+    their list is their own types plus Consultation and Intake.
 
-    A practice with no types yet gets all three seed types — a brand-new
-    practice starting from nothing. A practice that already had types (its
-    own, hand-created ones) keeps them untouched and simply gains whichever
-    of Consultation / Intake it is missing; that is the "migrated" case the
-    settings page's card description names.
+    Only an empty list is seeded. A missing seed type in a list that has
+    others was deleted, by the clinician or by an admin taking them off it,
+    and putting it back would undo that.
 
-    Reading is not usually where writes happen, but the seed values are fixed
-    and idempotent (checked by name). Names are unique per clinician, so when
-    two first reads race, the slower one's seed insert is refused; it skips
-    that seed and reads back the row the faster one wrote.
+    Names are unique per clinician, so when two first reads race, the slower
+    one's seed insert is refused; it skips that seed and reads back the row
+    the faster one wrote.
     """
     existing = type_repo.list_by_user(user_id)
-    if not existing:
-        now = utc_now()
-        for seed in SEED_APPOINTMENT_TYPES:
-            _create_seed(type_repo, user_id, now, seed)
-        return type_repo.list_by_user(user_id), False
-
-    existing_names = {t.name for t in existing}
-    missing = [
-        seed
-        for seed in SEED_APPOINTMENT_TYPES
-        if seed["name"] in _ALWAYS_SEEDED_NAMES and seed["name"] not in existing_names
-    ]
-    if not missing:
-        migrated = any(name not in _SEED_NAMES for name in existing_names)
+    if existing:
+        names = {t.name for t in existing}
+        migrated = any(n not in _SEED_NAMES for n in names) and names.issuperset(
+            _ALWAYS_SEEDED_NAMES
+        )
         return existing, migrated
-
     now = utc_now()
-    for seed in missing:
+    for seed in SEED_APPOINTMENT_TYPES:
         _create_seed(type_repo, user_id, now, seed)
-    return type_repo.list_by_user(user_id), True
+    return type_repo.list_by_user(user_id), False
 
 
 def _create_seed(

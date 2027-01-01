@@ -43,7 +43,7 @@ _HAS_PATIENT_ACCESS_SQL = text("SELECT has_patient_access(:pid, :uid)").bindpara
 
 # Unqualified: the tenant search path resolves it to this practice's own.
 _PRACTICE_DIRECTORY_SQL = text(
-    "SELECT id, first_name, last_name, date_of_birth, email, clinician_ids "
+    "SELECT id, first_name, last_name, date_of_birth, email, phone, clinician_ids "
     "FROM practice_client_directory()"
 )
 
@@ -67,15 +67,16 @@ PATIENT_FACING_COLUMNS = (
 
 
 def _is_uuid(value: str) -> bool:
-    """True iff ``value`` is a UUID in the canonical 8-4-4-4-12 hex form.
+    """True iff ``value`` is a UUID in the canonical lowercase 8-4-4-4-12 hex form.
 
     ``uuid.UUID`` alone is too lenient: it strips ``urn:uuid:``, braces and
     misplaced hyphens, none of which Postgres's ``uuid`` input accepts, so
     such an id passed a looser check and still raised at the cast (a 500).
-    No Pablo id is written in any other form, so anything else is a miss.
+    Uppercase casts but reads back lowercase, missing a dict keyed by the
+    caller's string. Pablo writes no other form, so anything else is a miss.
     """
     try:
-        return str(uuid.UUID(value)) == value.lower()
+        return str(uuid.UUID(value)) == value
     except ValueError:
         return False
 
@@ -366,6 +367,7 @@ class PostgresPatientRepository(PatientRepository):
                 last_name=row.last_name,
                 date_of_birth=row.date_of_birth,
                 email=row.email,
+                phone=row.phone,
                 clinician_ids=tuple(str(uid) for uid in row.clinician_ids),
             )
             for row in rows

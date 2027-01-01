@@ -348,7 +348,9 @@ _TENANT_SCHEMA_PLACEHOLDER = "__TENANT_SCHEMA__"
 TEMPLATE_ROW_SECURITY_MARKER = "-- @@ row-level security: applied to practice schemas only @@\n"
 
 
-def create_practice_schema(engine: Engine, schema_name: str) -> None:
+def create_practice_schema(
+    engine: Engine, schema_name: str, *, lock_conn: Connection | None = None
+) -> None:
     """Create or reconcile a practice schema.
 
     ``tenant_template.sql`` is the single source of truth for tenant DDL.
@@ -393,9 +395,23 @@ def create_practice_schema(engine: Engine, schema_name: str) -> None:
 
     The default template schema gets neither: it is the shape practices
     are cloned from and holds no rows.
+
+    The build serializes on a per-schema session lock, taken on a connection
+    of its own. A caller that already holds an idle connection for the length
+    of the build can pass it as ``lock_conn``; the lock is taken there, so the
+    build holds one pooled connection fewer. That connection is committed
+    after the lock is taken, and invalidated if the release fails.
     """
     _validate_schema_name(schema_name)
+    if lock_conn is not None:
+        _build_under_schema_lock(engine, schema_name, lock_conn)
+        return
+    with engine.connect() as own_conn:
+        _build_under_schema_lock(engine, schema_name, own_conn)
 
+
+def _build_under_schema_lock(engine: Engine, schema_name: str, lock_conn: Connection) -> None:
+    """Hold the per-schema provisioning lock on ``lock_conn`` while the schema is built."""
     # Serialize concurrent provisioning of the same schema (THERAPY-da7t).
     # A session-scoped advisory lock on ``hashtext(schema_name)`` blocks
     # any second caller for this exact schema until the first commits its
@@ -414,13 +430,12 @@ def create_practice_schema(engine: Engine, schema_name: str) -> None:
     # silently lost its serialization, and anything waiting on this key
     # (a schema drop, a second build) went ahead mid-build. Committed, the
     # connection is merely idle, which no timeout here touches.
-    with engine.connect() as lock_conn:
-        lock_conn.execute(text("SELECT pg_advisory_lock(hashtext(:s))"), {"s": schema_name})
-        lock_conn.commit()
-        try:
-            _create_practice_schema_locked(engine, schema_name)
-        finally:
-            _release_schema_lock(lock_conn, schema_name)
+    lock_conn.execute(text("SELECT pg_advisory_lock(hashtext(:s))"), {"s": schema_name})
+    lock_conn.commit()
+    try:
+        _create_practice_schema_locked(engine, schema_name)
+    finally:
+        _release_schema_lock(lock_conn, schema_name)
 
 
 def _release_schema_lock(lock_conn: Connection, schema_name: str) -> None:
@@ -558,14 +573,15 @@ def _apply_tenant_template(engine: Engine, schema_name: str) -> None:
 
 def _apply_template_row_security(engine: Engine, schema_name: str) -> None:
     """Apply the row-level security part of the template to a fresh practice schema."""
-    from .practice_directory import DIRECTORY_ROLE, require_directory_role
+    from .practice_directory import DIRECTORY_ROLE, VISIT_CODER_ROLE, require_directory_role
 
     _, row_security = _read_template()
     if not row_security.strip():
         return
-    if DIRECTORY_ROLE in row_security:
-        with engine.connect() as conn:
-            require_directory_role(conn)
+    with engine.connect() as conn:
+        for role in (DIRECTORY_ROLE, VISIT_CODER_ROLE):
+            if role in row_security:
+                require_directory_role(conn, role)
     apply_template_sql(engine, schema_name, row_security)
 
 

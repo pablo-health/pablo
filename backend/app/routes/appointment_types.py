@@ -63,10 +63,9 @@ def list_appointment_types(
 ) -> AppointmentTypeListResponse:
     """List all appointment types for the current user.
 
-    Seeds the practice's default types on first read (see
-    ``ensure_default_appointment_types``) so a brand-new practice, or one
-    that only ever had its own hand-created types, sees Consultation and
-    Intake without anyone having to click "Add a type" first.
+    Seeds the default types into an empty list (see
+    ``ensure_default_appointment_types``), so a new clinician sees
+    Consultation and Intake without clicking "Add a type" first.
     """
     types, migrated = ensure_default_appointment_types(type_repo, ctx.user_id)
     return AppointmentTypeListResponse(

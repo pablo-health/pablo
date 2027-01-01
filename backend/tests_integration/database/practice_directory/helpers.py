@@ -28,7 +28,7 @@ _CALENDAR = f"calendar:{_MAIN}"
 _A = "0b5c2e81-3f6d-5a47-9c18-4e7d2a90b1c3"
 _B = "7e14a9d2-6c0b-5f83-a2d5-91b6c3e8f047"
 _FAMILY = "family@example.com"
-_COLUMNS = ["id", "first_name", "last_name", "date_of_birth", "email", "clinician_ids"]
+_COLUMNS = ["id", "first_name", "last_name", "date_of_birth", "email", "phone", "clinician_ids"]
 
 
 def _new_schema(engine: Engine, label: str) -> str:
@@ -46,6 +46,18 @@ def _drop(engine: Engine, schema: str) -> None:
     with engine.connect() as conn:
         conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         conn.commit()
+
+
+def _walk_down(engine: Engine, schema: str, to: str) -> None:
+    from alembic import command
+    from app.db.migrate_tenants import _alembic_config_for
+
+    with engine.begin() as conn:
+        conn.execute(text(f"SET search_path = {schema}, platform, public"))
+        cfg = _alembic_config_for(schema)
+        cfg.attributes["connection"] = conn
+        cfg.attributes["version_table_schema"] = schema
+        command.downgrade(cfg, to)
 
 
 def _as(engine: Engine, schema: str, user_id: str | None) -> Connection:
@@ -108,14 +120,9 @@ def _directory(conn: Connection) -> dict[str, list[str]]:
     return {str(r.id): sorted(str(u) for u in r.clinician_ids) for r in rows}
 
 
-def _platform_revision() -> ModuleType:
-    path = (
-        Path(__file__).resolve().parents[3]
-        / "alembic_platform"
-        / "versions"
-        / "d4a7e2c91b06_practice_directory_role.py"
-    )
-    spec = importlib.util.spec_from_file_location("practice_directory_role_revision", path)
+def _platform_revision(file: str = "d4a7e2c91b06_practice_directory_role.py") -> ModuleType:
+    path = Path(__file__).resolve().parents[3] / "alembic_platform" / "versions" / file
+    spec = importlib.util.spec_from_file_location(f"role_revision_{file[:12]}", path)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)

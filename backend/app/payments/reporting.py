@@ -47,7 +47,15 @@ from dataclasses import dataclass, field
 from statistics import median
 from typing import TYPE_CHECKING
 
-from .balance import MONEY_ARRIVED, SESSION_KIND, is_owed, patient_balance, visit_bills
+from .balance import (
+    MONEY_ARRIVED,
+    SESSION_KIND,
+    bill_forgiven,
+    is_owed,
+    patient_balance,
+    refund_forgiven,
+    visit_bills,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -129,12 +137,15 @@ class ClaimPaymentLagReport:
 def aging_report(charges: Iterable[PatientCharge], *, as_of: datetime) -> AgingReport:
     """Bucket what is still owed by how long it has been owed, as of ``as_of``."""
     groups: dict[tuple[str, str | None], list[PatientCharge]] = defaultdict(list)
+    by_client: dict[str, list[PatientCharge]] = defaultdict(list)
     for charge in charges:
         groups[(charge.patient_id, charge.appointment_id)].append(charge)
+        by_client[charge.patient_id].append(charge)
+    forgiven = {client: refund_forgiven(rows) for client, rows in by_client.items()}
 
     totals = {label: AgingBucket(label=label) for label in AGING_BUCKET_LABELS}
-    for rows in groups.values():
-        for cents, created_at in _outstanding_owed_rows(rows):
+    for (client, _), rows in groups.items():
+        for cents, created_at in _outstanding_owed_rows(rows, forgiven[client]):
             if cents <= 0:
                 continue
             label = _bucket_label((as_of - created_at).days)
@@ -146,8 +157,13 @@ def aging_report(charges: Iterable[PatientCharge], *, as_of: datetime) -> AgingR
     return AgingReport(buckets=tuple(totals[label] for label in AGING_BUCKET_LABELS))
 
 
-def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetime]]:
+def _outstanding_owed_rows(
+    rows: list[PatientCharge], forgiven: dict[str | None, int]
+) -> list[tuple[int, datetime]]:
     """One group's owed rows, each with what is still outstanding on it.
+
+    ``forgiven`` is :func:`app.payments.balance.refund_forgiven` over the client's
+    whole ledger: a row on another visit can stop a refund forgiving.
 
     A visit's one session bill (:func:`app.payments.balance.visit_bills`) is
     collected by any session attempt on it whose money arrived. A
@@ -181,9 +197,10 @@ def _outstanding_owed_rows(rows: list[PatientCharge]) -> list[tuple[int, datetim
     for row in owed:
         if row.kind == SESSION_KIND:
             paid = arrived if row.appointment_id is not None else [r for r in arrived if r is row]
-            # A part refund leaves the visit paid, but the refunded part is owed again.
             refunded = sum(r.refunded_cents for r in paid)
-            remaining[row.id] = min(row.amount_cents, refunded) if paid else row.amount_cents
+            unpaid = min(row.amount_cents, refunded) if paid else row.amount_cents
+            # A refund is never owed again.
+            remaining[row.id] = unpaid - min(unpaid, bill_forgiven(row, forgiven))
         else:  # patient_resp
             remaining[row.id] = 0 if row.settled_by_charge_id is not None else row.amount_cents
 

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Pablo Health, LLC. Licensed under AGPL-3.0.
 
-/** Which cards each role sees on Practice > Team. The server still decides. */
+/** Which cards, and which powers, each role gets on Practice > Team. The server still decides. */
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
@@ -16,40 +16,44 @@ vi.mock("@/hooks/usePeopleTerm", () => ({ usePeopleTerm: () => ({ many: "clients
 vi.mock("../../PracticeNameSettings", () => ({
   PracticeNameSettings: ({ canEdit }: { canEdit: boolean }) => <p>{`name card, canEdit=${canEdit}`}</p>,
 }))
-vi.mock("../../PracticeAdminsCard", () => ({ PracticeAdminsCard: () => <p>admins card</p> }))
-vi.mock("../../ClinicianCard", () => ({
-  ClinicianCard: ({ isOwner }: { isOwner: boolean }) => <p>{`clinicians card, owner=${isOwner}`}</p>,
+vi.mock("../../TeamMembersCard", () => ({
+  TeamMembersCard: ({ canManage, isOwner }: { canManage: boolean; isOwner: boolean }) => (
+    <p>{`members card, canManage=${canManage}, owner=${isOwner}`}</p>
+  ),
 }))
+vi.mock("../../ClinicianCard", () => ({ ClinicianCard: () => <p>invite card</p> }))
 
 function given(status: { is_practice_owner?: boolean; is_practice_admin?: boolean }) {
-  mockStatus.mockReturnValue({ data: { practice_name: "Calm Practice", ...status } })
+  mockStatus.mockReturnValue({
+    data: { practice_id: "p1", practice_name: "Calm Practice", ...status },
+  })
 }
 
 describe("TeamPage", () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it("shows the owner all three cards", () => {
+  it("lets the owner change everything and invite", () => {
     given({ is_practice_owner: true, is_practice_admin: true })
     render(<TeamPage />)
     expect(screen.getByText("name card, canEdit=true")).toBeInTheDocument()
-    expect(screen.getByText("clinicians card, owner=true")).toBeInTheDocument()
-    expect(screen.getByText("admins card")).toBeInTheDocument()
+    expect(screen.getByText("members card, canManage=true, owner=true")).toBeInTheDocument()
+    expect(screen.getByText("invite card")).toBeInTheDocument()
   })
 
-  it("shows an admin the editable name and the clinicians, not the admins card", () => {
+  it("lets an admin manage members and invite, without the owner's powers", () => {
     given({ is_practice_owner: false, is_practice_admin: true })
     render(<TeamPage />)
     expect(screen.getByText("name card, canEdit=true")).toBeInTheDocument()
-    expect(screen.getByText("clinicians card, owner=false")).toBeInTheDocument()
-    expect(screen.queryByText("admins card")).toBeNull()
+    expect(screen.getByText("members card, canManage=true, owner=false")).toBeInTheDocument()
+    expect(screen.getByText("invite card")).toBeInTheDocument()
   })
 
-  it("shows a clinician who is neither owner nor admin only the read-only name", () => {
+  it("shows a clinician who is neither owner nor admin the name and members read-only", () => {
     given({ is_practice_owner: false, is_practice_admin: false })
     render(<TeamPage />)
     expect(screen.getByText("name card, canEdit=false")).toBeInTheDocument()
-    expect(screen.queryByText(/clinicians card/)).toBeNull()
-    expect(screen.queryByText("admins card")).toBeNull()
+    expect(screen.getByText("members card, canManage=false, owner=false")).toBeInTheDocument()
+    expect(screen.queryByText("invite card")).toBeNull()
   })
 
   it("shows nothing before the status arrives", () => {

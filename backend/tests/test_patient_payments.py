@@ -58,12 +58,14 @@ from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.patient_payment import PaymentAlreadyInFlightError, VisitChargeInFlightError
 from app.routes import patient_payments
 from app.routes import patients as patient_routes
+from app.routes.claim_access import get_billing_client_reader
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.models.appointment_type import AppointmentType
 from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.billing_client_fakes import billing_reader_over
 from tests.claims_fixtures import claim as claim_fixture
 from tests.claims_fixtures import line as line_fixture
 
@@ -114,10 +116,16 @@ class _FakePatients:
 def _paid_charge_kinds(
     charges: list[PatientCharge], appointment_ids: list[str]
 ) -> dict[str, set[str]]:
+    """The Postgres query's rule: a row holding money, or a bill stamped by one that does."""
+    held = {c.id for c in charges if c.status in MONEY_ARRIVED}
     kinds: dict[str, set[str]] = {}
     for c in charges:
-        if c.appointment_id in appointment_ids and c.status in MONEY_ARRIVED:
+        if c.appointment_id not in appointment_ids:
+            continue
+        if c.status in MONEY_ARRIVED:
             kinds.setdefault(c.appointment_id, set()).add(c.kind)
+        elif c.kind == "session" and c.settled_by_charge_id in held:
+            kinds.setdefault(c.appointment_id, set()).add("session")
     return kinds
 
 
@@ -401,6 +409,9 @@ def _client(
     )
     app.dependency_overrides[get_patient_payment_repository] = lambda: payments
     app.dependency_overrides[get_patient_repository] = lambda: patients
+    app.dependency_overrides[get_billing_client_reader] = lambda: billing_reader_over(
+        patients, _USER_ID
+    )
     app.dependency_overrides[get_appointment_repository] = lambda: (
         appointments or _FakeAppointments()
     )
@@ -2152,6 +2163,43 @@ class TestChargeBalance:
         """It is its own payment attempt, so "which charge paid it" is already
         answered by its own status; a declined one is retried from the note."""
         payments = self._ledger(self._row(id="sess-1", kind="session", status="failed"))
+        client = _client(payments, _FakePatients())
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        self._post(client)
+
+        assert next(c for c in payments.charges if c.id == "sess-1").settled_by_charge_id is None
+
+    def test_it_stamps_each_declined_visit_bill_it_paid_and_the_visits_read_paid(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Unstamped, a session charge or a claim on the visit would bill it a second time."""
+        other_visit = "44444444-4444-4444-8444-444444444444"
+        payments = self._ledger(
+            *(
+                self._row(id=f"sess-{n}", kind="session", status="failed", appointment_id=visit)
+                for n, visit in enumerate((_APPOINTMENT_ID, other_visit))
+            )
+        )
+        client = _client(payments, _FakePatients())
+        _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
+
+        payment_id = self._post(client).json()["id"]
+
+        stamps = {c.id: c.settled_by_charge_id for c in payments.charges if c.kind == "session"}
+        assert stamps == {"sess-0": payment_id, "sess-1": payment_id}
+        assert visit_is_paid(payments, _APPOINTMENT_ID)
+        assert visit_is_paid(payments, other_visit)
+
+    def test_a_visit_that_owes_nothing_is_not_stamped(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        payments = self._ledger(
+            self._row(id="resp-1"),
+            self._row(
+                id="sess-1", kind="session", status="succeeded", appointment_id=_APPOINTMENT_ID
+            ),
+        )
         client = _client(payments, _FakePatients())
         _charge_transport(monkeypatch, 200, {"id": _PI_ID, "status": "succeeded"})
 

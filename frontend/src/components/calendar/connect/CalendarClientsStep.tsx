@@ -113,7 +113,17 @@ export function CalendarClientsStep({
     : 0
   const ghostCount = scanned ? shownKeys!.size - qualifyingCount : 0
 
-  let sageIndex = 0
+  // Each qualifying cell's turn in the reveal, counted in the order the grid
+  // draws them (hour by hour, Monday to Friday).
+  const revealOrder = new Map<string, number>()
+  if (scanned) {
+    for (const hour of GRID_HOURS) {
+      for (const day of GRID_WEEKDAYS) {
+        const key = cellKey(day, hour)
+        if (shownKeys!.has(key) && matchedKeys.has(key)) revealOrder.set(key, revealOrder.size)
+      }
+    }
+  }
 
   const followed = calendars?.find((c) => c.id === followCalendarId)
   const showFollow = Boolean(onFollowingChange) && (scanned || canFollow)
@@ -175,7 +185,7 @@ export function CalendarClientsStep({
                     const delayMs = reducedMotion
                       ? 0
                       : qualifies
-                        ? sageIndex++ * STAGGER_MS
+                        ? (revealOrder.get(key) ?? 0) * STAGGER_MS
                         : qualifyingCount * STAGGER_MS
                     return (
                       <div

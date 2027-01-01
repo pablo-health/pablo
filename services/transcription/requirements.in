@@ -21,7 +21,7 @@ faster-whisper>=1.1.0
 # av>=11. Lift this once a faster-whisper release supports PyAV 19, together
 # with the matching av ignore in .github/dependabot.yml.
 av<19
-fastapi>=0.168.3
+fastapi>=0.169.1
 starlette>=1.11.2
 uvicorn>=0.58.0
 pydantic>=2.14.4

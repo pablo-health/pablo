@@ -33,6 +33,7 @@ import {
   minutesSinceMidnight,
   weekDays,
 } from "./dateUtils"
+import { useNow } from "@/hooks/useNow"
 
 const NO_OUTSIDE_SESSIONS: OutsideSession[] = []
 function ignoreOutside() {}
@@ -112,7 +113,7 @@ export function EditorialWeekView({
       configured ? days.map((day) => workingRangesForDay(availabilityRules, day, timeZone)) : null,
     [configured, days, availabilityRules, timeZone],
   )
-  const now = new Date()
+  const now = useNow()
 
   useEffect(() => {
     if (scrollerRef.current) {
@@ -468,9 +469,9 @@ function NowLine({
   dayEnd: number
   rowHeightPx: number
 }) {
+  const now = useNow()
   const todayIdx = days.findIndex((d) => isToday(d))
   if (todayIdx === -1) return null
-  const now = new Date()
   const nowMin = now.getHours() * 60 + now.getMinutes()
   if (nowMin < dayStart * 60 || nowMin > dayEnd * 60) return null
   const top = ((nowMin - dayStart * 60) / 60) * rowHeightPx

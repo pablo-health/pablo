@@ -2,8 +2,6 @@
 
 """Audit logging models for HIPAA compliance."""
 
-import base64
-import binascii
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -11,7 +9,25 @@ from enum import StrEnum
 from typing import Any
 
 from ..utcnow import utc_now_iso
-from .audit_resource import ResourceType  # noqa: F401 — re-exported; callers import it from here
+from .audit_cursor import AuditCursor
+from .audit_resource import ResourceType
+
+# AuditCursor and ResourceType live in their own modules; callers import them from here.
+__all__ = [
+    "ACTOR_COMPONENT_MAX_LENGTH",
+    "ACTOR_TYPES",
+    "ACTOR_TYPE_ANONYMOUS",
+    "ACTOR_TYPE_CLINICIAN",
+    "ACTOR_TYPE_PATIENT",
+    "ACTOR_TYPE_PLATFORM_STAFF",
+    "ACTOR_TYPE_SYSTEM",
+    "AUDIT_LOG_RETENTION_DAYS",
+    "PHI_FIELD_NAMES",
+    "AuditAction",
+    "AuditCursor",
+    "AuditLogEntry",
+    "ResourceType",
+]
 
 
 class AuditAction(StrEnum):
@@ -65,6 +81,15 @@ class AuditAction(StrEnum):
     NOTE_SIGNED = "note_signed"
     NOTE_ADDENDUM_ADDED = "note_addendum_added"
     NOTE_UNLOCKED = "note_unlocked"
+    # A supervisee's signed note with their supervisor (app.supervision). A
+    # return's comment is the supervisor's words and stays on the note.
+    NOTE_COSIGN_REQUESTED = "note_cosign_requested"
+    NOTE_COSIGNED = "note_cosigned"
+    NOTE_COSIGN_RETURNED = "note_cosign_returned"
+    NOTE_COSIGN_RESUBMITTED = "note_cosign_resubmitted"
+    NOTE_COSIGN_VIEWED = "note_cosign_viewed"
+    # The supervisor's queue, one row per load naming the notes it showed.
+    NOTE_COSIGN_QUEUE_LISTED = "note_cosign_queue_listed"
     # A session's note sent to be drafted again (new inputs, or more from the
     # clinician). The new draft is audited where it is written, as
     # SESSION_NOTE_GENERATED with ``redraft`` in ``changes``.
@@ -212,6 +237,9 @@ class AuditAction(StrEnum):
     PRACTICE_ROLE_REVOKED = "practice_role_revoked"
     PRACTICE_MEMBER_KIND_CHANGED = "practice_member_kind_changed"
     CALENDAR_VISIBILITY_CHANGED = "calendar_visibility_changed"
+    # Who supervises whom, and the clients a supervisor's grants were given or ended on.
+    SUPERVISION_PAIRING_CREATED = "supervision_pairing_created"
+    SUPERVISION_PAIRING_ENDED = "supervision_pairing_ended"
     # Joining and leaving (app.services.practice_invites, app.routes.practice_members). Ids only.
     PRACTICE_INVITE_CREATED = "practice_invite_created"
     PRACTICE_INVITE_REVOKED = "practice_invite_revoked"
@@ -946,55 +974,6 @@ ACTOR_TYPES: tuple[str, ...] = (
 # components without dragging values through here. Consumers treat it as an
 # opaque label for filtering. Dotted, stable, and never PHI.
 ACTOR_COMPONENT_MAX_LENGTH = 64
-
-
-@dataclass(frozen=True)
-class AuditCursor:
-    """A position in one user's audit stream: a timestamp and an entry id.
-
-    The id is a tie-break, not decoration. Rows written inside one
-    transaction can share a timestamp to the microsecond, and a cursor on
-    timestamp alone would either skip the rest of that group or serve it
-    twice — in the one record a user is meant to be able to trust.
-
-    Encoded opaquely so no caller builds one by hand and then depends on
-    the shape of it.
-    """
-
-    timestamp: datetime
-    entry_id: str
-
-    def encode(self) -> str:
-        raw = f"{self.timestamp.isoformat()}|{self.entry_id}"
-        return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
-
-    @classmethod
-    def decode(cls, value: str) -> "AuditCursor":
-        """Parse an encoded cursor. Raises ``ValueError`` on anything else."""
-        padded = value + "=" * (-len(value) % 4)
-        try:
-            raw = base64.urlsafe_b64decode(padded.encode()).decode()
-        except (binascii.Error, UnicodeDecodeError) as exc:
-            raise ValueError("cursor is not valid base64url") from exc
-        timestamp_part, separator, entry_id = raw.partition("|")
-        if not separator or not entry_id:
-            raise ValueError("cursor is missing its entry id")
-        try:
-            timestamp = datetime.fromisoformat(timestamp_part)
-        except ValueError as exc:
-            # One vocabulary for every way a cursor can be wrong, so a caller
-            # can recognise the class without matching on three messages.
-            raise ValueError("cursor has an unreadable timestamp") from exc
-        if timestamp.tzinfo is None:
-            timestamp = timestamp.replace(tzinfo=UTC)
-        return cls(timestamp=timestamp, entry_id=entry_id)
-
-    @classmethod
-    def from_entry(cls, entry: "AuditLogEntry") -> "AuditCursor":
-        timestamp = datetime.fromisoformat(entry.timestamp)
-        if timestamp.tzinfo is None:
-            timestamp = timestamp.replace(tzinfo=UTC)
-        return cls(timestamp=timestamp, entry_id=entry.id)
 
 
 @dataclass

@@ -8,10 +8,13 @@ from sqlalchemy import text
 
 from .practice_directory_definitions import (
     _ARMED,
+    _CODE_VISIT,
     _DEFINERS,
+    _GRANTED,
     _POLICY,
     DIRECTORY_ROLE,
     POLICY_READS,
+    VISIT_CODER_POLICY,
     _Definer,
 )
 
@@ -29,7 +32,7 @@ from .practice_directory_functions import (
 
 
 def apply_practice_directory_access(db: Session | Connection, schema: str) -> None:
-    """Give one practice schema's directory functions their owner, grants and policies.
+    """Give one practice schema's definer functions their owner, grants and policies.
 
     Idempotent. Each function is handled only once its schema's chain has
     reached the revision that adds it; that revision calls this itself.
@@ -40,8 +43,16 @@ def apply_practice_directory_access(db: Session | Connection, schema: str) -> No
         for definer in _DEFINERS
         if (owner := directory_function_owner(db, schema, definer.name)) is not None
     ]
-    if not present:
-        return
+    if present:
+        _apply_directory_definer_access(db, schema, present)
+    # After the directory part, so a schema's grants land in the template's order.
+    _apply_visit_coder_access(db, schema)
+
+
+def _apply_directory_definer_access(
+    db: Session | Connection, schema: str, present: list[tuple[_Definer, str]]
+) -> None:
+    """The directory role's grants and read policies, then each present function's owner."""
     require_directory_role(db)
 
     db.execute(text(f"GRANT USAGE ON SCHEMA {schema} TO {DIRECTORY_ROLE}"))
@@ -68,16 +79,44 @@ def apply_practice_directory_access(db: Session | Connection, schema: str) -> No
             )
 
     for definer, owner in present:
-        _pin_search_path(db, schema, owner, definer)
+        _own(db, schema, definer, owner)
 
-        if owner != DIRECTORY_ROLE:
-            # A new owner must be able to create in the schema; it needs that
-            # only for this one statement, so it does not keep it.
-            db.execute(text(f"GRANT CREATE ON SCHEMA {schema} TO {DIRECTORY_ROLE}"))
-            db.execute(
-                text(f"ALTER FUNCTION {definer.regprocedure(schema)} OWNER TO {DIRECTORY_ROLE}")
+
+def _apply_visit_coder_access(db: Session | Connection, schema: str) -> None:
+    """The visit coder's grants and write policy. Its reads need no policy of their own."""
+    owner = directory_function_owner(db, schema, _CODE_VISIT.name)
+    if owner is None:
+        return
+    role = _CODE_VISIT.owner
+    require_directory_role(db, role)
+    db.execute(text(f"GRANT USAGE ON SCHEMA {schema} TO {role}"))
+    for table, columns in _CODE_VISIT.reads:
+        granted = _existing_columns(db, schema, table, columns)
+        db.execute(text(f"GRANT SELECT ({', '.join(granted)}) ON {schema}.{table} TO {role}"))
+    allowed = f"{_ARMED} AND {_GRANTED.format(schema=schema)}"
+    for table, columns in _CODE_VISIT.writes:
+        granted = _existing_columns(db, schema, table, columns)
+        db.execute(text(f"GRANT UPDATE ({', '.join(granted)}) ON {schema}.{table} TO {role}"))
+        db.execute(text(f"DROP POLICY IF EXISTS {VISIT_CODER_POLICY} ON {schema}.{table}"))
+        db.execute(
+            text(
+                f"CREATE POLICY {VISIT_CODER_POLICY} ON {schema}.{table} FOR UPDATE "
+                f"TO {role} USING ({allowed}) WITH CHECK ({allowed})"
             )
-            db.execute(text(f"REVOKE CREATE ON SCHEMA {schema} FROM {DIRECTORY_ROLE}"))
+        )
+    _own(db, schema, _CODE_VISIT, owner)
+    db.execute(text(_execute_for_caller_sql(schema, _CODE_VISIT)))
+
+
+def _own(db: Session | Connection, schema: str, definer: _Definer, owner: str) -> None:
+    """Pin the function's path, then hand it to its role if someone else owns it."""
+    _pin_search_path(db, schema, owner, definer)
+    if owner != definer.owner:
+        # A new owner must be able to create in the schema; it needs that
+        # only for this one statement, so it does not keep it.
+        db.execute(text(f"GRANT CREATE ON SCHEMA {schema} TO {definer.owner}"))
+        db.execute(text(f"ALTER FUNCTION {definer.regprocedure(schema)} OWNER TO {definer.owner}"))
+        db.execute(text(f"REVOKE CREATE ON SCHEMA {schema} FROM {definer.owner}"))
 
 
 def directory_access_sql(schema: str) -> str:
@@ -87,7 +126,7 @@ def directory_access_sql(schema: str) -> str:
     its owner: the same end state :func:`apply_practice_directory_access`
     leaves, written out as SQL. The tenant template carries this with the
     schema placeholder for ``schema``, so a new practice gets it when the
-    template is applied. The read policies are not here: the template
+    template is applied. The policies are not here: the template
     captures those as it captures every other policy.
 
     Statement order matters. The path is pinned while the function still
@@ -99,17 +138,48 @@ def directory_access_sql(schema: str) -> str:
         f"GRANT SELECT ({', '.join(columns)}) ON {schema}.{table} TO {DIRECTORY_ROLE};"
         for table, columns in (*_reads(_DEFINERS).items(), *POLICY_READS)
     )
-    for definer in _DEFINERS:
+    coder = _CODE_VISIT.owner
+    statements.append(f"GRANT USAGE ON SCHEMA {schema} TO {coder};")
+    statements.extend(
+        f"GRANT SELECT ({', '.join(columns)}) ON {schema}.{table} TO {coder};"
+        for table, columns in _CODE_VISIT.reads
+    )
+    statements.extend(
+        f"GRANT UPDATE ({', '.join(columns)}) ON {schema}.{table} TO {coder};"
+        for table, columns in _CODE_VISIT.writes
+    )
+    for definer in (*_DEFINERS, _CODE_VISIT):
         function = definer.regprocedure(schema)
         statements.extend(
             [
                 f"ALTER FUNCTION {function} SET search_path = pg_catalog, {schema}, pg_temp;",
-                f"GRANT CREATE ON SCHEMA {schema} TO {DIRECTORY_ROLE};",
-                f"ALTER FUNCTION {function} OWNER TO {DIRECTORY_ROLE};",
-                f"REVOKE CREATE ON SCHEMA {schema} FROM {DIRECTORY_ROLE};",
+                f"GRANT CREATE ON SCHEMA {schema} TO {definer.owner};",
+                f"ALTER FUNCTION {function} OWNER TO {definer.owner};",
+                f"REVOKE CREATE ON SCHEMA {schema} FROM {definer.owner};",
             ]
         )
+    statements.append(_execute_for_caller_sql(schema, _CODE_VISIT))
     return "\n\n".join(statements) + "\n"
+
+
+def _execute_for_caller_sql(schema: str, definer: _Definer) -> str:
+    """EXECUTE on the function for the role running this (the migrating user), and no one else.
+
+    That need not be the app's user: one that differs must inherit from it or
+    be granted EXECUTE itself (docs/SELF_HOSTING_HIPAA_GUIDE.md).
+    Only the function's owner can grant once it owns it, and the caller holds
+    that role without inheriting it, so the grant is made as the owner.
+    """
+    function = definer.regprocedure(schema)
+    return (
+        "DO $$\nDECLARE caller text := current_user;\nBEGIN\n"
+        f"    SET LOCAL ROLE {definer.owner};\n"
+        f"    REVOKE ALL ON FUNCTION {function} FROM PUBLIC;\n"
+        f"    EXECUTE 'GRANT EXECUTE ON FUNCTION {function} TO ' || quote_ident(caller);\n"
+        # Back to the caller, not RESET: a caller already under SET ROLE keeps it.
+        "    EXECUTE 'SET LOCAL ROLE ' || quote_ident(caller);\n"
+        "END\n$$;"
+    )
 
 
 def _reads(definers: Iterable[_Definer]) -> dict[str, tuple[str, ...]]:
@@ -166,8 +236,8 @@ def _pin_search_path(db: Session | Connection, schema: str, owner: str, definer:
         f"ALTER FUNCTION {definer.regprocedure(schema)} "
         f"SET search_path = pg_catalog, {schema}, pg_temp"
     )
-    if owner != DIRECTORY_ROLE:
+    if owner != definer.owner:
         db.execute(statement)
         return
-    with as_directory_owner(db, schema):
+    with as_directory_owner(db, schema, definer.owner):
         db.execute(statement)

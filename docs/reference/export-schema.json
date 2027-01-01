@@ -1736,6 +1736,12 @@
       "title": "Appointments",
       "type": "array"
     },
+    "billing_included": {
+      "default": true,
+      "description": "False when the copy was made without the client's billing records: charges, coverage and claims are then empty lists because they were not read, not because the client has none.",
+      "title": "Billing Included",
+      "type": "boolean"
+    },
     "charges": {
       "description": "The ledger, oldest first.",
       "items": {
@@ -1815,8 +1821,8 @@
       "$ref": "#/$defs/Practitioner"
     },
     "schema_version": {
-      "const": "1.4",
-      "default": "1.4",
+      "const": "1.5",
+      "default": "1.5",
       "title": "Schema Version",
       "type": "string"
     },

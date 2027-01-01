@@ -2,10 +2,16 @@
 
 "use client"
 
+import { redirect } from "next/navigation"
 import { BillingPanel } from "@/components/billing/BillingPanel"
+import { useStaffBillingLanding } from "@/components/billing/useStaffBillingLanding"
 import { ReportsView } from "@/components/billing/ReportsView"
 
 export default function ReportsPage() {
+  // A biller sees every client's amounts; other staff see none, so are sent on.
+  const staffLanding = useStaffBillingLanding(true)
+  if (staffLanding) redirect(staffLanding)
+  if (staffLanding === undefined) return null
   return (
     <BillingPanel section="reports">
       <ReportsView />

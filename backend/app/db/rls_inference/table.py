@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 #: ``infer_rls_on_schema`` gives them the ``rls_note_child_access`` policy,
 #: keyed on ``note_id``.
 NOTE_CHILD_TABLES: frozenset[str] = frozenset(
-    {"note_signatures", "note_addenda", "session_dictations"}
+    {"note_signatures", "note_addenda", "session_dictations", "note_cosigns"}
 )
 
 #: Clinician-owned tables that any clinician with a live grant on the row's
@@ -29,9 +29,19 @@ NOTE_CHILD_TABLES: frozenset[str] = frozenset(
 #: covering link on appointments (:mod:`.covering_link`).
 GRANT_READABLE_TABLES: frozenset[str] = frozenset({"therapy_sessions", "appointments"})
 
-#: Claim tables the practice's owner, admins and billers may read and write on
-#: any client, grant or not (:func:`practice_biller_sql`).
-PRACTICE_BILLING_TABLES: frozenset[str] = frozenset({"claims", "claim_lines", "claim_events"})
+#: Claim and client-money tables the practice's owner, admins and billers may
+#: read and write on any client, grant or not (:func:`practice_biller_sql`).
+PRACTICE_BILLING_TABLES: frozenset[str] = frozenset(
+    {
+        "claims",
+        "claim_lines",
+        "claim_events",
+        "patient_charges",
+        "patient_coverage",
+        "patient_payment_methods",
+        "eligibility_refresh_items",
+    }
+)
 
 _ARMED = "current_setting('app.current_user_id', true)"
 

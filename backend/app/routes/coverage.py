@@ -56,10 +56,9 @@ practice owner or an admin the owner named, and 403 ``NOT_PRACTICE_ADMIN``
 for any other clinician. Reading the list, and refreshing where open
 requests stand, stay open to every clinician in the practice.
 
-The client must be one the caller can see. That is decided by reading them
-through the request's tenant-scoped repository, exactly as the payments
-routes do, and the answer for a client who is absent or ungranted is **404,
-never 403** — a 403 would confirm the id exists.
+The client must be one the caller may bill or holds a grant on, read through
+the billing read as the payments routes do (``claim_access.billed_client``);
+anyone else gets **404, never 403**, as a 403 would confirm the id exists.
 
 What is logged: the audit rows carry the coverage row id and the payer row
 id. The member id, the subscriber's name and date of birth never reach a log
@@ -113,6 +112,7 @@ from ..claims.eligibility import (
     run_eligibility,
     summary_for_coverage,
 )
+from ..claims.eligibility_schedule import has_upcoming_visit
 from ..claims.enrollment import (
     ONE_CLICK,
     BillingProfileIncompleteError,
@@ -173,6 +173,7 @@ from ..services.coverage_intake import new_payer
 from ..services.session_generation_worker import resolve_tenant_for_user
 from ..utcnow import utc_now
 from ._deps import client_not_found, visible_patient
+from .claim_access import BillingClients, billed_client
 from .users import require_practice_admin
 
 if TYPE_CHECKING:
@@ -909,7 +910,7 @@ def get_coverage(
     user: CurrentUser,
     coverage: CoverageRepo,
     payers: PayersRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     audit: AuditService = Depends(get_audit_service),
 ) -> CoverageResponse:
     """The client's active primary coverage.
@@ -918,7 +919,7 @@ def get_coverage(
     plan on file" is answered by an absent resource rather than an empty
     object every caller would have to special-case.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     active = _require_active_coverage(coverage, patient_id)
     payer = _require_payer(payers, active.payer_id)
 
@@ -945,7 +946,7 @@ def create_coverage(
     user: CurrentUser,
     coverage: CoverageRepo,
     payers: PayersRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     enroll: EnrollmentTrigger,
     auto_check: AutoCheck,
     audit: AuditService = Depends(get_audit_service),
@@ -961,7 +962,7 @@ def create_coverage(
     enrollments on file gets them requested on the way through, so the
     practice is enrolled by the time a claim is ready.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     if coverage.get_active(patient_id) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1014,7 +1015,7 @@ def update_coverage(
     user: CurrentUser,
     coverage: CoverageRepo,
     payers: PayersRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     enroll: EnrollmentTrigger,
     auto_check: AutoCheck,
     audit: AuditService = Depends(get_audit_service),
@@ -1030,7 +1031,7 @@ def update_coverage(
     collects, not who the payer is, so editing it keeps the stored answer:
     the very figure the override falls back to.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     active = _require_active_coverage(coverage, patient_id)
 
     sent = payload.model_dump(exclude_unset=True)
@@ -1142,7 +1143,7 @@ class CheckEligibilityJob(BaseModel):
 
 
 @jobs_router.post("/check-eligibility", status_code=status.HTTP_200_OK)
-def check_eligibility_job(
+def check_eligibility_job(  # noqa: PLR0911 — one answer per way a job is accounted for
     payload: CheckEligibilityJob,
     http_request: Request,
     coverage: CoverageRepo,
@@ -1152,19 +1153,14 @@ def check_eligibility_job(
     _invoker: None = Depends(require_cloud_tasks_invoker),
     audit: AuditService = Depends(get_audit_service),
 ) -> dict[str, str]:
-    """Worker: the check queued by a coverage save or an intake submission.
+    """Worker: the check queued by a coverage save, an intake or the claims pipeline.
 
-    Invoked only by Cloud Tasks (service-account OIDC, enforced by
-    ``require_cloud_tasks_invoker``). Scopes the request session to the
-    job's tenant first — the invoker's token carries no tenant — then runs
-    the same check the re-verify button does, audited under the owning
-    clinician with the system as the actor.
-
-    Answers ``200`` once the job is accounted for: a stored answer, a
-    non-retryable outcome (unknown tenant, vanished coverage, a practice
-    that cannot ask yet) or a vendor refusal. A transient failure (the
-    clearinghouse unreachable or rate-limiting) answers ``503`` so the queue
-    retries with backoff; queue config bounds the attempts.
+    Invoked only by Cloud Tasks. Scopes the session to the job's tenant (the
+    token carries none), then runs the re-verify button's check, audited as the
+    owning clinician with the system as actor. A scheduled check whose client
+    has no visit left is dropped unsent. Answers ``200`` once the job is
+    accounted for, ``503`` on a transient clearinghouse failure so the queue
+    retries with backoff.
     """
     tenant = resolve_tenant_for_user(payload.user_id)
     if tenant is None:
@@ -1177,6 +1173,10 @@ def check_eligibility_job(
     session = get_db_session()
     set_tenant_schema(session, schema)
     arm_current_user_id(session, payload.user_id)
+    if payload.trigger == "scheduled" and not has_upcoming_visit(
+        session, payload.coverage_id, utc_now()
+    ):
+        return {"status": "no_visit"}
 
     user = user_repo.get(payload.user_id)
     if user is None:
@@ -1239,11 +1239,11 @@ def deactivate_coverage(
     request: Request,
     user: CurrentUser,
     coverage: CoverageRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     audit: AuditService = Depends(get_audit_service),
 ) -> Response:
     """Take the active coverage off file. The row stays, inactive."""
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     active = _require_active_coverage(coverage, patient_id)
 
     deactivated = coverage.update(active.model_copy(update={"active": False}))

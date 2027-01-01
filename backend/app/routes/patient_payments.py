@@ -47,9 +47,9 @@ A decline is terminal — the row stays ``failed`` with the decline code in
 Access
 ------
 
-The client must be one the caller can see, decided by reading them through
-the request's tenant-scoped repository. Either way the answer is **404, never
-403** — a 403 would confirm the id exists.
+The client must be one the caller may bill or holds a grant on, read through
+the billing read (``claim_access.billed_client``), never the chart. Anyone
+else gets **404, never 403** — a 403 would confirm the id exists.
 
 What crosses to the processor is an amount and opaque ids. The customer
 carries the client id so a human can match it to a chart; the payment carries the
@@ -82,9 +82,11 @@ from ..models.payments import (
     VisitBalanceResponse,
 )
 from ..payments.balance import (
+    MONEY_ARRIVED,
     BalanceSummary,
     outcome_is_known,
     patient_balance,
+    visit_bills,
     visit_is_paid,
 )
 from ..payments.charge import take_the_money
@@ -99,20 +101,20 @@ from ..repositories import (
     get_claim_repository,
     get_patient_coverage_repository,
     get_patient_payment_repository,
-    get_patient_repository,
     get_payer_repository,
 )
 from ..repositories.patient_payment import PaymentAlreadyInFlightError, VisitChargeInFlightError
 from ..scheduling_engine.services.rate_resolver import resolve_rate_cents
 from ..services import AuditService, get_audit_service
-from ._deps import client_not_found, fee_hidden, visible_patient, visit_not_found, visit_on_client
+from ._deps import client_not_found, fee_hidden, visit_not_found, visit_on_client
+from .claim_access import BillingClients, billed_client
 
 if TYPE_CHECKING:
-    from ..models import Patient, User
+    from ..billing_access import BillingClient
+    from ..models import User
     from ..payments.processor import PaymentProcessor
     from ..repositories.claims import ClaimRepository
     from ..repositories.coverage import PatientCoverageRepository, PayerRepository
-    from ..repositories.patient import PatientRepository
     from ..repositories.patient_payment import PatientPaymentRepository
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
@@ -125,7 +127,6 @@ router = APIRouter(prefix="/api/patients", tags=["patient-payments"])
 # the rest of the route layer: the wiring is visible in each signature and a
 # test can swap any of them without patching module globals.
 PaymentsRepo = Annotated["PatientPaymentRepository", Depends(get_patient_payment_repository)]
-PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
 AppointmentsRepo = Annotated["AppointmentRepository", Depends(get_appointment_repository)]
 AppointmentTypesRepo = Annotated[
     "AppointmentTypeRepository", Depends(get_appointment_type_repository)
@@ -234,7 +235,7 @@ def _require_processor(credentials: PaymentCredentials) -> PaymentProcessor:
 
 
 def _effective_rate_cents(
-    patient: Patient,
+    patient: BillingClient,
     appointment_id: str | None,
     user_id: str,
     appointments: AppointmentRepository,
@@ -264,7 +265,7 @@ def _effective_rate_cents(
 
 def _resolve_amount_cents(
     payload: CreateChargeRequest,
-    patient: Patient,
+    patient: BillingClient,
     user_id: str,
     appointments: AppointmentRepository,
     appointment_types: AppointmentTypeRepository,
@@ -327,7 +328,7 @@ def start_card_setup(
     user: CurrentUser,
     tenant: Tenant,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     audit: AuditService = Depends(get_audit_service),
 ) -> CardSetupResponse:
     """Mint the client's processor customer (once) and a setup to collect a card.
@@ -349,7 +350,7 @@ def start_card_setup(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Card payments are not configured.",
         )
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
 
     card = payments.get_card_on_file(patient_id)
     if card is None:
@@ -394,7 +395,7 @@ def complete_card_setup(
     user: CurrentUser,
     tenant: Tenant,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     audit: AuditService = Depends(get_audit_service),
 ) -> CardOnFileResponse:
     """Record the card the browser just confirmed, as the processor reports it.
@@ -408,7 +409,7 @@ def complete_card_setup(
     """
     credentials = _require_credentials(tenant.practice_id)
     processor = _require_processor(credentials)
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
 
     card = payments.get_card_on_file(patient_id)
     if card is None:
@@ -463,7 +464,7 @@ def get_card_on_file(
     user: CurrentUser,
     tenant: Tenant,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     audit: AuditService = Depends(get_audit_service),
 ) -> CardOnFileResponse:
     """What card is on file, so the charge button knows whether to enable itself.
@@ -473,7 +474,7 @@ def get_card_on_file(
     object every caller would have to special-case.
     """
     _require_credentials(tenant.practice_id)
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
 
     card = payments.get_card_on_file(patient_id)
     if card is None or not card.chargeable:
@@ -495,7 +496,7 @@ def get_charge_amount(
     request: Request,
     user: CurrentUser,
     tenant: Tenant,
-    patients: PatientsRepo,
+    clients: BillingClients,
     appointments: AppointmentsRepo,
     appointment_types: AppointmentTypesRepo,
     claims: ClaimsRepo,
@@ -513,7 +514,7 @@ def get_charge_amount(
     rather than offering a one-click charge for a number nobody chose.
     """
     credentials = _require_credentials(tenant.practice_id)
-    patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    patient = billed_client(clients, patient_id, client_not_found)
     hidden_fee = fee_hidden(patient, appointment_id, user.id, appointments)
     rate_hidden = hidden_fee or not for_client(user, patient_id).may(ClinicianAction.VIEW_RATES)
     amount_cents = (
@@ -550,7 +551,7 @@ def create_charge(
     user: CurrentUser,
     tenant: Tenant,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     appointments: AppointmentsRepo,
     appointment_types: AppointmentTypesRepo,
     coverage: CoverageRepo,
@@ -575,7 +576,7 @@ def create_charge(
     """
     credentials = _require_credentials(tenant.practice_id)
     processor = _require_processor(credentials)
-    patient = visible_patient(patients, patient_id, user.id, client_not_found)
+    patient = billed_client(clients, patient_id, client_not_found)
     if payload.appointment_id is not None:
         visit_on_client(appointments, payload.appointment_id, patient.id, user.id, visit_not_found)
         if visit_is_paid(payments, payload.appointment_id):
@@ -664,7 +665,7 @@ def charge_balance(
     user: CurrentUser,
     tenant: Tenant,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     coverage: CoverageRepo,
     payers: PayersRepo,
     audit: AuditService = Depends(get_audit_service),
@@ -681,10 +682,9 @@ def charge_balance(
     settling a ``patient_resp`` with one would re-bill the very amount it was
     paying off and leave the balance where it started.
 
-    On success the bills it paid off are stamped with this charge's id. That
-    is provenance for the statement — which payment cleared which visit — and
-    not an input to the balance, which nets the payment against the bills on
-    its own.
+    On success the bills it paid off are stamped with this charge's id: which
+    payment cleared which visit. The balance nets the payment on its own and
+    ignores the stamp; whether a visit is paid reads it.
 
     409 when nothing is owed, and 409 while a payment for this client is
     already in flight. Both are needed to stop a double-click charging the
@@ -701,7 +701,7 @@ def charge_balance(
     """
     credentials = _require_credentials(tenant.practice_id)
     processor = _require_processor(credentials)
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
 
     card = payments.get_card_on_file(patient_id)
     if card is None or not card.chargeable:
@@ -848,15 +848,29 @@ def _payment_already_in_flight(ledger: list[PatientCharge]) -> bool:
 def _bills_this_payment_clears(ledger: list[PatientCharge]) -> list[PatientCharge]:
     """The rows to stamp with the payment's id.
 
-    ``patient_resp`` rows only, and only ones not already stamped. Those are
-    the bills a payment exists to clear: a payer said the client owes this
-    much, and nothing on the row itself ever collects it.
+    Every unstamped ``patient_resp`` row, which nothing on the row itself ever
+    collects, and the bill of each visit still owing (:func:`visit_bills`). A
+    stamped bill reads paid while the payment holds its money, so the visit is
+    not charged or claimed again. A ``session`` row on no visit is its own
+    payment attempt.
 
-    A ``session`` row is not stamped: it is its own payment attempt, and a
-    declined one is retried as a fresh session charge on the same visit bill.
+    A visit bill whose stamp names a payment that has lost its money (refunded,
+    dispute lost) is stamped again, or it would read unpaid after this payment
+    too. A stamp naming a payment that still holds money is kept: ``by_visit``
+    ignores no-visit payments, so that visit can still look owing.
     """
+    held = {row.id for row in ledger if row.kind == "payment" and row.status in MONEY_ARRIVED}
+    owing = {
+        visit.appointment_id
+        for visit in patient_balance(ledger).by_visit
+        if visit.balance_cents > 0
+    }
+    paid_bills = {bill.id for (_, visit), bill in visit_bills(ledger).items() if visit in owing}
     return [
-        row for row in ledger if row.kind == "patient_resp" and row.settled_by_charge_id is None
+        row
+        for row in ledger
+        if (row.kind == "patient_resp" and row.settled_by_charge_id is None)
+        or (row.id in paid_bills and row.settled_by_charge_id not in held)
     ]
 
 
@@ -866,7 +880,7 @@ def list_charges(
     request: Request,
     user: CurrentUser,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     audit: AuditService = Depends(get_audit_service),
 ) -> list[ChargeResponse]:
     """This client's charge ledger, newest first.
@@ -877,7 +891,7 @@ def list_charges(
     answered a 503 for every chart in a practice that takes no cards, and hid
     the history of one that had taken cards and since disconnected.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
 
     audit.log(
@@ -896,7 +910,7 @@ def get_patient_balance(
     request: Request,
     user: CurrentUser,
     payments: PaymentsRepo,
-    patients: PatientsRepo,
+    clients: BillingClients,
     coverage: CoverageRepo,
     payers: PayersRepo,
     audit: AuditService = Depends(get_audit_service),
@@ -910,7 +924,7 @@ def get_patient_balance(
     because no card processor is configured would be answering a question
     nobody asked.
     """
-    visible_patient(patients, patient_id, user.id, client_not_found)
+    billed_client(clients, patient_id, client_not_found)
     for_client(user, patient_id).require(ClinicianAction.VIEW_RATES)
 
     # The same disclosure as the ledger read beside it, over strictly fewer

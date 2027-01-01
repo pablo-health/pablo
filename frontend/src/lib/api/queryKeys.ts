@@ -172,7 +172,11 @@ const baseQueryKeys = {
   // Availability rule query keys
   availability: {
     all: ["availability"] as const,
-    rules: () => [...baseQueryKeys.availability.all, "rules"] as const,
+    // A colleague's (their time off) is keyed by their id; the caller's has none.
+    rules: (userId?: string | null) =>
+      userId
+        ? ([...baseQueryKeys.availability.all, "rules", userId] as const)
+        : ([...baseQueryKeys.availability.all, "rules"] as const),
     slots: (date: string, duration?: number) =>
       [...baseQueryKeys.availability.all, "slots", date, duration ?? null] as const,
     // Under `availability.all`, so a rule edit moves the bands too. Appointment
@@ -184,7 +188,11 @@ const baseQueryKeys = {
     serviceWhen: (appointmentTypeId: string) =>
       [...baseQueryKeys.availability.all, "service-when", appointmentTypeId] as const,
     // Under `availability.all`, so a time off or flexible break edit rereads the week.
-    week: () => [...baseQueryKeys.availability.all, "week"] as const,
+    week: (userId?: string | null) =>
+      userId
+        ? ([...baseQueryKeys.availability.all, "week", userId] as const)
+        : ([...baseQueryKeys.availability.all, "week"] as const),
+    weekClinicians: () => [...baseQueryKeys.availability.all, "week-clinicians"] as const,
     offices: () => [...baseQueryKeys.availability.all, "offices"] as const,
   },
 
@@ -410,12 +418,12 @@ const baseQueryKeys = {
     window: (start: string, end: string) => ["practiceCalendar", start, end] as const,
   },
 
-  // Who besides the owner may change practice-wide settings
   calendarVisibility: {
     all: ["calendarVisibility"] as const,
   },
-  practiceAdmins: {
-    all: ["practiceAdmins"] as const,
+  // Every member's kind, roles and admin flag
+  practiceRoles: {
+    all: ["practiceRoles"] as const,
   },
 
   // A clinician being removed from the practice: their clients and who may take them

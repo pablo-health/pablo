@@ -151,14 +151,35 @@ Do these once the installer prints "Pablo is running".
   by IAM on the project. Every such session is in Google's admin activity
   log, which the audit sink keeps.
 - **Database roles.** Row-level security limits each clinician to the
-  clients they hold a grant on. Two narrow reads see past that (recognising
-  a colleague's client from a calendar; not booking a shared session twice).
-  They run as a role `pablo_practice_directory` that cannot log in, cannot
-  bypass row-level security, and reads only id, name, date of birth and
-  email. The migrations create it; on the VM the app's role has
-  `CREATEROLE`, so nothing is needed by hand. If you ever run migrations as
-  a different database user, see the note in
-  `backend/app/db/practice_directory.py`.
+  clients they hold a grant on. A few functions see past that, each for
+  one job: recognising a colleague's client from a calendar, not booking a
+  shared session twice, building a claim for a colleague's visit, the
+  practice calendar and per-clinician counts, checking that a staff-only
+  account holds no clients, and writing a visit's billing codes when a
+  colleague signs or unlocks its note. They run as two roles, neither of
+  which can log in or bypass row-level security. One,
+  `pablo_practice_directory`, reads only the columns those functions name,
+  listed in `backend/app/db/practice_directory_definitions.py`, and writes
+  nothing. The other, `pablo_visit_coder`, writes only the nine
+  billing-code columns of `appointments`, and only on the calling
+  clinician's own visit or a visit of a client they hold a live grant on.
+  The migrations create both; on the VM the app's role has `CREATEROLE`,
+  so nothing is needed by hand. If you ever run migrations as a different
+  database user than the app connects as, grant the app's user both:
+  `GRANT pablo_practice_directory, pablo_visit_coder TO <app user> WITH
+  INHERIT FALSE, SET TRUE;`. The right to write a visit's billing codes
+  (EXECUTE on `practice_code_visit`) is granted only to the user that runs
+  migrations, so the app's user needs it too, in one of two ways:
+  - Make the app's user a member of the migrating user that inherits its
+    privileges: `GRANT <migrating user> TO <app user> WITH INHERIT TRUE;`.
+    This covers every practice schema, including ones created later.
+  - Or grant it in each practice schema, as the function's owner:
+    `SET ROLE pablo_visit_coder; GRANT EXECUTE ON FUNCTION
+    <practice schema>.practice_code_visit TO <app user>; RESET ROLE;`.
+    A practice schema created later needs the same statement.
+
+  Without either, signing or unlocking a note fails with `permission denied
+  for function practice_code_visit`.
 
 ## Encryption
 

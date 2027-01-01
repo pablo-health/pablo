@@ -45,12 +45,14 @@ from app.repositories.coverage import (
 from app.repositories.patient import InMemoryPatientRepository
 from app.repositories.user import InMemoryUserRepository
 from app.routes import patient_statements
+from app.routes.claim_access import get_billing_client_reader
 from app.scheduling_engine.models.appointment import Appointment
 from app.scheduling_engine.repositories.appointment import InMemoryAppointmentRepository
 from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.billing_client_fakes import billing_reader_over
 from tests.claims_fixtures import APPOINTMENT_ID, BUILT_AT, PATIENT_ID, USER_ID
 
 _NOW = datetime(2026, 9, 6, 15, 0, tzinfo=UTC)
@@ -140,6 +142,9 @@ def harness() -> dict[str, Any]:
     app.include_router(patient_statements.router)
     app.dependency_overrides[require_baa_acceptance] = _user
     app.dependency_overrides[get_patient_repository] = lambda: patients
+    app.dependency_overrides[get_billing_client_reader] = lambda: billing_reader_over(
+        patients, USER_ID
+    )
     app.dependency_overrides[get_claim_repository] = InMemoryClaimRepository
     app.dependency_overrides[get_patient_payment_repository] = lambda: ledger
     app.dependency_overrides[get_appointment_repository] = lambda: appointments

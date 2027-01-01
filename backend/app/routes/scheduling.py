@@ -21,6 +21,7 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Qu
 from ..api_errors import (
     BadRequestError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     UnprocessableEntityError,
 )
@@ -144,7 +145,7 @@ from ..scheduling_engine.exceptions import (
     InvalidRecurrenceError,
     RuleViolationError,
 )
-from ..scheduling_engine.models.appointment import AppointmentStatus
+from ..scheduling_engine.models.appointment import AppointmentStatus, ChangeRecord
 from ..scheduling_engine.models.availability import AvailabilityRule, EnforcementLevel, RuleType
 from ..scheduling_engine.services import floating_block
 from ..scheduling_engine.services.availability import AvailabilityEngine
@@ -206,7 +207,16 @@ from ..services.telehealth import (
 from ..services.video_default import default_to_meet_on_calendar_connect
 from ..settings import get_settings
 from ..utcnow import utc_now
+from ._appointment_response import to_response
 from ._appointment_type import apply_appointment_type, own_appointment_type
+from ._calendar_of import (
+    ColleagueAppointment,
+    ColleagueCalendar,
+    calendar_answer,
+    calendar_of,
+    colleague_appointment,
+    refuse_clinician_only_fields,
+)
 from ._deps import patient_not_found, visible_patient
 from ._seed_appointment_types import ensure_default_appointment_types
 from .practice_locations import get_practice_location_repository
@@ -289,6 +299,11 @@ def _owner_timezone(user_repo: UserRepository, user_id: str) -> tzinfo:
     except (ZoneInfoNotFoundError, ValueError):
         logger.warning("Invalid timezone preference for user %s; falling back to UTC", user_id)
         return UTC
+
+
+def _calendar_zone(user_repo: UserRepository, clinician: User, user: User, tz: tzinfo) -> tzinfo:
+    """The zone a time without an offset is read in: the caller's own, or the colleague's."""
+    return tz if clinician is user else _owner_timezone(user_repo, clinician.id)
 
 
 def configured_timezone(user_repo: UserRepository, user_id: str) -> str | None:
@@ -966,62 +981,9 @@ def _checked_note_inputs(
         ) from e
 
 
-def _to_response(
-    appt: Appointment,
-    *,
-    patient_name: str | None = None,
-    session_status: SessionStatus | None = None,
-    warnings: list[str] | None = None,
-) -> AppointmentResponse:
-    return AppointmentResponse(
-        id=appt.id,
-        user_id=appt.user_id,
-        patient_id=appt.patient_id,
-        title=appt.title,
-        patient_name=patient_name,
-        start_at=appt.start_at,
-        end_at=appt.end_at,
-        duration_minutes=appt.duration_minutes,
-        status=appt.status,
-        session_type=appt.session_type,
-        pending_expires_at=appt.pending_expires_at,
-        skipped=appt.skipped,
-        video_link=appt.video_link,
-        video_platform=appt.video_platform,
-        provider=appt.provider,
-        meeting_external_id=appt.meeting_external_id,
-        notes=appt.notes,
-        note_type=appt.note_type,
-        note_inputs=appt.note_inputs,
-        recurrence_rule=appt.recurrence_rule,
-        recurring_appointment_id=appt.recurring_appointment_id,
-        recurrence_index=appt.recurrence_index,
-        is_exception=appt.is_exception,
-        google_event_id=appt.google_event_id,
-        google_sync_status=appt.google_sync_status,
-        ical_uid=appt.ical_uid,
-        ical_source=appt.ical_source,
-        ical_sync_status=appt.ical_sync_status,
-        ehr_appointment_url=appt.ehr_appointment_url,
-        outside_source=appt.outside_source,
-        outside_event_id=appt.outside_event_id,
-        appointment_type_id=appt.appointment_type_id,
-        session_id=appt.session_id,
-        session_status=session_status,
-        service_code=appt.service_code,
-        modifiers=appt.modifiers,
-        unit_count=appt.unit_count,
-        place_of_service=appt.place_of_service,
-        diagnosis_codes=appt.diagnosis_codes,
-        created_at=appt.created_at,
-        updated_at=appt.updated_at,
-        warnings=warnings or [],
-    )
-
-
 @router.post(
     "/api/appointments",
-    response_model=AppointmentResponse,
+    response_model=AppointmentResponse | ColleagueAppointment,
     status_code=status.HTTP_201_CREATED,
 )
 def create_appointment(
@@ -1029,7 +991,7 @@ def create_appointment(
     http_request: Request,
     background: BackgroundTasks,
     _ctx: TenantContext = Depends(get_tenant_context),
-    user: User = Depends(require_clinician),
+    user: User = Depends(require_baa_acceptance),
     service: SchedulingService = Depends(get_scheduling_service),
     audit: AuditService = Depends(get_audit_service),
     gcal_service: GoogleCalendarService = Depends(get_google_calendar_service),
@@ -1040,101 +1002,108 @@ def create_appointment(
     tz: tzinfo = Depends(get_owner_timezone),
     follow_up: MeetLinkFollowUp = Depends(get_meet_link_follow_up),
     notifier: ClientVideoLinkNotifier = Depends(get_client_video_link_notifier),
-) -> AppointmentResponse:
-    """Create a new appointment."""
-    visible_patient(patient_repo, request.patient_id, user.id, patient_not_found)
-    data = request.model_dump()
-    rule_override = bool(data.pop("rule_override", False))
-    data["note_inputs"] = _checked_note_inputs(data.get("note_type"), data.get("note_inputs"))
-    # Which video service to ask is a request, not a column: the row records
-    # who actually made the room, which is decided below.
-    requested_provider = data.pop("provider", None)
-    apply_appointment_type(
-        data, user_id=user.id, type_repo=type_repo, requested_provider=requested_provider
-    )
-    try:
-        appt = service.create_appointment(
-            user.id,
-            data=data,
-            tz=tz,
-            rule_override=rule_override,
+) -> AppointmentResponse | ColleagueAppointment:
+    """Create a new appointment, on a colleague's calendar when ``clinician_id`` names one.
+
+    Booking for a colleague is for whoever schedules for the practice (403
+    otherwise); 404 when the colleague is not one of its clinicians or does not
+    see the client.
+    """
+    data = request.model_dump(exclude={"clinician_id"})
+    # Audited as the caller, after the booking stops running as the clinician.
+    with audit.batched(), calendar_of(request.clinician_id, user, user_repo) as clinician:
+        require_clinician(clinician)
+        tz = _calendar_zone(user_repo, clinician, user, tz)
+        visible_patient(patient_repo, request.patient_id, clinician.id, patient_not_found)
+        rule_override = bool(data.pop("rule_override", False))
+        data["note_inputs"] = _checked_note_inputs(data.get("note_type"), data.get("note_inputs"))
+        # Which video service to ask is a request, not a column: the row records
+        # who actually made the room, which is decided below.
+        requested_provider = data.pop("provider", None)
+        apply_appointment_type(
+            data, user_id=clinician.id, type_repo=type_repo, requested_provider=requested_provider
         )
-    except InvalidAppointmentError as e:
-        raise BadRequestError(str(e)) from e
-    except AppointmentConflictError as e:
-        raise ConflictError(str(e)) from e
-    except RuleViolationError as e:
-        raise UnprocessableEntityError(str(e), {"violations": e.violations}) from e
-    # Captured before any further service calls (Google sync below issues its
-    # own update_appointment for linking, which resets rule_warnings).
-    warnings = service.rule_warnings
-    overridden = service.overridden_rules
-    remember_place(type_repo, user.id, appt)
-    audit.log_appointment_action(
-        AuditAction.APPOINTMENT_CREATED,
-        user,
-        http_request,
-        appt.id,
-        patient_id=appt.patient_id,
-        changes=_override_record(overridden),
-    )
-    # Before the calendar push, because a Google Meet appointment is given its
-    # provider here and the push is what turns that into a conference.
-    trail = LinkTrail()
-    appt = _provision_meeting(
-        service,
-        registry,
-        user_repo,
-        patient_repo,
-        user,
-        appt,
-        requested_provider=requested_provider,
-        trail=trail,
-    )
-    appt = _sync_appointment_to_google(
-        service,
-        gcal_service,
-        user,
-        appt,
-        background=background,
-        follow_up=follow_up,
-        trail=trail,
-    )
-    log_missing_link(appt, trail=trail, requested_provider=requested_provider)
-    appt = notifier.notify(
-        service, appt, practice_id=_ctx.practice_id, patients=patient_repo, zone=lambda: tz
-    )
-    return _to_response(
-        appt,
-        patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
-        warnings=warnings,
-    )
+        try:
+            appt = service.create_appointment(
+                clinician.id, data=data, tz=tz, rule_override=rule_override
+            )
+        except InvalidAppointmentError as e:
+            raise BadRequestError(str(e)) from e
+        except AppointmentConflictError as e:
+            raise ConflictError(str(e)) from e
+        except RuleViolationError as e:
+            raise UnprocessableEntityError(str(e), {"violations": e.violations}) from e
+        # Captured before any further service calls (Google sync below issues its
+        # own update_appointment for linking, which resets rule_warnings).
+        warnings = service.rule_warnings
+        overridden = service.overridden_rules
+        remember_place(type_repo, clinician.id, appt)
+        audit.log_appointment_action(
+            AuditAction.APPOINTMENT_CREATED,
+            user,
+            http_request,
+            appt.id,
+            patient_id=appt.patient_id,
+            changes=_override_record(overridden),
+        )
+        # Before the calendar push, because a Google Meet appointment is given its
+        # provider here and the push is what turns that into a conference.
+        trail = LinkTrail()
+        appt = _provision_meeting(
+            service,
+            registry,
+            user_repo,
+            patient_repo,
+            clinician,
+            appt,
+            requested_provider=requested_provider,
+            trail=trail,
+        )
+        appt = _sync_appointment_to_google(
+            service,
+            gcal_service,
+            clinician,
+            appt,
+            background=background,
+            follow_up=follow_up,
+            trail=trail,
+        )
+        log_missing_link(appt, trail=trail, requested_provider=requested_provider)
+        appt = notifier.notify(
+            service, appt, practice_id=_ctx.practice_id, patients=patient_repo, zone=lambda: tz
+        )
+        name = _patient_name_map(patient_repo, clinician.id, [appt]).get(appt.patient_id)
+    return calendar_answer(appt, clinician, user, patient_name=name, warnings=warnings)
 
 
-@router.get("/api/appointments", response_model=AppointmentListResponse)
+@router.get("/api/appointments", response_model=AppointmentListResponse | ColleagueCalendar)
 def list_appointments(
     http_request: Request,
     start: datetime = Query(..., description="Range start (ISO 8601)"),
     end: datetime = Query(..., description="Range end (ISO 8601)"),
+    clinician_id: str | None = Query(None, description="A colleague's calendar, for a scheduler"),
     _ctx: TenantContext = Depends(get_tenant_context),
     user: User = Depends(require_baa_acceptance),
     service: SchedulingService = Depends(get_scheduling_service),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     session_repo: TherapySessionRepository = Depends(get_session_repository),
     audit: AuditService = Depends(get_audit_service),
+    user_repo: UserRepository = Depends(get_user_repository),
     tz: tzinfo = Depends(get_owner_timezone),
-) -> AppointmentListResponse:
-    """List appointments in a date range.
+) -> AppointmentListResponse | ColleagueCalendar:
+    """List appointments in a date range, on a colleague's calendar when ``clinician_id`` says.
 
     ``start``/``end`` are parsed and validated as ISO 8601 at the request
     layer, so a malformed value is rejected with a 422 instead of reaching
     the service and surfacing as a 500. A value sent without an offset is
-    read as wall-clock in the owner's timezone, matching how availability
-    rules are evaluated.
+    read as wall-clock in the caller's timezone. A colleague's calendar is
+    for whoever schedules for the practice, and carries no session status.
     """
-    appointments = service.list_appointments(user.id, start.isoformat(), end.isoformat(), tz=tz)
-    names = _patient_name_map(patient_repo, user.id, appointments)
-    statuses = _session_status_map(session_repo, user.id, appointments)
+    with calendar_of(clinician_id, user, user_repo) as clinician:
+        appointments = service.list_appointments(
+            clinician.id, start.isoformat(), end.isoformat(), tz=tz
+        )
+        names = _patient_name_map(patient_repo, clinician.id, appointments)
     # The payload carries each client's name, so the row names every
     # appointment shown rather than recording bare calendar metadata.
     audit.log_list_read(
@@ -1146,9 +1115,17 @@ def list_appointments(
         resource_type=ResourceType.APPOINTMENT,
         records=[(a.id, a.patient_id) for a in appointments],
     )
+    if clinician is not user:
+        return ColleagueCalendar(
+            data=[
+                colleague_appointment(a, patient_name=names.get(a.patient_id)) for a in appointments
+            ],
+            total=len(appointments),
+        )
+    statuses = _session_status_map(session_repo, user.id, appointments)
     return AppointmentListResponse(
         data=[
-            _to_response(
+            to_response(
                 a,
                 patient_name=names.get(a.patient_id),
                 session_status=statuses.get(a.session_id) if a.session_id else None,
@@ -1183,7 +1160,7 @@ def get_appointment(
         patient_id=appt.patient_id,
     )
     statuses = _session_status_map(session_repo, user.id, [appt])
-    return _to_response(
+    return to_response(
         appt,
         patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
         session_status=statuses.get(appt.session_id) if appt.session_id else None,
@@ -1217,10 +1194,13 @@ def _require_reachable_ids(
     service: SchedulingService,
     patient_repo: PatientRepository,
     type_repo: AppointmentTypeRepository,
+    *,
+    colleague: bool,
 ) -> None:
     """404 unless a new client is one the caller can see and a type is the caller's own.
 
     The client already on the appointment passes, so an edit that resends it saves after a transfer.
+    On a colleague's visit any other client is 403: its codes and session would move unseen.
     """
     if request.appointment_type_id:
         own_appointment_type(type_repo, request.appointment_type_id, user_id)
@@ -1231,6 +1211,10 @@ def _require_reachable_ids(
     except AppointmentNotFoundError as e:
         raise NotFoundError(str(e)) from e
     if request.patient_id != current:
+        if colleague:
+            raise ForbiddenError(
+                "A visit's client is set by its clinician", code="NOT_YOUR_VISIT_FIELD"
+            )
         visible_patient(patient_repo, request.patient_id, user_id, patient_not_found)
 
 
@@ -1255,7 +1239,24 @@ def _require_coding_rights(
     return coded
 
 
-@router.patch("/api/appointments/{appointment_id}", response_model=AppointmentResponse)
+def _edit_fields(
+    request: UpdateAppointmentRequest, clinician: User, user: User
+) -> tuple[dict[str, Any], bool, str | None]:
+    """The columns an edit writes, its rule override, and the video service it asks for."""
+    payload = request.model_dump()
+    rule_override = bool(payload.pop("rule_override", False))
+    # As on create, a service asked for is a request, not a column: the row
+    # records who actually made the room, which is decided after the write.
+    requested_provider = payload.pop("provider", None)
+    updates = {k: v for k, v in payload.items() if v is not None}
+    refuse_clinician_only_fields(updates, clinician, user)
+    return updates, rule_override, requested_provider
+
+
+@router.patch(
+    "/api/appointments/{appointment_id}",
+    response_model=AppointmentResponse | ColleagueAppointment,
+)
 def update_appointment(
     appointment_id: str,
     request: UpdateAppointmentRequest,
@@ -1274,109 +1275,116 @@ def update_appointment(
     follow_up: MeetLinkFollowUp = Depends(get_meet_link_follow_up),
     notifier: ClientVideoLinkNotifier = Depends(get_client_video_link_notifier),
     visit_coding: VisitCoding = Depends(get_visit_coding),
-) -> AppointmentResponse:
-    """Update an appointment."""
-    _require_reachable_ids(request, appointment_id, user.id, service, patient_repo, type_repo)
-    payload = request.model_dump()
-    rule_override = bool(payload.pop("rule_override", False))
-    # As on create, a service asked for is a request, not a column: the row
-    # records who actually made the room, which is decided after the write.
-    requested_provider = payload.pop("provider", None)
-    updates = {k: v for k, v in payload.items() if v is not None}
-    coded = _require_coding_rights(service, appointment_id, user, updates)
-    if request.note_inputs is not None:
-        # Checked against the note type the appointment will have after this
-        # update, which may be the one already on it.
-        note_type = request.note_type
-        if note_type is None:
+    clinician_id: str | None = Query(None, description="A colleague's calendar, for a scheduler"),
+) -> AppointmentResponse | ColleagueAppointment:
+    """Update an appointment, on a colleague's calendar when ``clinician_id`` says.
+
+    The same rules as booking for a colleague; their billing codes stay the caller's to earn.
+    """
+    # Audited as the caller, after the edit stops running as the clinician.
+    with audit.batched(), calendar_of(clinician_id, user, user_repo) as clinician:
+        tz = _calendar_zone(user_repo, clinician, user, tz)
+        _require_reachable_ids(
+            request,
+            appointment_id,
+            clinician.id,
+            service,
+            patient_repo,
+            type_repo,
+            colleague=clinician is not user,
+        )
+        updates, rule_override, requested_provider = _edit_fields(request, clinician, user)
+        coded = _require_coding_rights(service, appointment_id, user, updates)
+        if request.note_inputs is not None:
+            # Checked against the note type the appointment will have after this
+            # update, which may be the one already on it.
+            note_type = request.note_type
+            if note_type is None:
+                try:
+                    note_type = service.get_appointment(appointment_id, clinician.id).note_type
+                except AppointmentNotFoundError as e:
+                    raise NotFoundError(str(e)) from e
+            updates["note_inputs"] = _checked_note_inputs(note_type, request.note_inputs)
+        if _FOLLOWED_TIME_FIELDS & updates.keys():
+            _refuse_moving_a_followed_session(service, appointment_id, clinician.id)
+        # The room is decided from the appointment before and after the write, so
+        # read the before — only when the edit could bear on the room at all.
+        previous: Appointment | None = None
+        confirming = updates.get("status") == AppointmentStatus.CONFIRMED
+        if requested_provider is not None or _ROOM_FIELDS & updates.keys() or confirming:
             try:
-                note_type = service.get_appointment(appointment_id, user.id).note_type
+                previous = service.get_appointment(appointment_id, clinician.id)
             except AppointmentNotFoundError as e:
                 raise NotFoundError(str(e)) from e
-        updates["note_inputs"] = _checked_note_inputs(note_type, request.note_inputs)
-    if _FOLLOWED_TIME_FIELDS & updates.keys():
-        _refuse_moving_a_followed_session(service, appointment_id, user.id)
-    # The room is decided from the appointment before and after the write, so
-    # read the before — only when the edit could bear on the room at all.
-    previous: Appointment | None = None
-    confirming = updates.get("status") == AppointmentStatus.CONFIRMED
-    if requested_provider is not None or _ROOM_FIELDS & updates.keys() or confirming:
         try:
-            previous = service.get_appointment(appointment_id, user.id)
+            appt = service.update_appointment(
+                appointment_id, clinician.id, tz=tz, rule_override=rule_override, **updates
+            )
         except AppointmentNotFoundError as e:
             raise NotFoundError(str(e)) from e
-    try:
-        appt = service.update_appointment(
-            appointment_id, user.id, tz=tz, rule_override=rule_override, **updates
-        )
-    except AppointmentNotFoundError as e:
-        raise NotFoundError(str(e)) from e
-    except InvalidAppointmentError as e:
-        raise BadRequestError(str(e)) from e
-    except AppointmentConflictError as e:
-        raise ConflictError(str(e)) from e
-    except RuleViolationError as e:
-        raise UnprocessableEntityError(str(e), {"violations": e.violations}) from e
-    # Captured before any further service calls (Google sync below issues its
-    # own update_appointment for linking, which resets rule_warnings).
-    warnings = service.rule_warnings
-    was = None if coded is None else coded.service_code
-    stamped = visit_coding.write_hand_edit(appt.id, was, updates, utc_now())
-    # Only an edit that says where the visit happens teaches the type; an
-    # edit of something else is not a fresh choice of place.
-    if "place_of_service" in updates:
-        remember_place(type_repo, user.id, appt)
-    audit.log_appointment_action(
-        AuditAction.APPOINTMENT_UPDATED,
-        user,
-        http_request,
-        appt.id,
-        patient_id=appt.patient_id,
-        changes={
-            "changed_fields": sorted(
-                {*updates.keys(), *stamped, *(["provider"] if requested_provider else [])}
-            ),
-            **(_override_record(service.overridden_rules) or {}),
-        },
-    )
-    # Before the calendar push, for the same reason as on create: the push is
-    # what puts a Meet conference on the event, or takes one off.
-    trail = LinkTrail()
-    if previous is not None:
-        appt = _reconcile_meeting(
-            service,
-            registry,
-            user_repo,
-            patient_repo,
+        except InvalidAppointmentError as e:
+            raise BadRequestError(str(e)) from e
+        except AppointmentConflictError as e:
+            raise ConflictError(str(e)) from e
+        except RuleViolationError as e:
+            raise UnprocessableEntityError(str(e), {"violations": e.violations}) from e
+        # Captured before any further service calls (Google sync below issues its
+        # own update_appointment for linking, which resets rule_warnings).
+        warnings = service.rule_warnings
+        was = None if coded is None else coded.service_code
+        stamped = visit_coding.write_hand_edit(appt.id, was, updates, utc_now())
+        # Only an edit that says where the visit happens teaches the type; an
+        # edit of something else is not a fresh choice of place.
+        if "place_of_service" in updates:
+            remember_place(type_repo, clinician.id, appt)
+        audit.log_appointment_action(
+            AuditAction.APPOINTMENT_UPDATED,
             user,
-            previous,
+            http_request,
+            appt.id,
+            patient_id=appt.patient_id,
+            changes={
+                "changed_fields": sorted(
+                    {*updates.keys(), *stamped, *(["provider"] if requested_provider else [])}
+                ),
+                **(_override_record(service.overridden_rules) or {}),
+            },
+        )
+        # Before the calendar push, for the same reason as on create: the push is
+        # what puts a Meet conference on the event, or takes one off.
+        trail = LinkTrail()
+        if previous is not None:
+            appt = _reconcile_meeting(
+                service,
+                registry,
+                user_repo,
+                patient_repo,
+                clinician,
+                previous,
+                appt,
+                requested_provider=requested_provider,
+                trail=trail,
+            )
+        appt = _sync_appointment_to_google(
+            service,
+            gcal_service,
+            clinician,
             appt,
-            requested_provider=requested_provider,
+            background=background,
+            follow_up=follow_up,
             trail=trail,
         )
-    appt = _sync_appointment_to_google(
-        service,
-        gcal_service,
-        user,
-        appt,
-        background=background,
-        follow_up=follow_up,
-        trail=trail,
-    )
-    log_missing_link(appt, trail=trail, requested_provider=requested_provider)
-    appt = notifier.notify(
-        service, appt, practice_id=_ctx.practice_id, patients=patient_repo, zone=lambda: tz
-    )
-    return _to_response(
-        appt,
-        patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
-        warnings=warnings,
-    )
+        log_missing_link(appt, trail=trail, requested_provider=requested_provider)
+        appt = notifier.notify(
+            service, appt, practice_id=_ctx.practice_id, patients=patient_repo, zone=lambda: tz
+        )
+        name = _patient_name_map(patient_repo, clinician.id, [appt]).get(appt.patient_id)
+    return calendar_answer(appt, clinician, user, patient_name=name, warnings=warnings)
 
 
 @router.delete(
     "/api/appointments/{appointment_id}",
-    response_model=AppointmentResponse,
+    response_model=AppointmentResponse | ColleagueAppointment,
 )
 def cancel_appointment(
     appointment_id: str,
@@ -1388,32 +1396,35 @@ def cancel_appointment(
     gcal_service: GoogleCalendarService = Depends(get_google_calendar_service),
     patient_repo: PatientRepository = Depends(get_patient_repository),
     registry: MeetingProviderRegistry = Depends(get_meeting_registry),
-    skip: bool = Query(
-        False,
-        description="Skip this occurrence of a series; the series carries on.",
-    ),
-) -> AppointmentResponse:
-    """Cancel an appointment (soft delete — sets status to cancelled)."""
-    try:
-        appt = service.cancel_appointment(appointment_id, user.id, skip=skip)
-    except AppointmentNotFoundError as e:
-        raise NotFoundError(str(e)) from e
-    except InvalidAppointmentError as e:
-        raise BadRequestError(str(e)) from e
-    audit.log_appointment_action(
-        AuditAction.APPOINTMENT_CANCELLED,
-        user,
-        http_request,
-        appt.id,
-        patient_id=appt.patient_id,
-        changes={"skipped": True} if skip else None,
-    )
-    _release_meeting(registry, user, appt)
-    _push_cancellation_to_google(gcal_service, user, appt)
-    return _to_response(
-        appt,
-        patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
-    )
+    skip: bool = Query(False, description="Skip this occurrence of a series; it carries on."),
+    clinician_id: str | None = Query(None, description="A colleague's calendar, for a scheduler"),
+    user_repo: UserRepository = Depends(get_user_repository),
+) -> AppointmentResponse | ColleagueAppointment:
+    """Cancel an appointment (soft delete), on a colleague's calendar when ``clinician_id`` says."""
+    # Audited as the caller, after the cancel stops running as the clinician.
+    with audit.batched(), calendar_of(clinician_id, user, user_repo) as clinician:
+        try:
+            # The fee record names who cancelled for the clinician: a late cancel turns on it.
+            record = ChangeRecord(by_id=user.id) if clinician is not user else None
+            appt = service.cancel_appointment(
+                appointment_id, clinician.id, record=record, skip=skip
+            )
+        except AppointmentNotFoundError as e:
+            raise NotFoundError(str(e)) from e
+        except InvalidAppointmentError as e:
+            raise BadRequestError(str(e)) from e
+        audit.log_appointment_action(
+            AuditAction.APPOINTMENT_CANCELLED,
+            user,
+            http_request,
+            appt.id,
+            patient_id=appt.patient_id,
+            changes={"skipped": True} if skip else None,
+        )
+        _release_meeting(registry, clinician, appt)
+        _push_cancellation_to_google(gcal_service, clinician, appt)
+        name = _patient_name_map(patient_repo, clinician.id, [appt]).get(appt.patient_id)
+    return calendar_answer(appt, clinician, user, patient_name=name)
 
 
 # --- Google Calendar changes the sync left for the therapist ---
@@ -1456,7 +1467,7 @@ def resolve_google_change(
         patient_id=appt.patient_id,
         changes={"google_change_resolution": resolution.value},
     )
-    return _to_response(
+    return to_response(
         appt,
         patient_name=_patient_name_map(patient_repo, user.id, [appt]).get(appt.patient_id),
     )
@@ -1735,7 +1746,7 @@ def create_recurring_appointment(
     )
     names = _patient_name_map(patient_repo, user.id, appointments)
     return AppointmentListResponse(
-        data=[_to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
+        data=[to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
         total=len(appointments),
     )
 
@@ -1774,7 +1785,7 @@ def edit_series(
     )
     names = _patient_name_map(patient_repo, user.id, appointments)
     return AppointmentListResponse(
-        data=[_to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
+        data=[to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
         total=len(appointments),
     )
 
@@ -1808,7 +1819,7 @@ def cancel_series(
     )
     names = _patient_name_map(patient_repo, user.id, appointments)
     return AppointmentListResponse(
-        data=[_to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
+        data=[to_response(a, patient_name=names.get(a.patient_id)) for a in appointments],
         total=len(appointments),
     )
 

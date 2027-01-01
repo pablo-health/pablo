@@ -32,7 +32,7 @@ AI-powered practice software for therapists — session notes drafted from trans
 
 ```bash
 make check      # Lint + test (run before any PR)
-make lint       # Ruff + mypy (backend), eslint (frontend)
+make lint       # Ruff + mypy (backend); frontend lint is `npm run lint` (Oxlint) in frontend/
 make test       # Pytest (backend), vitest (frontend)
 make format     # Auto-fix formatting
 ```

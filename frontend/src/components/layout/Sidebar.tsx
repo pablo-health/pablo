@@ -5,8 +5,9 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
+import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { sayPeople } from "@/lib/peopleTerm"
-import { isBillingRoute } from "@/components/billing/billingSections"
+import { BILLING_HREF, billingSectionHref, isBillingRoute } from "@/components/billing/billingSections"
 import { chartPatientId } from "@/components/patients/chartSections"
 import { AdminNav } from "./AdminNav"
 import { BillingMenu } from "./BillingMenu"
@@ -19,6 +20,7 @@ import { SidebarFooter } from "./SidebarFooter"
 import type { MenuUser } from "./UserMenu"
 import { clinicianNavigation, settingsItem, type NavItem } from "./sidebarExtensions"
 import { useNavVisibility } from "./sidebarVisibility"
+import { useIsStaff, useIsStaffBiller } from "./useIsStaff"
 
 interface SidebarProps {
   isAdmin?: boolean
@@ -32,16 +34,28 @@ interface SidebarProps {
   user?: MenuUser
 }
 
-export function Sidebar({ isAdmin = false, hideClinicianMenus = false, user }: SidebarProps) {
+export function Sidebar({ isAdmin = false, hideClinicianMenus: hideProp = false, user }: SidebarProps) {
   const pathname = usePathname()
   const isVisible = useNavVisibility()
+  const isStaff = useIsStaff()
+  // A staff member sees no clinical items. A biller has Billing, opening on
+  // Claims, or on balances when the practice files no claims here.
+  const isBiller = useIsStaffBiller()
+  const showsClaims = useShowsClaimsWork()
+  const staffBills = isBiller && showsClaims !== undefined && !hideProp
+  const hideClinicianMenus = hideProp || isStaff
 
   // Inside a client's chart, or in Billing, the sidebar is that area's menu, with a way back.
   const chartId = hideClinicianMenus ? null : chartPatientId(pathname)
-  const inBilling = !hideClinicianMenus && isBillingRoute(pathname)
+  const inBilling = (!hideClinicianMenus || staffBills) && isBillingRoute(pathname)
   const inArea = chartId !== null || inBilling
+  const staffItems = staffBills
+    ? clinicianNavigation
+        .filter((item) => item.href === BILLING_HREF)
+        .map((item) => ({ ...item, href: billingSectionHref(showsClaims ? "claims" : "balances") }))
+    : []
   const items = (
-    hideClinicianMenus ? [settingsItem] : [...clinicianNavigation, settingsItem]
+    hideClinicianMenus ? [...staffItems, settingsItem] : [...clinicianNavigation, settingsItem]
   ).filter(isVisible)
 
   return (

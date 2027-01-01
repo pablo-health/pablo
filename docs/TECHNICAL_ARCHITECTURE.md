@@ -284,7 +284,7 @@ For step-by-step deployment and compliance configuration, see:
 Run the full local gate before opening a PR:
 
 ```bash
-make check   # lint (ruff + mypy, eslint) and tests (pytest, vitest)
+make check   # lint (ruff + mypy, oxlint) and tests (pytest, vitest)
 ```
 
 ---

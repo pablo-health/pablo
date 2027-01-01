@@ -17,6 +17,9 @@ each blocked claim and its findings — when any claim has a blocking one.
 A validated claim has already passed the scrub, so this only bites when a
 rule tightened after validation; it is the last check before disclosure.
 
+Both carry only claims ``claim_access.ClaimAccess`` shows the caller: the CSV
+leaves the others out, and the PDF answers 404 for one.
+
 Both are downloads (``Content-Disposition: attachment``) and neither
 changes a claim. Each is a disclosure of a claim's contents to someone
 outside the practice, so each writes an audit row: the CSV export one row
@@ -41,32 +44,28 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from ..api_errors import ConflictError, NotFoundError, UnprocessableEntityError
+from ..api_errors import ConflictError, UnprocessableEntityError
 from ..auth.service import require_baa_acceptance
 from ..claims.cms1500 import render_cms1500
 from ..claims.export import ExportBlockedError, check_export, claims_to_csv
 from ..models.audit import AuditAction, ResourceType
 from ..models.claims import ClaimExportFinding, FindingResponse
-from ..repositories import get_claim_repository, get_patient_repository
+from ..repositories import get_claim_repository
 from ..services import AuditService, get_audit_service
 from ..utcnow import utc_now
+from .claim_access import ShownClaims  # noqa: TC001 — FastAPI resolves it at run time
 from .superbills import get_billing_tax_id_loader
 
 if TYPE_CHECKING:
     from ..models import User
     from ..models.claims import Claim
-    from ..models.patient import Patient
     from ..repositories.claims import ClaimRepository
-    from ..repositories.patient import PatientRepository
 
 router = APIRouter(prefix="/api/claims", tags=["claims"])
 
 CurrentUser = Annotated["User", Depends(require_baa_acceptance)]
 ClaimsRepo = Annotated["ClaimRepository", Depends(get_claim_repository)]
-PatientsRepo = Annotated["PatientRepository", Depends(get_patient_repository)]
 TaxId = Annotated[str | None, Depends(get_billing_tax_id_loader)]
-
-_CLAIM_NOT_FOUND = "Claim not found."
 
 
 @router.get("/export.csv", response_class=Response)
@@ -74,6 +73,7 @@ def export_claims_csv(
     request: Request,
     user: CurrentUser,
     claims: ClaimsRepo,
+    access: ShownClaims,
     tax_id: TaxId,
     from_date: Annotated[date, Query(alias="from")],
     to_date: Annotated[date, Query(alias="to")],
@@ -82,7 +82,7 @@ def export_claims_csv(
     """The biller CSV for every validated-or-later claim dated in the range."""
     if to_date < from_date:
         raise UnprocessableEntityError("The range ends before it starts.")
-    selected = claims.list_for_export(from_date, to_date)
+    selected = access.shown(claims.list_for_export(from_date, to_date))
     _refuse_if_blocked(selected)
 
     audit.log(
@@ -115,12 +115,12 @@ def export_claim_cms1500(
     request: Request,
     user: CurrentUser,
     claims: ClaimsRepo,
-    patients: PatientsRepo,
+    access: ShownClaims,
     tax_id: TaxId,
     audit: AuditService = Depends(get_audit_service),
 ) -> Response:
     """One claim on a letter page in the CMS-1500 layout."""
-    claim, patient = _require_claim(claims, patients, claim_id, user.id)
+    claim, patient = access.require(claims, claim_id, on_chart=True)
     if claim.state == "draft":
         raise ConflictError("A draft claim cannot be exported; validate it first.")
     _refuse_if_blocked([claim])
@@ -146,19 +146,6 @@ def export_claim_cms1500(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="claim-{claim.control_number}.pdf"'},
     )
-
-
-def _require_claim(
-    claims: ClaimRepository, patients: PatientRepository, claim_id: str, user_id: str
-) -> tuple[Claim, Patient]:
-    """404 for an absent claim, and for one whose client the caller cannot see."""
-    claim = claims.get(claim_id)
-    if claim is None:
-        raise NotFoundError(_CLAIM_NOT_FOUND)
-    patient = patients.get(claim.patient_id, user_id)
-    if patient is None:
-        raise NotFoundError(_CLAIM_NOT_FOUND)
-    return claim, patient
 
 
 def _refuse_if_blocked(selected: list[Claim]) -> None:

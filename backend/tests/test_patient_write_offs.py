@@ -45,11 +45,13 @@ from app.repositories.audit import InMemoryAuditRepository
 from app.repositories.claims import InMemoryClaimRepository
 from app.repositories.patient_payment import WriteOffExceedsBalanceError
 from app.routes import patient_write_offs
+from app.routes.claim_access import get_billing_client_reader
 from app.routes.patient_write_offs import WriteOffPolicy, get_write_off_policy
 from app.services import AuditService, get_audit_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.billing_client_fakes import billing_reader_over
 from tests.claims_fixtures import claim as claim_fixture
 from tests.claims_fixtures import line as line_fixture
 from tests.test_patient_payments import (
@@ -243,6 +245,9 @@ def _client(
     app.dependency_overrides[require_baa_acceptance] = _user
     app.dependency_overrides[get_patient_payment_repository] = lambda: payments
     app.dependency_overrides[get_patient_repository] = lambda: patients
+    app.dependency_overrides[get_billing_client_reader] = lambda: billing_reader_over(
+        patients, _USER_ID
+    )
     app.dependency_overrides[get_patient_coverage_repository] = lambda: coverage or _FakeCoverage()
     app.dependency_overrides[get_payer_repository] = lambda: payers or _FakePayers()
     app.dependency_overrides[get_write_off_policy] = lambda: policy or WriteOffPolicy()

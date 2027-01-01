@@ -411,9 +411,15 @@ class NoteSignatureRow(Base):
     unlocked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     unlocked_by: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
     unlock_reason: Mapped[str | None] = mapped_column(Text)
+    # ``sign`` is the author's signed version; ``cosign`` a supervisor's
+    # co-signature of that version and its addenda (app.supervision).
+    kind: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default="sign", default="sign"
+    )
 
     __table_args__ = (
-        UniqueConstraint("note_id", "version", name="uq_note_signatures_note_version"),
+        UniqueConstraint("note_id", "kind", "version", name="uq_note_signatures_note_version"),
+        CheckConstraint("kind IN ('sign', 'cosign')", name="ck_note_signatures_kind"),
         CheckConstraint(
             "(unlocked_at IS NULL) = (unlock_reason IS NULL)",
             name="ck_note_signatures_unlock_reason",
@@ -5377,4 +5383,5 @@ from . import (  # noqa: E402, F401
     import_models,
     portal_passkey_models,
     practice_location_models,
+    supervision_models,
 )

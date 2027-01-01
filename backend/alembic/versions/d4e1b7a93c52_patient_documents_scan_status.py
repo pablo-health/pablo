@@ -7,7 +7,7 @@ unavailable). NULL means no scanner was configured when the file landed.
 Idempotent, so it replays over a schema built from the template.
 
 Revision ID: d4e1b7a93c52
-Revises: e3a7c41b9d62
+Revises: c20b91cbd71b
 Create Date: 2026-12-28
 """
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 revision: str = "d4e1b7a93c52"
-down_revision: str | Sequence[str] | None = "e3a7c41b9d62"
+down_revision: str | Sequence[str] | None = "c20b91cbd71b"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

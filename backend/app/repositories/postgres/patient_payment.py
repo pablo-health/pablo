@@ -16,8 +16,9 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, union
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 
 from ...db.models import (
     COLLECTING_CHARGE_KINDS,
@@ -26,7 +27,7 @@ from ...db.models import (
     PatientPaymentMethodRow,
 )
 from ...models.payments import CardOnFile, PatientCharge
-from ...payments.balance import MONEY_ARRIVED, patient_balance
+from ...payments.balance import MONEY_ARRIVED, SESSION_KIND, patient_balance
 from ...utcnow import utc_now
 from ..patient_payment import (
     PatientPaymentRepository,
@@ -363,12 +364,21 @@ class PostgresPatientPaymentRepository(PatientPaymentRepository):
     def paid_charge_kinds(self, appointment_ids: list[str]) -> dict[str, set[str]]:
         if not appointment_ids:
             return {}
-        rows = self._session.execute(
-            select(PatientChargeRow.appointment_id, PatientChargeRow.kind).where(
+        held = select(PatientChargeRow.appointment_id, PatientChargeRow.kind).where(
+            PatientChargeRow.appointment_id.in_(appointment_ids),
+            PatientChargeRow.status.in_(MONEY_ARRIVED),
+        )
+        payment = aliased(PatientChargeRow)
+        stamped = (
+            select(PatientChargeRow.appointment_id, PatientChargeRow.kind)
+            .join(payment, payment.id == PatientChargeRow.settled_by_charge_id)
+            .where(
                 PatientChargeRow.appointment_id.in_(appointment_ids),
-                PatientChargeRow.status.in_(MONEY_ARRIVED),
+                PatientChargeRow.kind == SESSION_KIND,
+                payment.status.in_(MONEY_ARRIVED),
             )
-        ).all()
+        )
+        rows = self._session.execute(union(held, stamped)).all()
         kinds: dict[str, set[str]] = {}
         for appointment_id, kind in rows:
             if appointment_id is not None:

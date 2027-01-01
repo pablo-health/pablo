@@ -516,6 +516,18 @@ _ROUTES = (
     _Route("sign", "POST", _note("/sign"), "draft", _SIGNER, 200),
     _Route("unlock", "POST", _note("/unlock"), "signed", {"reason": _B_TEXT}, 200),
     _Route("addendum", "POST", _note("/addenda"), "signed", {"text": _B_TEXT, **_SIGNER}, 201),
+    _Route("cosign_status", "GET", _note("/cosign"), "signed", None, 200),
+    # Avery's note has no supervisor, so the control is refused for its state, not its owner.
+    _Route("cosign", "POST", _note("/cosign"), "signed", _SIGNER, 409),
+    _Route("cosign_return", "POST", _note("/cosign/return"), "signed", {"comment": _B_TEXT}, 409),
+    _Route(
+        "cosign_resubmit",
+        "POST",
+        _note("/cosign/resubmit"),
+        "signed",
+        {"text": _B_TEXT, **_SIGNER},
+        409,
+    ),
     _Route("client_notes_list", "GET", _client_notes, "none", None, 200),
     _Route("client_note_create", "POST", _client_notes, "none", {"note_type": "soap"}, 201),
     # A restricted note is the one write the database does not refuse on its
@@ -561,6 +573,10 @@ def _assert_control(route: _Route, resp: Response, notes: _Notes) -> None:
         assert body["finalized_at"] is None
     elif route.name == "addendum":
         assert body["text"] == _B_TEXT
+    elif route.name == "cosign_status":
+        assert body["state"] == "none"
+    elif route.name.startswith("cosign"):
+        assert body["error"]["code"] == "COSIGN_WRONG_STATE"
     elif route.name == "client_notes_list":
         # A list row carries no body; the note's content is proved on "read".
         assert set(astuple(notes)) <= {row["id"] for row in body["data"]}
@@ -589,8 +605,9 @@ def test_blake_cannot_reach_averys_note(
     _assert_control(route, control, notes)
 
     before = _footprint(engine, tenant_schema, seed)
-    # Not vacuous: Avery's request was audited, so one by Blake would show.
-    assert any(r["user_id"] == _AVERY for r in before["audit"])
+    # Not vacuous: Avery's request was audited, so one by Blake would show. A
+    # refused control writes nothing; its proof is the refusal's own code.
+    assert route.ok >= 400 or any(r["user_id"] == _AVERY for r in before["audit"])
 
     _as(caller, _BLAKE)
     denied = _send(client, route, route.path(target, seed))

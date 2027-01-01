@@ -38,11 +38,12 @@ Access
 The client must be one the caller can see, decided by reading them through
 the request's tenant-scoped repository exactly as the coverage routes do;
 an absent or ungranted client — or a claim belonging to one — is **404,
-never 403**. Every route is audited: a claim carries diagnosis codes and a
-named person's demographics. The audit rows carry the claim id, its
-control number, its state, the payer row id and the parent claim id.
-Nothing off the card and nothing clinical ever reaches an audit payload or
-a log line.
+never 403**. So is a claim ``claim_access.ClaimAccess`` does not show the
+caller, and the lists leave it out. Every route is audited: a claim carries
+diagnosis codes and a named person's demographics. The audit rows carry the
+claim id, its control number, its state, the payer row id and the parent
+claim id. Nothing off the card and nothing clinical ever reaches an audit
+payload or a log line.
 """
 
 from __future__ import annotations
@@ -123,9 +124,9 @@ from ._deps import client_not_found, visible_patient
 from .claim_access import (
     ClaimSourceReader,
     LastSeenLookup,
+    ShownClaims,
     _practice_timezone,
     client_name,
-    require_claim,
     visit_paid,
 )
 
@@ -150,6 +151,7 @@ if TYPE_CHECKING:
     from ..repositories.user import UserRepository
     from ..scheduling_engine.repositories.appointment import AppointmentRepository
     from ..scheduling_engine.repositories.appointment_type import AppointmentTypeRepository
+    from .claim_access import ClaimAccess
 
 router = APIRouter(prefix="/api/claims", tags=["claims"])
 patient_claims_router = APIRouter(prefix="/api/patients", tags=["claims"])
@@ -319,6 +321,7 @@ def build_claim(
     sources: Sources,
     claims: ClaimsRepo,
     charges: ChargesRepo,
+    access: ShownClaims,
     payload: BuildClaimRequest | None = None,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimResponse:
@@ -326,6 +329,8 @@ def build_claim(
     add_on = payload.add_on if payload is not None else None
     try:
         claim = build_claim_from_session(appointment_id, user, sources, add_on=add_on)
+        if not access.shown([claim]):
+            access.require_amounts(claim.patient_id)
     except (AppointmentNotFoundError, ClientNotFoundError) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found."
@@ -390,23 +395,23 @@ def list_claims(
     claims: ClaimsRepo,
     patients: PatientsRepo,
     payers: PayersRepo,
-    claim_source: ClaimSourceReader,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
     state: ClaimState | None = None,
     from_date: Annotated[date | None, Query(alias="from")] = None,
     to_date: Annotated[date | None, Query(alias="to")] = None,
 ) -> ClaimTrackerResponse:
-    """The tracker: every claim on a client the caller can see, newest first.
+    """The tracker: every claim the caller sees, newest first.
 
-    A claim on a client the caller cannot see is left out rather than
-    refused, the same answer the per-claim routes give with their 404.
+    A claim the caller does not see is left out rather than refused, the
+    same answer the per-claim routes give with their 404.
     """
     if from_date is not None and to_date is not None and to_date < from_date:
         raise UnprocessableEntityError("The range ends before it starts.")
     selected = claims.list_all(state=state, from_date=from_date, to_date=to_date)
     visible = patients.get_multiple(list({c.patient_id for c in selected}), user.id)
-    if claim_source is None:
-        selected = [c for c in selected if c.patient_id in visible]
+    if access.billing is None:
+        selected = access.shown([c for c in selected if c.patient_id in visible])
     today = utc_now().date()
     payers_by_id = {payer_id: payers.get(payer_id) for payer_id in {c.payer_id for c in selected}}
     data = [
@@ -437,9 +442,13 @@ def list_claims(
 
 
 def _require_hold(
-    holds: HoldsRepo, patients: PatientRepository, hold_id: str, user_id: str
+    holds: HoldsRepo,
+    patients: PatientRepository,
+    hold_id: str,
+    claims: ClaimRepository,
+    access: ClaimAccess,
 ) -> tuple[RemittanceHold, Patient]:
-    """404 for an absent hold, and for one whose client the caller cannot see.
+    """404 for an absent hold, and for one whose client or claim the caller does not see.
 
     The row policy already hides another clinician's holds, so the first
     lookup usually answers. The client read is the same belt-and-braces
@@ -450,32 +459,10 @@ def _require_hold(
     hold = holds.get(hold_id)
     if hold is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_HOLD_NOT_FOUND)
-    patient = patients.get(hold.patient_id, user_id)
-    if patient is None:
+    patient = patients.get(hold.patient_id, access.user.id)
+    if patient is None or not access.shown(claims.get_many([hold.claim_id])):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_HOLD_NOT_FOUND)
     return hold, patient
-
-
-def _to_hold_response(hold: RemittanceHold) -> RemittanceHoldResponse:
-    return RemittanceHoldResponse(
-        id=hold.id,
-        claim_id=hold.claim_id,
-        control_number=hold.control_number,
-        state=hold.state,
-        reason=hold.reason,
-        stated_cents=hold.stated_cents,
-        computed_cents=hold.computed_cents,
-        delta_cents=hold.delta_cents,
-        patient_responsibility_cents=hold.patient_responsibility_cents,
-        line_control_number=hold.line_control_number,
-        codes=hold.codes,
-        line_count=hold.line_count,
-        payer_name=hold.payer_name,
-        detected_at=hold.detected_at,
-        acknowledged_at=hold.acknowledged_at,
-        resolved_at=hold.resolved_at,
-        finding=hold.finding,
-    )
 
 
 @router.get("/holds", response_model=RemittanceHoldListResponse)
@@ -483,10 +470,14 @@ def list_remittance_holds(
     request: Request,
     user: CurrentUser,
     holds: HoldsRepo,
+    claims: ClaimsRepo,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> RemittanceHoldListResponse:
-    """Every remittance still withholding one of this clinician's client bills."""
-    data = [_to_hold_response(hold) for hold in holds.list_open()]
+    """Every remittance still withholding a client bill on a claim the caller sees."""
+    open_holds = holds.list_open()
+    shown = {c.id for c in access.shown(claims.get_many([h.claim_id for h in open_holds]))}
+    data = access.hold_responses([hold for hold in open_holds if hold.claim_id in shown])
     audit.log(
         AuditAction.CLAIM_REMITTANCE_HOLDS_LISTED,
         user,
@@ -505,6 +496,8 @@ def acknowledge_remittance_hold(
     user: CurrentUser,
     holds: HoldsRepo,
     patients: PatientsRepo,
+    claims: ClaimsRepo,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> RemittanceHoldResponse:
     """Say the disagreement has been seen. The hold stays open.
@@ -518,7 +511,7 @@ def acknowledge_remittance_hold(
     is the fact that silences the short re-notification tier — so if that
     balance is still unbilled months later, the record says who knew.
     """
-    hold, patient = _require_hold(holds, patients, hold_id, user.id)
+    hold, patient = _require_hold(holds, patients, hold_id, claims, access)
     acknowledged = holds.acknowledge(hold.id, at=utc_now())
     if acknowledged is None:  # pragma: no cover — _require_hold just read it
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_HOLD_NOT_FOUND)
@@ -537,7 +530,7 @@ def acknowledge_remittance_hold(
             "reason": hold.reason,
         },
     )
-    return _to_hold_response(acknowledged)
+    return access.hold_responses([acknowledged])[0]
 
 
 @router.post("/holds/{hold_id}/resolve", response_model=RemittanceHoldResponse)
@@ -549,6 +542,8 @@ def resolve_remittance_hold(
     holds: HoldsRepo,
     patients: PatientsRepo,
     charges: ChargesRepo,
+    claims: ClaimsRepo,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> RemittanceHoldResponse:
     """Bill the client what the payer stated, or waive it.
@@ -556,7 +551,8 @@ def resolve_remittance_hold(
     Both answers are available for the whole life of the hold — never
     disabled, never gated on acknowledging first, never waiting on anybody
     outside the practice. The practice holds the client relationship and
-    the authority over that balance.
+    the authority over that balance, so the decision is for those who see the
+    client's amounts: 403 for a clinician who only ran the visit.
 
     ``bill_as_stated`` writes exactly the ledger row that was withheld,
     recomputed against the ledger now rather than read from a stored copy.
@@ -564,9 +560,10 @@ def resolve_remittance_hold(
     as it stands: the first decision is the decision, and the second
     caller is a double-click or a second tab.
     """
-    hold, patient = _require_hold(holds, patients, hold_id, user.id)
+    hold, patient = _require_hold(holds, patients, hold_id, claims, access)
+    access.require_amounts(hold.patient_id)
     if not hold.is_open:
-        return _to_hold_response(hold)
+        return access.hold_responses([hold])[0]
     already_billed = sum(
         row.amount_cents
         for row in charges.list_charges(hold.patient_id)
@@ -610,7 +607,7 @@ def resolve_remittance_hold(
             "billed_cents": written,
         },
     )
-    return _to_hold_response(resolved)
+    return access.hold_responses([resolved])[0]
 
 
 class ClaimReminderResponse(BaseModel):
@@ -734,14 +731,13 @@ def get_claim(
     enrollment: Enrollment,
     last_seen: LastSeenLookup,
     claims: ClaimsRepo,
-    patients: PatientsRepo,
     payers: PayersRepo,
     receipts: ReceiptsRepo,
     users: UsersRepo,
-    claim_source: ClaimSourceReader,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimDetailResponse:
-    claim, patient = require_claim(claims, patients, claim_id, user.id, claim_source)
+    claim, patient = access.require(claims, claim_id)
     audit.log(
         AuditAction.CLAIM_VIEWED,
         user,
@@ -762,15 +758,14 @@ def validate_claim(
     user: CurrentUser,
     claims: ClaimsRepo,
     receipts: ReceiptsRepo,
-    patients: PatientsRepo,
     charges: ChargesRepo,
     enrollment: Enrollment,
     last_seen: LastSeenLookup,
-    claim_source: ClaimSourceReader,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> ValidateClaimResponse:
     """Run the scrub; a clean claim becomes ``validated``, a blocked one stays a draft."""
-    claim, _ = require_claim(claims, patients, claim_id, user.id, claim_source)
+    claim, _ = access.require(claims, claim_id)
     if claim.state != "draft":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -778,7 +773,7 @@ def validate_claim(
         )
     # A draft does not stop self-pay on its visit, so the visit may have been paid since.
     visits = {line.appointment_id for line in claim.lines if line.appointment_id is not None}
-    if claim.frequency_code != "8" and any(visit_paid(charges, claim_source, v) for v in visits):
+    if claim.frequency_code != "8" and any(visit_paid(charges, access.billing, v) for v in visits):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_PAID_SELF_PAY)
     try:
         validated = advance(claim, "validate", now=utc_now())
@@ -821,12 +816,11 @@ def correct_claim(
     user: CurrentUser,
     sources: Sources,
     claims: ClaimsRepo,
-    patients: PatientsRepo,
-    claim_source: ClaimSourceReader,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimResponse:
     """A replacement claim, rebuilt from today's sources, with this one as its parent."""
-    parent, _ = require_claim(claims, patients, claim_id, user.id, claim_source)
+    parent, _ = access.require(claims, claim_id)
     _require_past_draft(parent, "corrected")
     try:
         child = build_corrected_claim(parent, user, sources)
@@ -863,12 +857,11 @@ def void_claim(
     request: Request,
     user: CurrentUser,
     claims: ClaimsRepo,
-    patients: PatientsRepo,
-    claim_source: ClaimSourceReader,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimResponse:
     """A void of this claim: the same claim restated with frequency ``8``."""
-    parent, _ = require_claim(claims, patients, claim_id, user.id, claim_source)
+    parent, _ = access.require(claims, claim_id)
     _require_past_draft(parent, "voided")
     created = claims.create(build_void_claim(parent))
     audit.log(
@@ -890,11 +883,12 @@ def list_patient_claims(
     user: CurrentUser,
     claims: ClaimsRepo,
     patients: PatientsRepo,
+    access: ShownClaims,
     audit: AuditService = Depends(get_audit_service),
 ) -> ClaimListResponse:
-    """The client's claims, newest first."""
+    """The client's claims the caller sees, newest first."""
     patient = visible_patient(patients, patient_id, user.id, client_not_found)
-    data = [_to_response(claim) for claim in claims.list_by_patient(patient_id)]
+    data = [_to_response(claim) for claim in access.shown(claims.list_by_patient(patient_id))]
     audit.log(
         AuditAction.PATIENT_CLAIMS_VIEWED,
         user,

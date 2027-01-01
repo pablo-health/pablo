@@ -313,7 +313,6 @@ class TestStaffNeverActsAsAClinician:
         for method, path in (
             ("get", "/api/sessions"),
             ("post", "/api/sessions/schedule"),
-            ("post", "/api/appointments"),
             ("post", "/api/appointments/recurring"),
             ("post", f"/api/appointments/{uuid.uuid4()}/start-session"),
             ("post", f"/api/patients/{uuid.uuid4()}/notes"),
