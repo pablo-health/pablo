@@ -188,8 +188,11 @@ export async function syncAuthTick(
     idToken = await withTimeout(firebaseUser.getIdToken(), AUTH_SYNC_TIMEOUT_MS, "getIdToken")
   } catch (err) {
     // Firebase could not be reached, which says nothing about the session:
-    // keep it, as for a failed cookie sync below. The SDK retries the
-    // refresh, and the tick that follows syncs the cookie.
+    // keep it, as for a failed cookie sync below. Nothing in the SDK retries
+    // the refresh here. The app's next token request (an API call or the
+    // session check) does. When it succeeds, the new token brings the tick
+    // that syncs the cookie. When the refresh token was revoked, the SDK
+    // signs out and a null tick clears the session.
     if (isRefreshNetworkFailure(err)) {
       // session-term-ok: developer log, the sign-in session
       console.warn("Firebase token refresh could not reach the sign-in service; keeping the session:", err)
