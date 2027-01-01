@@ -414,7 +414,7 @@ def _function_exists(conn: Connection) -> bool:
 
 
 class TestThePlatformDowngrade:
-    """It refuses while a policy or a merge guard calls the function, and drops it otherwise."""
+    """It refuses while a policy, a merge guard or the billing check calls it, else drops it."""
 
     def test_refuses_while_policies_and_guards_call_it(self, world: _World, engine: Engine) -> None:
         with engine.connect() as conn, conn.begin() as outer:
@@ -458,6 +458,17 @@ class TestThePlatformDowngrade:
             )
             for guard in guards:
                 conn.execute(text(f"DROP FUNCTION {guard} CASCADE"))
+            # The billing check calls it too; each practice's copy is the directory role's.
+            checks = conn.execute(
+                text(
+                    "SELECT p.oid::regprocedure::text, pg_get_userbyid(p.proowner) FROM pg_proc p"
+                    " WHERE p.proname = 'practice_caller_bills'"
+                )
+            ).all()
+            for check, owner in checks:
+                conn.execute(text(f"SET LOCAL ROLE {owner}"))
+                conn.execute(text(f"DROP FUNCTION {check} CASCADE"))
+                conn.execute(text("RESET ROLE"))
             _platform_downgrade(conn)
             assert not _function_exists(conn)
             outer.rollback()

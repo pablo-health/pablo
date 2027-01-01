@@ -279,3 +279,68 @@ def _directory_columns(engine: Engine, schema: str) -> list[str]:
         return list(conn.execute(text("SELECT * FROM practice_client_directory()")).keys())
     finally:
         conn.close()
+
+
+_BILLED_CODES = "1cdd5616ef8e"
+_BILLED_CODES_PARENT = "f4da99702a7c"
+
+
+def _billed_codes_state(engine: Engine, schema: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """The three functions and their owners, and the visit coder's policies that call the check."""
+    with engine.connect() as conn:
+        functions = conn.execute(
+            text(
+                "SELECT p.proname::text, pg_get_userbyid(p.proowner) FROM pg_proc p"
+                " WHERE p.pronamespace = CAST(:s AS regnamespace) AND p.proname IN"
+                " ('practice_caller_bills', 'practice_visit_codes', 'practice_bill_visit_codes')"
+                " ORDER BY 1"
+            ),
+            {"s": schema},
+        ).all()
+        policies = conn.execute(
+            text(
+                "SELECT policyname::text FROM pg_policies WHERE schemaname = :s"
+                " AND tablename = 'appointments' AND 'pablo_visit_coder' = ANY(roles)"
+                " AND qual LIKE '%practice_caller_bills%' ORDER BY 1"
+            ),
+            {"s": schema},
+        ).scalars()
+        return [tuple(row) for row in functions], list(policies)
+
+
+class TestTheBilledCodesRevision:
+    """It adds the billing check, read and writer; its downgrade narrows the coder back."""
+
+    def test_it_sits_on_its_parent(self) -> None:
+        script = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI_PATH)))
+        assert script.get_revision(_BILLED_CODES).down_revision == _BILLED_CODES_PARENT
+
+    def test_it_downgrades_and_upgrades_again(self, engine: Engine) -> None:
+        schema = _new_schema(engine, "billed_codes")
+        at_head = (
+            [
+                ("practice_bill_visit_codes", "pablo_visit_coder"),
+                ("practice_caller_bills", _ROLE),
+                ("practice_visit_codes", _ROLE),
+            ],
+            ["rls_visit_coder_read", "rls_visit_coder_write"],
+        )
+        try:
+            assert _billed_codes_state(engine, schema) == at_head
+
+            _walk(engine, schema, "downgrade", _BILLED_CODES_PARENT)
+            assert _billed_codes_state(engine, schema) == ([], [])
+            with engine.connect() as conn:
+                write = conn.execute(
+                    text(
+                        "SELECT count(*) FROM pg_policies WHERE schemaname = :s"
+                        " AND policyname = 'rls_visit_coder_write'"
+                    ),
+                    {"s": schema},
+                ).scalar()
+            assert write == 1
+
+            _walk(engine, schema, "upgrade", "head")
+            assert _billed_codes_state(engine, schema) == at_head
+        finally:
+            _drop(engine, schema)

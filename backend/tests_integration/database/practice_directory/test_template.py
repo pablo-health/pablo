@@ -121,6 +121,7 @@ class TestTheTemplateCarriesTheAccess:
             assert [(table, cmd, roles) for table, cmd, roles, _ in policies] == [
                 ("appointment_types", "SELECT", [_ROLE]),
                 ("appointments", "SELECT", [_ROLE]),
+                ("appointments", "SELECT", ["pablo_visit_coder"]),
                 ("appointments", "UPDATE", ["pablo_visit_coder"]),
                 ("claim_lines", "SELECT", [_ROLE]),
                 ("claims", "SELECT", [_ROLE]),
