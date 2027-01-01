@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import case, func, null, select, update
+from sqlalchemy import and_, case, func, literal, null, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 
 from ...db.models import PatientCoverageRow, PayerRow
@@ -207,7 +208,12 @@ class PostgresPatientCoverageRepository(PatientCoverageRepository):
         # One UPDATE reading the row's own last_271, so a writer racing this
         # one waits on the row lock and then shifts the answer it committed.
         self._session.flush()
-        had_answer = PatientCoverageRow.last_271.is_not(None)
+        # A rejection never answered the coverage question, so it never displaces one.
+        no_errors = literal([], JSONB)
+        had_answer = and_(
+            PatientCoverageRow.last_271.is_not(None),
+            func.coalesce(PatientCoverageRow.last_271["errors"], no_errors) == no_errors,
+        )
         self._session.execute(
             update(PatientCoverageRow)
             .where(PatientCoverageRow.id == coverage_id)

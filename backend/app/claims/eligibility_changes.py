@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, get_args
 
 from ..models.eligibility import EligibilityChange, EligibilityField, EligibilitySummary
 from ..models.eligibility_wire import EligibilityResponse
+from ..repositories.coverage import is_rejection
 from .eligibility import summarize_271
 
 if TYPE_CHECKING:
@@ -51,7 +52,12 @@ def eligibility_changes(
 
 
 def changes_for_coverage(coverage: PatientCoverage) -> list[EligibilityChange]:
-    """The coverage's stored latest answer compared with the one before it."""
+    """The coverage's stored latest answer compared with the one before it.
+
+    Nothing while the latest is a rejection: its status already says so.
+    """
+    if is_rejection(coverage.last_271):
+        return []
     previous, previous_member = _read(coverage.previous_271, coverage.previous_verified_at)
     latest, latest_member = _read(coverage.last_271, coverage.verified_at)
     return eligibility_changes(previous, latest, previous_member, latest_member)

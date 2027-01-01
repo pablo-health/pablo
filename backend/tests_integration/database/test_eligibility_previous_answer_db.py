@@ -259,3 +259,40 @@ def test_two_writers_racing_on_one_coverage_lose_no_answer(
     row = _row(open_session, coverage_id)
     assert (row.previous_271, row.previous_verified_at) == (_answer("FIRST1"), _FIRST_AT)
     assert (row.last_271, row.verified_at) == (_answer("SECOND2"), _SECOND_AT)
+
+
+def test_a_rejection_never_moves_the_real_answer_out(open_session: Any, coverage_id: str) -> None:
+    from app.repositories.postgres.coverage import PostgresPatientCoverageRepository
+
+    rejection = json.loads((_FIXTURE / "eligibility_271_aaa_invalid_member_id.json").read_text())
+    session = open_session()
+    repo = PostgresPatientCoverageRepository(session)
+    repo.shift_answer(coverage_id, _stored(_answer("REAL1")), _FIRST_AT)
+    repo.shift_answer(coverage_id, _stored(rejection), _SECOND_AT)
+    repo.shift_answer(coverage_id, _stored(_answer("REAL2")), _SECOND_AT)
+    session.commit()
+
+    row = _row(open_session, coverage_id)
+    assert (row.previous_271, row.previous_verified_at) == (_stored(_answer("REAL1")), _FIRST_AT)
+    assert row.last_271 == _stored(_answer("REAL2"))
+
+
+def test_an_update_from_a_stale_read_leaves_the_answers_alone(
+    open_session: Any, coverage_id: str
+) -> None:
+    from app.repositories.postgres.coverage import PostgresPatientCoverageRepository
+
+    session = open_session()
+    repo = PostgresPatientCoverageRepository(session)
+    repo.shift_answer(coverage_id, _stored(_answer("FIRST1")), _FIRST_AT)
+    stale = repo.get(coverage_id)
+    assert stale is not None
+    repo.shift_answer(coverage_id, _stored(_answer("SECOND2")), _SECOND_AT)
+
+    repo.update(stale.model_copy(update={"plan_name": "Choice Plus"}))
+    session.commit()
+
+    row = _row(open_session, coverage_id)
+    assert row.plan_name == "Choice Plus"
+    assert row.last_271 == _stored(_answer("SECOND2"))
+    assert row.previous_271 == _stored(_answer("FIRST1"))

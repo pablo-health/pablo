@@ -178,3 +178,53 @@ def test_in_memory_update_leaves_the_answers_alone() -> None:
 
     assert updated.plan_name == "New plan"
     assert updated.last_271 == _captured_271()
+
+
+# --- a rejection is not an answer about coverage ------------------------------
+
+
+def _fixture(name: str) -> dict[str, Any]:
+    answer: dict[str, Any] = json.loads((_FIXTURES / f"eligibility_271_{name}.json").read_text())
+    return answer
+
+
+def _repo_with_coverage() -> InMemoryPatientCoverageRepository:
+    repo = InMemoryPatientCoverageRepository()
+    repo.create(_coverage())
+    return repo
+
+
+def test_a_rejection_between_two_answers_is_skipped_in_the_comparison() -> None:
+    repo = _repo_with_coverage()
+    repo.shift_answer("cov-1", _fixture("active"), _FIRST)
+
+    rejected = repo.shift_answer("cov-1", _fixture("aaa_invalid_member_id"), _SECOND)
+    assert rejected.previous_271 == _fixture("active")
+    assert changes_for_coverage(rejected) == []
+
+    latest = repo.shift_answer("cov-1", _fixture("inactive"), _SECOND)
+    changes = {c.field: (c.before, c.after) for c in changes_for_coverage(latest)}
+
+    assert latest.previous_271 == _fixture("active")
+    assert changes["status"] == ("active", "inactive")
+    assert changes["member_id"] == ("UHC123456", "UHCINACTIVE")
+
+
+def test_two_rejections_in_a_row_keep_the_real_answer_as_previous() -> None:
+    repo = _repo_with_coverage()
+    repo.shift_answer("cov-1", _fixture("active"), _FIRST)
+    repo.shift_answer("cov-1", _fixture("aaa_invalid_member_id"), _FIRST)
+
+    latest = repo.shift_answer("cov-1", _fixture("aaa_invalid_member_id"), _SECOND)
+
+    assert (latest.previous_271, latest.previous_verified_at) == (_fixture("active"), _FIRST)
+
+
+def test_a_rejection_as_the_first_answer_leaves_previous_empty() -> None:
+    repo = _repo_with_coverage()
+    repo.shift_answer("cov-1", _fixture("aaa_invalid_member_id"), _FIRST)
+
+    latest = repo.shift_answer("cov-1", _fixture("active"), _SECOND)
+
+    assert (latest.previous_271, latest.previous_verified_at) == (None, None)
+    assert changes_for_coverage(latest) == []

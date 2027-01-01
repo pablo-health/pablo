@@ -28,6 +28,11 @@ if TYPE_CHECKING:
 ANSWER_FIELDS = ("last_271", "verified_at", "previous_271", "previous_verified_at")
 
 
+def is_rejection(stored: dict | None) -> bool:
+    """A stored 271 whose ``errors`` list is non-empty: the payer refused the inquiry."""
+    return bool(stored and stored.get("errors"))
+
+
 class ActiveCoverageExistsError(Exception):
     """A second active coverage was created for a client who already has one."""
 
@@ -105,9 +110,10 @@ class PatientCoverageRepository(ABC):
     ) -> PatientCoverage:
         """Store a new eligibility answer, or clear it (``None``), keeping the one before.
 
-        The latest answer moves to previous when there is one; a clear keeps
-        the previous answer it already has, so a new card's first answer is
-        compared with the old card's. Flushed, not committed.
+        The latest answer moves to previous when there is one and it is not a
+        rejection, so previous is always the last answer the payer gave about
+        coverage. A clear keeps the previous answer it already has, so a new
+        card's first answer is compared with the old card's. Flushed, not committed.
         """
 
 
@@ -190,7 +196,7 @@ class InMemoryPatientCoverageRepository(PatientCoverageRepository):
         self, coverage_id: str, answer: dict | None, verified_at: datetime | None
     ) -> PatientCoverage:
         row = self._rows[coverage_id]
-        kept = row if row.last_271 is not None else None
+        kept = row if row.last_271 is not None and not is_rejection(row.last_271) else None
         shifted = row.model_copy(
             update={
                 "last_271": answer,
