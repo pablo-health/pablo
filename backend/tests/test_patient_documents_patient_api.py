@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from app.api_errors import register_exception_handlers
+from app.api_errors import ForbiddenError, register_exception_handlers
 from app.auth import patient_context as patient_context_module
 from app.auth.patient_context import (
     AuthStrength,
@@ -45,7 +45,7 @@ from app.routes.patient_documents import get_patient_documents_service_for_patie
 from app.services import PatientDocumentsService, patient_upload_scan
 from app.services.audit_service import AuditService, get_audit_service
 from app.services.file_storage import GcsFileStorage
-from app.services.malware_scan import ScanVerdict
+from app.services.malware_scan import ScanVerdict, is_servable
 from app.settings import Settings
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
@@ -1036,6 +1036,79 @@ class TestMalwareScan:
         assert url == f"https://fake.googleusercontent.example/{copy}?sig=xyz"
         assert documents_service.read_file(document) == _PDF
         assert scanning.scanned == [_PDF]
+
+    @pytest.mark.parametrize("policy", ["require_clean", "allow_unscanned"])
+    def test_bytes_whose_type_changed_after_finalize_are_never_served(
+        self,
+        portal: TestClient,
+        fake_gcs: _FakeStorageClient,
+        doc_repo: InMemoryPatientDocumentRepository,
+        audit_repo: InMemoryAuditRepository,
+        documents_service: PatientDocumentsService,
+        documents_settings: Settings,
+        scanning: _FakeScanner,
+        monkeypatch: pytest.MonkeyPatch,
+        policy: str,
+    ) -> None:
+        documents_settings.patient_upload_scan_policy = policy  # type: ignore[assignment]
+        scheduled: list[dict[str, str]] = []
+        monkeypatch.setattr(
+            patient_documents, "scan_patient_upload", lambda **kw: scheduled.append(kw)
+        )
+        document_id = str(
+            _init(portal, filename="card.png", mime_type="image/png").json()["document_id"]
+        )
+        png = b"\x89PNG\r\n\x1a\n fixture body"
+        _put_blob(fake_gcs, doc_repo, document_id, data=png, content_type="image/png")
+        response = portal.post(f"{DOCUMENTS}/{document_id}/finalize", headers=_auth(_TOKEN_A))
+        assert response.status_code == 200, response.text
+
+        # Finalize sniffed a PNG; the upload URL is still live when the scan reads.
+        uploaded = doc_repo._by_id[document_id].gcs_path
+        fake_gcs.bucket(_BUCKET).blob(uploaded).upload_from_string(
+            b"<html>not a picture</html>", content_type="image/png"
+        )
+        [job] = scheduled
+        patient_upload_scan.scan_patient_upload(**job)
+
+        document = doc_repo._by_id[document_id]
+        assert (document.scan_status, document.gcs_path) == ("infected", uploaded)
+        assert fake_gcs.live_names() == [uploaded]
+        assert scanning.scanned == []
+        # The export asks is_servable; the clinician's download asks require_servable.
+        assert is_servable(document, documents_settings) == "blocked"
+        with pytest.raises(ForbiddenError):
+            documents_service.signed_download_url(document_id, _CLINICIAN)
+        blocked = _entries(audit_repo, AuditAction.DOCUMENT_SCAN_BLOCKED)
+        assert [e.resource_id for e in blocked] == [document_id]
+
+    def test_a_copy_that_fails_to_write_leaves_the_row_on_the_original(
+        self,
+        portal: TestClient,
+        fake_gcs: _FakeStorageClient,
+        doc_repo: InMemoryPatientDocumentRepository,
+        scanning: _FakeScanner,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        write = _FakeBlob.upload_from_string
+
+        def _copy_fails(blob: _FakeBlob, data: bytes, content_type: str | None = None) -> None:
+            if ".scanned-" in blob.name:
+                raise RuntimeError("storage write refused")
+            write(blob, data, content_type)
+
+        monkeypatch.setattr(_FakeBlob, "upload_from_string", _copy_fails)
+        document_id = str(_init(portal).json()["document_id"])
+        uploaded = doc_repo._by_id[document_id].gcs_path
+        _put_blob(fake_gcs, doc_repo, document_id)
+        response = portal.post(f"{DOCUMENTS}/{document_id}/finalize", headers=_auth(_TOKEN_A))
+        assert response.status_code == 200, response.text
+
+        document = doc_repo._by_id[document_id]
+        assert (document.scan_status, document.gcs_path) == ("unavailable", uploaded)
+        assert fake_gcs.live_names() == [uploaded]
+        assert fake_gcs.bucket(_BUCKET).blob(uploaded).download_as_bytes() == _PDF
+        assert scanning.scanned == []
 
     def test_two_scans_of_one_upload_record_one_verdict_and_one_audit_row(
         self,
