@@ -377,3 +377,26 @@ class TestTheAppointmentEdit:
         assert response.status_code == 403, response.text
         codes = _codes(engine, practice[1], billed.visit)
         assert codes["service_code"] == "90834"
+
+
+def test_a_deleted_clients_visit_is_not_found_and_keeps_its_codes(
+    api: TestClient,
+    acting: dict[str, str],
+    billed: claims._Billed,
+    engine: Engine,
+    practice: tuple[str, str],
+) -> None:
+    schema = practice[1]
+    with engine.begin() as conn:
+        _scoped(conn, schema, _C)
+        conn.execute(
+            text("UPDATE patients SET deleted_at = now() WHERE id = CAST(:p AS uuid)"),
+            {"p": billed.client},
+        )
+    client = _as(api, acting, _STAFF_BILLER)
+    path = f"/api/appointments/{billed.visit}/billing-codes"
+
+    read, write = client.get(path), client.put(path, json={"service_code": "99213"})
+
+    assert (read.status_code, write.status_code) == (404, 404), (read.text, write.text)
+    assert _codes(engine, schema, billed.visit)["service_code"] == "90834"

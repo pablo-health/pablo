@@ -479,7 +479,8 @@ class TestWhatEachRoleMayDo:
             (_B, True, 403),
             (_OUTSIDER, True, 403),
             (_C, False, 403),
-            (_OWNER, False, 404),
+            # The owner bills for the practice, so may set the code alone, grant or not.
+            (_OWNER, False, 200),
         ],
     )
     def test_only_the_visits_own_clinician_codes_it(
@@ -493,7 +494,7 @@ class TestWhatEachRoleMayDo:
         codes_own_visits: bool,
         status: int,
     ) -> None:
-        """A's visit: anyone else is refused, never a save the row's policy would drop."""
+        """A's visit: anyone else who does not bill is refused, never a dropped save."""
         # A's calendar refuses overlapping visits, so each case books its own hour.
         appointment_id = _visit_of_a(engine, tenant_schema, team, list(_CLINICIANS).index(who))
         acting["id"] = who
