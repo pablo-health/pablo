@@ -682,16 +682,9 @@ def _record(
         item.carveout_name = administrator.name
         item.carveout_payer_id = administrator.payer_id
         item.carveout_member_id = administrator_member_id(response, administrator.name)
-    coverage = deps.coverage.get(item.coverage_id)
-    if coverage is not None:
-        deps.coverage.update(
-            coverage.model_copy(
-                update={
-                    "last_271": response.model_dump(mode="json", exclude_none=True),
-                    "verified_at": now,
-                }
-            )
-        )
+    if deps.coverage.get(item.coverage_id) is not None:
+        answer = response.model_dump(mode="json", exclude_none=True)
+        deps.coverage.shift_answer(item.coverage_id, answer, now)
 
 
 def collect(  # noqa: PLR0913 — the run, its clock, and which queue task this is
