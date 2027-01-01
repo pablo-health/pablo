@@ -744,3 +744,62 @@ class TestWhoMayWrite:
             assert [r.status_code for r in attempts] == [404] * 5
         acting["id"] = _A
         assert api.get(f"{path}/notes").json()["members"][0]["note_id"] is None
+
+
+def _reads(engine: Engine, schema: str, notes: str, pid: str) -> int:
+    """Note reads on *pid*'s record from this meeting's notes."""
+    rows = practice._audit(engine, schema, _A, "session_viewed", pid)
+    return sum(r["changes"] == {"group_session_id": notes.split("/")[5]} for r in rows)
+
+
+class TestRecordActivity:
+    def test_opening_the_notes_is_on_each_record_whose_note_it_shows(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        pids = [_client(engine, tenant_schema, n, "Ode") for n in ("Abe", "Bea", "Cy", "Di")]
+        written, blank = pids[:3], pids[3]
+        notes = _ended(api, acting, 1, dict.fromkeys(pids, "present"))
+        for pid in written:
+            _save(api, notes, pid, _lines("Shared"))
+        before = {pid: _reads(engine, tenant_schema, notes, pid) for pid in pids}
+
+        assert api.get(notes).status_code == 200
+        after = {pid: _reads(engine, tenant_schema, notes, pid) for pid in pids}
+        assert {pid: after[pid] - before[pid] for pid in pids} == {
+            **dict.fromkeys(written, 1),
+            blank: 0,
+        }
+        with engine.begin() as conn:
+            _scoped(conn, tenant_schema, _A)
+            group_rows = (
+                conn.execute(
+                    text(
+                        "SELECT changes FROM audit_logs WHERE action = 'group_viewed' "
+                        "AND resource_id = :g"
+                    ),
+                    {"g": notes.split("/")[3]},
+                )
+                .scalars()
+                .all()
+            )
+        assert [sorted(c["patient_ids"]) for c in group_rows] == [sorted(pids)]
+
+    def test_saving_one_note_is_a_read_of_the_others_shown(
+        self, api: TestClient, acting: dict[str, str], engine: Engine, tenant_schema: str
+    ) -> None:
+        first, second = (_client(engine, tenant_schema, n, "Pax") for n in ("Eli", "Fay"))
+        notes = _ended(api, acting, 3, {first: "present", second: "present"})
+        _save(api, notes, first, _lines("First"))
+        assert _reads(engine, tenant_schema, notes, first) == 0  # the save row records it
+
+        assert _save(api, notes, second, _lines("Sat by Eli"))["names_found"] == ["Eli"]
+        assert _reads(engine, tenant_schema, notes, first) == 1
+        assert _reads(engine, tenant_schema, notes, second) == 0
+        assert api.put(f"{notes}/summary", json=_SUMMARY).status_code == 200
+        assert [_reads(engine, tenant_schema, notes, p) for p in (first, second)] == [2, 1]
+        resolve = {"name": "Eli", "resolution": "replace"}
+        assert api.post(f"{notes}/members/{second}/names", json=resolve).status_code == 200
+        assert [_reads(engine, tenant_schema, notes, p) for p in (first, second)] == [3, 1]
+
+        assert _sign(api, notes, first).status_code == 200
+        assert [_reads(engine, tenant_schema, notes, p) for p in (first, second)] == [3, 2]
