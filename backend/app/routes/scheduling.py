@@ -222,6 +222,7 @@ from ._seed_appointment_types import ensure_default_appointment_types
 from .practice_locations import get_practice_location_repository
 from .schedule_owner import ScheduleOwner, get_schedule_owner
 from .users import require_practice_admin
+from .visit_codes_billed import VisitCodesResponse, bill_hand_edit
 
 #: Where an authorization code may be delivered. Shared with every other
 #: OAuth connect flow — see ``app.auth.oauth_redirect``.
@@ -1172,13 +1173,15 @@ _FOLLOWED_TIME_FIELDS = frozenset({"start_at", "end_at", "duration_minutes"})
 
 
 def _refuse_moving_a_followed_session(
-    service: SchedulingService, appointment_id: str, user_id: str
+    service: SchedulingService, appointment_id: str, user_id: str, updates: dict[str, Any]
 ) -> None:
     """A session followed from another calendar moves there, not here.
 
     Pablo never writes to that calendar, so a time set here would only be
     overwritten by the next read of it.
     """
+    if not _FOLLOWED_TIME_FIELDS & updates.keys():
+        return
     try:
         existing = service.get_appointment(appointment_id, user_id)
     except AppointmentNotFoundError as e:
@@ -1255,7 +1258,7 @@ def _edit_fields(
 
 @router.patch(
     "/api/appointments/{appointment_id}",
-    response_model=AppointmentResponse | ColleagueAppointment,
+    response_model=AppointmentResponse | ColleagueAppointment | VisitCodesResponse,
 )
 def update_appointment(
     appointment_id: str,
@@ -1276,11 +1279,16 @@ def update_appointment(
     notifier: ClientVideoLinkNotifier = Depends(get_client_video_link_notifier),
     visit_coding: VisitCoding = Depends(get_visit_coding),
     clinician_id: str | None = Query(None, description="A colleague's calendar, for a scheduler"),
-) -> AppointmentResponse | ColleagueAppointment:
+) -> AppointmentResponse | ColleagueAppointment | VisitCodesResponse:
     """Update an appointment, on a colleague's calendar when ``clinician_id`` says.
 
-    The same rules as booking for a colleague; their billing codes stay the caller's to earn.
+    The same rules as booking for a colleague; their billing codes stay the caller's to earn,
+    but someone who bills may change a colleague's service code alone.
     """
+    edited = {k for k, v in request.model_dump(exclude={"rule_override"}).items() if v is not None}
+    billed = bill_hand_edit(appointment_id, edited, request.service_code, user, http_request, audit)
+    if billed is not None:
+        return billed
     # Audited as the caller, after the edit stops running as the clinician.
     with audit.batched(), calendar_of(clinician_id, user, user_repo) as clinician:
         tz = _calendar_zone(user_repo, clinician, user, tz)
@@ -1305,8 +1313,7 @@ def update_appointment(
                 except AppointmentNotFoundError as e:
                     raise NotFoundError(str(e)) from e
             updates["note_inputs"] = _checked_note_inputs(note_type, request.note_inputs)
-        if _FOLLOWED_TIME_FIELDS & updates.keys():
-            _refuse_moving_a_followed_session(service, appointment_id, clinician.id)
+        _refuse_moving_a_followed_session(service, appointment_id, clinician.id, updates)
         # The room is decided from the appointment before and after the write, so
         # read the before — only when the edit could bear on the room at all.
         previous: Appointment | None = None

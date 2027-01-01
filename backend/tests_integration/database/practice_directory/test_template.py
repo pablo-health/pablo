@@ -65,8 +65,10 @@ class TestTheTemplateCarriesTheAccess:
 
             path = [f"search_path=pg_catalog, {schema}, pg_temp"]
             assert provisioned["functions"] == [
+                ("practice_bill_visit_codes", "pablo_visit_coder", path),
                 ("practice_billing_client", _ROLE, path),
                 ("practice_calendar", _ROLE, path),
+                ("practice_caller_bills", _ROLE, path),
                 ("practice_claim_source", _ROLE, path),
                 ("practice_client_directory", _ROLE, path),
                 ("practice_clinician_summary", _ROLE, path),
@@ -74,6 +76,7 @@ class TestTheTemplateCarriesTheAccess:
                 ("practice_enrollment_status", _ROLE, path),
                 ("practice_outside_appointment", _ROLE, path),
                 ("practice_staff_guard", _ROLE, path),
+                ("practice_visit_codes", _ROLE, path),
             ]
             assert provisioned["columns"] == sorted(
                 {
@@ -118,6 +121,7 @@ class TestTheTemplateCarriesTheAccess:
             assert [(table, cmd, roles) for table, cmd, roles, _ in policies] == [
                 ("appointment_types", "SELECT", [_ROLE]),
                 ("appointments", "SELECT", [_ROLE]),
+                ("appointments", "SELECT", ["pablo_visit_coder"]),
                 ("appointments", "UPDATE", ["pablo_visit_coder"]),
                 ("claim_lines", "SELECT", [_ROLE]),
                 ("claims", "SELECT", [_ROLE]),

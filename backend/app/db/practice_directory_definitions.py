@@ -4,6 +4,7 @@
 
 from typing import NamedTuple
 
+from .practice_directory_billing import BILL_VISIT_CODES_SQL, CALLER_BILLS_SQL, VISIT_CODES_SQL
 from .staff_guards import HOLDS_CLIENTS, lock_sql
 
 #: The role that owns the directory functions. Created by the platform chain.
@@ -18,6 +19,9 @@ CALENDAR_FUNCTION = "practice_calendar"
 SUMMARY_FUNCTION = "practice_clinician_summary"
 CODE_VISIT_FUNCTION = "practice_code_visit"
 BILLING_CLIENT_FUNCTION = "practice_billing_client"
+CALLER_BILLS_FUNCTION = "practice_caller_bills"
+VISIT_CODES_FUNCTION = "practice_visit_codes"
+BILL_VISIT_CODES_FUNCTION = "practice_bill_visit_codes"
 #: Where an operator finds how to create the role by hand.
 DIRECTORY_ROLE_DOC = "docs/SELF_HOSTING_HIPAA_GUIDE.md#database-roles"
 
@@ -152,6 +156,8 @@ _POLICY = DIRECTORY_POLICY
 _ARMED = "coalesce(current_setting('app.current_user_id', true), '') <> ''"
 #: The update policy on the table the visit coder writes, for that role alone.
 VISIT_CODER_POLICY = "rls_visit_coder_write"
+#: The visit coder's read of every visit, for a caller who bills: its writer for them needs it.
+VISIT_CODER_READ_POLICY = "rls_visit_coder_read"
 #: A row the role may write: one whose client the armed clinician holds a live grant on.
 _GRANTED = (
     "{schema}.has_patient_access(patient_id, "
@@ -168,6 +174,15 @@ CODED_COLUMNS = (
     "billing_question",
     "billing_question_codes",
     "codes_reopened",
+    "codes_changed_at",
+)
+#: What a choice of codes writes: the codes, their source, the question it closes, and when.
+CHOSEN_COLUMNS = (
+    "service_code",
+    "add_on_code",
+    "codes_source",
+    "billing_question",
+    "billing_question_codes",
     "codes_changed_at",
 )
 
@@ -621,6 +636,8 @@ class _Definer(NamedTuple):
     #: The columns it may update, under the visit coder's policy.
     writes: tuple[tuple[str, tuple[str, ...]], ...] = ()
     owner: str = DIRECTORY_ROLE
+    #: Roles besides the migrating one that may call it; ``None`` leaves PUBLIC's EXECUTE.
+    execute: tuple[str, ...] | None = None
 
     def regprocedure(self, schema: str) -> str:
         return f"{schema}.{self.name}{self.signature}"
@@ -662,6 +679,7 @@ _BILLING_CLIENT = _Definer(
     "(uuid)",
     _BILLING_CLIENT_SQL,
     (("patients", BILLING_CLIENT_PATIENT_COLUMNS),),
+    execute=(),
 )
 _CALENDAR = _Definer(
     CALENDAR_FUNCTION,
@@ -713,6 +731,30 @@ _CODE_VISIT = _Definer(
     ),
     (("appointments", CODED_COLUMNS),),
     VISIT_CODER_ROLE,
+    (),
+)
+# What it reads is granted as POLICY_READS, and platform.practices on the platform chain.
+_CALLER_BILLS = _Definer(
+    CALLER_BILLS_FUNCTION, "()", CALLER_BILLS_SQL, (), execute=(VISIT_CODER_ROLE,)
+)
+_VISIT_CODES = _Definer(
+    VISIT_CODES_FUNCTION,
+    "(uuid)",
+    VISIT_CODES_SQL,
+    (
+        ("appointments", ("id", "user_id", "patient_id", *CODED_COLUMNS)),
+        ("patients", ("id", "deleted_at")),
+    ),
+    execute=(),
+)
+_BILL_VISIT_CODES = _Definer(
+    BILL_VISIT_CODES_FUNCTION,
+    "(uuid, character varying, character varying, timestamp with time zone)",
+    BILL_VISIT_CODES_SQL,
+    (("appointments", ("id", "user_id", "patient_id", *CODED_COLUMNS)),),
+    (("appointments", CHOSEN_COLUMNS),),
+    VISIT_CODER_ROLE,
+    (),
 )
 _DEFINERS = (
     _DIRECTORY,
@@ -723,7 +765,11 @@ _DEFINERS = (
     _SUMMARY,
     _STAFF_GUARD,
     _BILLING_CLIENT,
+    _CALLER_BILLS,
+    _VISIT_CODES,
 )
+#: The functions the visit coder owns, which write.
+_CODERS = (_CODE_VISIT, _BILL_VISIT_CODES)
 
 #: Every table a directory function reads; a policy on one must name only what the role may read.
 DIRECTORY_READ_TABLES: frozenset[str] = frozenset(t for d in _DEFINERS for t, _ in d.reads)

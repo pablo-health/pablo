@@ -35,17 +35,8 @@ describe("VisitBillingQuestion", () => {
     state.codes = codes()
   })
 
-  it("shows the question to the visit's own clinician without choices by default", () => {
-    render(<VisitBillingQuestion appointmentId="appt-1" />)
-
-    expect(
-      screen.getByText("Add-on not decided: the note has psychotherapy but no confirmed minutes."),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole("button")).not.toBeInTheDocument()
-  })
-
   it("asks about the add-on in plain words and answers it on the visit", async () => {
-    render(<VisitBillingQuestion appointmentId="appt-1" choicesOpen />)
+    render(<VisitBillingQuestion appointmentId="appt-1" />)
 
     expect(
       screen.getByText("Add-on not decided: the note has psychotherapy but no confirmed minutes."),
@@ -57,9 +48,21 @@ describe("VisitBillingQuestion", () => {
     expect(mockAnswer).toHaveBeenLastCalledWith({ service_code: "99214", add_on_code: null })
   })
 
-  it("shows someone who is not the visit's clinician the question without choices", () => {
+  it("offers someone who bills the code question's answers and saves the one they pick", async () => {
+    state.codes = codes({
+      codes_source: "note",
+      billing_question: "code_undecided",
+      billing_question_codes: ["99214", "99215"],
+    })
+    render(<VisitBillingQuestion appointmentId="appt-1" />)
+
+    await userEvent.click(screen.getByRole("button", { name: "Bill 99215" }))
+    expect(mockAnswer).toHaveBeenCalledWith({ service_code: "99215", add_on_code: null })
+  })
+
+  it("shows someone who may not set the codes the question without choices", () => {
     state.codes = codes({ may_choose: false })
-    render(<VisitBillingQuestion appointmentId="appt-1" choicesOpen />)
+    render(<VisitBillingQuestion appointmentId="appt-1" />)
 
     expect(screen.getByText(/Add-on not decided/)).toBeInTheDocument()
     expect(screen.queryByRole("button")).not.toBeInTheDocument()
@@ -67,9 +70,9 @@ describe("VisitBillingQuestion", () => {
 
   it("asks for a signature again instead of choices on a reopened visit", () => {
     state.codes = codes({ codes_reopened: true })
-    render(<VisitBillingQuestion appointmentId="appt-1" choicesOpen />)
+    render(<VisitBillingQuestion appointmentId="appt-1" />)
 
-    expect(screen.getByText("The note is unlocked; sign it again first.")).toBeInTheDocument()
+    expect(screen.getByText("The note is unlocked; its codes can be set once it is signed again.")).toBeInTheDocument()
     expect(screen.queryByRole("button")).not.toBeInTheDocument()
   })
 

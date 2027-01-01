@@ -10,19 +10,29 @@ session codes nothing. Nothing here ever refuses a signature.
 
 Signing and unlocking write through ``practice_code_visit``, so a colleague with
 a grant on the client codes a visit their own row policies would not let them update.
+Someone who bills (``billing_access.can_bill``) reads a colleague's codes through
+``practice_visit_codes`` and sets them through ``practice_bill_visit_codes``, always
+as hand-set, grant or not.
 """
 
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import dataclass, fields
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import case, select, text, update
 
+from ..billing_access import can_bill
 from ..db import get_db_session
 from ..db.models import AppointmentRow
-from ..db.practice_directory_definitions import CODED_COLUMNS
+from ..db.practice_directory_definitions import (
+    BILL_VISIT_CODES_FUNCTION,
+    CHOSEN_COLUMNS,
+    CODED_COLUMNS,
+    VISIT_CODES_FUNCTION,
+)
 from ..models.audit import AuditAction
 from ..notes.mdm import ADD_ON_CODES, EM_CODES
 from ..utcnow import utc_now
@@ -33,7 +43,9 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from fastapi import Request
+    from sqlalchemy.engine import Row
 
+    from ..db.platform_models import PracticeRow
     from ..models import Note, User
     from ..services import AuditService
 
@@ -44,15 +56,8 @@ Written = tuple[str, tuple[str, ...]]
 CODED_FIELDS = CODED_COLUMNS
 #: What signing clears on a reopened visit the note never coded, when the review gives no codes.
 CLEARED_FIELDS = ("codes_reopened", "billing_question", "billing_question_codes")
-#: Every column the clinician's own choice of codes writes.
-CHOSEN_FIELDS = (
-    "service_code",
-    "add_on_code",
-    "codes_source",
-    "billing_question",
-    "billing_question_codes",
-    "codes_changed_at",
-)
+#: Every column a choice of codes writes, the clinician's own or a biller's.
+CHOSEN_FIELDS = CHOSEN_COLUMNS
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,57 @@ def read_visit_codes(appointment_id: str) -> VisitCodes | None:
     statement = select(*_COLUMNS).where(AppointmentRow.id == appointment_id)
     row = get_db_session().execute(statement).first()
     return VisitCodes(*row) if row is not None else None
+
+
+@dataclass(frozen=True)
+class BilledVisit:
+    """A visit as someone who bills reads it: whose it is, and its codes."""
+
+    id: str
+    user_id: str
+    patient_id: str
+    codes: VisitCodes
+
+
+_BILLED = ", ".join(("id", "user_id", "patient_id", *(f.name for f in fields(VisitCodes))))
+# nosemgrep: avoid-sqlalchemy-text -- constant function names; values are bound
+_READ_BILLED = text(f"SELECT {_BILLED} FROM {VISIT_CODES_FUNCTION}(:id)")  # noqa: S608
+_WRITE_BILLED = text(
+    f"SELECT {_BILLED} FROM {BILL_VISIT_CODES_FUNCTION}(:id, :service_code, :add_on_code, :now)"  # noqa: S608
+)
+
+
+def _billed(row: Row[Any] | None) -> BilledVisit | None:
+    if row is None:
+        return None
+    return BilledVisit(str(row.id), str(row.user_id), str(row.patient_id), VisitCodes(*row[3:]))
+
+
+def read_billed_visit(
+    practice: PracticeRow | None, user: User, appointment_id: str
+) -> BilledVisit | None:
+    """Any visit's codes in the practice, for someone who may bill; else ``None``.
+
+    ``None`` too for an unknown or malformed id, or a deleted client.
+    """
+    if practice is None or not can_bill(practice, user):
+        return None
+    try:
+        wanted = uuid.UUID(appointment_id)
+    except ValueError:
+        return None
+    return _billed(get_db_session().execute(_READ_BILLED, {"id": wanted}).first())
+
+
+def write_billed(
+    appointment_id: str, em_code: str, add_on: str | None, now: datetime
+) -> BilledVisit | None:
+    """Set a colleague's visit codes by hand, for someone who bills; ``None`` if it is reopened.
+
+    The database refuses anyone who does not bill, so check :func:`read_billed_visit` first.
+    """
+    params = {"id": appointment_id, "service_code": em_code, "add_on_code": add_on, "now": now}
+    return _billed(get_db_session().execute(_WRITE_BILLED, params).first())
 
 
 def _from_note(codes: VisitCodes, em_code: str, add_on: str | None) -> bool:
@@ -247,8 +303,11 @@ __all__ = [
     "CHOSEN_FIELDS",
     "CLEARED_FIELDS",
     "CODED_FIELDS",
+    "BilledVisit",
     "VisitCodes",
     "VisitCoding",
     "get_visit_coding",
+    "read_billed_visit",
     "read_visit_codes",
+    "write_billed",
 ]
