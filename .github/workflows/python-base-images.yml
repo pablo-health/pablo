@@ -5,9 +5,10 @@ name: Python Base Images
 # and only then publishes them to ghcr.io/pablo-health/python-base. The
 # package is public: the images are built from open-source Wolfi packages.
 #
-# Nothing is committed. Moving Dockerfile.production to a new digest is a
-# separate pull request. A pull request that touches the inputs runs every
-# gate and publishes nothing.
+# Nothing is committed. base-image-bump.yml opens the pull request that
+# moves Dockerfile.production to the new digests; the bump-watch job below
+# reports when that workflow is off or stalled. A pull request that touches
+# the inputs runs every gate and publishes nothing.
 
 on:
   schedule:
@@ -143,9 +144,32 @@ jobs:
             echo "| \`${tag##*:}\` | \`${IMAGE}@${digest}\` |" >> "$GITHUB_STEP_SUMMARY"
           done
 
+  # A disabled workflow cannot report itself, so this job checks that
+  # base-image-bump.yml is on and that its last run is under 10 days old.
+  bump-watch:
+    name: Digest bump is running
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WORKFLOW: repos/${{ github.repository }}/actions/workflows/base-image-bump.yml
+    steps:
+      - name: Check base-image-bump.yml is enabled and ran in the last 10 days
+        run: |
+          set -euo pipefail
+          state=$(gh api "$WORKFLOW" --jq .state)
+          [[ "$state" == active ]] || { echo "::error::base-image-bump.yml is ${state}"; exit 1; }
+          last=$(gh api "${WORKFLOW}/runs?per_page=1" --jq '.workflow_runs[0].created_at // ""')
+          [[ -n "$last" ]] || { echo "::error::base-image-bump.yml has never run"; exit 1; }
+          age=$(( ($(date -u +%s) - $(date -u -d "$last" +%s)) / 86400 ))
+          echo "base-image-bump.yml last ran ${last} (${age} days ago)"
+          (( age < 10 )) || { echo "::error::base-image-bump.yml last ran ${age} days ago"; exit 1; }
+
   notify-failure:
     name: Notify on scheduled failure
-    needs: [build]
+    needs: [build, bump-watch]
     if: ${{ failure() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:

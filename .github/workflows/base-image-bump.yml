@@ -1,20 +1,25 @@
 name: Base Image Bump
 
-# Weekly bump of the Chainguard Python base image digests pinned in
-# backend/Dockerfile.production and backend/Dockerfile.dev. Trivy scans the *new* digests at
-# CRITICAL/HIGH before opening the PR, so a bump only lands when the
-# upstream rebuild is at least as clean as what's currently pinned.
+# Weekly bump of the Python base image digests pinned in
+# backend/Dockerfile.production for amd64: our own apko images, which
+# python-base-images.yml publishes to ghcr.io/pablo-health/python-base
+# every Monday at 04:00 UTC as <minor>-runtime-<YYYYMMDD> and
+# <minor>-builder-<YYYYMMDD>. This picks the newest date that has both,
+# on the CPython minor already pinned, and Trivy scans the two digests at
+# CRITICAL/HIGH before opening the PR. A new minor is a deliberate edit
+# (images/python/README.md), never a bump.
 #
-# Runs 1h after security.yml's weekly scan so we don't double up on
-# Trivy load. Manual dispatch is allowed for emergency bumps.
+# The arm64 pins (Chainguard) are not bumped: Chainguard's :latest tags
+# move across CPython minors, so a digest bump there can change Python.
 #
-# The PR is opened for human review/merge. To enable auto-merge later,
-# add a PAT or GitHub App token (so CI fires on the PR) and append a
-# `gh pr merge --auto --squash` step.
+# python-base-images.yml checks every week that this workflow is enabled
+# and has run in the last 10 days, so a switched-off bump is reported.
+#
+# The PR is opened for human review/merge.
 
 on:
   schedule:
-    - cron: "0 7 * * 1"  # Monday 07:00 UTC
+    - cron: "0 7 * * 1"  # Monday 07:00 UTC, 3h after python-base-images.yml
   workflow_dispatch:
 
 permissions:
@@ -27,75 +32,100 @@ concurrency:
   group: base-image-bump
   cancel-in-progress: false
 
+env:
+  IMAGE: ghcr.io/pablo-health/python-base
+  DOCKERFILE: backend/Dockerfile.production
+
 jobs:
   bump:
-    name: Bump Chainguard digests
+    name: Bump Python base digests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Resolve upstream digests
-        id: upstream
-        run: |
-          set -euo pipefail
-          latest=$(docker buildx imagetools inspect cgr.dev/chainguard/python:latest --format '{{.Manifest.Digest}}')
-          dev=$(docker buildx imagetools inspect cgr.dev/chainguard/python:latest-dev --format '{{.Manifest.Digest}}')
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
-          echo "dev=$dev" >> "$GITHUB_OUTPUT"
-          echo "Upstream :latest     = $latest"
-          echo "Upstream :latest-dev = $dev"
-
-      - name: Read currently pinned digests
+      - name: Read currently pinned images
         id: pinned
         run: |
           set -euo pipefail
-          file=backend/Dockerfile.production
-          latest=$(grep -oE 'chainguard/python:latest@sha256:[a-f0-9]{64}' "$file" | head -n1 | sed 's/.*@//')
-          dev=$(grep -oE 'chainguard/python:latest-dev@sha256:[a-f0-9]{64}' "$file" | head -n1 | sed 's/.*@//')
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
-          echo "dev=$dev" >> "$GITHUB_OUTPUT"
+          for role in runtime builder; do
+            ref=$(grep -oE "python-base:3\.[0-9]+-${role}-[0-9]{8}@sha256:[a-f0-9]{64}" "$DOCKERFILE" | head -n1)
+            [[ -n "$ref" ]] || { echo "::error::no pinned python-base ${role} image in $DOCKERFILE"; exit 1; }
+            echo "${role}=${ref#python-base:}" >> "$GITHUB_OUTPUT"
+            echo "Pinned ${role}: ${ref}"
+          done
+          runtime=$(grep -oE 'python-base:3\.[0-9]+-runtime' "$DOCKERFILE" | head -n1 | grep -oE '3\.[0-9]+')
+          builder=$(grep -oE 'python-base:3\.[0-9]+-builder' "$DOCKERFILE" | head -n1 | grep -oE '3\.[0-9]+')
+          [[ "$runtime" == "$builder" ]] || { echo "::error::pinned runtime ${runtime} and builder ${builder} differ"; exit 1; }
+          echo "minor=$runtime" >> "$GITHUB_OUTPUT"
+
+      # The package is public, so an anonymous pull token lists its tags.
+      - name: Resolve the newest published pair
+        id: upstream
+        env:
+          MINOR: ${{ steps.pinned.outputs.minor }}
+        run: |
+          set -euo pipefail
+          repo=${IMAGE#ghcr.io/}
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:${repo}:pull" | jq -r .token)
+          tags=$(curl -fsS -H "Authorization: Bearer ${token}" "https://ghcr.io/v2/${repo}/tags/list?n=1000" | jq -r '.tags[]')
+          dates() { grep -oE "^${MINOR//./\\.}-$1-[0-9]{8}$" <<<"$tags" | grep -oE '[0-9]{8}$' | sort -u; }
+          date=$(comm -12 <(dates runtime) <(dates builder) | tail -n1)
+          [[ -n "$date" ]] || { echo "::error::no ${MINOR} runtime and builder published on the same date"; exit 1; }
+          for role in runtime builder; do
+            tag="${MINOR}-${role}-${date}"
+            digest=$(docker buildx imagetools inspect "${IMAGE}:${tag}" --format '{{.Manifest.Digest}}')
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::no digest for ${IMAGE}:${tag}"; exit 1; }
+            echo "${role}=${tag}@${digest}" >> "$GITHUB_OUTPUT"
+            echo "${role}_digest=${digest}" >> "$GITHUB_OUTPUT"
+            echo "Newest ${role}: ${IMAGE}:${tag}@${digest}"
+          done
 
       - name: Decide whether to bump
         id: decide
         run: |
           set -euo pipefail
-          if [[ "${{ steps.upstream.outputs.latest }}" == "${{ steps.pinned.outputs.latest }}" \
-             && "${{ steps.upstream.outputs.dev    }}" == "${{ steps.pinned.outputs.dev    }}" ]]; then
+          if [[ "${{ steps.upstream.outputs.runtime }}" == "${{ steps.pinned.outputs.runtime }}" \
+             && "${{ steps.upstream.outputs.builder }}" == "${{ steps.pinned.outputs.builder }}" ]]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Digests already current; nothing to do."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Trivy scan new runtime digest
+      - name: Trivy scan new runtime
         if: steps.decide.outputs.changed == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: cgr.dev/chainguard/python:latest@${{ steps.upstream.outputs.latest }}
+          image-ref: ${{ env.IMAGE }}@${{ steps.upstream.outputs.runtime_digest }}
           severity: CRITICAL,HIGH
           exit-code: "1"
           ignore-unfixed: true
 
-      - name: Trivy scan new builder digest
+      - name: Trivy scan new builder
         if: steps.decide.outputs.changed == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: cgr.dev/chainguard/python:latest-dev@${{ steps.upstream.outputs.dev }}
+          image-ref: ${{ env.IMAGE }}@${{ steps.upstream.outputs.builder_digest }}
           severity: CRITICAL,HIGH
           exit-code: "1"
           ignore-unfixed: true
 
-      - name: Patch Dockerfile.production and Dockerfile.dev
+      - name: Patch Dockerfile.production
         if: steps.decide.outputs.changed == 'true'
+        env:
+          OLD_RUNTIME: ${{ steps.pinned.outputs.runtime }}
+          NEW_RUNTIME: ${{ steps.upstream.outputs.runtime }}
+          OLD_BUILDER: ${{ steps.pinned.outputs.builder }}
+          NEW_BUILDER: ${{ steps.upstream.outputs.builder }}
         run: |
           set -euo pipefail
-          for file in backend/Dockerfile.production backend/Dockerfile.dev; do
-            sed -i \
-              -e "s|chainguard/python:latest@sha256:[a-f0-9]\{64\}|chainguard/python:latest@${{ steps.upstream.outputs.latest }}|" \
-              -e "s|chainguard/python:latest-dev@sha256:[a-f0-9]\{64\}|chainguard/python:latest-dev@${{ steps.upstream.outputs.dev }}|" \
-              "$file"
-            git diff --no-color "$file"
-          done
+          sed -i \
+            -e "s|python-base:${OLD_RUNTIME}|python-base:${NEW_RUNTIME}|" \
+            -e "s|python-base:${OLD_BUILDER}|python-base:${NEW_BUILDER}|" \
+            "$DOCKERFILE"
+          grep -qF "python-base:${NEW_RUNTIME}" "$DOCKERFILE"
+          grep -qF "python-base:${NEW_BUILDER}" "$DOCKERFILE"
+          git diff --no-color "$DOCKERFILE"
 
       - name: Open pull request
         if: steps.decide.outputs.changed == 'true'
@@ -107,16 +137,17 @@ jobs:
           # Only the Dockerfile. Without this the action commits the whole work
           # tree, including the scan cache Trivy writes under .cache/.
           add-paths: backend/Dockerfile.production
-          commit-message: "chore(deps): bump Chainguard base image digests"
-          title: "chore(deps): bump Chainguard base image digests"
+          commit-message: "chore(deps): bump Python base image digests"
+          title: "chore(deps): bump Python base image digests"
           body: |
             Weekly base image digest bump from `.github/workflows/base-image-bump.yml`.
 
             | Image | Old | New |
             |---|---|---|
-            | `python:latest` | `${{ steps.pinned.outputs.latest }}` | `${{ steps.upstream.outputs.latest }}` |
-            | `python:latest-dev` | `${{ steps.pinned.outputs.dev }}` | `${{ steps.upstream.outputs.dev }}` |
+            | runtime | `${{ steps.pinned.outputs.runtime }}` | `${{ steps.upstream.outputs.runtime }}` |
+            | builder | `${{ steps.pinned.outputs.builder }}` | `${{ steps.upstream.outputs.builder }}` |
 
+            Both are `${{ env.IMAGE }}`, built by `python-base-images.yml`.
             Trivy scanned both new digests at CRITICAL/HIGH (ignore-unfixed). PR
             would not have been opened if either scan had failed.
           labels: |
