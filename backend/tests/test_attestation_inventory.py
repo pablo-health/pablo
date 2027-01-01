@@ -34,7 +34,7 @@ from tests.attestation_fakes import (
 DAYS_WITH = "Days with a daily review of every practice"
 NO_DAILY = "Days in that window with no daily review"
 NOT_EVERY = "Days a review ran and did not cover every practice"
-UNCONFIRMED_DAYS = "Days a review ran that cannot be confirmed to cover every practice"
+UNCONFIRMED_DAYS = "Days that cannot be confirmed to have a review of every practice"
 MONTHS_WITH = "Months with a monthly rollup of every practice"
 MONTHS_PARTIAL = "Months a rollup ran and is not shown to cover every practice"
 
@@ -292,7 +292,10 @@ class TestEveryPracticeCovered:
         assert row(report, UNCONFIRMED_DAYS).endswith("(no run record)")
         [line] = [ln for ln in summary_lines(report) if "daily log review" in ln]
         assert "GAP" not in line
-        assert "cannot confirm every practice was covered (no run record)" in line
+        assert line == (
+            "- On 30 of the last 30 days this run cannot confirm a daily log review of every "
+            "practice (no run record)."
+        )
 
     @pytest.mark.parametrize(
         "content",
@@ -316,6 +319,28 @@ class TestEveryPracticeCovered:
         assert row(report, DAYS_WITH) == "0 of 30"
         assert row(report, UNCONFIRMED_DAYS) == "2026-04-15 (run record could not be read)"
         assert "2026-04-15" not in row(report, NOT_EVERY)
+
+    def test_an_unreadable_record_with_no_report_does_not_say_a_review_ran(self) -> None:
+        """Every day fully reviewed but one, which holds only a record that cannot be read."""
+        names = _daily([n for n in range(1, 31) if n != 15], "practice_a", "practice_b")
+        lone = run_record_name(NOW - timedelta(days=15))
+
+        report = report_for(names, records=run_records_for(names) | {lone: "not json"})
+
+        assert row(report, DAYS_WITH) == "29 of 30"
+        assert row(report, NO_DAILY) == "none"
+        assert row(report, UNCONFIRMED_DAYS) == (
+            "2026-04-01 (no report, and a run record that could not be read)"
+        )
+        [line] = [ln for ln in summary_lines(report) if "daily log review" in ln]
+        assert line == (
+            "- On 1 of the last 30 days this run cannot confirm a daily log review of every "
+            "practice (no report, and a run record that could not be read). Each of the other "
+            "29 had one."
+        )
+        [label] = [ln for ln in report.splitlines() if "2026-04-01" in ln and ln.startswith("|")]
+        assert "ran" not in line
+        assert "ran" not in label
 
     def test_an_unreadable_record_does_not_hide_a_failure_the_others_show(self) -> None:
         day = NOW - timedelta(days=1)
@@ -372,6 +397,7 @@ class TestEveryPracticeCovered:
             (False, [], NO_REVIEW),
             (True, [], UNCONFIRMED),
             (True, [None], UNCONFIRMED),
+            (False, [None], UNCONFIRMED),
             (False, [{"reviewed": [], "failed": [], "blind": []}], NO_REVIEW),
             (True, [{"reviewed": ["a"], "failed": [], "blind": []}], REVIEWED),
             (False, [{"reviewed": [], "already_reviewed": ["a"], "failed": []}], REVIEWED),

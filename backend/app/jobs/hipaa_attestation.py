@@ -327,16 +327,17 @@ def _review_line(e: Evidence) -> str:
         )
         if unconfirmed:
             line += (
-                f" On {len(unconfirmed)} more, a review ran but this run cannot confirm "
-                f"every practice was covered ({why})."
+                f" On {len(unconfirmed)} more, this run cannot confirm a review of every "
+                f"practice ({why})."
             )
         return line
     if unconfirmed:
-        return (
-            f"A daily log review ran on each of the last {DAILY_WINDOW_DAYS} days, but on "
-            f"{len(unconfirmed)} of them this run cannot confirm every practice was covered "
-            f"({why})."
+        others = DAILY_WINDOW_DAYS - len(unconfirmed)
+        line = (
+            f"On {len(unconfirmed)} of the last {DAILY_WINDOW_DAYS} days this run cannot confirm "
+            f"a daily log review of every practice ({why})."
         )
+        return f"{line} Each of the other {others} had one." if others else line
     return (
         f"A daily log review covered every practice on each of the last {DAILY_WINDOW_DAYS} days."
     )
@@ -471,7 +472,7 @@ from both.
     } |
 | Days in that window with no daily review | {daily_missing} |
 | Days a review ran and did not cover every practice | {_dated(e.daily_review_incomplete)} |
-| Days a review ran that cannot be confirmed to cover every practice | {
+| Days that cannot be confirmed to have a review of every practice | {
         _dated(e.daily_review_unconfirmed)
     } |
 | Months with a monthly rollup of every practice in last 365 days | {
@@ -484,9 +485,10 @@ from both.
 
 A review run writes one report for each practice it reviewed, so days and
 months are counted, not files, and a day or month counts only when its run
-records show every practice covered. Where a review ran and no run record
-can be read, this run cannot tell whether every practice was covered: the
-day is not counted, and it is not called a failure either. Run records
+records show every practice covered. Where no run record can be read, this
+run cannot tell whether every practice was covered, or, when the day has no
+report either, whether a daily review ran at all: the day is not counted,
+and it is not called a failure either. Run records
 were first written in version 2.0.0, so a review by an older version has
 none. The window is the {DAILY_WINDOW_DAYS} whole UTC days before the day this document
 was generated; that day's review may not have run yet. These counts say

@@ -15,9 +15,10 @@ read. So a day has one of four answers:
 * no review: nothing was written that day;
 * incomplete: a run record names a practice that failed or was not readable,
   and no later run that day covered it;
-* unconfirmed: reports exist and there is no run record to read (none was
-  written, or it could not be read). That is not called reviewed and not
-  called a failure: this job cannot tell which.
+* unconfirmed: there is no run record to read. Either reports exist and no
+  record was written or it could not be read, or there is no report and a
+  record that could not be read, which does not even say a daily review ran.
+  That is not called reviewed and not called a failure: this job cannot tell.
 
 Only the penetration test's own reports are counted under its prefix; the
 hypothesis ledger beside them is rewritten on a run and is not a report.
@@ -52,6 +53,9 @@ HEARTBEAT_WINDOW_DAYS = 30
 
 NO_RUN_RECORD = "no run record"
 RUN_RECORD_UNREAD = "run record could not be read"
+# An unreadable record has no mode to say, so with no report beside it nothing
+# shows that a review of this kind ran that day.
+NO_REPORT_RECORD_UNREAD = "no report, and a run record that could not be read"
 
 REVIEWED, NO_REVIEW, INCOMPLETE, UNCONFIRMED = "reviewed", "none", "incomplete", "unconfirmed"
 
@@ -115,7 +119,7 @@ def coverage(has_reports: bool, records: list[dict[str, Any] | None]) -> tuple[s
             reasons.append(f"the review could not read the log of {_plural(len(blind))}")
         return INCOMPLETE, " and ".join(reasons)
     if unread:
-        return UNCONFIRMED, RUN_RECORD_UNREAD
+        return UNCONFIRMED, RUN_RECORD_UNREAD if has_reports else NO_REPORT_RECORD_UNREAD
     if not records:
         return (UNCONFIRMED, NO_RUN_RECORD) if has_reports else (NO_REVIEW, "")
     return (REVIEWED, "") if covered or has_reports else (NO_REVIEW, "")
