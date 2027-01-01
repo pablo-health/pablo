@@ -370,6 +370,56 @@ describe("apiClient bare-body 401s", () => {
   })
 })
 
+describe("apiClient when the token cannot be fetched", () => {
+  async function networkFailure() {
+    const { TokenRefreshNetworkError } = await import("@/lib/auth/types")
+    return new TokenRefreshNetworkError()
+  }
+
+  it("fails the request, sends nothing and keeps the session when the sign-in service cannot be reached", async () => {
+    const client = await freshClient()
+    getIdToken.mockRejectedValue(await networkFailure())
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+
+    await expect(client.get("/api/x")).rejects.toMatchObject({ code: "NETWORK_ERROR" })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(signOut).not.toHaveBeenCalled()
+    expect(assignSpy).not.toHaveBeenCalled()
+  })
+
+  it("does the same when the refresh after a 401 cannot reach the sign-in service", async () => {
+    envelope = "nested"
+    const client = await freshClient()
+    getIdToken.mockResolvedValueOnce("tok").mockRejectedValueOnce(await networkFailure())
+    const fetchMock = vi.fn().mockResolvedValueOnce(err401("TOKEN_EXPIRED"))
+    vi.stubGlobal("fetch", fetchMock)
+
+    await expect(client.get("/api/x")).rejects.toMatchObject({ code: "NETWORK_ERROR" })
+    expect(fetchMock).toHaveBeenCalledTimes(1) // the retry never went out without its token
+    expect(signOut).not.toHaveBeenCalled()
+    expect(assignSpy).not.toHaveBeenCalled()
+  })
+
+  it("still signs out when the sign-in itself is over", async () => {
+    envelope = "nested"
+    const client = await freshClient()
+    // Any failure that is not a network one: the request goes out with no
+    // token, as before, and the 401 it earns ends the session.
+    getIdToken.mockRejectedValue(Object.assign(new Error("expired"), { code: "auth/user-token-expired" }))
+    const fetchMock = vi.fn().mockResolvedValue(err401("AUTH_REQUIRED"))
+    vi.stubGlobal("fetch", fetchMock)
+
+    await expect(client.get("/api/x")).rejects.toMatchObject({ status: 401 })
+    const headers = (fetchMock.mock.calls[0][1] as RequestInit).headers as Record<string, string>
+    expect(headers.Authorization).toBeUndefined()
+    await vi.waitFor(() =>
+      expect(assignSpy).toHaveBeenCalledWith(expect.stringContaining("/login?reason=session_expired")),
+    )
+    expect(signOut).toHaveBeenCalledOnce()
+  })
+})
+
 describe("handleTerminalAuthLogout", () => {
   afterEach(() => {
     vi.useRealTimers()

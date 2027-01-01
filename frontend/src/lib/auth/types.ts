@@ -39,6 +39,23 @@ export interface AuthState {
  * Client-side auth contract the React app depends on. Exactly one
  * concrete implementation is active per deployment.
  */
+/**
+ * The sign-in service could not be reached to refresh the id token. The
+ * sign-in itself is not known to be over, so the caller fails its request
+ * and leaves the session alone.
+ */
+export class TokenRefreshNetworkError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("Could not reach the sign-in service to refresh the session", options)
+    this.name = "TokenRefreshNetworkError"
+  }
+}
+
+/** By name, so it holds across module instances. */
+export function isTokenRefreshNetworkError(error: unknown): boolean {
+  return error instanceof Error && error.name === "TokenRefreshNetworkError"
+}
+
 export interface ClientAuthProvider {
   readonly id: AuthProviderId
   /**
@@ -51,7 +68,9 @@ export interface ClientAuthProvider {
   /**
    * The current user's id token for the `Authorization` header, or null
    * when signed out / not yet initialized. `forceRefresh` bypasses any
-   * cached token (used by the retry-on-401 path).
+   * cached token (used by the retry-on-401 path). Rejects with
+   * {@link TokenRefreshNetworkError} when a refresh was needed and the
+   * sign-in service could not be reached.
    */
   getIdToken(forceRefresh?: boolean): Promise<string | null>
   /**

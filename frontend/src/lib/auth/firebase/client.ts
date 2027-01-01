@@ -23,6 +23,7 @@ import { REFRESH_TOKEN_HEADER_NAME } from "next-firebase-auth-edge/next/cookies"
 import { getFirebaseAuth, initFirebase } from "@/lib/firebase"
 import { useConfig, type RuntimeConfig } from "@/lib/config"
 import { clearFirebaseAuthStorage } from "@/lib/firebaseAuthRecovery"
+import { TokenRefreshNetworkError } from "@/lib/auth/types"
 import type { AuthState, AuthUser, ClientAuthProvider } from "@/lib/auth/types"
 
 /**
@@ -186,6 +187,15 @@ export async function syncAuthTick(
   try {
     idToken = await withTimeout(firebaseUser.getIdToken(), AUTH_SYNC_TIMEOUT_MS, "getIdToken")
   } catch (err) {
+    // Firebase could not be reached, which says nothing about the session:
+    // keep it, as for a failed cookie sync below. The SDK retries the
+    // refresh, and the tick that follows syncs the cookie.
+    if (isRefreshNetworkFailure(err)) {
+      // session-term-ok: developer log, the sign-in session
+      console.warn("Firebase token refresh could not reach the sign-in service; keeping the session:", err)
+      setUser(toAuthUser(firebaseUser))
+      return
+    }
     // The SDK restored a session but can't mint a token — the refresh token
     // is expired or revoked. Drop the stale record so the next sign-in
     // starts clean instead of wedging the boot.
@@ -302,14 +312,35 @@ export function useFirebaseUser(): User | null {
 }
 
 /**
+ * The codes Firebase rejects a token refresh with when it could not reach
+ * its servers: the request failed, was cut off, or timed out. Every other
+ * code (a revoked or expired refresh token, a disabled account, anything
+ * unknown) is left as it is.
+ */
+const REFRESH_NETWORK_CODES: ReadonlySet<string> = new Set(["auth/network-request-failed"])
+
+function isRefreshNetworkFailure(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code === "string" && REFRESH_NETWORK_CODES.has(code)
+}
+
+/**
  * Resolve the current id token, force-refreshing past Firebase's cached
  * token when asked (the retry-on-401 path). Throws if Firebase is not yet
- * initialized; the API client treats that as "no token".
+ * initialized; the API client treats that as "no token". A refresh that
+ * could not reach Firebase rejects with `TokenRefreshNetworkError`, so the
+ * request fails instead of going out with no token.
  */
 export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
   const auth = getFirebaseAuth()
   const currentUser = await resolveCurrentUser(auth)
-  return currentUser ? currentUser.getIdToken(forceRefresh) : null
+  if (!currentUser) return null
+  try {
+    return await currentUser.getIdToken(forceRefresh)
+  } catch (error) {
+    if (isRefreshNetworkFailure(error)) throw new TokenRefreshNetworkError({ cause: error })
+    throw error
+  }
 }
 
 /**

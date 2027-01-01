@@ -220,6 +220,26 @@ describe("syncAuthTick", () => {
     expect(console.error).not.toHaveBeenCalled()
   })
 
+  it("keeps the session when the token refresh could not reach the sign-in service", async () => {
+    const failure = Object.assign(new Error("network"), { code: "auth/network-request-failed" })
+    await syncAuthTick(auth, fakeUser(() => Promise.reject(failure), "rt-1"), setUser)
+
+    expect(setUser).toHaveBeenCalledOnce()
+    expect(setUser).toHaveBeenCalledWith(expect.objectContaining({ uid: "u1" }))
+    expect(signOut).not.toHaveBeenCalled()
+    expect(clearFirebaseAuthStorage).not.toHaveBeenCalled()
+    expect(global.fetch).not.toHaveBeenCalled() // no /api/logout, and no sync without a token
+    expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it("clears the stale session for any other coded failure, a disabled account among them", async () => {
+    const failure = Object.assign(new Error("disabled"), { code: "auth/user-disabled" })
+    await syncAuthTick(auth, fakeUser(() => Promise.reject(failure), "rt-1"), setUser)
+
+    expect(setUser).toHaveBeenCalledWith(null)
+    expect(clearFirebaseAuthStorage).toHaveBeenCalledOnce()
+  })
+
   it("sends the sync again when the first gets no answer, then surfaces the user", async () => {
     const fetchMock = vi
       .fn()
@@ -394,6 +414,28 @@ describe("getFirebaseIdToken", () => {
 
     await expect(getFirebaseIdToken()).resolves.toBe("id-token")
   })
+
+  it("rejects with TokenRefreshNetworkError when the refresh could not reach the sign-in service", async () => {
+    const failure = Object.assign(new Error("network"), { code: "auth/network-request-failed" })
+    const user = fakeUser(() => Promise.reject(failure))
+    vi.mocked(getFirebaseAuth).mockReturnValue(fakeAuth({ currentUser: user }))
+
+    await expect(getFirebaseIdToken(true)).rejects.toMatchObject({
+      name: "TokenRefreshNetworkError",
+      cause: failure,
+    })
+  })
+
+  it.each(["auth/user-token-expired", "auth/user-disabled", "auth/invalid-user-token", "auth/internal-error"])(
+    "passes %s through unchanged, so it is handled as before",
+    async (code) => {
+      const failure = Object.assign(new Error(code), { code })
+      const user = fakeUser(() => Promise.reject(failure))
+      vi.mocked(getFirebaseAuth).mockReturnValue(fakeAuth({ currentUser: user }))
+
+      await expect(getFirebaseIdToken()).rejects.toBe(failure)
+    },
+  )
 
   it("returns null when no user is signed in, leaving the public-endpoint path intact", async () => {
     vi.mocked(onAuthStateChanged).mockImplementation(() => vi.fn())

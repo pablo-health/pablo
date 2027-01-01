@@ -8,6 +8,7 @@
  */
 
 import { getClientAuthProvider } from "@/lib/auth/provider"
+import { isTokenRefreshNetworkError } from "@/lib/auth/types"
 import { PRACTICE_HOLD_PATH, PRACTICE_ON_HOLD } from "@/lib/practiceHold"
 import { BACKGROUND_REQUEST_HEADER, isBackgroundRequest } from "./backgroundRequests"
 import { apiErrorInterceptors } from "./client.extensions"
@@ -387,7 +388,11 @@ export async function getAuthHeader(
   if (!authToken && typeof window !== "undefined") {
     try {
       authToken = (await getClientAuthProvider().getIdToken(forceRefresh)) ?? undefined
-    } catch {
+    } catch (error) {
+      // The sign-in service could not be reached to refresh the token. Fail
+      // this request: sent with no token it would be answered 401, and a 401
+      // signs the person out of a session that is still good.
+      if (isTokenRefreshNetworkError(error)) throw error
       // Provider not initialized or no current user — proceed without token.
     }
   }
