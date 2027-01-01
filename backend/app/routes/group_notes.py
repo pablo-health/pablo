@@ -13,6 +13,7 @@ Leaders only, once the session has ended. Rules: :mod:`app.groups.notes`.
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, Request
 
@@ -35,6 +36,9 @@ from ..services.note_service import NoteService  # noqa: TC001 — fastapi resol
 from ..utcnow import utc_now
 from .groups import audit_access, get_group_service
 from .notes import get_note_service
+
+if TYPE_CHECKING:
+    from ..models import User
 
 router = APIRouter(
     prefix="/api/groups", tags=["groups"], dependencies=[Depends(require_active_subscription)]
@@ -79,6 +83,32 @@ def _view(result: GroupNotes) -> GroupNotesView:
     )
 
 
+def _log_notes_shown(
+    audit: AuditService,
+    user: User,
+    request: Request,
+    result: GroupNotes,
+    recorded: frozenset[str] = frozenset(),
+) -> None:
+    """A viewed row on the record of each member whose note the response carries.
+
+    *recorded* names members this request already audited on their note (saved, signed).
+    """
+    with audit.batched():
+        for member in result.members:
+            if member.note is None or member.patient_id in recorded:
+                continue
+            audit.log_note_action(
+                action=AuditAction.SESSION_VIEWED,
+                user=user,
+                request=request,
+                note_id=member.note.id,
+                patient_id=member.patient_id,
+                session_id=member.note.session_id,
+                changes={"group_session_id": result.session.id},
+            )
+
+
 @router.get(_NOTES)
 def get_group_notes_view(
     group_id: uuid.UUID,
@@ -87,7 +117,8 @@ def get_group_notes_view(
     service: GroupNotesService = Depends(get_group_notes),
     audit: AuditService = Depends(get_audit_service),
 ) -> GroupNotesView:
-    result = _view(service.review(str(group_id), str(session_id)))
+    result = service.review(str(group_id), str(session_id))
+    view = _view(result)
     audit.log(
         AuditAction.GROUP_VIEWED,
         service.user,
@@ -95,12 +126,13 @@ def get_group_notes_view(
         resource_type=ResourceType.GROUP,
         resource_id=str(group_id),
         changes={
-            "group_session_id": result.group_session_id,
-            "patient_ids": [m.patient_id for m in result.members],
+            "group_session_id": view.group_session_id,
+            "patient_ids": [m.patient_id for m in view.members],
             "notes": True,
         },
     )
-    return result
+    _log_notes_shown(audit, service.user, http_request, result)
+    return view
 
 
 @router.put(f"{_NOTES}/summary")
@@ -123,6 +155,7 @@ def save_group_summary(
         resource_id=str(group_id),
         changes={"group_session_id": str(session_id), "summary": "saved"},
     )
+    _log_notes_shown(audit, service.user, http_request, result)
     return _view(result)
 
 
@@ -150,6 +183,7 @@ def save_member_note(
         session_id=note.session_id,
         changes={"group_session_id": str(session_id), "lines": "saved"},
     )
+    _log_notes_shown(audit, service.user, http_request, result, frozenset({str(patient_id)}))
     return _view(result)
 
 
@@ -179,6 +213,7 @@ def resolve_member_name(
         session_id=note.session_id,
         changes={"group_session_id": str(session_id), "name_resolution": body.resolution},
     )
+    _log_notes_shown(audit, service.user, http_request, result, frozenset({str(patient_id)}))
     return _view(result)
 
 
@@ -214,7 +249,10 @@ def sign_group_notes(
                 "group_session_id": str(session_id),
             },
         )
-    view = _view(service.review(str(group_id), str(session_id)))
+    result = service.review(str(group_id), str(session_id))
+    signed_ids = frozenset(str(pid) for pid in body.patient_ids)
+    _log_notes_shown(audit, service.user, http_request, result, signed_ids)
+    view = _view(result)
     access = service.release(str(group_id), str(session_id), utc_now())
     audit_access(audit, service.user, http_request, str(group_id), access)
     return view
