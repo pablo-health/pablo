@@ -45,6 +45,7 @@ from ..repositories.patient_document import FinalizedExtraction
 from ..utcnow import utc_now
 from .document_ocr_policy import get_document_ocr_policy
 from .malware_scan import SCAN_PENDING, require_servable
+from .upload_sniff import SNIFF_BYTES, sniffed_mime_type
 
 if TYPE_CHECKING:
     from ..repositories import PatientDocumentRepository
@@ -67,23 +68,6 @@ ALLOWED_MIME_TYPES: frozenset[str] = frozenset(
         "image/jpeg",
     }
 )
-
-# What each accepted type begins with, and the whole of the byte-level
-# check. A file's extension is a name and its content type is a header the
-# uploader chose; these are the file. The three are the same three
-# ALLOWED_MIME_TYPES names, and a type added there without a signature here
-# is refused rather than waved through — see _sniffed_mime_type.
-#
-# JPEG is matched on three bytes rather than the full four-byte JFIF/Exif
-# marker, because the fourth varies by encoder and the first three do not.
-_MAGIC_BYTES: tuple[tuple[bytes, str], ...] = (
-    (b"%PDF-", "application/pdf"),
-    (b"\x89PNG\r\n\x1a\n", "image/png"),
-    (b"\xff\xd8\xff", "image/jpeg"),
-)
-
-# Enough for the longest signature above, with room for one that is longer.
-_SNIFF_BYTES = 16
 
 # PyMuPDF threshold below which we treat the result as a scanned PDF.
 # 100 chars is well below any meaningful body of text and well above
@@ -482,9 +466,9 @@ class PatientDocumentsService:
         head = self._storage().download_head(
             bucket=self._bucket(),
             object_name=document.gcs_path,
-            length=_SNIFF_BYTES,
+            length=SNIFF_BYTES,
         )
-        actual = _sniffed_mime_type(head)
+        actual = sniffed_mime_type(head)
         if actual != document.mime_type:
             raise UnsupportedMimeTypeError(document.mime_type)
 
@@ -756,20 +740,6 @@ class PatientDocumentsService:
 
 def _raise_not_found() -> PatientDocument:
     raise PatientDocumentError("document not found")
-
-
-def _sniffed_mime_type(head: bytes) -> str | None:
-    """Which accepted type these opening bytes are, or ``None`` for no match.
-
-    ``None`` is the answer for an empty read and for anything outside the
-    three, and both mean the same thing to the caller: this is not a file
-    this surface takes. Pure, so the whole rule is testable without a
-    storage backend.
-    """
-    for signature, mime_type in _MAGIC_BYTES:
-        if head.startswith(signature):
-            return mime_type
-    return None
 
 
 def _extract_pdf_text(data: bytes) -> str | None:
