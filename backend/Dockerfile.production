@@ -10,8 +10,9 @@
 # psycopg2-binary bundles libpq statically, so the runtime stage needs
 # no OS packages; the runtime base has no shell and no package manager.
 #
-# Base image digests below are bumped weekly by .github/workflows/base-image-bump.yml
-# (Trivy-gated PR). Do not edit manually unless rolling back.
+# The two amd64 digests are moved by .github/workflows/base-image-bump.yml,
+# a Trivy-gated PR, while that workflow is enabled. The arm64 Chainguard
+# digests are moved by hand: their :latest tags cross CPython minors.
 #
 # The amd64 bases can be overridden at build time, e.g. to build on
 # apko images built locally or on Chainguard's:
