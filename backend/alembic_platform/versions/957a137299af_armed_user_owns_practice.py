@@ -20,7 +20,13 @@ dependency on ``practices.owner_user_id``, and an older tenant revision's
 downgrade changes that column's type. SECURITY INVOKER: every role that evaluates
 the policies already reads ``platform.practices``.
 
-Downgrade drops it, so the tenant chain must be downgraded first.
+"Never raises" holds for a caller that can select from ``platform.practices``;
+any other role gets "permission denied for table practices", as it did before.
+
+Downgrade refuses while anything still calls the function: the practice schemas'
+row policies, which the row-security pass writes with it at every revision, and
+each schema's ``client_merges`` guard. Nothing in the tenant chain takes them
+back, so it drops the function only from a database with no practice using it.
 
 Revision ID: 957a137299af
 Revises: 91d86b57775e
@@ -32,6 +38,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from alembic import op
+from sqlalchemy import text
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -67,5 +74,30 @@ def upgrade() -> None:
     op.execute(CREATE_SQL)
 
 
+#: Policies record a dependency on the function; a plpgsql body such as the merge guard does not.
+USERS_SQL = """
+SELECT DISTINCT n.nspname::text
+FROM pg_catalog.pg_depend d
+JOIN pg_catalog.pg_policy pol ON d.classid = 'pg_catalog.pg_policy'::regclass AND pol.oid = d.objid
+JOIN pg_catalog.pg_class c ON c.oid = pol.polrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE d.refobjid = to_regprocedure('platform.armed_user_owns_practice(regclass)')
+UNION
+SELECT n.nspname::text
+FROM pg_catalog.pg_proc p
+JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+WHERE p.prosrc LIKE '%armed_user_owns_practice%' AND p.proname <> 'armed_user_owns_practice'
+ORDER BY 1
+"""
+
+
 def downgrade() -> None:
+    users = op.get_bind().execute(text(USERS_SQL)).scalars().all()
+    if users:
+        msg = (
+            "platform.armed_user_owns_practice is still called by the row policies or the "
+            f"client_merges guard of {', '.join(users)}; the row-security pass writes them "
+            "with it at every tenant revision, so this downgrade cannot drop it"
+        )
+        raise RuntimeError(msg)
     op.execute("DROP FUNCTION IF EXISTS platform.armed_user_owns_practice(regclass)")

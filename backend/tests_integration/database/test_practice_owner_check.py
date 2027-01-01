@@ -289,6 +289,15 @@ class TestTheOwnerFunction:
 _INLINE_TEST = "to_regclass"
 
 
+def _old_owner_test(qualified_table: str) -> str:
+    """The inline owner test the policies and the merge guard used before the function."""
+    return (
+        "EXISTS (SELECT 1 FROM platform.practices p WHERE p.owner_user_id::text = "  # noqa: S608
+        "current_setting('app.current_user_id', true) AND to_regclass(p.schema_name || "
+        f"'.{qualified_table.split('.')[1]}') = '{qualified_table}'::regclass)"
+    )
+
+
 def _inline_tests(engine: Engine, schema: str) -> list[str]:
     """Every policy and function of *schema* that still carries the inline owner test."""
     with engine.connect() as conn:
@@ -345,9 +354,12 @@ class TestFreshAndUpgradedSchemas:
         }
         assert "PUBLIC" in _executors(engine, world.schema, "practice_client_directory()")
 
-    def test_an_upgraded_practice_has_none_and_the_narrowed_grant(self, engine: Engine) -> None:
+    def test_an_upgraded_practice_has_none_and_the_narrowed_grant(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from app.db.practice_directory import DIRECTORY_ROLE
         from app.db.provisioning import create_practice_schema
+        from app.db.rls_inference import client_merge
         from app.db.rls_runtime import apply_practice_rls
 
         from .practice_directory.catalog import _walk
@@ -357,7 +369,16 @@ class TestFreshAndUpgradedSchemas:
         billing = "practice_billing_client(uuid)"
         try:
             _walk(engine, schema, "downgrade", "d4e1b7a93c52")
-            assert _inline_tests(engine, schema) == ["audit_logs.rls_audit_owner_client_read"]
+            # The downgrade keeps the new merge guard, so put back the one an older database has.
+            with monkeypatch.context() as patch:
+                patch.setattr(client_merge, "practice_owner_sql", _old_owner_test)
+                with engine.begin() as conn:
+                    for statement in client_merge.merge_guard_statements(schema):
+                        conn.execute(text(statement))
+            assert _inline_tests(engine, schema) == [
+                "audit_logs.rls_audit_owner_client_read",
+                "client_merges_guard",
+            ]
             assert "PUBLIC" in _executors(engine, schema, billing)
 
             _walk(engine, schema, "upgrade", "head")
@@ -371,3 +392,72 @@ class TestFreshAndUpgradedSchemas:
         finally:
             with engine.begin() as conn:
                 conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+
+
+def _platform_downgrade(conn: Connection) -> None:
+    """Run ``957a137299af``'s downgrade on *conn*."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from .practice_directory.helpers import _platform_revision
+
+    revision = _platform_revision("957a137299af_armed_user_owns_practice.py")
+    with Operations.context(MigrationContext.configure(conn)):
+        revision.downgrade()
+
+
+def _function_exists(conn: Connection) -> bool:
+    found = conn.execute(
+        text("SELECT to_regprocedure('platform.armed_user_owns_practice(regclass)')")
+    ).scalar()
+    return found is not None
+
+
+class TestThePlatformDowngrade:
+    """It refuses while a policy or a merge guard calls the function, and drops it otherwise."""
+
+    def test_refuses_while_policies_and_guards_call_it(self, world: _World, engine: Engine) -> None:
+        with engine.connect() as conn, conn.begin() as outer:
+            with pytest.raises(RuntimeError, match=world.schema):
+                _platform_downgrade(conn)
+            assert _function_exists(conn)
+            outer.rollback()
+
+    def test_refuses_for_a_guard_alone_then_drops_when_nothing_calls_it(
+        self, world: _World, engine: Engine
+    ) -> None:
+        with engine.connect() as conn, conn.begin() as outer:
+            policies = (
+                conn.execute(
+                    text(
+                        "SELECT DISTINCT quote_ident(pol.polname) || ' ON '"
+                        " || pol.polrelid::regclass"
+                        " FROM pg_depend d JOIN pg_policy pol ON pol.oid = d.objid"
+                        " WHERE d.classid = 'pg_policy'::regclass AND d.refobjid"
+                        " = to_regprocedure('platform.armed_user_owns_practice(regclass)')"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert policies
+            for policy in policies:
+                conn.execute(text(f"DROP POLICY {policy}"))
+            with pytest.raises(RuntimeError, match=world.schema):
+                _platform_downgrade(conn)
+
+            guards = (
+                conn.execute(
+                    text(
+                        "SELECT p.oid::regprocedure::text FROM pg_proc p"
+                        " WHERE p.proname = 'client_merges_guard'"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for guard in guards:
+                conn.execute(text(f"DROP FUNCTION {guard} CASCADE"))
+            _platform_downgrade(conn)
+            assert not _function_exists(conn)
+            outer.rollback()
