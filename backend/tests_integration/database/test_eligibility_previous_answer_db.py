@@ -99,7 +99,9 @@ def coverage_id(open_session: Any) -> str:
     from app.services.coverage_intake import find_or_create_typed_payer
 
     session = open_session()
-    patient = seed_patient(PostgresPatientRepository(session), _CLINICIAN, date_of_birth="1971-01-01")
+    patient = seed_patient(
+        PostgresPatientRepository(session), _CLINICIAN, date_of_birth="1971-01-01"
+    )
     payer = find_or_create_typed_payer(
         PostgresPayerRepository(session), name="UnitedHealthcare", payer_id="87726"
     )

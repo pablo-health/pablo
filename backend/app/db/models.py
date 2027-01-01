@@ -4803,7 +4803,6 @@ class PatientCoverageRow(Base):
     copay_override_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_271: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # The answer before ``last_271``, kept so the two can be compared.
     previous_271: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     previous_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
