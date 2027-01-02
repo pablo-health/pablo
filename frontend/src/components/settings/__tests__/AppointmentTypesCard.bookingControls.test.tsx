@@ -48,6 +48,14 @@ vi.mock("@/lib/api/schedulingPolicy", async (importOriginal) => ({
   updateSchedulingPolicy: (...a: unknown[]) => mockUpdatePolicy(...a),
 }))
 
+// How long a save waits for the one before it; one test shortens it.
+const saveWait = vi.hoisted(() => ({ ms: undefined as number | undefined }))
+
+vi.mock("../saveQueue", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../saveQueue")>()
+  return { ...actual, createSaveQueue: () => actual.createSaveQueue(saveWait.ms) }
+})
+
 let isPracticeAdmin = true
 
 vi.mock("@/components/settings/useSettingsPreferences", async (importOriginal) => ({
@@ -91,6 +99,9 @@ function policy(selfBook: boolean) {
 describe("AppointmentTypesCard — booking controls", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockUpdateType.mockReset()
+    mockUpdatePolicy.mockReset()
+    saveWait.ms = undefined
     isPracticeAdmin = true
     mockTypes.mockResolvedValue({ data: [SESSION], migrated: false })
   })
@@ -115,6 +126,163 @@ describe("AppointmentTypesCard — booking controls", () => {
     expect(toggle).toHaveAttribute("aria-checked", "true")
     await userEvent.click(toggle)
     expect(mockUpdateType).toHaveBeenCalledWith("type_session", { self_bookable: false }, undefined)
+  })
+
+  it("sends a second save to a service only after the first has answered", async () => {
+    // Picking a unit saves, and so does the number typed straight after. Sent
+    // together, the first can answer last and put its value back.
+    mockPolicy.mockResolvedValue(policy(false))
+    let answerFirst: (saved: unknown) => void = () => {}
+    mockUpdateType
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+      .mockResolvedValue({ ...SESSION, min_notice_hours: 4 })
+    const user = userEvent.setup({ delay: null })
+    renderWithProviders(<AppointmentTypesCard />)
+
+    await user.click(await screen.findByRole("button", { name: "Expand" }))
+    await user.click(await screen.findByRole("combobox", { name: "As soon as: unit" }))
+    await user.click(screen.getByRole("option", { name: "hours" }))
+    const soon = await screen.findByRole("spinbutton", { name: "As soon as: number" })
+    await user.clear(soon)
+    await user.type(soon, "4{Enter}")
+
+    // Long enough for a save that was not held back to have gone out.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mockUpdateType.mock.calls.map((call) => call[1])).toEqual([{ min_notice_hours: 1 }])
+
+    answerFirst({ ...SESSION, min_notice_hours: 1 })
+    await waitFor(() =>
+      expect(mockUpdateType.mock.calls.map((call) => call[1])).toEqual([
+        { min_notice_hours: 1 },
+        { min_notice_hours: 4 },
+      ]),
+    )
+  })
+
+  it("keeps showing the number just typed while its save waits, whatever the list says meanwhile", async () => {
+    mockPolicy.mockResolvedValue(policy(false))
+    let answerFirst: (saved: unknown) => void = () => {}
+    let answerSecond: (saved: unknown) => void = () => {}
+    mockUpdateType
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+      .mockImplementationOnce(() => new Promise((resolve) => (answerSecond = resolve)))
+    const user = userEvent.setup({ delay: null })
+    renderWithProviders(<AppointmentTypesCard />)
+
+    await user.click(await screen.findByRole("button", { name: "Expand" }))
+    await user.click(await screen.findByRole("combobox", { name: "As soon as: unit" }))
+    await user.click(screen.getByRole("option", { name: "hours" }))
+    const soon = () => screen.getByRole("spinbutton", { name: "As soon as: number" })
+    await user.clear(soon())
+    await user.type(soon(), "4{Enter}")
+
+    // The first save answers, and the list fetched after it carries its value, 1 hour.
+    mockTypes.mockResolvedValue({ data: [{ ...SESSION, min_notice_hours: 1 }], migrated: false })
+    answerFirst({ ...SESSION, min_notice_hours: 1 })
+    await waitFor(() => expect(mockUpdateType).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(screen.getByTestId("appointment-type-offering")).toHaveTextContent("Bookable from 1 hour"),
+    )
+    expect(soon()).toHaveValue(4)
+
+    mockTypes.mockResolvedValue({ data: [{ ...SESSION, min_notice_hours: 4 }], migrated: false })
+    answerSecond({ ...SESSION, min_notice_hours: 4 })
+    await waitFor(() =>
+      expect(screen.getByTestId("appointment-type-offering")).toHaveTextContent("Bookable from 4 hours"),
+    )
+    expect(soon()).toHaveValue(4)
+  })
+
+  it("says the change was not saved when the save before it is never answered, and does not send it", async () => {
+    saveWait.ms = 40
+    mockPolicy.mockResolvedValue(policy(false))
+    mockUpdateType.mockImplementation(() => new Promise(() => {}))
+    const user = userEvent.setup({ delay: null })
+    renderWithProviders(<AppointmentTypesCard />)
+
+    await user.click(await screen.findByRole("button", { name: "Expand" }))
+    await user.click(await screen.findByRole("combobox", { name: "As soon as: unit" }))
+    await user.click(screen.getByRole("option", { name: "hours" }))
+    const soon = () => screen.getByRole("spinbutton", { name: "As soon as: number" })
+    await user.clear(soon())
+    await user.type(soon(), "4{Enter}")
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save that change. Please try again.")
+    expect(mockUpdateType.mock.calls.map((call) => call[1])).toEqual([{ min_notice_hours: 1 }])
+    // The unsent 4 is gone from the field, which shows what the server last gave: the default.
+    expect(screen.getByRole("combobox", { name: "As soon as: unit" })).toHaveTextContent("Practice default (1 day)")
+    expect(screen.queryByRole("spinbutton", { name: "As soon as: number" })).not.toBeInTheDocument()
+  })
+
+  it("sends a second save to the practice's default notice only after the first has answered", async () => {
+    mockPolicy.mockResolvedValue(policy(false))
+    let answerFirst: (saved: unknown) => void = () => {}
+    mockUpdatePolicy
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+      .mockResolvedValue({ ...policy(false), min_notice_hours: 4 })
+    const user = userEvent.setup({ delay: null })
+    renderWithProviders(<AppointmentTypesCard />)
+
+    await user.click(await screen.findByRole("button", { name: /Defaults for all services/ }))
+    await user.click(await screen.findByRole("combobox", { name: "Default notice: unit" }))
+    await user.click(screen.getByRole("option", { name: "hour" }))
+    const notice = await screen.findByRole("spinbutton", { name: "Default notice: number" })
+    await user.clear(notice)
+    await user.type(notice, "4{Enter}")
+
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mockUpdatePolicy.mock.calls.map((call) => call[0])).toEqual([{ min_notice_hours: 1 }])
+
+    answerFirst({ ...policy(false), min_notice_hours: 1 })
+    await waitFor(() =>
+      expect(mockUpdatePolicy.mock.calls.map((call) => call[0])).toEqual([
+        { min_notice_hours: 1 },
+        { min_notice_hours: 4 },
+      ]),
+    )
+  })
+
+  it("sends a cutoff change after a default-notice save still out, and shows a failed one", async () => {
+    mockPolicy.mockResolvedValue(policy(true))
+    let answerFirst: (saved: unknown) => void = () => {}
+    mockUpdatePolicy
+      .mockImplementationOnce(() => new Promise((resolve) => (answerFirst = resolve)))
+      .mockRejectedValue(new Error("save failed"))
+    const user = userEvent.setup({ delay: null })
+    renderWithProviders(<AppointmentTypesCard />)
+
+    await user.click(await screen.findByRole("button", { name: /Defaults for all services/ }))
+    await user.click(await screen.findByRole("combobox", { name: "Default notice: unit" }))
+    await user.click(screen.getByRole("option", { name: "hour" }))
+    await user.click(screen.getByRole("combobox", { name: "Cancel cutoff" }))
+    await user.click(screen.getByRole("option", { name: "2 days before" }))
+
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(mockUpdatePolicy.mock.calls.map((call) => call[0])).toEqual([{ min_notice_hours: 1 }])
+
+    answerFirst({ ...policy(true), min_notice_hours: 1 })
+    await waitFor(() =>
+      expect(mockUpdatePolicy.mock.calls.map((call) => call[0])).toEqual([
+        { min_notice_hours: 1 },
+        { cancel_cutoff_hours: 48 },
+      ]),
+    )
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save that change. Please try again.")
+  })
+
+  it("still sends the next save to a service after one has failed", async () => {
+    mockPolicy.mockResolvedValue(policy(true))
+    mockUpdateType
+      .mockRejectedValueOnce(new Error("save failed"))
+      .mockResolvedValue({ ...SESSION, self_bookable: false })
+    const user = userEvent.setup({ delay: null })
+    renderWithProviders(<AppointmentTypesCard />)
+
+    const toggle = await screen.findByRole("switch", { name: "Session self-book" })
+    await user.click(toggle)
+    await waitFor(() => expect(mockUpdateType).toHaveBeenCalledTimes(1))
+    await user.click(toggle)
+    await waitFor(() => expect(mockUpdateType).toHaveBeenCalledTimes(2))
   })
 
   it("keeps the patients' cutoffs out of the defaults until they can book", async () => {

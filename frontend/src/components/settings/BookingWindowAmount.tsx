@@ -65,22 +65,31 @@ export function BookingWindowAmount({
   defaultTotal?: number
   disabled?: boolean
 }) {
-  // The last value sent, so the fields show a change before the save returns.
-  const [shown, setShown] = useState(value)
-  const [seen, setSeen] = useState(value)
+  // `shown` is the last value sent, so the fields show a change before the
+  // save returns. While one of this control's own saves is unanswered, a new
+  // `value` is noted and not shown: it can be an earlier save's, fetched
+  // while a later one waits its turn, and showing it would undo the change on
+  // screen. A save that fails while it is the one on screen shows `seen`, the
+  // value the server last gave; so does the last answer to come in, unless
+  // it is the value on screen and it was saved.
+  const [state, setState] = useState({ shown: value, seen: value, unanswered: 0 })
   const [text, setText] = useState<string | null>(null)
-  if (value !== seen) {
-    setSeen(value)
-    setShown(value)
+  if (value !== state.seen) {
+    setState({ ...state, seen: value, shown: state.unanswered > 0 ? state.shown : value })
   }
+  const shown = state.shown
   const split = shown == null ? null : splitAmount(shown, units)
 
   function send(next: number | null) {
     if (next === shown) return
-    const before = value
-    setShown(next)
+    setState((cur) => ({ ...cur, shown: next, unanswered: cur.unanswered + 1 }))
     void onChange(next).then((ok) => {
-      if (!ok) setShown((cur) => (cur === next ? before : cur))
+      setState((cur) => {
+        const onScreen = cur.shown === next
+        const last = cur.unanswered === 1
+        const keep = last ? ok && onScreen : ok || !onScreen
+        return { ...cur, unanswered: cur.unanswered - 1, shown: keep ? cur.shown : cur.seen }
+      })
     })
   }
 
