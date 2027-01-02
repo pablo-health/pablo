@@ -35,6 +35,20 @@ Each run keeps the `apko lock` output for both images as an artifact,
 the exact package set behind the digests it printed. A pull request
 that changes these files runs the same gates and publishes nothing.
 
+## Moving the backend to a new build
+
+`backend/Dockerfile.production` pins both images by digest for amd64.
+`.github/workflows/base-image-bump.yml` runs every Monday three hours
+after the publish. It picks the newest date that has both a runtime and
+a builder on the pinned CPython minor, scans the two with Trivy, and
+opens a pull request that moves the pins. Each Monday the publish
+workflow also checks that the bump workflow is enabled and has run in
+the last 10 days, and fails (opening a tracking issue) if not.
+
+The images are built for x86_64 only, so an arm64 build of the backend
+uses the Chainguard pins in the same Dockerfile. Those are not bumped:
+Chainguard's `:latest` tags move across CPython minors.
+
 ## Building locally
 
 apko needs no Docker daemon:
@@ -57,7 +71,7 @@ docker build -f backend/Dockerfile.production \
 ```
 
 Without the two `--build-arg`s, `Dockerfile.production` builds on its
-pinned default bases, as before.
+pinned default bases.
 
 ## Checking package names
 
