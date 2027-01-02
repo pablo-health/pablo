@@ -12,13 +12,18 @@ reviewed, the ones whose review failed and the ones whose log it could not
 read. So a day has one of four answers:
 
 * reviewed: its run records show every practice covered;
-* no review: nothing was written that day;
+* no review: no report was written that day, and no run record that can be
+  read says a review covered a practice;
 * incomplete: a run record names a practice that failed or was not readable,
   and no later run that day covered it;
-* unconfirmed: there is no run record to read. Either reports exist and no
-  record was written or it could not be read, or there is no report and a
-  record that could not be read, which does not even say a daily review ran.
-  That is not called reviewed and not called a failure: this job cannot tell.
+* unconfirmed: reports exist and no run record can be read (none was
+  written, or it could not be read). That is not called reviewed and not
+  called a failure: this job cannot tell which.
+
+A run record that cannot be read says nothing by itself, not even which kind
+of review wrote it. So on a day with no report it changes nothing: the day
+has no review, the same as if the record were not there. A missed day must
+never read as softer than it is because a download failed.
 
 Only the penetration test's own reports are counted under its prefix; the
 hypothesis ledger beside them is rewritten on a run and is not a report.
@@ -53,9 +58,6 @@ HEARTBEAT_WINDOW_DAYS = 30
 
 NO_RUN_RECORD = "no run record"
 RUN_RECORD_UNREAD = "run record could not be read"
-# An unreadable record has no mode to say, so with no report beside it nothing
-# shows that a review of this kind ran that day.
-NO_REPORT_RECORD_UNREAD = "no report, and a run record that could not be read"
 
 REVIEWED, NO_REVIEW, INCOMPLETE, UNCONFIRMED = "reviewed", "none", "incomplete", "unconfirmed"
 
@@ -119,7 +121,9 @@ def coverage(has_reports: bool, records: list[dict[str, Any] | None]) -> tuple[s
             reasons.append(f"the review could not read the log of {_plural(len(blind))}")
         return INCOMPLETE, " and ".join(reasons)
     if unread:
-        return UNCONFIRMED, RUN_RECORD_UNREAD if has_reports else NO_REPORT_RECORD_UNREAD
+        # Unreadable, it says nothing: with no report and no readable record
+        # showing a practice covered, this is a day with no review.
+        return (UNCONFIRMED, RUN_RECORD_UNREAD) if has_reports or covered else (NO_REVIEW, "")
     if not records:
         return (UNCONFIRMED, NO_RUN_RECORD) if has_reports else (NO_REVIEW, "")
     return (REVIEWED, "") if covered or has_reports else (NO_REVIEW, "")

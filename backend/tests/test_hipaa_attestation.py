@@ -384,12 +384,12 @@ class TestPlainSummary:
         assert "GAP" not in line
         assert "covered every practice on each" not in line
         assert line == (
-            "- On 2 of the last 30 days this run cannot confirm a daily log review of every "
-            "practice (no run record). Each of the other 28 had one."
+            "- A daily log review ran on each of the last 30 days, but on 2 of them this run "
+            "cannot confirm every practice was covered (no run record)."
         )
         assert _row(report, "Days with a daily review of every practice") == "28 of 30"
         assert (
-            _row(report, "Days that cannot be confirmed to have a review of every practice")
+            _row(report, "Days a review ran that cannot be confirmed to cover every practice")
             == "2026-04-05, 2026-04-06 (no run record)"
         )
 
@@ -410,8 +410,8 @@ class TestPlainSummary:
         assert len(lines) == 10
         assert (
             "- GAP: 2 of the last 30 days had no daily log review of every practice "
-            "(2026-04-02, 2026-04-05). On 1 more, this run cannot confirm a review of every "
-            "practice (run record could not be read)." in lines
+            "(2026-04-02, 2026-04-05). On 1 more, a review ran but this run cannot confirm "
+            "every practice was covered (run record could not be read)." in lines
         )
         assert (
             "- Months in the last year with a monthly log review of every practice: 6. "
