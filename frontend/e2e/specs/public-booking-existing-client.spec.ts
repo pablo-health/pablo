@@ -67,7 +67,24 @@ test("only the emailed link puts a booking on an existing client's chart", async
   const email = `harper.vance.${Date.now()}@example.com`
   const chart = await givePatient(api, { first_name: "Harper", last_name: "Vance", email })
   const date = bookableDate()
-  await giveWorkingHours(api, BOOKABLE_WEEKDAY, { start: "09:00", end: "17:00" })
+  // The hours go on the worker's clinician, whom every later spec in the
+  // worker shares. Left behind, they refuse any booking that spec makes on a
+  // Thursday outside 09:00-17:00, so they come off at the end.
+  const hours = await giveWorkingHours(api, BOOKABLE_WEEKDAY, { start: "09:00", end: "17:00" })
+  try {
+    await bookOntoChart(api, request, email, chart.id, date)
+  } finally {
+    await api.delete(`/api/availability/rules/${hours.id}`)
+  }
+})
+
+async function bookOntoChart(
+  api: ApiClient,
+  request: APIRequestContext,
+  email: string,
+  chartId: string,
+  date: string,
+): Promise<void> {
   const link = await giveBookingLink(api, { title: "Chart check" })
 
   const slots = await request.get(
@@ -92,7 +109,7 @@ test("only the emailed link puts a booking on an existing client's chart", async
   expect(await confirm(request, link.slug, handedBack)).toBe(404)
   const pending = await appointmentAt(api, startAt)
   expect(pending.status).toBe("pending")
-  expect(pending.patient_id).not.toBe(chart.id)
+  expect(pending.patient_id).not.toBe(chartId)
 
   // The link mailed to the client's address confirms onto the chart.
   const message = await mail.waitFor(email)
@@ -101,5 +118,5 @@ test("only the emailed link puts a booking on an existing client's chart", async
   expect(await confirm(request, link.slug, emailed)).toBe(200)
   const booked = await appointmentAt(api, startAt)
   expect(booked.status).toBe("confirmed")
-  expect(booked.patient_id).toBe(chart.id)
-})
+  expect(booked.patient_id).toBe(chartId)
+}

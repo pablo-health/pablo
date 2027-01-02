@@ -16,6 +16,17 @@ export function useIsStaff(): boolean {
 }
 
 /**
+ * Like `useIsStaff`, but undefined until `/me/status` answers, for a link whose
+ * address differs by member kind. If status cannot load, the member is taken as
+ * a clinician, the way `useIsStaff` takes them. Nav only.
+ */
+export function useIsStaffOnceKnown(): boolean | undefined {
+  const status = useSettingsUserStatus()
+  if (status.data) return status.data.member_kind === "staff"
+  return status.isError ? false : undefined
+}
+
+/**
  * The items the signed-in member's roles would give them as staff, Billing
  * opening on Claims, or on balances when the practice files no claims here.
  * Undefined while an answer they depend on loads. Nav only, like `useIsStaff`.
