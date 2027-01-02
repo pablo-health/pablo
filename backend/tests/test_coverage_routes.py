@@ -776,6 +776,24 @@ class TestVerify:
         assert read["eligibility"]["status"] == "active"
         assert len(harness["clearinghouse"].inquiries) == 1
 
+    def test_the_read_says_what_changed_since_the_answer_before(
+        self, harness: dict[str, Any]
+    ) -> None:
+        _put_on_file(harness)
+        read = f"/api/patients/{_PATIENT_ID}/coverage"
+
+        harness["client"].post(_VERIFY)
+        assert harness["client"].get(read).json()["eligibility_changes"] == []
+
+        harness["clearinghouse"].fixture = "eligibility_271_inactive.json"
+        harness["client"].post(_VERIFY)
+        changes = {c["field"]: c for c in harness["client"].get(read).json()["eligibility_changes"]}
+
+        assert changes["status"]["before"] == "active"
+        assert changes["status"]["after"] == "inactive"
+        assert changes["member_id"]["before"] == "UHC123456"
+        assert changes["member_id"]["after"] == "UHCINACTIVE"
+
     def test_a_carveout_names_the_administrator(self, harness: dict[str, Any]) -> None:
         harness["clearinghouse"].fixture = "eligibility_271_carveout_behavioral.json"
         _put_on_file(harness)

@@ -76,6 +76,34 @@ class EligibilitySummary(BaseModel):
     aaa_errors: list[AaaError] = []
 
 
+#: The answer fields compared between one check and the one before.
+EligibilityField = Literal[
+    "status",
+    "plan_name",
+    "plan_begin",
+    "copay_cents",
+    "coinsurance_pct",
+    "deductible_remaining_cents",
+    "visit_limit",
+    "requires_authorization",
+    "carveout_administrator",
+    "member_id",
+]
+
+#: A deductible that rises between answers has likely reset for a new plan
+#: year; one that falls has been spent against.
+EligibilityChangeKind = Literal["changed", "deductible_reset", "deductible_changed"]
+
+
+class EligibilityChange(BaseModel):
+    """One field that differs between the previous answer and the latest."""
+
+    field: EligibilityField
+    kind: EligibilityChangeKind = "changed"
+    before: str | bool | int | float | VisitLimit | CarveoutAdministrator
+    after: str | bool | int | float | VisitLimit | CarveoutAdministrator
+
+
 class EligibilityOutcome(BaseModel):
     """What a clearinghouse client returns: the answer, not the payer's document.
 

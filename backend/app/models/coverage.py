@@ -27,8 +27,9 @@ from .claims_transport import (  # noqa: TC001 — Pydantic resolves the field t
     DocumentStatus,
     EnrollmentFieldType,
 )
-from .eligibility import (
-    EligibilitySummary,  # noqa: TC001 — Pydantic resolves the field type at runtime
+from .eligibility import (  # noqa: TC001 — Pydantic resolves the field types at runtime
+    EligibilityChange,
+    EligibilitySummary,
 )
 
 EnrollmentStatus = Literal["none", "filed", "pending", "active", "error"]
@@ -293,6 +294,8 @@ class PatientCoverage(SubscriberFields):
     copay_override_cents: int | None = None
     last_271: dict | None = None
     verified_at: datetime | None = None
+    previous_271: dict | None = None
+    previous_verified_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -377,6 +380,8 @@ class CoverageResponse(SubscriberFields):
     copay_override_cents: int | None = None
     verified_at: datetime | None = None
     eligibility: EligibilitySummary | None = None
+    #: How ``eligibility`` differs from the answer before it; empty when it doesn't.
+    eligibility_changes: list[EligibilityChange] = []
     created_at: datetime
     updated_at: datetime
 

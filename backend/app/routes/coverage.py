@@ -110,7 +110,6 @@ from ..claims.eligibility import (
     get_eligibility_auto_check,
     load_billing_identity,
     run_eligibility,
-    summary_for_coverage,
 )
 from ..claims.eligibility_schedule import has_upcoming_visit
 from ..claims.enrollment import (
@@ -172,6 +171,7 @@ from ..services import AuditService, get_audit_service
 from ..services.coverage_intake import new_payer
 from ..services.session_generation_worker import resolve_tenant_for_user
 from ..utcnow import utc_now
+from ._coverage_response import to_coverage_response, to_payer_response
 from ._deps import client_not_found, visible_patient
 from .claim_access import BillingClients, billed_client
 from .users import require_practice_admin
@@ -255,17 +255,6 @@ EnrollmentTrigger = Annotated["Callable[[str, str], None]", Depends(get_enrollme
 Clearinghouse = Annotated[ClearinghouseClient | None, Depends(get_clearinghouse_client)]
 
 
-def _to_payer_response(payer: Payer) -> PayerResponse:
-    return PayerResponse(**payer.model_dump())
-
-
-def _to_coverage_response(coverage: PatientCoverage, payer: Payer) -> CoverageResponse:
-    fields = coverage.model_dump(exclude={"payer_id", "last_271"})
-    return CoverageResponse(
-        payer=_to_payer_response(payer), eligibility=summary_for_coverage(coverage), **fields
-    )
-
-
 def _require_payer(payers: PayerRepository, payer_row_id: str) -> Payer:
     payer = payers.get(payer_row_id)
     if payer is None:
@@ -293,7 +282,7 @@ def list_payers(
     _ctx: TenantContext = Depends(get_tenant_context),
 ) -> PayerListResponse:
     """The practice's payer list, by name."""
-    data = [_to_payer_response(payer) for payer in payers.list()]
+    data = [to_payer_response(payer) for payer in payers.list()]
     return PayerListResponse(data=data, total=len(data))
 
 
@@ -426,7 +415,7 @@ def create_payer(
             appeal_days=payload.appeal_days,
         )
     )
-    return _to_payer_response(payer)
+    return to_payer_response(payer)
 
 
 @payers_router.patch(
@@ -452,7 +441,7 @@ def update_payer(
             )
         _require_payer(payers, carveout_of)
     updated = payers.update(payer.model_copy(update=changes))
-    return _to_payer_response(updated)
+    return to_payer_response(updated)
 
 
 def _to_enrollment_response(row: PayerEnrollmentRow) -> PayerEnrollmentResponse:
@@ -931,7 +920,7 @@ def get_coverage(
         resource_id=patient_id,
         changes={"coverage_id": active.id, "payer_id": payer.id},
     )
-    return _to_coverage_response(active, payer)
+    return to_coverage_response(active, payer)
 
 
 @router.post(
@@ -1004,7 +993,7 @@ def create_coverage(
     )
     auto_check(created.id, user.id, "save")
     enroll(payer.id, user.id)
-    return _to_coverage_response(created, payer)
+    return to_coverage_response(created, payer)
 
 
 @router.patch("/{patient_id}/coverage", response_model=CoverageResponse)
@@ -1039,9 +1028,9 @@ def update_coverage(
     if changes.get("payer_id") is not None:
         _require_payer(payers, changes["payer_id"])
     asks_again = bool(set(changes) - _ANSWER_KEEPING_FIELDS)
-    if asks_again:
-        changes |= {"last_271": None, "verified_at": None}
     updated = coverage.update(active.model_copy(update=changes))
+    if asks_again:
+        updated = coverage.shift_answer(updated.id, None, None)
     payer = _require_payer(payers, updated.payer_id)
 
     audit.log(
@@ -1056,7 +1045,7 @@ def update_coverage(
         auto_check(updated.id, user.id, "save")
     if payer.id != active.payer_id:
         enroll(payer.id, user.id)
-    return _to_coverage_response(updated, payer)
+    return to_coverage_response(updated, payer)
 
 
 @router.post("/{patient_id}/coverage/verify", response_model=CoverageResponse)
@@ -1116,7 +1105,7 @@ def verify_coverage(
         patient=check.patient,
         changes=eligibility_audit_changes(check.coverage, "manual", summary=check.summary),
     )
-    return _to_coverage_response(check.coverage, check.payer)
+    return to_coverage_response(check.coverage, check.payer)
 
 
 def _clearinghouse_http_error(cause: ClearinghouseError) -> HTTPException:

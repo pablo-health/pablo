@@ -16,16 +16,24 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, literal, null, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 
 from ...db.models import PatientCoverageRow, PayerRow
 from ...models.coverage import PatientCoverage, Payer
 from ...utcnow import utc_now
-from ..coverage import ActiveCoverageExistsError, PatientCoverageRepository, PayerRepository
+from ..coverage import (
+    ANSWER_FIELDS,
+    ActiveCoverageExistsError,
+    PatientCoverageRepository,
+    PayerRepository,
+)
 from .patient import _is_uuid
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.orm import Session
 
 
@@ -63,8 +71,6 @@ _COVERAGE_FIELDS = (
     "plan_name",
     "active",
     "copay_override_cents",
-    "last_271",
-    "verified_at",
 )
 
 _ACTIVE_COVERAGE_INDEX = "ux_patient_coverage_active_primary"
@@ -84,7 +90,7 @@ def _to_coverage(row: PatientCoverageRow) -> PatientCoverage:
         id=row.id,
         created_at=row.created_at,
         updated_at=row.updated_at,
-        **{name: getattr(row, name) for name in _COVERAGE_FIELDS},
+        **{name: getattr(row, name) for name in (*_COVERAGE_FIELDS, *ANSWER_FIELDS)},
     )
 
 
@@ -179,7 +185,7 @@ class PostgresPatientCoverageRepository(PatientCoverageRepository):
             id=coverage.id,
             created_at=coverage.created_at,
             updated_at=coverage.updated_at,
-            **{name: getattr(coverage, name) for name in _COVERAGE_FIELDS},
+            **{name: getattr(coverage, name) for name in (*_COVERAGE_FIELDS, *ANSWER_FIELDS)},
         )
         self._session.add(row)
         self._flush_active_rule(coverage.patient_id)
@@ -194,6 +200,42 @@ class PostgresPatientCoverageRepository(PatientCoverageRepository):
             setattr(row, name, getattr(coverage, name))
         row.updated_at = utc_now()
         self._flush_active_rule(coverage.patient_id)
+        return _to_coverage(row)
+
+    def shift_answer(
+        self, coverage_id: str, answer: dict | None, verified_at: datetime | None
+    ) -> PatientCoverage:
+        # One UPDATE reading the row's own last_271, so a writer racing this
+        # one waits on the row lock and then shifts the answer it committed.
+        self._session.flush()
+        # A rejection never answered the coverage question, so it never displaces one.
+        no_errors = literal([], JSONB)
+        had_answer = and_(
+            PatientCoverageRow.last_271.is_not(None),
+            func.coalesce(PatientCoverageRow.last_271["errors"], no_errors) == no_errors,
+        )
+        self._session.execute(
+            update(PatientCoverageRow)
+            .where(PatientCoverageRow.id == coverage_id)
+            .values(
+                previous_271=case(
+                    (had_answer, PatientCoverageRow.last_271),
+                    else_=PatientCoverageRow.previous_271,
+                ),
+                previous_verified_at=case(
+                    (had_answer, PatientCoverageRow.verified_at),
+                    else_=PatientCoverageRow.previous_verified_at,
+                ),
+                last_271=answer if answer is not None else null(),
+                verified_at=verified_at,
+                updated_at=utc_now(),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        row = self._session.get(PatientCoverageRow, coverage_id, populate_existing=True)
+        if row is None:
+            msg = f"coverage {coverage_id!r} not found for an eligibility answer"
+            raise LookupError(msg)
         return _to_coverage(row)
 
     def _flush_active_rule(self, patient_id: str) -> None:

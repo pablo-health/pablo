@@ -593,6 +593,21 @@ def test_a_follow_up_answer_without_numbers_leaves_the_primary_answer(session: S
     assert row.last_271 == primary_271.model_dump(mode="json", exclude_none=True)
 
 
+def test_a_refresh_answer_keeps_the_answer_before_it(session: Session) -> None:
+    deps = _deps(session, _Batches())
+    cov = _seed(session, "ACTIVE")
+    earlier = _START - timedelta(days=60)
+    deps.coverage.shift_answer(cov["ACTIVE"], _thin(), earlier)
+    run, _ = start_run(session, deps, _USER, _START)
+    assert _collect_until_settled(session, deps, run.id, _START) == "complete"
+    row = session.get(PatientCoverageRow, cov["ACTIVE"])
+    assert row is not None
+    assert (row.previous_271, row.previous_verified_at) == (_thin(), earlier)
+    assert row.last_271 not in (None, _thin())
+    assert row.verified_at is not None
+    assert row.verified_at > earlier
+
+
 def test_a_run_nothing_collects_is_closed_by_the_next_start(session: Session) -> None:
     deps = _deps(session, _Batches())
     cov = _seed(session, "ACTIVE")
