@@ -6,7 +6,7 @@
  * the same after a reload.
  */
 
-import { test, expect } from "../fixtures/auth"
+import { test, expect } from "../fixtures/soloClinician"
 import { giveBookableType } from "../fixtures/scenarios"
 import type { Page } from "@playwright/test"
 
@@ -26,7 +26,7 @@ async function openRow(page: Page, name: string) {
 }
 
 test.describe("Appointment type booking window", () => {
-  test("4 hours and 2 months are saved and shown again after a reload", async ({ api, signedInPage: page }) => {
+  test("4 hours and 2 months are saved and shown again after a reload", async ({ solo: { api, page } }) => {
     const type = await giveBookableType(api, { name: `Window ${Date.now().toString(36)}` })
     try {
       await page.goto(SETTINGS_URL)

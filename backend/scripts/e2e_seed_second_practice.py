@@ -392,6 +392,17 @@ FRESH_UNOWNED = SeededPractice(
     colleagues=("e2e-fresh-unowned-colleague@example.com",),
     unowned=True,
 )
+# A practice of one clinician for the specs that edit that clinician's own
+# services (services.spec.ts, appointment-type-booking-window.spec.ts). Its own,
+# because an owner whose practice has a colleague gets the practice's services
+# instead, and other specs sign colleagues into the shared practice.
+FRESH_SERVICES = SeededPractice(
+    id="e2e-fresh-services",
+    schema="practice_e2e_fresh_services",
+    email="e2e-fresh-services@example.com",
+    name="Fresh Practice Services",
+    emptied=("availability_rules",),
+)
 # The worker's clinician (frontend/e2e/fixtures/auth.ts, workers: 1) owns the
 # shared practice by address, so ownership cannot drift to whichever account a
 # shard happens to sign in first.
@@ -428,6 +439,7 @@ SEEDED = (
     FRESH_HOLD,
     FRESH_MERGE,
     FRESH_UNOWNED,
+    FRESH_SERVICES,
 )
 
 # Kept for anything that still reads the second practice by its old names.

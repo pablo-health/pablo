@@ -204,24 +204,35 @@ describe("Services, the practice view", () => {
     const user = await openRow()
 
     const fee = screen.getByPlaceholderText("Varies")
-    await user.type(fee, "200")
+    await user.type(fee, "199.50")
     await user.tab()
     const dialog = await screen.findByRole("dialog")
     expect(api.update).toHaveBeenCalledTimes(1)
     expect(api.update).toHaveBeenLastCalledWith(
       { name: "Intake", minutes: 60 },
-      { default_fee_cents: 20000, confirm: false }
+      { default_fee_cents: 19950, confirm: false }
     )
 
     expect(within(dialog).getByText("Set one fee for Intake?")).toBeInTheDocument()
-    expect(within(dialog).getByText("Everyone who offers it will charge $200.")).toBeInTheDocument()
+    expect(within(dialog).getByText("Everyone who offers it will charge $199.50.")).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "Use this fee" }))
     await waitFor(() =>
       expect(api.update).toHaveBeenLastCalledWith(
         { name: "Intake", minutes: 60 },
-        { default_fee_cents: 20000, confirm: true }
+        { default_fee_cents: 19950, confirm: true }
       )
     )
+  })
+
+  it("says a fee of nothing as free when it asks", async () => {
+    api.listPractice.mockResolvedValue(practice([service({ default_fee_cents: null, varies: ["default_fee_cents"] })]))
+    api.update.mockRejectedValueOnce(new ApiError("FEE_VARIES", "Clinicians charge different fees", { copies: [] }, 409))
+    const user = await openRow()
+
+    await user.type(screen.getByPlaceholderText("Varies"), "0")
+    await user.tab()
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("Everyone who offers it will offer it free.")).toBeInTheDocument()
   })
 
   it("says when differs by clinician, and Set for everyone saves one week for all", async () => {

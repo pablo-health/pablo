@@ -16,6 +16,7 @@ import { AppointmentTypeRow } from "@/components/settings/AppointmentTypeRow"
 import { ServiceOwnLimits } from "./ServiceOwnLimits"
 import { WhenEditor } from "./ServiceWhen"
 import { ApiError } from "@/lib/api/client"
+import { formatCents } from "@/lib/money"
 import {
   setPracticeServiceClinicians,
   setPracticeServiceWhen,
@@ -61,9 +62,12 @@ function sameValueQuestion(serviceName: string, patch: UpdateAppointmentTypeRequ
     }
   }
   const cents = patch.default_fee_cents
+  let body = "Everyone who offers it will have no fee set."
+  if (cents === 0) body = "Everyone who offers it will offer it free."
+  else if (cents != null) body = `Everyone who offers it will charge ${formatCents(cents)}.`
   return {
     title: `Set one fee for ${serviceName}?`,
-    body: cents == null ? "Everyone who offers it will have no fee set." : `Everyone who offers it will charge $${cents / 100}.`,
+    body,
     action: "Use this fee",
   }
 }
