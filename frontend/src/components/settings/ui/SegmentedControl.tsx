@@ -10,7 +10,8 @@ export interface SegmentedOption<T extends string> {
 }
 
 interface SegmentedControlProps<T extends string> {
-  value: T
+  /** `null` selects none. */
+  value: T | null
   onChange: (next: T) => void
   options: SegmentedOption<T>[]
   label: string

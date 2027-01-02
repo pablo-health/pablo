@@ -54,6 +54,7 @@ export function BookingWindowAmount({
   onChange,
   defaultTotal,
   disabled = false,
+  varies = false,
 }: {
   label: string
   /** `null` follows the default, offered only when `defaultTotal` is given. */
@@ -64,6 +65,8 @@ export function BookingWindowAmount({
   onChange: (total: number | null) => Promise<boolean>
   defaultTotal?: number
   disabled?: boolean
+  /** Clinicians' copies differ: nothing is shown chosen until one is picked. */
+  varies?: boolean
 }) {
   // The last value sent, so the fields show a change before the save returns.
   const [shown, setShown] = useState(value)
@@ -73,7 +76,8 @@ export function BookingWindowAmount({
     setSeen(value)
     setShown(value)
   }
-  const split = shown == null ? null : splitAmount(shown, units)
+  const unchosen = varies && shown === value
+  const split = shown == null || unchosen ? null : splitAmount(shown, units)
 
   function send(next: number | null) {
     if (next === shown) return
@@ -125,9 +129,9 @@ export function BookingWindowAmount({
           }}
         />
       )}
-      <Select value={split ? split.unit.value : DEFAULT} onValueChange={pickUnit} disabled={disabled}>
+      <Select value={unchosen ? "" : split ? split.unit.value : DEFAULT} onValueChange={pickUnit} disabled={disabled}>
         <SelectTrigger aria-label={`${label}: unit`} className={split ? "w-28" : undefined}>
-          <SelectValue />
+          <SelectValue placeholder="Varies" />
         </SelectTrigger>
         <SelectContent>
           {defaultTotal != null && (

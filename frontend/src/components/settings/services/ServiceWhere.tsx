@@ -5,6 +5,7 @@
 import { useState } from "react"
 import { SegmentedControl } from "@/components/settings/ui"
 import type { UpdateAppointmentTypeRequest, WhereOffered } from "@/types/scheduling"
+import { Varies } from "./Varies"
 
 const WHERE_OPTIONS: { value: WhereOffered; label: string }[] = [
   { value: "in_person", label: "In person" },
@@ -17,7 +18,8 @@ export function ServiceWhere({
   saved,
   onChange,
 }: {
-  saved: WhereOffered
+  /** `null` when clinicians' copies of the service differ. */
+  saved: WhereOffered | null
   /** Resolves false when the save failed. */
   onChange: (patch: UpdateAppointmentTypeRequest) => Promise<boolean>
 }) {
@@ -35,7 +37,9 @@ export function ServiceWhere({
 
   return (
     <div className="grid gap-1">
-      <span className="text-[12.5px] font-semibold text-foreground">Where it happens</span>
+      <span className="text-[12.5px] font-semibold text-foreground">
+        Where it happens{value === null && <Varies />}
+      </span>
       <SegmentedControl label="Where it happens" value={value} onChange={choose} options={WHERE_OPTIONS} />
     </div>
   )

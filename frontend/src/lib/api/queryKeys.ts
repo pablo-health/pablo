@@ -623,6 +623,7 @@ const baseQueryKeys = {
   appointmentTypes: {
     all: ["appointmentTypes"] as const,
     list: () => [...baseQueryKeys.appointmentTypes.all, "list"] as const,
+    practice: () => [...baseQueryKeys.appointmentTypes.all, "practice"] as const,
   },
 
   // Scheduling policy (practice-wide notice/cutoff/self-booking defaults)

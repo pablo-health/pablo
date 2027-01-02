@@ -8,7 +8,7 @@
  */
 
 import type { Page } from "@playwright/test"
-import { test, expect } from "../fixtures/auth"
+import { test, expect } from "../fixtures/soloClinician"
 import type { ApiClient } from "../fixtures/api"
 
 type WhereOffered = "in_person" | "video" | "either"
@@ -79,7 +79,7 @@ test.describe("Services", () => {
   const created: string[] = []
   let before: Service
 
-  test.beforeEach(async ({ api }) => {
+  test.beforeEach(async ({ solo: { api } }) => {
     before = await intake(api)
     // Monday is an office morning with no video from it; Tuesday a video morning.
     for (const params of [
@@ -91,15 +91,15 @@ test.describe("Services", () => {
     }
   })
 
-  test.afterEach(async ({ api }) => {
+  test.afterEach(async ({ solo: { api } }) => {
     for (const id of created.splice(0)) {
       await api.delete(`/api/availability/rules/${id}`).catch(() => undefined)
     }
-    // The worker's clinician is shared with the rest of the suite.
+    // The practice's clinician is shared with the booking window spec.
     await api.patch(`/api/appointment-types/${before.id}`, { where_offered: before.where_offered })
   })
 
-  test("the old Scheduling address opens Services", async ({ signedInPage: page }) => {
+  test("the old Scheduling address opens Services", async ({ solo: { page } }) => {
     await page.goto("/dashboard/settings/scheduling")
 
     await expect(page).toHaveURL(/\/dashboard\/settings\/services$/)
@@ -109,10 +109,7 @@ test.describe("Services", () => {
     ).toHaveAttribute("aria-current", "page")
   })
 
-  test("an in-person service has no time in a video block, and the reverse", async ({
-    api,
-    signedInPage: page,
-  }) => {
+  test("an in-person service has no time in a video block, and the reverse", async ({ solo: { api, page } }) => {
     const { monday, tuesday } = nextMondayAndTuesday()
     await openIntake(page)
 
@@ -136,10 +133,7 @@ test.describe("Services", () => {
     ).toHaveAttribute("aria-checked", "true")
   })
 
-  test("a service's own rules show on it, and Remove takes only the one asked", async ({
-    api,
-    signedInPage: page,
-  }) => {
+  test("a service's own rules show on it, and Remove takes only the one asked", async ({ solo: { api, page } }) => {
     const cap = await api.post<Rule>("/api/availability/rules", {
       rule_type: "max_per_week",
       params: { max: 2 },
