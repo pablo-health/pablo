@@ -60,10 +60,13 @@ test("a commitment from the session, added at sign, is the clinician's task for 
 }) => {
   const patient = await givePatient(api)
   const name = `${patient.first_name} ${patient.last_name}`
-  // Noon UTC two days ago, so the visit's day is the same wherever the stack runs.
+  // 16:00 UTC two days ago: the same day in UTC and every US zone, and 11:00
+  // in New York, the clinician's zone. The worker's clinician is shared, so
+  // working hours another spec set can still stand. Noon UTC was 07:00 there
+  // and was refused as outside 09:00-17:00; 11:00 sits inside any working day.
   const startAt = new Date()
   startAt.setUTCDate(startAt.getUTCDate() - 2)
-  startAt.setUTCHours(12, 0, 0, 0)
+  startAt.setUTCHours(16, 0, 0, 0)
   const due = new Date(startAt)
   due.setUTCDate(due.getUTCDate() + 3)
   const dueDay = due.toISOString().slice(0, 10)
