@@ -3,7 +3,7 @@
 "use client"
 
 import { ChevronDown, ChevronUp, Plus } from "lucide-react"
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -20,6 +20,7 @@ import { ServiceOwnLimits } from "./services/ServiceOwnLimits"
 import { ServiceWhen } from "./services/ServiceWhen"
 import { BookingWindowAmount, NOTICE_UNITS } from "./BookingWindowAmount"
 import { PracticeAdminAccessNote, usePracticeAdminAccess } from "./practiceAdminAccess"
+import { createSaveQueue } from "./saveQueue"
 import { ApiError } from "@/lib/api/client"
 import {
   useAppointmentTypes,
@@ -29,7 +30,11 @@ import {
 } from "@/hooks/useAppointmentTypes"
 import { usePeopleTerm } from "@/hooks/usePeopleTerm"
 import { useSchedulingPolicy, useUpdateSchedulingPolicy } from "@/hooks/useSchedulingPolicy"
-import type { AppointmentTypeResponse, UpdateAppointmentTypeRequest } from "@/types/scheduling"
+import type {
+  AppointmentTypeResponse,
+  UpdateAppointmentTypeRequest,
+  UpdateSchedulingPolicyRequest,
+} from "@/types/scheduling"
 
 const CANCEL_OPTIONS = [
   { value: "24", label: "A day before" },
@@ -116,28 +121,27 @@ export function AppointmentTypesCard({
     )
   }
 
-  // Saves to one record go out one at a time, in the order they were made.
-  // Two in flight can finish in either order, and the earlier one landing
-  // last puts back the value the later one replaced.
-  const saves = useRef(new Map<string, Promise<unknown>>())
-  function inOrder<T>(key: string, save: () => Promise<T>): Promise<T> {
-    const saved = (saves.current.get(key) ?? Promise.resolve()).then(save)
-    saves.current.set(
-      key,
-      saved.catch(() => undefined),
-    )
-    return saved
-  }
+  // One queue per record: a service by its id, the practice's policy as "policy".
+  const [inOrder] = useState(() => createSaveQueue())
 
-  function handleChange(id: string, patch: UpdateAppointmentTypeRequest): Promise<boolean> {
+  /** Sends a save in its record's turn; a failure shows the save error and resolves false. */
+  function saveInOrder(key: string, save: () => Promise<unknown>): Promise<boolean> {
     setSaveError(null)
-    return inOrder(id, () => updateType.mutateAsync({ id, data: patch })).then(
+    return inOrder(key, save).then(
       () => true,
       (err: unknown) => {
         setSaveError(saveErrorMessage(err))
         return false
       },
     )
+  }
+
+  function handleChange(id: string, patch: UpdateAppointmentTypeRequest): Promise<boolean> {
+    return saveInOrder(id, () => updateType.mutateAsync({ id, data: patch }))
+  }
+
+  function handlePolicyChange(patch: UpdateSchedulingPolicyRequest): Promise<boolean> {
+    return saveInOrder("policy", () => updatePolicy.mutateAsync(patch))
   }
 
   function handleConfirmDelete() {
@@ -221,14 +225,7 @@ export function AppointmentTypesCard({
                 units={NOTICE_UNITS}
                 min={0}
                 disabled={!canEdit}
-                onChange={(hours) =>
-                  inOrder("policy", () =>
-                    updatePolicy.mutateAsync({ min_notice_hours: hours ?? policy.min_notice_hours }),
-                  ).then(
-                    () => true,
-                    () => false,
-                  )
-                }
+                onChange={(hours) => handlePolicyChange({ min_notice_hours: hours ?? policy.min_notice_hours })}
               />
             </SettingsRow>
             {/* Cutoffs for the patients' own changes: only once they can book. */}
@@ -237,7 +234,7 @@ export function AppointmentTypesCard({
             <SettingsRow nested label={`${people.Many} may cancel until`} description="Later than this, they have to message you.">
               <Select
                 value={String(policy.cancel_cutoff_hours)}
-                onValueChange={(v) => updatePolicy.mutate({ cancel_cutoff_hours: Number(v) })}
+                onValueChange={(v) => void handlePolicyChange({ cancel_cutoff_hours: Number(v) })}
                 disabled={!canEdit}
               >
                 <SelectTrigger aria-label="Cancel cutoff">
@@ -255,7 +252,7 @@ export function AppointmentTypesCard({
             <SettingsRow nested label={`${people.Many} may reschedule until`}>
               <Select
                 value={String(policy.reschedule_cutoff_hours)}
-                onValueChange={(v) => updatePolicy.mutate({ reschedule_cutoff_hours: Number(v) })}
+                onValueChange={(v) => void handlePolicyChange({ reschedule_cutoff_hours: Number(v) })}
                 disabled={!canEdit}
               >
                 <SelectTrigger aria-label="Reschedule cutoff">
