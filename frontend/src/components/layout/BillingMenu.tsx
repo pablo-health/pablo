@@ -16,7 +16,7 @@ import { useShowsClaimsWork } from "@/hooks/useShowsClaimsWork"
 import { useFeaturePredicate } from "@/lib/featureGates"
 import { sayPeople } from "@/lib/peopleTerm"
 import { SectionMenu } from "./SectionMenu"
-import { useIsStaff } from "./useIsStaff"
+import { useIsStaff, useIsStaffOnceKnown } from "./useIsStaff"
 
 /** The sidebar on every Billing page: back to the main menu, and Billing's sections. */
 export function BillingMenu() {
@@ -25,10 +25,13 @@ export function BillingMenu() {
   const showsClaims = useShowsClaimsWork() === true
   const isOn = useFeaturePredicate()
   const people = usePeopleTerm()
-  // Home sends a staff member back to Billing, so their way out is Settings,
-  // which shows the main menu.
   const isStaff = useIsStaff()
-  const mainMenuHref = isStaff ? "/dashboard/settings" : "/dashboard"
+  // Home sends a staff member back to Billing, so their way out is Settings,
+  // which shows the main menu. Until the member kind is known the link waits,
+  // holding its place, so an early click cannot take staff home and back.
+  const staffOnceKnown = useIsStaffOnceKnown()
+  const mainMenuHref =
+    staffOnceKnown === undefined ? undefined : staffOnceKnown ? "/dashboard/settings" : "/dashboard"
 
   const groups = BILLING_SECTION_GROUPS.map((group) => ({
     name: group.name,

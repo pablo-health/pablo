@@ -30,13 +30,16 @@ interface SectionMenuProps {
   label: string
   /** Prefix for the fades' test ids. */
   testId: string
-  back: { href: string; label: string }
+  /** The way back. With no href yet, its place is held and nothing can be clicked. */
+  back: { href: string | undefined; label: string }
   /** What sits between the way back and the groups: whose chart, or the area's name. */
   header: ReactNode
   groups: SectionMenuGroup[]
   /** The item marked current. */
   open: string | null
 }
+
+const BACK_CLASS = "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-neutral-700"
 
 /**
  * The sidebar of an area with sections of its own (a client's chart, Billing):
@@ -49,13 +52,21 @@ export function SectionMenu({ label, testId, back, header, groups, open }: Secti
   return (
     <div className="relative min-h-0 flex-1">
       <nav ref={navRef} aria-label={label} className="h-full scroll-py-8 overflow-y-auto px-3 py-4">
-        <Link
-          href={back.href}
-          className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-100 hover:text-neutral-900"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          {back.label}
-        </Link>
+        {back.href === undefined ? (
+          <span
+            aria-hidden="true"
+            data-testid={`${testId}-back-pending`}
+            className={`invisible ${BACK_CLASS}`}
+          >
+            <ArrowLeft className="h-4 w-4" />
+            {back.label}
+          </span>
+        ) : (
+          <Link href={back.href} className={`${BACK_CLASS} hover:bg-neutral-100 hover:text-neutral-900`}>
+            <ArrowLeft className="h-4 w-4" />
+            {back.label}
+          </Link>
+        )}
 
         <div className="mt-3 border-b border-neutral-200 px-3 pb-3">{header}</div>
 

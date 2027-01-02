@@ -14,7 +14,8 @@ import { Sidebar } from "../Sidebar"
 const route = vi.hoisted(() => ({ pathname: "/dashboard/billing" }))
 const claims = vi.hoisted(() => ({ shows: true as boolean | undefined }))
 const features = vi.hoisted(() => ({ off: [] as string[] }))
-const me = vi.hoisted(() => ({ staffBiller: false }))
+// `known` is whether /me/status has answered; until it has, nobody reads as staff.
+const me = vi.hoisted(() => ({ staffBiller: false, known: true }))
 
 vi.mock("next/navigation", () => ({
   usePathname: () => route.pathname,
@@ -29,9 +30,10 @@ vi.mock("@/hooks/usePeopleTerm", () => ({
 }))
 vi.mock("../sidebarVisibility", () => ({ useNavVisibility: () => () => true }))
 vi.mock("../useIsStaff", () => ({
-  useIsStaff: () => me.staffBiller,
+  useIsStaff: () => me.known && me.staffBiller,
+  useIsStaffOnceKnown: () => (me.known ? me.staffBiller : undefined),
   useStaffNavItems: () =>
-    me.staffBiller ? [{ name: "Billing", href: "/dashboard/billing/claims", icon: () => null }] : [],
+    !me.known ? undefined : me.staffBiller ? [{ name: "Billing", href: "/dashboard/billing/claims", icon: () => null }] : [],
 }))
 vi.mock("../HelpNavItem", () => ({ HelpNavItem: () => null }))
 vi.mock("../NavBadge", () => ({ NavBadge: () => null }))
@@ -69,6 +71,7 @@ beforeEach(() => {
   claims.shows = true
   features.off = []
   me.staffBiller = false
+  me.known = true
 })
 
 describe("the sidebar in Billing", () => {
@@ -117,6 +120,31 @@ describe("the sidebar in Billing", () => {
       "/dashboard/settings",
     )
   })
+
+  it.each([true, false])(
+    "holds Main menu's place, with no link, until the member kind is known (staff: %s)",
+    (staffBiller) => {
+      me.staffBiller = staffBiller
+      me.known = false
+      const { rerender } = render(<Sidebar />)
+
+      expect(within(billingMenu()).queryByRole("link", { name: "Main menu" })).not.toBeInTheDocument()
+      const placeholder = screen.getByTestId("billing-menu-back-pending")
+      expect(placeholder).toHaveTextContent("Main menu")
+      expect(placeholder).toHaveClass("invisible")
+      expect(placeholder.closest("a")).toBeNull()
+      // It sits where the link will, first in the menu, before the Billing header.
+      expect(billingMenu().firstElementChild).toBe(placeholder)
+
+      me.known = true
+      rerender(<Sidebar />)
+
+      expect(screen.queryByTestId("billing-menu-back-pending")).not.toBeInTheDocument()
+      const link = within(billingMenu()).getByRole("link", { name: "Main menu" })
+      expect(link).toHaveAttribute("href", staffBiller ? "/dashboard/settings" : "/dashboard")
+      expect(billingMenu().firstElementChild).toBe(link)
+    },
+  )
 })
 
 describe("the Billing menu's items", () => {
