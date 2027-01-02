@@ -317,6 +317,27 @@ class TestEveryPracticeCovered:
         assert row(report, UNCONFIRMED_DAYS) == "2026-04-15 (run record could not be read)"
         assert "2026-04-15" not in row(report, NOT_EVERY)
 
+    def test_an_unreadable_record_with_no_report_is_a_day_with_no_review(self) -> None:
+        """Every day fully reviewed but one, which holds only a record that cannot be read.
+
+        The record may be a monthly rollup's, or a daily run that reviewed
+        nobody. Either way no daily review of any practice is shown, so the
+        day is a gap, exactly as it is when the record is not there at all.
+        """
+        names = _daily([n for n in range(1, 31) if n != 15], "practice_a", "practice_b")
+        lone = run_record_name(NOW - timedelta(days=15))
+        with_record = report_for(names, records=run_records_for(names) | {lone: "not json"})
+        without_it = report_for(names, records=run_records_for(names))
+
+        for report in (with_record, without_it):
+            assert row(report, DAYS_WITH) == "29 of 30"
+            assert row(report, NO_DAILY) == "2026-04-01"
+            assert row(report, UNCONFIRMED_DAYS) == "none"
+            assert (
+                "- GAP: 1 of the last 30 days had no daily log review of every practice "
+                "(2026-04-01)." in summary_lines(report)
+            )
+
     def test_an_unreadable_record_does_not_hide_a_failure_the_others_show(self) -> None:
         day = NOW - timedelta(days=1)
         names = _daily([1], "practice_a")
@@ -372,6 +393,9 @@ class TestEveryPracticeCovered:
             (False, [], NO_REVIEW),
             (True, [], UNCONFIRMED),
             (True, [None], UNCONFIRMED),
+            (False, [None], NO_REVIEW),
+            (False, [None, {"reviewed": [], "failed": [], "blind": []}], NO_REVIEW),
+            (False, [None, {"reviewed": [], "already_reviewed": ["a"], "failed": []}], UNCONFIRMED),
             (False, [{"reviewed": [], "failed": [], "blind": []}], NO_REVIEW),
             (True, [{"reviewed": ["a"], "failed": [], "blind": []}], REVIEWED),
             (False, [{"reviewed": [], "already_reviewed": ["a"], "failed": []}], REVIEWED),
